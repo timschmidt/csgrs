@@ -338,7 +338,7 @@ Construct `Plane3` with its public `normal: Point3` and `offset: Real` fields.
 | Homogeneous intersections | `intersect_two_planes`, `intersect_three_planes`, `intersect_homogeneous_line_plane` |
 | Homogeneous incidence | `classify_homogeneous_point_plane` |
 | Segment/plane construction | `intersect_segment_with_plane`, `intersect_segment_with_oriented_plane`, `intersect_segment_with_plane_values` |
-| Validate/reconstruct crossings | `construct_segment_plane_crossing_from_values`, `interpolate_point3`, `point_plane_value`, `segment_parameter_from_axis` |
+| Interpolate and evaluate | `interpolate_plane_root`, `interpolate_point3`, `point_plane_value`, `segment_parameter_from_axis` |
 | Project a crossing | `projected_segment_parameter3`, `projected_line_parameter3`, `point_at_projected_line_crossing3` |
 
 These projected helpers, `segment_parameter_from_axis` and `reciprocal_real`
@@ -351,6 +351,30 @@ The segment parameter uses one projected coordinate. Check collinearity
 and bounds separately. The line parameter and point use the projected
 intersection of two supporting lines. The point lies on the first spatial
 support and may lie outside its segment or off the second spatial line.
+
+For a closed segment, supply a plane, an ordered point triple, or
+the plane expression evaluated at each endpoint. The value form
+decides both sides itself. Inspect `event.relation` before taking
+the point. A proper crossing retains `d0 / (d0 - d1)`. With two positive
+values the root can lie outside the segment. Use `interpolate_plane_root`
+only when you want that unrestricted line construction.
+
+```rust
+use hyperlimit::{
+    Certainty, Point3, PredicateOutcome, PredicatePolicy, SegmentPlaneRelation,
+    intersect_segment_with_plane_values,
+};
+
+let p = Point3::new(0.into(), 0.into(), 1.into());
+let q = Point3::new(0.into(), 0.into(), 2.into());
+// The plane is z = 0. Its supporting-line root is at t = -1.
+let event = intersect_segment_with_plane_values(&p.z, &q.z, &p, &q, PredicatePolicy::STRICT);
+assert!(matches!(event.relation, PredicateOutcome::Decided {
+    value: Ok(SegmentPlaneRelation::Disjoint),
+    certainty: Certainty::Exact | Certainty::Filtered, ..
+}));
+assert!(event.point.is_none());
+```
 
 Prepare a fixed plane with `let evidence = plane3_evidence(&plane)` and
 query it with `classify_point_plane_with_evidence(&point, &evidence, policy)`.
@@ -380,6 +404,18 @@ so retained decisions can be checked against their source geometry.
 | Coplanar projection | `choose_coplanar_projection`, `project_point3`, `project_triangle3`, `projected_vector3` |
 | Projected area | `projected_polygon_area2_value`, `projected_polygon_area2_sign` |
 | Planar angular order | `compare_ccw_turns2` |
+
+For `classify_segment_triangle3_intersection_report`, inspect the
+predicate outcome, then handle any scalar error. A segment can cross
+the plane outside the triangle. In that case the report retains the
+point and its `Outside` location even though the triangle relation is
+`Disjoint`. A coplanar report leaves planar overlap open.
+
+Both segment reports return predicate outcomes from `validate` and
+`validate_against_sources`. Local checks include the stored receipts.
+Source replay recomputes from the ordered triangle and segment, then
+compares expressions and receipts. Keep the original outcome too.
+A strict check cannot upgrade a terminal contact to a certified hit.
 
 For repeated containment queries, borrow the vertices in winding order.
 `triangle2_orientation` records a turn and `triangle3_orientation` records

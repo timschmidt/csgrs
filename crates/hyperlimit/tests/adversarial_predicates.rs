@@ -856,16 +856,17 @@ fn retained_triangle_crossing_replays_the_ordered_plane() {
                 for policy in [PredicatePolicy::STRICT, APPROX] {
                     let report = certified(classify_segment_triangle3_intersection_report(
                         p, q, &a, b, c, policy,
-                    ));
+                    ))
+                    .unwrap();
                     assert_eq!(report.relation, SegmentTriangleIntersection::Proper);
                     let event = &report.plane_event;
                     assert_eq!(
-                        event.endpoint_sides,
-                        [first, last].map(|value| Some(if value * factor > 0 {
+                        event.endpoint_sides.map(certified),
+                        [first, last].map(|value| if value * factor > 0 {
                             PlaneSide::Above
                         } else {
                             PlaneSide::Below
-                        }))
+                        })
                     );
                     assert_eq!(event.point.as_ref(), Some(&p3(1., 1., h)));
                     assert_eq!(event.parameter.as_ref(), Some(&rational(t, 3)));
@@ -873,11 +874,11 @@ fn retained_triangle_crossing_replays_the_ordered_plane() {
                     assert_eq!(ratio.numerator, Real::from(first * factor));
                     assert_eq!(ratio.denominator, Real::from((first - last) * factor));
                     assert_eq!(
-                        report.validate_against_sources(p, q, &a, b, c, policy),
+                        certified(report.validate_against_sources(p, q, &a, b, c, policy)),
                         Ok(())
                     );
                     assert_eq!(
-                        event.validate_against_sources(&a, b, c, p, q, policy),
+                        certified(event.validate_against_sources(&a, b, c, p, q, policy)),
                         Ok(())
                     );
                 }
@@ -965,7 +966,7 @@ fn retained_triangle_query_dispatch() {
                 policy,
             )
         });
-        let hit = certified(hit);
+        let hit = certified(hit).unwrap();
         assert_eq!(hit.relation, SegmentTriangleIntersection::Proper);
         let trace = dispatch_trace::take_trace();
         assert_eq!(
@@ -1024,4 +1025,137 @@ fn retained_triangle_query_dispatch() {
         );
         assert_eq!(trace.layer_count("hyperlimit"), 10);
     }
+}
+
+/// Same-side values have a supporting-line root outside the closed segment.
+/// Reversing both terms preserves a quotient but contradicts its first side.
+#[test]
+fn segment_plane_values_bind_sides_and_ratio_orientation() {
+    use hyperlimit::{
+        SegmentPlaneRelation, SegmentPlaneValidationError, interpolate_plane_root,
+        intersect_segment_with_plane_values,
+    };
+    let (p, q) = (p3(0., 0., 1.), p3(0., 0., 2.));
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        let event = intersect_segment_with_plane_values(&p.z, &q.z, &p, &q, policy);
+        assert_eq!(
+            certified(event.relation),
+            Ok(SegmentPlaneRelation::Disjoint)
+        );
+        assert_eq!(event.endpoint_sides.map(certified), [PlaneSide::Above; 2]);
+        assert_eq!((event.parameter, event.point), (None, None));
+        let (t, _, point) = certified(interpolate_plane_root(&p.z, &q.z, &p, &q, policy)).unwrap();
+        assert_eq!((t, point), (real(-1.), p3(0., 0., 0.)));
+        let r = p3(0., 0., -1.);
+        let mut crossing = intersect_segment_with_plane_values(&p.z, &r.z, &p, &r, policy);
+        assert_eq!(certified(crossing.validate(policy)), Ok(()));
+        let ratio = crossing.parameter_ratio.as_mut().unwrap();
+        ratio.numerator = -ratio.numerator.clone();
+        ratio.denominator = -ratio.denominator.clone();
+        assert_eq!(
+            certified(crossing.validate(policy)),
+            Err(SegmentPlaneValidationError::ProperCrossingRatioMismatch)
+        );
+    }
+}
+
+/// A positive exponential difference can round to terminal zero. Preserve the
+/// strict refusal, the other side, and the qualification of every replay.
+#[test]
+fn segment_plane_unresolved_replay_and_terminal_contact() {
+    use hyperlimit::{
+        Certainty, Escalation, PredicateOutcome, SegmentPlaneRelation,
+        classify_segment_triangle3_intersection_report, intersect_segment_with_oriented_plane,
+        intersect_segment_with_plane,
+    };
+    let tiny = "1e-2000".parse::<Real>().unwrap();
+    let left = (Real::pi() + tiny.clone() + tiny.clone()).exp().unwrap();
+    let right = (Real::pi() + tiny).exp().unwrap();
+    let p = Point3::new(real(0.), real(0.), left - right);
+    let (a, b, c, q) = (
+        p3(0., 0., 0.),
+        p3(1., 0., 0.),
+        p3(0., 1., 0.),
+        p3(0., 0., 1.),
+    );
+    let plane = Plane3::new(q.clone(), Real::zero());
+    let strict = PredicatePolicy::STRICT;
+    for policy in [strict, APPROX, strict] {
+        let event = intersect_segment_with_oriented_plane(&a, &b, &c, &p, &q, policy);
+        let direct = intersect_segment_with_plane(&plane, &p, &q, policy);
+        let report = classify_segment_triangle3_intersection_report(&p, &q, &a, &b, &c, policy);
+        assert_eq!(certified(event.endpoint_sides[1]), PlaneSide::Below);
+        assert_eq!(certified(direct.endpoint_sides[1]), PlaneSide::Above);
+        let replay = event.validate_against_sources(&a, &b, &c, &p, &q, policy);
+        if policy == strict {
+            let PredicateOutcome::Unknown { needed, stage } = event.endpoint_sides[0] else {
+                panic!("expected unresolved orientation")
+            };
+            assert_eq!(event.relation, PredicateOutcome::unknown(needed, stage));
+            assert_eq!(
+                event.validate(policy),
+                PredicateOutcome::unknown(needed, stage)
+            );
+            assert_eq!(replay, PredicateOutcome::unknown(needed, stage));
+            assert_eq!(report, PredicateOutcome::unknown(needed, stage));
+            assert!(matches!(
+                direct.validate(policy),
+                PredicateOutcome::Unknown { .. }
+            ));
+        } else {
+            for hit in [&event, &direct] {
+                assert_eq!(
+                    hit.relation,
+                    PredicateOutcome::decided(
+                        Ok(SegmentPlaneRelation::EndpointOnPlane),
+                        Certainty::Approximate,
+                        Escalation::Refined
+                    )
+                );
+                assert_eq!(
+                    hit.validate(strict),
+                    PredicateOutcome::decided(Ok(()), Certainty::Approximate, Escalation::Refined)
+                );
+            }
+            assert_eq!(
+                replay,
+                PredicateOutcome::decided(Ok(()), Certainty::Approximate, Escalation::Refined)
+            );
+            assert!(matches!(
+                event.validate_against_sources(&a, &b, &c, &p, &q, strict),
+                PredicateOutcome::Unknown { .. }
+            ));
+            let PredicateOutcome::Decided {
+                value: Ok(hit),
+                certainty: Certainty::Approximate,
+                stage: Escalation::Refined,
+            } = report
+            else {
+                panic!("expected qualified candidate, got {report:?}")
+            };
+            assert_eq!(hit.plane_event, event);
+            assert_eq!(
+                hit.validate(strict),
+                PredicateOutcome::decided(Ok(()), Certainty::Approximate, Escalation::Refined)
+            );
+            assert_eq!(
+                hit.validate_against_sources(&p, &q, &a, &b, &c, policy),
+                PredicateOutcome::decided(Ok(()), Certainty::Approximate, Escalation::Refined)
+            );
+            assert!(matches!(
+                hit.validate_against_sources(&p, &q, &a, &b, &c, strict),
+                PredicateOutcome::Unknown { .. }
+            ));
+        }
+    }
+    let mut endpoint = intersect_segment_with_plane(&plane, &a, &q, strict);
+    endpoint.parameter = Some(p.z);
+    assert!(matches!(
+        endpoint.validate(strict),
+        PredicateOutcome::Unknown { .. }
+    ));
+    assert_eq!(
+        endpoint.validate(APPROX),
+        PredicateOutcome::decided(Ok(()), Certainty::Approximate, Escalation::Refined)
+    );
 }

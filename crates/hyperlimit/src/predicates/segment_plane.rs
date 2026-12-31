@@ -3,23 +3,23 @@
 //! A segment/plane crossing is the construction counterpart to plane-side
 //! predicates. Opposite endpoint-side labels select construction of
 //! `p0 + t (p1 - p0)` with `t = d0 / (d0 - d1)`. Source entry points derive
-//! the plane evaluations, while lower-level entry points trust supplied values
-//! and sides without checking their relation to the geometry.
+//! the plane evaluations. With supplied evaluations, their association with
+//! the endpoints remains a caller obligation.
 //!
-//! The independent axis parameter retains its denominator receipt. Segment/plane
-//! events retain exact coordinate expressions but discard predicate and
-//! division certainty/stages. Events therefore do not distinguish certified
-//! from approximate-terminal decisions, or preserve unresolved hints. Validation
-//! checks metadata and selected scalar relations; source replay compares whole
-//! event values and does not restore lost qualification or provenance. No total
-//! work, memory or cancellation budget is added by these construction wrappers.
+//! Both side outcomes survive refusal. A decided relation includes the weakest
+//! certainty and highest stage of both sides and any required division. Local
+//! validation can check the fields, while source replay recomputes them.
+//! Neither adds a total work, memory or cancellation budget.
 
+use super::decision::{DecisionTrace, ReplayFailure, decided, finish_replay};
 use super::triangle::triangle_support_plane;
 use crate::classify::PlaneSide;
 use crate::geometry::{Plane3, Point3};
 use crate::predicate::{PredicateOutcome, PredicatePolicy};
 use crate::predicates::order::{compare_reals_with_policy, divide_real_with_policy};
 use crate::predicates::orient::orient3d_with_policy;
+use crate::resolve::map_outcome;
+use core::cmp::Ordering;
 use hyperreal::{Problem, Real};
 
 /// Relation label selected from endpoint sides and construction success.
@@ -34,35 +34,20 @@ pub enum SegmentPlaneRelation {
     /// Exactly one retained endpoint label is On; that endpoint is copied.
     EndpointOnPlane,
     /// Opposite strict labels selected interpolation, and the quotient was constructed.
-    /// Lower-level callers can supply inconsistent labels; this is not self-validating.
     ProperCrossing,
-    /// At least one endpoint side is absent; its predicate hint/stage is not retained.
-    Unknown,
-    /// Opposite strict labels selected construction, but division failed or remained Unknown.
-    ConstructionFailed,
 }
 
-/// Coarse failure while constructing the parameter selected by opposite side labels.
-/// The original scalar error or unresolved predicate receipt is not retained.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SegmentPlaneConstructionFailure {
-    /// Division returned Problem::DivideByZero for `d0-d1`.
-    /// A policy-terminal Zero can produce this too, so the label alone is not a zero proof.
-    ZeroDenominator,
-    /// Division was Unknown or failed with another scalar error; details are collapsed.
-    ParameterDivisionFailed,
-}
-
-/// Failure of event metadata, parameter checks or point-defined source replay.
-///
-/// This validates the event record produced by the construction layer rather
-/// than proving point incidence. Scalar validation can fail because a decision
-/// is unresolved, as well as because it disagrees. A successful validation has
-/// no certainty receipt and is not by itself a geometric construction proof.
+/// Inconsistent event metadata, a scalar construction error or unequal source replay.
+/// Unresolved predicate checks propagate separately through the outer outcome.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SegmentPlaneValidationError {
-    /// An unknown event retained a decided endpoint side for both endpoints.
-    UnknownHasDecidedSides,
+    /// A relation contradicts the first unresolved side or overstates its evidence.
+    InconsistentReceipt,
+    /// Division of the plane values failed under the producing policy.
+    ConstructionFailed(
+        /// The original scalar error, qualified by the relation receipt.
+        Problem,
+    ),
     /// A disjoint event lacks two equal strict-side labels.
     DisjointSideFactsMismatch,
     /// A coplanar event does not retain two On labels.
@@ -70,7 +55,7 @@ pub enum SegmentPlaneValidationError {
     /// An endpoint event was missing an endpoint index or used an invalid one.
     InvalidEndpointIndex,
     /// An endpoint event lacks point/parameter data, or parameter equality with
-    /// its endpoint index is false or unresolved. Point coordinates are not compared.
+    /// its endpoint index is false. Point coordinates are not compared.
     MissingEndpointConstruction,
     /// An endpoint event's side facts do not put the chosen endpoint on the
     /// plane and the other endpoint on a decided strict side.
@@ -79,52 +64,50 @@ pub enum SegmentPlaneValidationError {
     ProperCrossingSideFactsMismatch,
     /// A proper crossing event lacks point/parameter data or retains an endpoint index.
     MissingProperCrossingConstruction,
-    /// The parameter was not decided strictly between zero and one; includes Unknown.
+    /// The parameter compared outside the open interval (0,1).
     ProperCrossingParameterOutOfRange,
     /// A proper crossing did not retain the determinant numerator and
     /// denominator that produced its segment parameter.
     MissingProperCrossingRatio,
-    /// Ratio division failed/remained Unknown, or equality with the retained
-    /// parameter was false or unresolved.
+    /// The quotient differs from the parameter or the numerator contradicts the first side.
     ProperCrossingRatioMismatch,
-    /// A construction-failed event lacks opposite strict endpoint labels.
+    /// Recomputing the stored ratio failed at the scalar layer.
+    RatioDivisionFailed(
+        /// Division error under the validation policy.
+        Problem,
+    ),
+    /// A division error or refusal requires opposite strict endpoint sides.
     ConstructionFailedSideFactsMismatch,
-    /// A construction-failed event did not retain a structured failure reason.
-    MissingConstructionFailureReason,
     /// A relation that should not carry constructed geometry retained one.
     UnexpectedConstruction,
-    /// A relation that did not fail retained a construction-failure reason.
-    UnexpectedConstructionFailureReason,
     /// Recomputing from the supplied segment and point-defined plane produced
     /// a different event under derived field equality.
     SourceReplayMismatch,
 }
 
-/// Segment/plane relation with retained expressions and side labels.
+/// Retained side decisions and the construction they selected.
 ///
-/// No field stores predicate certainty, escalation stage, Unknown reason or
-/// source identity. Public fields may be constructed or modified independently;
-/// metadata validation does not verify point incidence or source relations.
+/// Inspect the relation receipt before consuming geometry. A terminal side
+/// can select an endpoint even when its true plane value is nonzero. The
+/// public fields are claims and carry no source identity or plane-validity proof.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SegmentPlaneIntersection {
-    /// Coarse relation between the closed segment and oriented plane.
-    pub relation: SegmentPlaneRelation,
+    /// Combined decision, including any scalar division error. Unknown reports
+    /// the first unresolved side in endpoint order, then unresolved division.
+    pub relation: PredicateOutcome<Result<SegmentPlaneRelation, Problem>>,
     /// Copied endpoint or exact interpolated expression for a successful event.
     /// Its incidence is not independently checked by validate.
     pub point: Option<Point3>,
     /// Exact segment parameter `t` where `p(t) = p0 + t * (p1 - p0)`.
-    /// The expression does not retain the qualification of its denominator decision.
+    /// The relation qualifies use of this expression, including denominator status.
     pub parameter: Option<Real>,
     /// Determinant ratio that produced [`Self::parameter`] for proper
     /// crossings.
     pub parameter_ratio: Option<SegmentPlaneParameterRatio>,
     /// Endpoint index, `0` or `1`, when [`SegmentPlaneRelation::EndpointOnPlane`].
     pub endpoint_on_plane: Option<usize>,
-    /// Decided or caller-supplied side labels; None means unavailable/undecided.
-    /// Child certainty, stages and unresolved hints have been discarded.
-    pub endpoint_sides: [Option<PlaneSide>; 2],
-    /// Coarse division failure when opposite labels selected a crossing construction.
-    pub construction_failure: Option<SegmentPlaneConstructionFailure>,
+    /// Both decisions in segment order, even when one or both are unresolved.
+    pub endpoint_sides: [PredicateOutcome<PlaneSide>; 2],
 }
 
 /// Determinant numerator and denominator for a segment/plane crossing.
@@ -140,126 +123,157 @@ pub struct SegmentPlaneParameterRatio {
 }
 
 impl SegmentPlaneIntersection {
-    /// Validate relation, endpoint-side, and construction-field consistency.
+    /// Check local consistency, joining stored receipts with fresh scalar checks.
     ///
-    /// Endpoint events require parameter 0 or 1 for the retained index. Proper
-    /// crossings require opposite side labels, a parameter decided in (0,1),
-    /// and agreement with the retained ratio's quotient. Other relations check
-    /// allowed side labels and presence/absence of construction/failure fields.
-    ///
-    /// Point coordinates are never checked: neither endpoint identity nor
-    /// `point = p0 + t*(p1-p0)` nor point-on-plane incidence is established.
-    /// Ratio fields are not checked against source evaluations. Unknown scalar
-    /// checks become the corresponding mismatch errors, and successful
-    /// approximate comparisons lose their receipt. Ok is local consistency,
-    /// not a certified crossing or confirmation that a failed construction was necessary.
-    pub fn validate(&self, policy: PredicatePolicy) -> Result<(), SegmentPlaneValidationError> {
-        match self.relation {
-            SegmentPlaneRelation::Unknown => {
-                if self.endpoint_sides.iter().all(Option::is_some) {
-                    return Err(SegmentPlaneValidationError::UnknownHasDecidedSides);
-                }
-                self.expect_no_construction()
+    /// Endpoint parameters must match the index. A crossing needs opposite
+    /// sides, a parameter in (0,1), a matching quotient and a numerator whose
+    /// sign agrees with the first side. A stored refusal remains unresolved.
+    /// STRICT governs fresh checks and cannot upgrade inherited approximation.
+    /// Point coordinates and the source of the ratio require replay.
+    pub fn validate(
+        &self,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<(), SegmentPlaneValidationError>> {
+        let mut trace = DecisionTrace::default();
+        let result = self.check_fields(policy, &mut trace);
+        finish_replay(trace, result)
+    }
+
+    /// Check receipt consistency before consuming a parameter or its retained ratio.
+    fn check_fields(
+        &self,
+        policy: PredicatePolicy,
+        trace: &mut DecisionTrace,
+    ) -> Result<(), ReplayFailure<SegmentPlaneValidationError>> {
+        use ReplayFailure::Invalid;
+        use SegmentPlaneValidationError as Error;
+        let empty = || {
+            if self.point.is_some()
+                || self.parameter.is_some()
+                || self.parameter_ratio.is_some()
+                || self.endpoint_on_plane.is_some()
+            {
+                Err(Invalid(Error::UnexpectedConstruction))
+            } else {
+                Ok(())
             }
-            SegmentPlaneRelation::Disjoint => {
-                match self.endpoint_sides {
-                    [Some(PlaneSide::Above), Some(PlaneSide::Above)]
-                    | [Some(PlaneSide::Below), Some(PlaneSide::Below)] => {}
-                    _ => return Err(SegmentPlaneValidationError::DisjointSideFactsMismatch),
+        };
+        let [a, b] = self.endpoint_sides;
+        let sides =
+            match decided(a, trace).and_then(|first| decided(b, trace).map(|last| [first, last])) {
+                Ok(sides) => sides,
+                Err(unknown) => {
+                    empty()?;
+                    if self.relation != unknown.into_outcome() {
+                        return Err(Invalid(Error::InconsistentReceipt));
+                    }
+                    return Err(unknown.into());
                 }
-                self.expect_no_construction()
+            };
+        let opposite = matches!(
+            sides,
+            [PlaneSide::Above, PlaneSide::Below] | [PlaneSide::Below, PlaneSide::Above]
+        );
+        let relation = decided(self.relation, trace);
+        if let PredicateOutcome::Decided {
+            certainty, stage, ..
+        } = self.relation
+            && (certainty != trace.certainty || stage != trace.stage)
+        {
+            return Err(Invalid(Error::InconsistentReceipt));
+        }
+        if !matches!(relation, Ok(Ok(_))) {
+            empty()?;
+            if !opposite {
+                return Err(Invalid(Error::ConstructionFailedSideFactsMismatch));
+            }
+        }
+        let relation = relation?.map_err(|e| Invalid(Error::ConstructionFailed(e)))?;
+        match relation {
+            SegmentPlaneRelation::Disjoint => {
+                if sides[0] != sides[1] || sides[0] == PlaneSide::On {
+                    return Err(Invalid(Error::DisjointSideFactsMismatch));
+                }
+                empty()
             }
             SegmentPlaneRelation::Coplanar => {
-                if self.endpoint_sides != [Some(PlaneSide::On), Some(PlaneSide::On)] {
-                    return Err(SegmentPlaneValidationError::CoplanarSideFactsMismatch);
+                if sides != [PlaneSide::On; 2] {
+                    return Err(Invalid(Error::CoplanarSideFactsMismatch));
                 }
-                self.expect_no_construction()
+                empty()
             }
             SegmentPlaneRelation::EndpointOnPlane => {
-                let Some(endpoint) = self.endpoint_on_plane else {
-                    return Err(SegmentPlaneValidationError::InvalidEndpointIndex);
-                };
-                if endpoint > 1 {
-                    return Err(SegmentPlaneValidationError::InvalidEndpointIndex);
-                }
-                if self.point.is_none() || self.parameter.is_none() {
-                    return Err(SegmentPlaneValidationError::MissingEndpointConstruction);
-                }
-                if self.parameter_ratio.is_some() {
-                    return Err(SegmentPlaneValidationError::UnexpectedConstruction);
-                }
-                if self.construction_failure.is_some() {
-                    return Err(SegmentPlaneValidationError::UnexpectedConstructionFailureReason);
-                }
-                if self.endpoint_sides[endpoint] != Some(PlaneSide::On)
-                    || self.endpoint_sides[1 - endpoint].is_none()
-                    || self.endpoint_sides[1 - endpoint] == Some(PlaneSide::On)
-                {
-                    return Err(SegmentPlaneValidationError::EndpointSideFactsMismatch);
-                }
-                let expected = Real::from(endpoint as i64);
-                if !self
+                let endpoint = self
+                    .endpoint_on_plane
+                    .filter(|&i| i < 2)
+                    .ok_or(Invalid(Error::InvalidEndpointIndex))?;
+                let parameter = self
                     .parameter
                     .as_ref()
-                    .is_some_and(|parameter| real_eq(parameter, &expected, policy))
+                    .filter(|_| self.point.is_some())
+                    .ok_or(Invalid(Error::MissingEndpointConstruction))?;
+                if self.parameter_ratio.is_some() {
+                    return Err(Invalid(Error::UnexpectedConstruction));
+                }
+                if sides[endpoint] != PlaneSide::On || sides[1 - endpoint] == PlaneSide::On {
+                    return Err(Invalid(Error::EndpointSideFactsMismatch));
+                }
+                if decided(
+                    compare_reals_with_policy(parameter, &Real::from(endpoint as i64), policy),
+                    trace,
+                )? != Ordering::Equal
                 {
-                    return Err(SegmentPlaneValidationError::MissingEndpointConstruction);
+                    return Err(Invalid(Error::MissingEndpointConstruction));
                 }
                 Ok(())
             }
             SegmentPlaneRelation::ProperCrossing => {
-                if !opposite_strict_sides(self.endpoint_sides) {
-                    return Err(SegmentPlaneValidationError::ProperCrossingSideFactsMismatch);
+                if !opposite {
+                    return Err(Invalid(Error::ProperCrossingSideFactsMismatch));
                 }
-                if self.endpoint_on_plane.is_some()
-                    || self.point.is_none()
-                    || self.parameter.is_none()
+                let parameter = self
+                    .parameter
+                    .as_ref()
+                    .filter(|_| self.endpoint_on_plane.is_none() && self.point.is_some())
+                    .ok_or(Invalid(Error::MissingProperCrossingConstruction))?;
+                if decided(
+                    compare_reals_with_policy(parameter, &Real::zero(), policy),
+                    trace,
+                )? != Ordering::Greater
+                    || decided(
+                        compare_reals_with_policy(parameter, &Real::one(), policy),
+                        trace,
+                    )? != Ordering::Less
                 {
-                    return Err(SegmentPlaneValidationError::MissingProperCrossingConstruction);
+                    return Err(Invalid(Error::ProperCrossingParameterOutOfRange));
                 }
-                if self.construction_failure.is_some() {
-                    return Err(SegmentPlaneValidationError::UnexpectedConstructionFailureReason);
-                }
-                let parameter = self.parameter.as_ref().expect("checked above");
-                if !real_between_open_unit(parameter, policy) {
-                    return Err(SegmentPlaneValidationError::ProperCrossingParameterOutOfRange);
-                }
-                let Some(ratio) = self.parameter_ratio.as_ref() else {
-                    return Err(SegmentPlaneValidationError::MissingProperCrossingRatio);
-                };
-                let PredicateOutcome::Decided {
-                    value: Ok(ratio_parameter),
-                    ..
-                } = divide_real_with_policy(&ratio.numerator, &ratio.denominator, policy)
-                else {
-                    return Err(SegmentPlaneValidationError::ProperCrossingRatioMismatch);
-                };
-                if !real_eq(&ratio_parameter, parameter, policy) {
-                    return Err(SegmentPlaneValidationError::ProperCrossingRatioMismatch);
+                let ratio = self
+                    .parameter_ratio
+                    .as_ref()
+                    .ok_or(Invalid(Error::MissingProperCrossingRatio))?;
+                let quotient = decided(
+                    divide_real_with_policy(&ratio.numerator, &ratio.denominator, policy),
+                    trace,
+                )?
+                .map_err(|e| Invalid(Error::RatioDivisionFailed(e)))?;
+                if decided(
+                    compare_reals_with_policy(&quotient, parameter, policy),
+                    trace,
+                )? != Ordering::Equal
+                    || decided(plane_side_from_value(&ratio.numerator, policy), trace)? != sides[0]
+                {
+                    return Err(Invalid(Error::ProperCrossingRatioMismatch));
                 }
                 Ok(())
-            }
-            SegmentPlaneRelation::ConstructionFailed => {
-                if !opposite_strict_sides(self.endpoint_sides) {
-                    return Err(SegmentPlaneValidationError::ConstructionFailedSideFactsMismatch);
-                }
-                if self.construction_failure.is_none() {
-                    return Err(SegmentPlaneValidationError::MissingConstructionFailureReason);
-                }
-                self.expect_no_success_construction()
             }
         }
     }
 
-    /// Validate this event against the segment and oriented point-defined
-    /// plane that produced it.
+    /// Check locally, then reconstruct from an oriented point triple and the segment.
     ///
-    /// First runs local validation, then compares every field with a newly
-    /// constructed event using derived PartialEq (including Real structural
-    /// equality). It does not compare geometric images or bind an event to a
-    /// unique source. Matching Unknown/failure events may also pass, and
-    /// approximate-policy replay has no certainty receipt to certify the result.
-    /// This method replays the point-defined entry point, not an explicit Plane3.
+    /// Derived equality includes the decision receipts and structural Real
+    /// expressions. Equal geometry with different expressions or dispatch stages
+    /// can fail this check. Matching refusals never certify a construction.
     pub fn validate_against_sources(
         &self,
         a: &Point3,
@@ -268,57 +282,32 @@ impl SegmentPlaneIntersection {
         p0: &Point3,
         p1: &Point3,
         policy: PredicatePolicy,
-    ) -> Result<(), SegmentPlaneValidationError> {
-        self.validate(policy)?;
-        let replay = intersect_segment_with_oriented_plane_with_policy(a, b, c, p0, p1, policy);
-        if self == &replay {
-            Ok(())
-        } else {
-            Err(SegmentPlaneValidationError::SourceReplayMismatch)
-        }
-    }
-
-    /// Requires no success data or failure reason for Unknown/Disjoint/Coplanar records.
-    /// Success-field presence is checked before the unexpected-failure case.
-    fn expect_no_construction(&self) -> Result<(), SegmentPlaneValidationError> {
-        if self.point.is_none()
-            && self.parameter.is_none()
-            && self.parameter_ratio.is_none()
-            && self.endpoint_on_plane.is_none()
-        {
-            if self.construction_failure.is_some() {
-                Err(SegmentPlaneValidationError::UnexpectedConstructionFailureReason)
-            } else {
+    ) -> PredicateOutcome<Result<(), SegmentPlaneValidationError>> {
+        let mut trace = DecisionTrace::default();
+        let result = self.check_fields(policy, &mut trace).and_then(|()| {
+            let replay = intersect_segment_with_oriented_plane_with_policy(a, b, c, p0, p1, policy);
+            decided(replay.relation, &mut trace)?.map_err(|error| {
+                ReplayFailure::Invalid(SegmentPlaneValidationError::ConstructionFailed(error))
+            })?;
+            if self == &replay {
                 Ok(())
+            } else {
+                Err(ReplayFailure::Invalid(
+                    SegmentPlaneValidationError::SourceReplayMismatch,
+                ))
             }
-        } else {
-            Err(SegmentPlaneValidationError::UnexpectedConstruction)
-        }
-    }
-
-    /// Requires absent point, parameter, ratio and endpoint index for a failure record.
-    /// The caller checks relation/side labels and failure-reason presence separately.
-    fn expect_no_success_construction(&self) -> Result<(), SegmentPlaneValidationError> {
-        if self.point.is_none()
-            && self.parameter.is_none()
-            && self.parameter_ratio.is_none()
-            && self.endpoint_on_plane.is_none()
-        {
-            Ok(())
-        } else {
-            Err(SegmentPlaneValidationError::UnexpectedConstruction)
-        }
+        });
+        finish_replay(trace, result)
     }
 }
 
 /// Intersect a closed segment with an oriented point-defined plane.
 ///
 /// Evaluates both endpoint orientations, in p0/p1 order, even if the first is
-/// Unknown. Drops their certainty/stages, derives the oriented plane and both
+/// Unknown. Retains their receipts, derives the oriented plane and both
 /// endpoint values, then composes the event. Plane evaluations are constructed
 /// even for relations that need no interpolation. The a,b,c orientation is the
 /// same as orient3; no noncollinearity or segment-length validation is performed.
-/// A terminal-qualified side decision is not distinguishable in the returned event.
 pub fn intersect_segment_with_oriented_plane_with_policy(
     a: &Point3,
     b: &Point3,
@@ -331,11 +320,7 @@ pub fn intersect_segment_with_oriented_plane_with_policy(
         orient3d_with_policy(a, b, c, p0, policy),
         orient3d_with_policy(a, b, c, p1, policy),
     ];
-    let sides = [
-        outcomes[0].value().map(PlaneSide::from),
-        outcomes[1].value().map(PlaneSide::from),
-    ];
-
+    let sides = outcomes.map(|side| map_outcome(side, PlaneSide::from));
     let plane = triangle_support_plane(a, b, c);
     intersect_segment_with_winding_plane(&plane, p0, p1, sides, policy)
 }
@@ -351,18 +336,18 @@ pub(super) fn intersect_segment_with_winding_plane(
     plane: &Plane3,
     p0: &Point3,
     p1: &Point3,
-    sides: [Option<PlaneSide>; 2],
+    sides: [PredicateOutcome<PlaneSide>; 2],
     policy: PredicatePolicy,
 ) -> SegmentPlaneIntersection {
     let d0 = -point_plane_value(plane, p0);
     let d1 = -point_plane_value(plane, p1);
-    intersect_segment_with_plane_values_with_policy(&d0, &d1, p0, p1, sides, policy)
+    event_from_sides(&d0, &d1, p0, p1, sides, policy)
 }
 
 /// Intersect a closed segment with an explicit oriented plane.
 ///
 /// Builds both exact plane values before comparing each with zero under the
-/// policy. Side receipts are discarded before event construction. A zero normal
+/// policy. A zero normal
 /// is not rejected: a constant plane expression is classified by its value.
 pub fn intersect_segment_with_plane_with_policy(
     plane: &Plane3,
@@ -372,106 +357,103 @@ pub fn intersect_segment_with_plane_with_policy(
 ) -> SegmentPlaneIntersection {
     let d0 = point_plane_value(plane, p0);
     let d1 = point_plane_value(plane, p1);
-    let sides = [
-        plane_side_from_value(&d0, policy),
-        plane_side_from_value(&d1, policy),
-    ];
-    intersect_segment_with_plane_values_with_policy(&d0, &d1, p0, p1, sides, policy)
+    intersect_segment_with_plane_values_with_policy(&d0, &d1, p0, p1, policy)
 }
 
-/// Build a segment/plane event from already-computed exact endpoint plane
-/// values and side facts.
+/// Intersect using supplied endpoint values of one affine plane expression.
 ///
-/// The caller must ensure d0/d1 and sides refer to these endpoints and the same
-/// plane. This is unchecked: absent sides yield Unknown; two On labels yield
-/// Coplanar; one On copies that endpoint; equal strict sides yield Disjoint;
-/// opposite labels attempt the quotient construction. It neither decides the
-/// supplied values' signs nor verifies parameter range or the resulting point.
+/// Both signs are decided here, in endpoint order. The caller must associate
+/// d0 and d1 with p0 and p1 respectively. No plane is supplied for replay.
 pub fn intersect_segment_with_plane_values_with_policy(
     d0: &Real,
     d1: &Real,
     p0: &Point3,
     p1: &Point3,
-    sides: [Option<PlaneSide>; 2],
     policy: PredicatePolicy,
 ) -> SegmentPlaneIntersection {
-    let Some([side0, side1]) = transpose_sides(sides) else {
-        return event(
-            SegmentPlaneRelation::Unknown,
-            sides,
-            SegmentPlaneEventConstruction::none(),
-        );
-    };
+    let sides = [d0, d1].map(|d| plane_side_from_value(d, policy));
+    event_from_sides(d0, d1, p0, p1, sides, policy)
+}
 
-    match (side0, side1) {
-        (PlaneSide::On, PlaneSide::On) => event(
-            SegmentPlaneRelation::Coplanar,
-            sides,
-            SegmentPlaneEventConstruction::none(),
-        ),
-        (PlaneSide::On, _) => event(
-            SegmentPlaneRelation::EndpointOnPlane,
-            sides,
-            SegmentPlaneEventConstruction::endpoint(0, p0.clone(), Real::from(0)),
-        ),
-        (_, PlaneSide::On) => event(
-            SegmentPlaneRelation::EndpointOnPlane,
-            sides,
-            SegmentPlaneEventConstruction::endpoint(1, p1.clone(), Real::from(1)),
-        ),
-        (PlaneSide::Above, PlaneSide::Above) | (PlaneSide::Below, PlaneSide::Below) => event(
-            SegmentPlaneRelation::Disjoint,
-            sides,
-            SegmentPlaneEventConstruction::none(),
-        ),
-        (PlaneSide::Above, PlaneSide::Below) | (PlaneSide::Below, PlaneSide::Above) => {
-            match construct_segment_plane_crossing_from_values_with_policy(d0, d1, p0, p1, policy) {
-                Ok((parameter, ratio, point)) => event(
-                    SegmentPlaneRelation::ProperCrossing,
-                    sides,
-                    SegmentPlaneEventConstruction::proper_crossing(point, parameter, ratio),
-                ),
-                Err(failure) => event(
-                    SegmentPlaneRelation::ConstructionFailed,
-                    sides,
-                    SegmentPlaneEventConstruction::failed(failure),
-                ),
+/// Combine two internally derived sides, reusing determinant decisions for
+/// point-defined planes. Only opposite sides require division.
+fn event_from_sides(
+    d0: &Real,
+    d1: &Real,
+    p0: &Point3,
+    p1: &Point3,
+    endpoint_sides: [PredicateOutcome<PlaneSide>; 2],
+    policy: PredicatePolicy,
+) -> SegmentPlaneIntersection {
+    let mut trace = DecisionTrace::default();
+    let mut point = None;
+    let mut parameter = None;
+    let mut parameter_ratio = None;
+    let mut endpoint_on_plane = None;
+    let result = (|| {
+        let first = decided(endpoint_sides[0], &mut trace)?;
+        let last = decided(endpoint_sides[1], &mut trace)?;
+        let relation = match (first, last) {
+            (PlaneSide::On, PlaneSide::On) => SegmentPlaneRelation::Coplanar,
+            (PlaneSide::On, _) | (_, PlaneSide::On) => {
+                let index = usize::from(first != PlaneSide::On);
+                endpoint_on_plane = Some(index);
+                point = Some([p0, p1][index].clone());
+                parameter = Some(Real::from(index as i64));
+                SegmentPlaneRelation::EndpointOnPlane
             }
-        }
+            _ if first == last => SegmentPlaneRelation::Disjoint,
+            _ => {
+                let (t, ratio, hit) = decided(
+                    interpolate_plane_root_with_policy(d0, d1, p0, p1, policy),
+                    &mut trace,
+                )?
+                .map_err(ReplayFailure::Invalid)?;
+                parameter = Some(t);
+                parameter_ratio = Some(ratio);
+                point = Some(hit);
+                SegmentPlaneRelation::ProperCrossing
+            }
+        };
+        Ok(relation)
+    })();
+    SegmentPlaneIntersection {
+        relation: finish_replay(trace, result),
+        point,
+        parameter,
+        parameter_ratio,
+        endpoint_on_plane,
+        endpoint_sides,
     }
 }
 
-/// Constructs `(t, ratio, point)` using `t = d0/(d0-d1)` and affine interpolation.
+/// Interpolate the affine root at `t = d0 / (d0 - d1)`, retaining its ratio.
 ///
-/// Does not check opposite signs, point-plane consistency or `0 < t < 1`;
-/// those are caller obligations for interpreting the result as a proper crossing.
-/// An admissible quotient outside `[0,1]` constructs an extrapolated point.
-/// Division success loses its certainty/stage; Unknown and scalar errors map
-/// to the coarse construction-failure enum. The ratio retains d0 and d0-d1.
-pub fn construct_segment_plane_crossing_from_values_with_policy(
+/// The receipt qualifies division only. Equal values can yield DivideByZero.
+/// No side or incidence checks are made. A root outside the segment gives
+/// an extrapolated point. Use [crate::intersect_segment_with_plane_values]
+/// to classify the closed segment before constructing a crossing.
+pub fn interpolate_plane_root_with_policy(
     d0: &Real,
     d1: &Real,
     p0: &Point3,
     p1: &Point3,
     policy: PredicatePolicy,
-) -> Result<(Real, SegmentPlaneParameterRatio, Point3), SegmentPlaneConstructionFailure> {
+) -> PredicateOutcome<Result<(Real, SegmentPlaneParameterRatio, Point3), Problem>> {
     let denominator = d0.clone() - d1;
-    let t = match divide_real_with_policy(d0, &denominator, policy) {
-        PredicateOutcome::Decided { value: Ok(t), .. } => t,
-        PredicateOutcome::Decided {
-            value: Err(Problem::DivideByZero),
-            ..
-        } => {
-            return Err(SegmentPlaneConstructionFailure::ZeroDenominator);
-        }
-        _ => return Err(SegmentPlaneConstructionFailure::ParameterDivisionFailed),
-    };
-    let point = interpolate_point3(p0, p1, &t);
-    let ratio = SegmentPlaneParameterRatio {
-        numerator: d0.clone(),
-        denominator,
-    };
-    Ok((t, ratio, point))
+    map_outcome(
+        divide_real_with_policy(d0, &denominator, policy),
+        |result| {
+            result.map(|t| {
+                let point = interpolate_point3(p0, p1, &t);
+                let ratio = SegmentPlaneParameterRatio {
+                    numerator: d0.clone(),
+                    denominator,
+                };
+                (t, ratio, point)
+            })
+        },
+    )
 }
 
 /// Return the exact affine point `start + t * (end - start)`.
@@ -514,131 +496,15 @@ pub fn segment_parameter_from_axis_with_policy(
     divide_real_with_policy(&(point.clone() - start), &denominator, policy)
 }
 
-/// Maps a decided comparison with zero to Below/On/Above, discarding its receipt.
-/// Unknown becomes None without its hint or stage.
-fn plane_side_from_value(value: &Real, policy: PredicatePolicy) -> Option<PlaneSide> {
-    match compare_reals_with_policy(value, &Real::from(0), policy).value()? {
-        core::cmp::Ordering::Less => Some(PlaneSide::Below),
-        core::cmp::Ordering::Equal => Some(PlaneSide::On),
-        core::cmp::Ordering::Greater => Some(PlaneSide::Above),
-    }
-}
-
-/// Internal field bundle for empty, endpoint, proper-crossing and failed events.
-/// Constructors organize fields but do not establish geometry or side consistency.
-struct SegmentPlaneEventConstruction {
-    /// Optional copied/interpolated point expression.
-    point: Option<Point3>,
-    /// Optional affine parameter, without its decision receipt.
-    parameter: Option<Real>,
-    /// Optional retained numerator/denominator for a constructed crossing.
-    parameter_ratio: Option<SegmentPlaneParameterRatio>,
-    /// Optional source endpoint position for an endpoint event.
-    endpoint_on_plane: Option<usize>,
-    /// Optional coarse division failure; mutually exclusive with constructor success data.
-    construction_failure: Option<SegmentPlaneConstructionFailure>,
-}
-
-impl SegmentPlaneEventConstruction {
-    /// Creates the empty field bundle for events without constructed geometry.
-    fn none() -> Self {
-        Self {
-            point: None,
-            parameter: None,
-            parameter_ratio: None,
-            endpoint_on_plane: None,
-            construction_failure: None,
-        }
-    }
-
-    /// Stores a supplied endpoint index, point and parameter without checking them.
-    fn endpoint(endpoint: usize, point: Point3, parameter: Real) -> Self {
-        Self {
-            point: Some(point),
-            parameter: Some(parameter),
-            parameter_ratio: None,
-            endpoint_on_plane: Some(endpoint),
-            construction_failure: None,
-        }
-    }
-
-    /// Stores supplied crossing expressions without incidence or interval validation.
-    fn proper_crossing(
-        point: Point3,
-        parameter: Real,
-        parameter_ratio: SegmentPlaneParameterRatio,
-    ) -> Self {
-        Self {
-            point: Some(point),
-            parameter: Some(parameter),
-            parameter_ratio: Some(parameter_ratio),
-            endpoint_on_plane: None,
-            construction_failure: None,
-        }
-    }
-
-    /// Retains a failure reason and leaves all success fields absent.
-    fn failed(failure: SegmentPlaneConstructionFailure) -> Self {
-        Self {
-            point: None,
-            parameter: None,
-            parameter_ratio: None,
-            endpoint_on_plane: None,
-            construction_failure: Some(failure),
-        }
-    }
-}
-
-/// Assembles an event from relation/side labels and a field bundle without validation.
-fn event(
-    relation: SegmentPlaneRelation,
-    endpoint_sides: [Option<PlaneSide>; 2],
-    construction: SegmentPlaneEventConstruction,
-) -> SegmentPlaneIntersection {
-    SegmentPlaneIntersection {
-        relation,
-        point: construction.point,
-        parameter: construction.parameter,
-        parameter_ratio: construction.parameter_ratio,
-        endpoint_on_plane: construction.endpoint_on_plane,
-        endpoint_sides,
-        construction_failure: construction.construction_failure,
-    }
-}
-
-/// Returns the two labels only when both exist, inspecting the first before the second.
-fn transpose_sides(sides: [Option<PlaneSide>; 2]) -> Option<[PlaneSide; 2]> {
-    Some([sides[0]?, sides[1]?])
-}
-
-/// Tests for Above/Below or Below/Above labels; no predicate or proof check occurs.
-fn opposite_strict_sides(sides: [Option<PlaneSide>; 2]) -> bool {
-    matches!(
-        sides,
-        [Some(PlaneSide::Above), Some(PlaneSide::Below)]
-            | [Some(PlaneSide::Below), Some(PlaneSide::Above)]
-    )
-}
-
-/// Accepts only a decided Equal comparison, mapping Unknown to false and losing certainty.
-fn real_eq(left: &Real, right: &Real, policy: PredicatePolicy) -> bool {
-    matches!(
-        compare_reals_with_policy(left, right, policy).value(),
-        Some(core::cmp::Ordering::Equal)
-    )
-}
-
-/// Tests value > 0 before value < 1, short-circuiting on any first-test non-success.
-/// Unknown becomes false, and accepted comparisons discard their certainty/stages.
-fn real_between_open_unit(value: &Real, policy: PredicatePolicy) -> bool {
-    let zero = Real::from(0);
-    let one = Real::from(1);
-    matches!(
-        compare_reals_with_policy(value, &zero, policy).value(),
-        Some(core::cmp::Ordering::Greater)
-    ) && matches!(
-        compare_reals_with_policy(value, &one, policy).value(),
-        Some(core::cmp::Ordering::Less)
+/// Interpret a comparison with zero in the explicit plane convention.
+fn plane_side_from_value(value: &Real, policy: PredicatePolicy) -> PredicateOutcome<PlaneSide> {
+    map_outcome(
+        compare_reals_with_policy(value, &Real::zero(), policy),
+        |order| match order {
+            Ordering::Less => PlaneSide::Below,
+            Ordering::Equal => PlaneSide::On,
+            Ordering::Greater => PlaneSide::Above,
+        },
     )
 }
 
@@ -647,6 +513,23 @@ fn real_between_open_unit(value: &Real, policy: PredicatePolicy) -> bool {
 mod tests {
     use super::*;
     use crate::Real;
+
+    /// Supply a decided structural field for a deliberately inconsistent record.
+    fn fact<T>(value: T) -> PredicateOutcome<T> {
+        PredicateOutcome::decided(
+            value,
+            crate::Certainty::Exact,
+            crate::Escalation::Structural,
+        )
+    }
+
+    /// A distinct missing-side receipt for checking first-refusal propagation.
+    fn unresolved<T>() -> PredicateOutcome<T> {
+        PredicateOutcome::unknown(
+            crate::RefinementNeed::ExactArithmetic,
+            crate::Escalation::Undecided,
+        )
+    }
 
     /// Terminal-permitting policy used by rational event and metadata fixtures.
     const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
@@ -667,7 +550,10 @@ mod tests {
             &p3(0, 0, 1),
             APPROX,
         );
-        assert_eq!(event.relation, SegmentPlaneRelation::ProperCrossing);
+        assert_eq!(
+            event.relation.value().unwrap().unwrap(),
+            SegmentPlaneRelation::ProperCrossing
+        );
         let half = (Real::from(1) / &Real::from(2)).unwrap();
         assert_eq!(event.parameter, Some(half));
         assert!(event.parameter_ratio.is_some());
@@ -680,6 +566,8 @@ mod tests {
                 &p3(0, 0, 1),
                 APPROX,
             )
+            .value()
+            .unwrap()
             .unwrap();
     }
 
@@ -698,7 +586,10 @@ mod tests {
                 &p3(0, 0, 2),
                 APPROX
             )
-            .relation,
+            .relation
+            .value()
+            .unwrap()
+            .unwrap(),
             SegmentPlaneRelation::EndpointOnPlane
         );
         assert_eq!(
@@ -710,7 +601,10 @@ mod tests {
                 &p3(1, 0, 1),
                 APPROX
             )
-            .relation,
+            .relation
+            .value()
+            .unwrap()
+            .unwrap(),
             SegmentPlaneRelation::Disjoint
         );
         assert_eq!(
@@ -722,14 +616,17 @@ mod tests {
                 &p3(1, 0, 0),
                 APPROX
             )
-            .relation,
+            .relation
+            .value()
+            .unwrap()
+            .unwrap(),
             SegmentPlaneRelation::Coplanar
         );
     }
 
     #[test]
     /// Checks six successful explicit-plane cases with endpoint labels and local validation.
-    /// ConstructionFailed is covered separately despite this test's historical name.
+    /// Division refusals and scalar errors are exercised separately.
     fn explicit_plane_intersection_covers_every_decided_relation() {
         let plane = Plane3::new(p3(0, 0, 1), Real::from(0));
         let cases = [
@@ -773,9 +670,12 @@ mod tests {
 
         for (p0, p1, relation, sides) in cases {
             let intersection = crate::intersect_segment_with_plane(&plane, &p0, &p1, APPROX);
-            assert_eq!(intersection.relation, relation);
-            assert_eq!(intersection.endpoint_sides, sides);
-            intersection.validate(APPROX).unwrap();
+            assert_eq!(intersection.relation.value().unwrap().unwrap(), relation);
+            assert_eq!(
+                intersection.endpoint_sides.map(PredicateOutcome::value),
+                sides
+            );
+            intersection.validate(APPROX).value().unwrap().unwrap();
         }
     }
 
@@ -790,83 +690,118 @@ mod tests {
         let plane_b = p3(1, 0, 0);
         let plane_c = p3(0, 1, 0);
 
-        let unknown = event(
-            SegmentPlaneRelation::Unknown,
-            [None, Some(PlaneSide::Above)],
-            SegmentPlaneEventConstruction::none(),
+        let unknown = event_from_sides(
+            &Real::from(-1),
+            &Real::one(),
+            &p0,
+            &p1,
+            [unresolved(), fact(PlaneSide::Above)],
+            APPROX,
         );
-        unknown.validate(APPROX).unwrap();
+        assert_eq!(unknown.validate(APPROX), unresolved());
 
         let mut forged = unknown.clone();
-        forged.endpoint_sides = [Some(PlaneSide::Below), Some(PlaneSide::Above)];
+        forged.endpoint_sides = [fact(PlaneSide::Below), fact(PlaneSide::Above)];
+        // Opposite sides can still leave the division unresolved.
+        assert_eq!(forged.validate(APPROX), unresolved());
+        forged.endpoint_sides = [fact(PlaneSide::Above); 2];
         assert_eq!(
             forged.validate(APPROX),
-            Err(SegmentPlaneValidationError::UnknownHasDecidedSides)
+            fact(Err(
+                SegmentPlaneValidationError::ConstructionFailedSideFactsMismatch
+            ))
+        );
+        forged.endpoint_sides = [fact(PlaneSide::Below), fact(PlaneSide::Above)];
+        forged.relation = fact(Ok(SegmentPlaneRelation::ProperCrossing));
+        assert_eq!(
+            forged.validate(APPROX).value().unwrap(),
+            Err(SegmentPlaneValidationError::MissingProperCrossingConstruction)
         );
 
         let mut forged = unknown.clone();
         forged.point = Some(p0.clone());
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::UnexpectedConstruction)
         );
 
         let mut forged = unknown.clone();
-        forged.construction_failure = Some(SegmentPlaneConstructionFailure::ZeroDenominator);
+        forged.relation = PredicateOutcome::decided(
+            Err(Problem::DivideByZero),
+            crate::Certainty::Exact,
+            crate::Escalation::Exact,
+        );
         assert_eq!(
-            forged.validate(APPROX),
-            Err(SegmentPlaneValidationError::UnexpectedConstructionFailureReason)
+            forged.validate(APPROX).value().unwrap(),
+            Err(SegmentPlaneValidationError::InconsistentReceipt)
         );
 
-        let disjoint = event(
-            SegmentPlaneRelation::Disjoint,
-            [Some(PlaneSide::Above), Some(PlaneSide::Above)],
-            SegmentPlaneEventConstruction::none(),
+        let disjoint = crate::intersect_segment_with_plane(
+            &Plane3::new(p3(0, 0, 1), Real::zero()),
+            &p1,
+            &p1,
+            APPROX,
         );
-        disjoint.validate(APPROX).unwrap();
-        let mut forged = disjoint;
-        forged.endpoint_sides[1] = Some(PlaneSide::Below);
+        disjoint.validate(APPROX).value().unwrap().unwrap();
+        let mut forged = disjoint.clone();
+        forged.endpoint_sides[0] = PredicateOutcome::decided(
+            PlaneSide::Above,
+            crate::Certainty::Approximate,
+            crate::Escalation::Refined,
+        );
         assert_eq!(
             forged.validate(APPROX),
+            PredicateOutcome::decided(
+                Err(SegmentPlaneValidationError::InconsistentReceipt),
+                crate::Certainty::Approximate,
+                crate::Escalation::Refined
+            )
+        );
+        let mut forged = disjoint;
+        forged.endpoint_sides[1] = fact(PlaneSide::Below);
+        assert_eq!(
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::DisjointSideFactsMismatch)
         );
 
-        let coplanar = event(
-            SegmentPlaneRelation::Coplanar,
-            [Some(PlaneSide::On), Some(PlaneSide::On)],
-            SegmentPlaneEventConstruction::none(),
+        let coplanar = crate::intersect_segment_with_plane(
+            &Plane3::new(p3(0, 0, 1), Real::zero()),
+            &plane_a,
+            &plane_b,
+            APPROX,
         );
-        coplanar.validate(APPROX).unwrap();
+        coplanar.validate(APPROX).value().unwrap().unwrap();
         let mut forged = coplanar;
-        forged.endpoint_sides[1] = Some(PlaneSide::Above);
+        forged.endpoint_sides[1] = fact(PlaneSide::Above);
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::CoplanarSideFactsMismatch)
         );
 
-        let endpoint = event(
-            SegmentPlaneRelation::EndpointOnPlane,
-            [Some(PlaneSide::On), Some(PlaneSide::Above)],
-            SegmentPlaneEventConstruction::endpoint(0, p3(0, 0, 0), Real::from(0)),
+        let endpoint = crate::intersect_segment_with_plane(
+            &Plane3::new(p3(0, 0, 1), Real::zero()),
+            &plane_a,
+            &p1,
+            APPROX,
         );
-        endpoint.validate(APPROX).unwrap();
+        endpoint.validate(APPROX).value().unwrap().unwrap();
 
         let mut forged = endpoint.clone();
         forged.endpoint_on_plane = None;
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::InvalidEndpointIndex)
         );
         let mut forged = endpoint.clone();
         forged.endpoint_on_plane = Some(2);
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::InvalidEndpointIndex)
         );
         let mut forged = endpoint.clone();
         forged.point = None;
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::MissingEndpointConstruction)
         );
         let mut forged = endpoint.clone();
@@ -875,74 +810,84 @@ mod tests {
             denominator: Real::from(1),
         });
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::UnexpectedConstruction)
         );
         let mut forged = endpoint.clone();
-        forged.construction_failure = Some(SegmentPlaneConstructionFailure::ZeroDenominator);
+        forged.relation = PredicateOutcome::decided(
+            Err(Problem::DivideByZero),
+            crate::Certainty::Exact,
+            crate::Escalation::Exact,
+        );
         assert_eq!(
-            forged.validate(APPROX),
-            Err(SegmentPlaneValidationError::UnexpectedConstructionFailureReason)
+            forged.validate(APPROX).value().unwrap(),
+            Err(SegmentPlaneValidationError::UnexpectedConstruction)
         );
         let mut forged = endpoint.clone();
-        forged.endpoint_sides = [Some(PlaneSide::Above), Some(PlaneSide::On)];
+        forged.endpoint_sides = [fact(PlaneSide::Above), fact(PlaneSide::On)];
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::EndpointSideFactsMismatch)
         );
         let mut forged = endpoint;
         forged.parameter = Some(Real::from(1));
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::MissingEndpointConstruction)
         );
 
         let crossing = crate::intersect_segment_with_oriented_plane(
             &plane_a, &plane_b, &plane_c, &p0, &p1, APPROX,
         );
-        crossing.validate(APPROX).unwrap();
+        crossing.validate(APPROX).value().unwrap().unwrap();
 
         let mut forged = crossing.clone();
-        forged.endpoint_sides = [Some(PlaneSide::Above), Some(PlaneSide::Above)];
+        forged.endpoint_sides = [fact(PlaneSide::Above), fact(PlaneSide::Above)];
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::ProperCrossingSideFactsMismatch)
         );
         let mut forged = crossing.clone();
         forged.point = None;
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::MissingProperCrossingConstruction)
         );
         let mut forged = crossing.clone();
-        forged.construction_failure = Some(SegmentPlaneConstructionFailure::ZeroDenominator);
+        forged.relation = PredicateOutcome::decided(
+            Err(Problem::DivideByZero),
+            crate::Certainty::Exact,
+            crate::Escalation::Exact,
+        );
         assert_eq!(
-            forged.validate(APPROX),
-            Err(SegmentPlaneValidationError::UnexpectedConstructionFailureReason)
+            forged.validate(APPROX).value().unwrap(),
+            Err(SegmentPlaneValidationError::UnexpectedConstruction)
         );
         let mut forged = crossing.clone();
         forged.parameter = Some(Real::from(0));
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::ProperCrossingParameterOutOfRange)
         );
         let mut forged = crossing.clone();
         forged.parameter = Some(Real::from(2));
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::ProperCrossingParameterOutOfRange)
         );
         let mut forged = crossing.clone();
         forged.parameter_ratio = None;
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::MissingProperCrossingRatio)
         );
         let mut forged = crossing.clone();
         forged.parameter_ratio.as_mut().unwrap().denominator = Real::from(0);
         assert_eq!(
-            forged.validate(APPROX),
-            Err(SegmentPlaneValidationError::ProperCrossingRatioMismatch)
+            forged.validate(APPROX).value().unwrap(),
+            Err(SegmentPlaneValidationError::RatioDivisionFailed(
+                Problem::DivideByZero
+            ))
         );
         let root_two = Real::from(2).sqrt().unwrap();
         let root_two_over_pi = (root_two.clone() / Real::pi()).unwrap();
@@ -969,21 +914,24 @@ mod tests {
         let mut forged = crossing.clone();
         forged.parameter_ratio.as_mut().unwrap().denominator = exact_normal_form_positive;
         assert_eq!(
-            forged.validate(PredicatePolicy::STRICT),
+            forged.validate(PredicatePolicy::STRICT).value().unwrap(),
             Err(SegmentPlaneValidationError::ProperCrossingRatioMismatch)
         );
         let mut forged = crossing.clone();
         forged.parameter_ratio.as_mut().unwrap().numerator = Real::from(3);
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::ProperCrossingRatioMismatch)
         );
 
         let mut forged = crossing;
         forged.point = Some(p3(9, 9, 0));
-        forged.validate(APPROX).unwrap();
+        forged.validate(APPROX).value().unwrap().unwrap();
         assert_eq!(
-            forged.validate_against_sources(&plane_a, &plane_b, &plane_c, &p0, &p1, APPROX,),
+            forged
+                .validate_against_sources(&plane_a, &plane_b, &plane_c, &p0, &p1, APPROX,)
+                .value()
+                .unwrap(),
             Err(SegmentPlaneValidationError::SourceReplayMismatch)
         );
     }
@@ -994,48 +942,53 @@ mod tests {
     fn construction_failure_records_are_validated_and_preserved() {
         let p0 = p3(0, 0, -1);
         let p1 = p3(0, 0, 1);
-        let unknown = intersect_segment_with_plane_values_with_policy(
+        let unknown = event_from_sides(
             &Real::from(-1),
             &Real::from(1),
             &p0,
             &p1,
-            [None, Some(PlaneSide::Above)],
+            [unresolved(), fact(PlaneSide::Above)],
             APPROX,
         );
-        assert_eq!(unknown.relation, SegmentPlaneRelation::Unknown);
-        unknown.validate(APPROX).unwrap();
+        assert_eq!(unknown.relation, unresolved());
+        assert_eq!(
+            unknown.endpoint_sides,
+            [unresolved(), fact(PlaneSide::Above)]
+        );
+        assert_eq!(unknown.validate(APPROX), unresolved());
 
-        let failed = intersect_segment_with_plane_values_with_policy(
+        let failed = event_from_sides(
             &Real::from(0),
             &Real::from(0),
             &p0,
             &p1,
-            [Some(PlaneSide::Below), Some(PlaneSide::Above)],
+            [fact(PlaneSide::Below), fact(PlaneSide::Above)],
             PredicatePolicy::STRICT,
         );
-        assert_eq!(failed.relation, SegmentPlaneRelation::ConstructionFailed);
+        assert_eq!(failed.relation, fact(Err(Problem::DivideByZero)));
         assert_eq!(
-            failed.construction_failure,
-            Some(SegmentPlaneConstructionFailure::ZeroDenominator)
+            failed.validate(APPROX),
+            fact(Err(SegmentPlaneValidationError::ConstructionFailed(
+                Problem::DivideByZero
+            )))
         );
-        failed.validate(APPROX).unwrap();
 
         let mut forged = failed.clone();
-        forged.endpoint_sides = [Some(PlaneSide::Above), Some(PlaneSide::Above)];
+        forged.endpoint_sides = [fact(PlaneSide::Above), fact(PlaneSide::Above)];
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::ConstructionFailedSideFactsMismatch)
         );
         let mut forged = failed.clone();
-        forged.construction_failure = None;
+        forged.relation = fact(Ok(SegmentPlaneRelation::ProperCrossing));
         assert_eq!(
-            forged.validate(APPROX),
-            Err(SegmentPlaneValidationError::MissingConstructionFailureReason)
+            forged.validate(APPROX).value().unwrap(),
+            Err(SegmentPlaneValidationError::MissingProperCrossingConstruction)
         );
         let mut forged = failed;
         forged.point = Some(p3(0, 0, 0));
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentPlaneValidationError::UnexpectedConstruction)
         );
 
@@ -1051,18 +1004,27 @@ mod tests {
             opaque_positive.certified_sign_until(-4096),
             hyperreal::CertifiedRealSign::Unknown { .. }
         ));
-        let failed = intersect_segment_with_plane_values_with_policy(
+        let failed = event_from_sides(
             &opaque_positive,
             &Real::from(0),
             &p0,
             &p1,
-            [Some(PlaneSide::Below), Some(PlaneSide::Above)],
+            [fact(PlaneSide::Below), fact(PlaneSide::Above)],
             PredicatePolicy::STRICT,
         );
-        assert_eq!(failed.relation, SegmentPlaneRelation::ConstructionFailed);
+        let PredicateOutcome::Unknown { needed, stage } = crate::interpolate_plane_root(
+            &opaque_positive,
+            &Real::zero(),
+            &p0,
+            &p1,
+            PredicatePolicy::STRICT,
+        ) else {
+            panic!("unresolved denominator")
+        };
+        assert_eq!(failed.relation, PredicateOutcome::unknown(needed, stage));
         assert_eq!(
-            failed.construction_failure,
-            Some(SegmentPlaneConstructionFailure::ParameterDivisionFailed)
+            failed.validate(APPROX),
+            PredicateOutcome::unknown(needed, stage)
         );
     }
 

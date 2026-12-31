@@ -99,6 +99,15 @@ enum Staged<T> {
         /// Highest stage used for that decision.
         stage: Escalation,
     },
+    /// The stored segment event failed a local consistency check.
+    InvalidCrossing {
+        /// Specific inconsistent field or scalar failure.
+        error: hyperlimit::SegmentPlaneValidationError,
+        /// Weakest qualification of the construction and checks.
+        certainty: Certainty,
+        /// Highest stage consumed before rejection.
+        stage: Escalation,
+    },
     /// The denominator decision refused division or scalar inversion failed.
     InverseError {
         /// Scalar failure supplied with the decision.
@@ -171,6 +180,11 @@ impl<T> Outcome for Staged<T> {
                 stage,
             } => Some(format!("{reason} ({certainty:?} at {stage:?})")),
             Self::Missed(reason) => Some((*reason).to_owned()),
+            Self::InvalidCrossing {
+                error,
+                certainty,
+                stage,
+            } => Some(format!("{error:?} ({certainty:?} at {stage:?})")),
             Self::InverseError {
                 error,
                 certainty,
@@ -185,7 +199,9 @@ impl<T> Outcome for Staged<T> {
     fn shape(&self) -> Option<perf_atlas::Shape> {
         let stage = match self {
             Self::Predicate(outcome) => outcome_stage(outcome),
-            Self::Unexpected { stage, .. } | Self::InverseError { stage, .. } => *stage,
+            Self::Unexpected { stage, .. }
+            | Self::InvalidCrossing { stage, .. }
+            | Self::InverseError { stage, .. } => *stage,
             _ => return None,
         };
         Some(perf_atlas::Shape {
@@ -408,17 +424,35 @@ fn measured_feasibility(
 /// Require the planted proper crossing and validate the retained parameter and ratio under STRICT.
 fn checked_crossing(
     crossing: hyperlimit::SegmentPlaneIntersection,
-) -> Result<hyperlimit::SegmentPlaneIntersection, String> {
-    if crossing.relation == SegmentPlaneRelation::ProperCrossing {
-        crossing
-            .validate(STRICT)
-            .map(|()| crossing)
-            .map_err(|e| format!("{e:?}"))
-    } else {
-        Err(format!(
-            "{:?}, construction failure {:?}",
-            crossing.relation, crossing.construction_failure
-        ))
+) -> Staged<hyperlimit::SegmentPlaneIntersection> {
+    match crossing.validate(STRICT) {
+        PredicateOutcome::Unknown { needed, stage } => {
+            PredicateOutcome::unknown(needed, stage).staged()
+        }
+        PredicateOutcome::Decided {
+            value: Err(error),
+            certainty,
+            stage,
+        } => Staged::InvalidCrossing {
+            error,
+            certainty,
+            stage,
+        },
+        PredicateOutcome::Decided {
+            value: Ok(()),
+            certainty,
+            stage,
+        } => {
+            if crossing.relation.value() == Some(Ok(SegmentPlaneRelation::ProperCrossing)) {
+                PredicateOutcome::decided(crossing, certainty, stage).staged()
+            } else {
+                Staged::Unexpected {
+                    reason: "expected proper crossing",
+                    certainty,
+                    stage,
+                }
+            }
+        }
     }
 }
 
@@ -4093,7 +4127,7 @@ fn constructions(atlas: &mut Atlas) {
         "constructions",
         "intersect_segment_with_plane",
         "coordinate bits",
-        "Exact crossing point of a segment through an explicit plane (24-bit normal), coordinates of about b bits.",
+        "Segment crossing through an explicit plane (24-bit normal), with strict event checks and coordinates of about b bits.",
     );
     for kind in kinds {
         atlas.sweep(
@@ -4115,7 +4149,10 @@ fn constructions(atlas: &mut Atlas) {
                         intersect_segment_with_plane(&g.planes[0], &g.p[0], &g.p[1], pol);
                     let result = checked_crossing(crossing);
                     Shaped::new(result, |r| {
-                        let p = r.as_ref().ok()?.point.as_ref()?;
+                        let Staged::Predicate(PredicateOutcome::Decided { value, .. }) = r else {
+                            return None;
+                        };
+                        let p = value.point.as_ref()?;
                         reals_shape([&p.x, &p.y, &p.z])
                     })
                 })

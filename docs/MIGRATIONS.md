@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Segment crossings and triangle reports (2026-12-31)
+
+Call `intersect_segment_with_plane_values(&d0, &d1, &p0, &p1, policy)`.
+Remove side labels. Each value must be the same affine plane expression
+evaluated at the corresponding endpoint. For a root on the supporting
+line, replace `construct_segment_plane_crossing_from_values` with
+`interpolate_plane_root`. Its result can extrapolate beyond either endpoint.
+
+Read both `endpoint_sides` as predicate outcomes. Match the outer decision
+on `event.relation` or `classify_segment_triangle3_intersection_report(...)`,
+then match the inner result. `Unknown` keeps the refinement request.
+`Err(problem)` carries the scalar error under the same receipt.
+These replace the unknown and construction failure labels and the
+separate `SegmentPlaneConstructionFailure` field. A retained triangle
+location now includes its own decision receipt.
+
+Match both layers on local validation and source replay too. A successful
+check can still be approximate. Retain the producing receipt and recompute
+from original geometry for a fresh decision under another policy.
+
 ## Triangle queries and crossing replay (2026-12-31)
 
 For repeated planar containment, prepare

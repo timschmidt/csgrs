@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- Segment/plane events retain side and division receipts. Segment/triangle
+  reports and both validators distinguish unresolved predicates from
+  scalar errors. Local checks reject a reversed crossing ratio.
+- Supply endpoint values without side labels. Use `interpolate_plane_root`
+  for unrestricted interpolation, including extrapolation.
 - Triangle orientations borrow the ordered vertices. Point queries take
   the orientation, query and policy. Planar collapse hints are checked
   against the current triangle.

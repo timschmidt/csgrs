@@ -178,8 +178,9 @@ fuzz_target!(|input: Input| {
 /// spanned by p and q. They recover coordinate-plane intersections, reverse segment
 /// inputs, and verify endpoint zero distances and point-sized sphere/AABB contacts.
 /// Segment/ray triangle fixtures share the origin with a triangle vertex: their
-/// incidence assertion is not a general segment-versus-ray equivalence. Reports
-/// are compared/replayed when available. Degeneracy must decide; segment/plane and
+/// incidence assertion is specific to that configuration. Segment reports must
+/// decide and replay with certified receipts. Ray reports are compared and
+/// replayed when available. Degeneracy must decide. Segment/plane and
 /// coplanar records must validate, with crossing candidates checked where applicable.
 /// The projected relation must decide exactly, including degenerate triples.
 /// Lifted triangle pairs lie in z=0, and swapped relations are compared if decided.
@@ -574,16 +575,17 @@ fn predicate_invariants(input: Input) {
             "segment and forward ray at a triangle vertex must retain the same contact candidate"
         );
     }
-    if let Some(report) =
-        classify_segment_triangle3_intersection_report(&p, &q, &p, &r, &s, APPROX).value()
     {
+        let report = certified(classify_segment_triangle3_intersection_report(
+            &p, &q, &p, &r, &s, APPROX,
+        ))
+        .unwrap();
         assert_eq!(
             Some(report.relation),
             segment_triangle,
             "segment/triangle report relation must match scalar classifier"
         );
-        report
-            .validate_against_sources(&p, &q, &p, &r, &s, APPROX)
+        certified(report.validate_against_sources(&p, &q, &p, &r, &s, APPROX))
             .expect("segment/triangle report must replay against exact sources");
         if report.relation.may_intersect()
             && report.relation != hyperlimit::SegmentTriangleIntersection::Coplanar
@@ -630,15 +632,14 @@ fn predicate_invariants(input: Input) {
     let segment_plane = intersect_segment_with_oriented_plane(&p, &q, &r, &s, &t, APPROX);
     let report = certified(classify_segment_triangle3_intersection_report(
         &s, &t, &p, &q, &r, APPROX,
-    ));
+    ))
+    .unwrap();
     assert_eq!(segment_plane, report.plane_event);
-    segment_plane
-        .validate(APPROX)
+    certified(segment_plane.validate(APPROX))
         .expect("segment/plane event must be internally coherent");
-    segment_plane
-        .validate_against_sources(&p, &q, &r, &s, &t, APPROX)
+    certified(segment_plane.validate_against_sources(&p, &q, &r, &s, &t, APPROX))
         .expect("segment/plane event must replay against its source points");
-    if segment_plane.relation == SegmentPlaneRelation::ProperCrossing {
+    if certified(segment_plane.relation).unwrap() == SegmentPlaneRelation::ProperCrossing {
         assert!(
             segment_plane.point.is_some() && segment_plane.parameter_ratio.is_some(),
             "proper segment/plane crossings must retain exact construction data"

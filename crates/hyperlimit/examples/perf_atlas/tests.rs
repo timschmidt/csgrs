@@ -198,7 +198,16 @@ fn crossing_requires_complete_event() {
     let plane = Plane3::new(Point3::new(1.into(), 0.into(), 0.into()), 0.into());
     let a = Point3::new((-1).into(), 3.into(), 0.into());
     let b = Point3::new(2.into(), 6.into(), 0.into());
-    let crossing = checked_crossing(intersect_segment_with_plane(&plane, &a, &b, STRICT)).unwrap();
+    let result = checked_crossing(intersect_segment_with_plane(&plane, &a, &b, STRICT));
+    assert!(result.succeeded());
+    let Staged::Predicate(PredicateOutcome::Decided {
+        value: crossing,
+        certainty: Certainty::Exact | Certainty::Filtered,
+        ..
+    }) = result
+    else {
+        panic!("expected certified crossing")
+    };
     assert_eq!(
         crossing.point.as_ref().unwrap().y.exact_rational(),
         Some(Rational::new(4))
@@ -207,13 +216,14 @@ fn crossing_requires_complete_event() {
     damaged.point = None;
     assert!(
         checked_crossing(damaged)
-            .unwrap_err()
+            .reason()
+            .unwrap()
             .contains("MissingProperCrossingConstruction")
     );
     let mut damaged = crossing;
     damaged.parameter_ratio = None;
-    assert!(checked_crossing(damaged).is_err());
-    assert!(checked_crossing(intersect_segment_with_plane(&plane, &b, &b, STRICT)).is_err());
+    assert!(!checked_crossing(damaged).succeeded());
+    assert!(!checked_crossing(intersect_segment_with_plane(&plane, &b, &b, STRICT)).succeeded());
 }
 
 /// Replay the prepared sphere sweep where all random candidates missed.

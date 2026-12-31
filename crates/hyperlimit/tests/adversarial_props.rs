@@ -5,6 +5,7 @@
 //! floating inputs. Each generated predicate must decide with a
 //! certified receipt under APPROXIMATE_512. The batch comparison additionally
 //! checks that scalar and batch calls return identical stages and certainty.
+//! Transverse segment reports and the fixed coplanar controls also run under STRICT.
 
 use hyperlimit::{
     BallIntersection, CircleLineRelation, CircleSegmentRelation, ConvexPointLocation, Plane3,
@@ -344,6 +345,8 @@ proptest! {
     ///
     /// Integer probes in `[-5, 45]^2` include its interior, boundary and exterior.
     /// Check transverse contact against closed membership and zero plane distance.
+    /// The segment crosses the plane at (x,y,0) even on misses. Count tight
+    /// triangle inequalities to distinguish interior, edge and vertex hits.
     #[test]
     fn generated_vertical_segment_and_ray_match_closed_triangle_membership(
         x in -5_i32..=45,
@@ -369,6 +372,27 @@ proptest! {
         prop_assert_ne!(ray, hyperlimit::RayTriangleIntersection::Coplanar);
         prop_assert_eq!(segment.may_intersect(), intersects);
         prop_assert_eq!(ray.may_intersect(), intersects);
+        use hyperlimit::{PredicatePolicy, Triangle3Location, classify_segment_triangle3_intersection_report};
+        let location = if intersects {
+            match [x, y, 40 - x - y].iter().filter(|&&value| value == 0).count() {
+                0 => Triangle3Location::Inside,
+                1 => Triangle3Location::OnEdge,
+                _ => Triangle3Location::OnVertex,
+            }
+        } else {
+            Triangle3Location::Outside
+        };
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            let report = certified(classify_segment_triangle3_intersection_report(
+                &below, &above, &a, &b, &c, policy,
+            )).unwrap();
+            prop_assert_eq!(report.relation, segment);
+            prop_assert_eq!(report.plane_event.point.as_ref(), Some(&point));
+            prop_assert_eq!(report.triangle_location.map(certified), Some(location));
+            prop_assert_eq!(certified(report.validate_against_sources(
+                &below, &above, &a, &b, &c, policy,
+            )), Ok(()));
+        }
         if intersects {
             prop_assert_eq!(
                 certified(compare_point_plane_distance_squared(
@@ -591,7 +615,8 @@ fn coplanar_candidates_include_misses_and_shared_edges() {
             };
             let segment = certified(classify_segment_triangle3_intersection_report(
                 &p, &q, &a, &b, &c, policy,
-            ));
+            ))
+            .unwrap();
             let ray = certified(classify_ray_triangle3_intersection_report(
                 &p, &direction, &a, &b, &c, policy,
             ));
@@ -616,9 +641,7 @@ fn coplanar_candidates_include_misses_and_shared_edges() {
                 }
                 assert_eq!(calls.layer_count("hyperlimit"), 20);
             }
-            segment
-                .validate_against_sources(&p, &q, &a, &b, &c, policy)
-                .unwrap();
+            certified(segment.validate_against_sources(&p, &q, &a, &b, &c, policy)).unwrap();
             ray.validate_against_sources(&p, &direction, &a, &b, &c, policy)
                 .unwrap();
         }

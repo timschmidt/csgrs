@@ -4,6 +4,10 @@
 //! APPROXIMATE_512, and STRICT checks policy-sensitive outcomes in one process.
 //! These fixtures do not measure cache hits or perform serialized replay.
 
+#[path = "support/certified.rs"]
+mod receipt;
+use receipt::certified;
+
 use hyperlimit::{
     Certainty, LineSide, Point2, Point3, PredicateOutcome, PredicatePolicy, Real, Sign,
     Triangle3Location,
@@ -298,7 +302,7 @@ fn retained_triangle_crossing_at_symbolic_height_replays() {
             let outcome =
                 classify_segment_triangle3_intersection_report(&p, &q, &a, &b, &c, policy);
             let PredicateOutcome::Decided {
-                value: report,
+                value: Ok(report),
                 certainty: Certainty::Exact | Certainty::Filtered,
                 ..
             } = outcome
@@ -306,18 +310,21 @@ fn retained_triangle_crossing_at_symbolic_height_replays() {
                 panic!("expected a certified contact, got {outcome:?}")
             };
             assert_eq!(report.relation, SegmentTriangleIntersection::BoundaryTouch);
-            assert_eq!(report.triangle_location, Some(Triangle3Location::OnVertex));
+            assert_eq!(
+                report.triangle_location.map(certified),
+                Some(Triangle3Location::OnVertex)
+            );
             let event = &report.plane_event;
             exact(
                 compare_reals(event.parameter.as_ref().unwrap(), &third, policy),
                 std::cmp::Ordering::Equal,
             );
             assert_eq!(
-                report.validate_against_sources(&p, &q, &a, &b, &c, policy),
+                certified(report.validate_against_sources(&p, &q, &a, &b, &c, policy)),
                 Ok(())
             );
             assert_eq!(
-                event.validate_against_sources(&a, &b, &c, &p, &q, policy),
+                certified(event.validate_against_sources(&a, &b, &c, &p, &q, policy)),
                 Ok(())
             );
         }

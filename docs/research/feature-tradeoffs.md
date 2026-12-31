@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Segment crossing receipts (31 December 2026)
+
+The [segment event and triangle report](rustdoc-audit.part-6.md#segment-crossing-receipts-31-december-2026)
+retain both endpoint outcomes, the aggregate construction decision and
+any candidate location receipt. Compared with `e3cbb301b`, Linux x86-64
+debug inline storage grew from 312 to 320 bytes for a plane event and
+from 320 to 328 bytes for a triangle report.
+
+The supplied-value entry now decides two signs. Point-defined callers
+reuse their two orientation decisions. Local validation checks a crossing
+numerator against the first side after verifying the quotient. This adds
+a comparison and can return a refinement request. The segment report
+benchmark now checks every candidate, including triangle misses. Revisit
+array storage and symbolic replay costs on larger workloads. The
+`2026-12-31-segment-plane` record includes layout probes and a 28-point atlas
+smoke run. Neither measures peak memory or comparative throughput.
+
 ### Triangle orientations and plane replay (31 December 2026)
 
 Keep [the ordered triangle](rustdoc-audit.part-6.md#triangle-orientations-and-plane-replay-31-december-2026)

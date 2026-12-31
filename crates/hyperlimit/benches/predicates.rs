@@ -958,8 +958,7 @@ fn bench_nd_symbolic_scale(c: &mut Criterion) {
 /// cloud drive degeneracy, plane events, triangle relations, projected parameters,
 /// and support-DOP rows. Require the expected geometry and replay each
 /// triangle report against its inputs under strict policy. Require an exact
-/// coplanar report. The triangle/plane report and segment event have no
-/// local certainty field.
+/// coplanar report. Require a certified segment crossing before reading the ratio.
 /// Projected ratios require a certified midpoint and a transverse one-third
 /// crossing. A separate row requires certified refusal on XY collapse.
 ///
@@ -1032,7 +1031,10 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
                 black_box(&segment_end),
                 APPROX,
             );
-            assert_eq!(event.relation, SegmentPlaneRelation::ProperCrossing);
+            assert_eq!(
+                receipt::certified(event.relation).unwrap(),
+                SegmentPlaneRelation::ProperCrossing
+            );
             assert_eq!(event.point.as_ref(), Some(&points[0]));
             assert_eq!(event.parameter.as_ref(), Some(&half));
             let ratio = event.parameter_ratio.as_ref().unwrap();
@@ -1601,10 +1603,12 @@ fn repeat_cases<T: Clone>(base: Vec<T>, count: usize) -> Vec<T> {
 /// area repeats 64 times, convex membership visits two 512-case sets, and halfspace
 /// feasibility classifies two fixed systems. Ray rows form directions inside timing;
 /// homogeneous rows build intersections and classify them against source planes.
-/// Plane/AABB report rows internally validate each decided report; triangle/ring
-/// report rows validate only after an intersecting/inside relation. These are not
-/// source replay checks. Unknown, false relations, and validation failure can share
-/// a score. The infeasible-halfspace flag even defaults to true on Unknown.
+/// Plane/AABB rows locally validate each decided report. The segment/triangle
+/// report row requires a certified result and local validation on every crossing.
+/// It checks contact against the three integer inequalities including boundary
+/// ownership. Ray and ring reports validate only on potential contact or inclusion.
+/// Other rows can score Unknown, a negative answer and failed validation alike.
+/// The infeasible-halfspace flag even defaults to true on Unknown.
 ///
 /// All predicate calls use APPROXIMATE_512 and no aggregate score is asserted.
 /// Common-denominator inputs can reduce to different scalar storage. The large
@@ -1968,21 +1972,27 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     group.bench_function("triangle3/segment_intersection_reports", |b| {
         b.iter(|| {
             let mut score = 0_i64;
-            for (p, q, a, b, c) in &triangle_hits {
-                score += i64::from(
-                    classify_segment_triangle3_intersection_report(
-                        black_box(p),
-                        black_box(q),
-                        black_box(a),
-                        black_box(b),
-                        black_box(c),
-                        APPROX,
-                    )
-                    .value()
-                    .is_some_and(|report| {
-                        report.relation.may_intersect() && report.validate(APPROX).is_ok()
-                    }),
-                );
+            for (i, (p, q, a, b, c)) in triangle_hits.iter().enumerate() {
+                let report = receipt::certified(classify_segment_triangle3_intersection_report(
+                    black_box(p),
+                    black_box(q),
+                    black_box(a),
+                    black_box(b),
+                    black_box(c),
+                    APPROX,
+                ))
+                .expect("vertical crossing must construct");
+                receipt::certified(report.validate(APPROX)).expect("consistent crossing");
+                let (x, y) = (i % 31, (7 * i) % 31);
+                let expected = if x + y > 40 {
+                    hyperlimit::SegmentTriangleIntersection::Disjoint
+                } else if x == 0 || y == 0 || x + y == 40 {
+                    hyperlimit::SegmentTriangleIntersection::BoundaryTouch
+                } else {
+                    hyperlimit::SegmentTriangleIntersection::Proper
+                };
+                assert_eq!(report.relation, expected);
+                score += i64::from(report.relation.may_intersect());
             }
             black_box(score)
         });

@@ -8,7 +8,10 @@
 //! carry the producing outcome's certainty receipt.
 
 use crate::predicate::PredicatePolicy;
-use crate::predicates::decision::{certainty_rank, max_certainty, max_stage, stage_rank};
+use crate::predicates::decision::{
+    DecisionTrace, ReplayFailure, certainty_rank, decided, finish_replay, max_certainty, max_stage,
+    stage_rank,
+};
 use core::cmp::Ordering;
 
 use crate::classify::{
@@ -25,7 +28,7 @@ use crate::predicates::segment_plane::{
 };
 use crate::real::{add_ref, mul_ref, sub_ref};
 use crate::resolve::{map_outcome, resolve_composite_policy, resolve_real_sign_direct};
-use hyperreal::Real;
+use hyperreal::{Problem, Real};
 
 /// A planar turn and the ordered vertices that produced it.
 ///
@@ -93,14 +96,18 @@ impl Triangle3Orientation<'_> {
 /// Failure of local segment-report consistency checking or source replay.
 ///
 /// Local validation checks the plane event and the combination of stored labels;
-/// only source replay recomputes triangle containment. Neither validator returns
-/// the certainty receipts of its checks.
+/// only source replay recomputes triangle containment. Both return receipts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SegmentTriangleValidationError {
     /// The retained segment/plane event is internally inconsistent.
     PlaneEventInvalid(
         /// Underlying local segment/plane validation failure.
         SegmentPlaneValidationError,
+    ),
+    /// The new plane construction failed under the replay policy.
+    ReplayDivisionFailed(
+        /// Scalar error from the replayed crossing.
+        Problem,
     ),
     /// A retained point/triangle location was missing when the plane event
     /// constructed a candidate point.
@@ -133,33 +140,50 @@ pub struct SegmentTriangleIntersectionReport {
     /// Retained segment/support-plane event; public contents require validation.
     pub plane_event: SegmentPlaneIntersection,
     /// Stored candidate location; None for disjoint-plane and coplanar events.
-    pub triangle_location: Option<Triangle3Location>,
+    pub triangle_location: Option<PredicateOutcome<Triangle3Location>>,
 }
 
 impl SegmentTriangleIntersectionReport {
     /// Check the plane event locally, then compare the relation derived from stored labels.
     ///
-    /// Trusts `triangle_location`: no triangle is supplied and containment is not
-    /// recomputed. Propagates plane-validation errors but discards successful check
-    /// receipts. Success establishes local consistency, not source fidelity.
-    pub fn validate(&self, policy: PredicatePolicy) -> Result<(), SegmentTriangleValidationError> {
-        self.plane_event
-            .validate(policy)
-            .map_err(SegmentTriangleValidationError::PlaneEventInvalid)?;
+    /// Joins the plane check with the stored location receipt. Only source replay
+    /// recomputes containment. A stricter policy cannot upgrade an inherited label.
+    pub fn validate(
+        &self,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<(), SegmentTriangleValidationError>> {
+        let mut trace = DecisionTrace::default();
+        let result = self.check_fields(policy, &mut trace);
+        finish_replay(trace, result)
+    }
+
+    /// Stop on the first invalid or unresolved child before deriving the coarse relation.
+    fn check_fields(
+        &self,
+        policy: PredicatePolicy,
+        trace: &mut DecisionTrace,
+    ) -> Result<(), ReplayFailure<SegmentTriangleValidationError>> {
+        use ReplayFailure::Invalid;
+        decided(self.plane_event.validate(policy), trace)?
+            .map_err(|e| Invalid(SegmentTriangleValidationError::PlaneEventInvalid(e)))?;
+        let location = self
+            .triangle_location
+            .map(|outcome| decided(outcome, trace))
+            .transpose()?;
         let expected =
-            relation_from_segment_plane_event(&self.plane_event, self.triangle_location)?;
+            relation_from_segment_plane_event(&self.plane_event, location).map_err(Invalid)?;
         if expected == self.relation {
             Ok(())
         } else {
-            Err(SegmentTriangleValidationError::RelationMismatch)
+            Err(Invalid(SegmentTriangleValidationError::RelationMismatch))
         }
     }
 
-    /// Validate locally, then recompute with these sources and compare the report value.
+    /// Validate locally, then recompute from these sources and compare every field.
     ///
-    /// Unknown replay or unequal reports become SourceReplayMismatch. The fresh
-    /// outcome's certainty/stage are discarded; success does not return a receipt or
-    /// establish equivalence between arbitrary alternative representations.
+    /// Replay includes structural expressions and child receipts. An unresolved
+    /// predicate keeps its original hint, while scalar failure and unequal reports
+    /// have separate errors. Keep the producing outcome for the original policy.
     pub fn validate_against_sources(
         &self,
         p: &Point3,
@@ -168,12 +192,25 @@ impl SegmentTriangleIntersectionReport {
         b: &Point3,
         c: &Point3,
         policy: PredicatePolicy,
-    ) -> Result<(), SegmentTriangleValidationError> {
-        self.validate(policy)?;
-        match classify_segment_triangle3_intersection_report_with_policy(p, q, a, b, c, policy) {
-            PredicateOutcome::Decided { value, .. } if &value == self => Ok(()),
-            _ => Err(SegmentTriangleValidationError::SourceReplayMismatch),
-        }
+    ) -> PredicateOutcome<Result<(), SegmentTriangleValidationError>> {
+        let mut trace = DecisionTrace::default();
+        let result = self.check_fields(policy, &mut trace).and_then(|()| {
+            let replay = decided(
+                classify_segment_triangle3_intersection_report_with_policy(p, q, a, b, c, policy),
+                &mut trace,
+            )?
+            .map_err(|e| {
+                ReplayFailure::Invalid(SegmentTriangleValidationError::ReplayDivisionFailed(e))
+            })?;
+            if self == &replay {
+                Ok(())
+            } else {
+                Err(ReplayFailure::Invalid(
+                    SegmentTriangleValidationError::SourceReplayMismatch,
+                ))
+            }
+        });
+        finish_replay(trace, result)
     }
 
     /// Test whether the plane event stores a point, without validating it or proving a hit.
@@ -447,9 +484,9 @@ pub fn triangle3_winding_normal_sign_with_policy(
 /// up front. A candidate outside the triangle is retained in a Disjoint report.
 ///
 /// APPROXIMATE_512 first tries STRICT; only an unresolved attempt is retried with
-/// approximation, with successful replay marked Approximate/Refined. The internal
-/// attempt drops child receipts and labels success Exact/Exact; the wrapper does
-/// not preserve the individual decision stages. Retain the outer outcome.
+/// approximation, with decided retry marked Approximate/Refined. The strict
+/// attempt joins side, division and containment receipts. A division error
+/// carries the aggregate qualification. Unknown keeps the blocking child hint.
 ///
 /// # Panics
 ///
@@ -462,7 +499,7 @@ pub fn classify_segment_triangle3_intersection_report_with_policy(
     b: &Point3,
     c: &Point3,
     policy: PredicatePolicy,
-) -> PredicateOutcome<SegmentTriangleIntersectionReport> {
+) -> PredicateOutcome<Result<SegmentTriangleIntersectionReport, Problem>> {
     resolve_composite_policy(policy, |policy| {
         classify_segment_triangle3_intersection_report_impl(p, q, a, b, c, policy)
     })
@@ -471,9 +508,7 @@ pub fn classify_segment_triangle3_intersection_report_with_policy(
 /// Build one segment report attempt under the supplied policy.
 ///
 /// Evaluates both endpoint orientations before selecting the first Unknown. Their
-/// receipts are discarded when converting to side labels; the finisher also labels
-/// success Exact/Exact. Must remain behind the composite-policy wrapper when
-/// approximation is allowed.
+/// receipts feed the plane event. Keep behind the composite-policy wrapper.
 fn classify_segment_triangle3_intersection_report_impl(
     p: &Point3,
     q: &Point3,
@@ -481,7 +516,7 @@ fn classify_segment_triangle3_intersection_report_impl(
     b: &Point3,
     c: &Point3,
     policy: PredicatePolicy,
-) -> PredicateOutcome<SegmentTriangleIntersectionReport> {
+) -> PredicateOutcome<Result<SegmentTriangleIntersectionReport, Problem>> {
     crate::trace_dispatch!(
         "hyperlimit",
         "segment_triangle3_report",
@@ -497,79 +532,52 @@ fn classify_segment_triangle3_intersection_report_impl(
             return PredicateOutcome::unknown(needed, stage);
         }
     }
-    let sides = [
-        outcomes[0].value().map(PlaneSide::from),
-        outcomes[1].value().map(PlaneSide::from),
-    ];
+    let sides = outcomes.map(|outcome| map_outcome(outcome, PlaneSide::from));
     let plane_event = intersect_segment_with_winding_plane(&plane, p, q, sides, policy);
-
     finish_segment_triangle3_report(plane_event, a, b, c, policy)
 }
 
-/// Combine a plane event with candidate containment, returning a bare report in an outcome.
-///
-/// Unknown events become Unsupported/Undecided, construction failure becomes
-/// Unsupported/Exact, and every success is labelled Exact/Exact without child
-/// receipt aggregation. Disjoint/coplanar events skip containment. Endpoint/proper
-/// events classify their point and propagate Unknown.
+/// Join the plane decision with containment for a single candidate.
+/// Coplanar and disjoint events skip containment. A division error or
+/// unresolved predicate stops construction with its own diagnostic.
 ///
 /// # Panics
 ///
-/// Panics if an endpoint/proper event has no point; callers must supply a valid event.
+/// The internally constructed endpoint or crossing event must store its point.
 fn finish_segment_triangle3_report(
     plane_event: SegmentPlaneIntersection,
     a: &Point3,
     b: &Point3,
     c: &Point3,
     policy: PredicatePolicy,
-) -> PredicateOutcome<SegmentTriangleIntersectionReport> {
-    match plane_event.relation {
-        SegmentPlaneRelation::Unknown => {
-            PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
-        }
-        SegmentPlaneRelation::ConstructionFailed => {
-            PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Exact)
-        }
-        SegmentPlaneRelation::Disjoint | SegmentPlaneRelation::Coplanar => {
-            let relation = if plane_event.relation == SegmentPlaneRelation::Disjoint {
-                SegmentTriangleIntersection::Disjoint
-            } else {
-                SegmentTriangleIntersection::Coplanar
-            };
-            PredicateOutcome::decided(
-                SegmentTriangleIntersectionReport {
-                    relation,
-                    plane_event,
-                    triangle_location: None,
-                },
-                Certainty::Exact,
-                Escalation::Exact,
-            )
-        }
-        SegmentPlaneRelation::EndpointOnPlane | SegmentPlaneRelation::ProperCrossing => {
-            let point = plane_event
-                .point
-                .as_ref()
-                .expect("a certified segment/plane intersection event retains its point");
-            let location = match classify_point_triangle3_with_policy(a, b, c, point, policy) {
-                PredicateOutcome::Decided { value, .. } => value,
-                PredicateOutcome::Unknown { needed, stage } => {
-                    return PredicateOutcome::unknown(needed, stage);
-                }
-            };
-            let relation =
-                relation_from_constructed_segment_triangle_point(plane_event.relation, location);
-            PredicateOutcome::decided(
-                SegmentTriangleIntersectionReport {
-                    relation,
-                    plane_event,
-                    triangle_location: Some(location),
-                },
-                Certainty::Exact,
-                Escalation::Exact,
-            )
-        }
-    }
+) -> PredicateOutcome<Result<SegmentTriangleIntersectionReport, Problem>> {
+    let mut trace = DecisionTrace::default();
+    let result = (|| {
+        let plane_relation =
+            decided(plane_event.relation, &mut trace)?.map_err(ReplayFailure::Invalid)?;
+        let (relation, triangle_location) = match plane_relation {
+            SegmentPlaneRelation::Disjoint => (SegmentTriangleIntersection::Disjoint, None),
+            SegmentPlaneRelation::Coplanar => (SegmentTriangleIntersection::Coplanar, None),
+            SegmentPlaneRelation::EndpointOnPlane | SegmentPlaneRelation::ProperCrossing => {
+                let point = plane_event
+                    .point
+                    .as_ref()
+                    .expect("constructed event retains its point");
+                let outcome = classify_point_triangle3_with_policy(a, b, c, point, policy);
+                let location = decided(outcome, &mut trace)?;
+                (
+                    relation_from_constructed_segment_triangle_point(plane_relation, location),
+                    Some(outcome),
+                )
+            }
+        };
+        Ok(SegmentTriangleIntersectionReport {
+            relation,
+            plane_event,
+            triangle_location,
+        })
+    })();
+    finish_replay(trace, result)
 }
 
 /// Classify a closed spatial segment against a triangle without retaining a report.
@@ -1365,7 +1373,10 @@ fn relation_from_segment_plane_event(
     plane_event: &SegmentPlaneIntersection,
     triangle_location: Option<Triangle3Location>,
 ) -> Result<SegmentTriangleIntersection, SegmentTriangleValidationError> {
-    match plane_event.relation {
+    let Some(Ok(relation)) = plane_event.relation.value() else {
+        return Err(SegmentTriangleValidationError::RelationMismatch);
+    };
+    match relation {
         SegmentPlaneRelation::Disjoint => {
             if triangle_location.is_some() {
                 Err(SegmentTriangleValidationError::UnexpectedTriangleLocation)
@@ -1385,12 +1396,8 @@ fn relation_from_segment_plane_event(
                 return Err(SegmentTriangleValidationError::MissingTriangleLocation);
             };
             Ok(relation_from_constructed_segment_triangle_point(
-                plane_event.relation,
-                location,
+                relation, location,
             ))
-        }
-        SegmentPlaneRelation::Unknown | SegmentPlaneRelation::ConstructionFailed => {
-            Err(SegmentTriangleValidationError::RelationMismatch)
         }
     }
 }
@@ -2194,19 +2201,26 @@ mod tests {
         let report =
             crate::classify_segment_triangle3_intersection_report(&p, &q, &a, &b, &c, APPROX)
                 .value()
-                .expect("exact crossing should decide");
+                .expect("exact crossing should decide")
+                .unwrap();
 
         assert_eq!(report.relation, SegmentTriangleIntersection::Proper);
         assert_eq!(
-            report.plane_event.relation,
+            report.plane_event.relation.value().unwrap().unwrap(),
             SegmentPlaneRelation::ProperCrossing
         );
         assert!(report.has_candidate_point());
-        assert_eq!(report.triangle_location, Some(Triangle3Location::Inside));
-        assert!(report.plane_event.parameter_ratio.is_some());
-        assert_eq!(report.validate(APPROX), Ok(()));
         assert_eq!(
-            report.validate_against_sources(&p, &q, &a, &b, &c, APPROX,),
+            report.triangle_location.and_then(PredicateOutcome::value),
+            Some(Triangle3Location::Inside)
+        );
+        assert!(report.plane_event.parameter_ratio.is_some());
+        assert_eq!(report.validate(APPROX).value().unwrap(), Ok(()));
+        assert_eq!(
+            report
+                .validate_against_sources(&p, &q, &a, &b, &c, APPROX,)
+                .value()
+                .unwrap(),
             Ok(())
         );
     }
@@ -2226,7 +2240,8 @@ mod tests {
             APPROX,
         )
         .value()
-        .expect("endpoint touch should decide");
+        .expect("endpoint touch should decide")
+        .unwrap();
         let coplanar = crate::classify_segment_triangle3_intersection_report(
             &p3(1.0, 1.0, 0.0),
             &p3(2.0, 1.0, 0.0),
@@ -2236,28 +2251,29 @@ mod tests {
             APPROX,
         )
         .value()
-        .expect("coplanar segment should decide");
+        .expect("coplanar segment should decide")
+        .unwrap();
 
         assert_eq!(
             endpoint.relation,
             SegmentTriangleIntersection::BoundaryTouch
         );
         assert_eq!(
-            endpoint.plane_event.relation,
+            endpoint.plane_event.relation.value().unwrap().unwrap(),
             SegmentPlaneRelation::EndpointOnPlane
         );
         assert_eq!(
-            endpoint.triangle_location,
+            endpoint.triangle_location.and_then(PredicateOutcome::value),
             Some(Triangle3Location::OnVertex)
         );
-        assert_eq!(endpoint.validate(APPROX), Ok(()));
+        assert_eq!(endpoint.validate(APPROX).value().unwrap(), Ok(()));
         assert_eq!(coplanar.relation, SegmentTriangleIntersection::Coplanar);
         assert_eq!(
-            coplanar.plane_event.relation,
+            coplanar.plane_event.relation.value().unwrap().unwrap(),
             SegmentPlaneRelation::Coplanar
         );
         assert_eq!(coplanar.triangle_location, None);
-        assert_eq!(coplanar.validate(APPROX), Ok(()));
+        assert_eq!(coplanar.validate(APPROX).value().unwrap(), Ok(()));
     }
 
     /// Check ray relations for forward crossing, away direction, vertex contact, and coplanarity.
@@ -2639,16 +2655,20 @@ mod tests {
         let crossing =
             classify_segment_triangle3_intersection_report_with_policy(&p, &q, &a, &b, &c, APPROX)
                 .value()
-                .expect("rational crossing should decide");
+                .expect("rational crossing should decide")
+                .unwrap();
 
         let mut forged = crossing.clone();
         forged.relation = SegmentTriangleIntersection::Disjoint;
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(SegmentTriangleValidationError::RelationMismatch)
         );
         assert_eq!(
-            crossing.validate_against_sources(&p, &p3(1.0, 1.0, 2.0), &a, &b, &c, APPROX),
+            crossing
+                .validate_against_sources(&p, &p3(1.0, 1.0, 2.0), &a, &b, &c, APPROX)
+                .value()
+                .unwrap(),
             Err(SegmentTriangleValidationError::SourceReplayMismatch)
         );
 
@@ -2661,11 +2681,19 @@ mod tests {
             APPROX,
         )
         .value()
-        .expect("same-side segment should decide");
+        .expect("same-side segment should decide")
+        .unwrap();
         let mut forged = disjoint;
-        forged.triangle_location = Some(Triangle3Location::Outside);
+        forged.triangle_location = Some(PredicateOutcome::decided(
+            Triangle3Location::Outside,
+            Certainty::Exact,
+            Escalation::Exact,
+        ));
         assert_eq!(
-            relation_from_segment_plane_event(&forged.plane_event, forged.triangle_location),
+            relation_from_segment_plane_event(
+                &forged.plane_event,
+                forged.triangle_location.and_then(PredicateOutcome::value)
+            ),
             Err(SegmentTriangleValidationError::UnexpectedTriangleLocation)
         );
 
@@ -2678,7 +2706,8 @@ mod tests {
             APPROX,
         )
         .value()
-        .expect("coplanar segment should decide");
+        .expect("coplanar segment should decide")
+        .unwrap();
         assert_eq!(
             relation_from_segment_plane_event(
                 &coplanar.plane_event,
@@ -2691,33 +2720,33 @@ mod tests {
             Err(SegmentTriangleValidationError::MissingTriangleLocation)
         );
 
-        let mut unsupported = crossing.plane_event.clone();
-        unsupported.relation = SegmentPlaneRelation::Unknown;
-        assert_eq!(
-            relation_from_segment_plane_event(&unsupported, None),
-            Err(SegmentTriangleValidationError::RelationMismatch)
-        );
-        unsupported.relation = SegmentPlaneRelation::ConstructionFailed;
-        assert_eq!(
-            relation_from_segment_plane_event(&unsupported, None),
-            Err(SegmentTriangleValidationError::RelationMismatch)
-        );
-
         for relation in [
-            SegmentPlaneRelation::Unknown,
-            SegmentPlaneRelation::ConstructionFailed,
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Refined),
+            PredicateOutcome::decided(
+                Err(Problem::DivideByZero),
+                Certainty::Approximate,
+                Escalation::Refined,
+            ),
         ] {
             let mut event = crossing.plane_event.clone();
             event.relation = relation;
-            assert!(matches!(
+            assert_eq!(
+                relation_from_segment_plane_event(&event, None),
+                Err(SegmentTriangleValidationError::RelationMismatch)
+            );
+            assert_eq!(
                 finish_segment_triangle3_report(event, &a, &b, &c, PredicatePolicy::STRICT),
-                PredicateOutcome::Unknown { .. }
-            ));
+                map_outcome(relation, |error| Err(error.unwrap_err()))
+            );
         }
 
         let terminal_point = Point3::new(terminal_zero(), Real::from(1), Real::from(0));
         let mut terminal_event = crossing.plane_event.clone();
-        terminal_event.relation = SegmentPlaneRelation::EndpointOnPlane;
+        terminal_event.relation = PredicateOutcome::decided(
+            Ok(SegmentPlaneRelation::EndpointOnPlane),
+            Certainty::Exact,
+            Escalation::Exact,
+        );
         terminal_event.point = Some(terminal_point.clone());
         assert!(matches!(
             finish_segment_triangle3_report(terminal_event, &a, &b, &c, PredicatePolicy::STRICT,),
@@ -3025,13 +3054,20 @@ mod tests {
         );
 
         let disjoint_plane_event = SegmentPlaneIntersection {
-            relation: SegmentPlaneRelation::Disjoint,
+            relation: PredicateOutcome::decided(
+                Ok(SegmentPlaneRelation::Disjoint),
+                Certainty::Exact,
+                Escalation::Exact,
+            ),
             point: None,
             parameter: None,
             parameter_ratio: None,
             endpoint_on_plane: None,
-            endpoint_sides: [Some(PlaneSide::Above), Some(PlaneSide::Above)],
-            construction_failure: None,
+            endpoint_sides: [PredicateOutcome::decided(
+                PlaneSide::Above,
+                Certainty::Exact,
+                Escalation::Exact,
+            ); 2],
         };
         assert_eq!(
             relation_from_segment_plane_event(&disjoint_plane_event, None),

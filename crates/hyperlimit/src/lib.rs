@@ -898,10 +898,7 @@ pub use predicates::segment::point_on_segment_with_policy_and_facts as point_on_
 /// Includes endpoint contact and preserves uncertainty for a spatial segment.
 ///
 pub use predicates::segment::point_on_segment3_with_policy as point_on_segment3;
-/// Labels a failed crossing construction without its original decision receipt.
-///
-pub use predicates::segment_plane::SegmentPlaneConstructionFailure;
-/// Retains endpoint expressions and event data without their predicate certainty.
+/// Retains the side outcomes and the qualified construction or refusal.
 ///
 pub use predicates::segment_plane::SegmentPlaneIntersection;
 /// Keeps the first plane value and the difference of endpoint values for division.
@@ -915,17 +912,17 @@ pub use predicates::segment_plane::SegmentPlaneRelation;
 pub use predicates::segment_plane::SegmentPlaneValidationError;
 /// Interpolates from supplied plane evaluations without checking for opposite signs.
 ///
-pub use predicates::segment_plane::construct_segment_plane_crossing_from_values_with_policy as construct_segment_plane_crossing_from_values;
+pub use predicates::segment_plane::interpolate_plane_root_with_policy as interpolate_plane_root;
 /// Evaluates an affine combination even for parameters outside the segment.
 ///
 pub use predicates::segment_plane::interpolate_point3;
-/// Builds an event from two spatial turns without retaining their qualification.
+/// Builds an event from two spatial turns with both decision receipts.
 ///
 pub use predicates::segment_plane::intersect_segment_with_oriented_plane_with_policy as intersect_segment_with_oriented_plane;
-/// Trusts supplied sides and expressions to describe the same plane and segment.
+/// Decides both signs from supplied plane expressions before construction.
 ///
 pub use predicates::segment_plane::intersect_segment_with_plane_values_with_policy as intersect_segment_with_plane_values;
-/// Uses explicit plane evaluations and keeps side labels without certainty.
+/// Uses explicit plane evaluations and retains both side receipts.
 ///
 pub use predicates::segment_plane::intersect_segment_with_plane_with_policy as intersect_segment_with_plane;
 /// Computes the signed linear expression without dividing by the normal length.

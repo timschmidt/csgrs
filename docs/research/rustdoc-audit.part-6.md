@@ -21151,3 +21151,85 @@ digest `741bd703d0bee3c84d9332dd76cbb1184b7a0bc81e737b0ae1930a2958dca902`).
 - Whole-file SHA-256 `crates/hyperlimit/tests/adversarial_predicates.rs` `a618424c614117112c9ef03c8ec0da2923bf319ace5c46f46757e8e54977a299`
 - Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `bd80021b603d709827cabaf810145c58fdb786dca29f4002bda103091e47e4b9`
 - Whole-file SHA-256 `crates/hyperlimit/src/predicates/segment_plane.rs` `ecff60131a7ada2ea8740e722821af71dccabb6443915a551723a50c3e1e36a6`
+
+## Segment crossing receipts (31 December 2026)
+
+Hyperlimit owns P3, P4, P6, P8–P10 and P19 for Real segment
+endpoints and point-defined, explicit or supplied plane expressions.
+P35 and P37 cover the regressions and the
+[caller migration](../MIGRATIONS.md#segment-crossings-and-triangle-reports-2026-12-31).
+Reviewed the generated property suite through its integer generators,
+invariance checks, incidence, convex and contact cases. Rechecked changed
+regions of the eight previously reviewed versions below, including the
+atlas sweep, replay paths, public exports and fuzz assertions. Benchmark
+review covers the changed registrations and their inputs only.
+
+Three controls failed on `e3cbb301b`.
+
+- The values 1 and 2 with opposing caller labels produced a proper
+  crossing at −1. Both signs now come from the values. The unrestricted
+  interpolator still returns the extrapolated root.
+- Negating both retained terms preserved the quotient and passed
+  validation. Local validation now also compares the first side with
+  the numerator. Point coordinates and source association require
+  separate evidence. Structural replay compares receipts as well as
+  expressions and can reject a different representation of the same
+  geometry.
+- For δ = 10⁻²⁰⁰⁰, exp(π + 2δ) − exp(π + δ) is positive. Replaying
+  a segment starting at that height returned unqualified success for
+  both an unresolved strict event and a terminal endpoint event.
+  A strict refusal now keeps the hint and stage. Both sides remain
+  available. Local checks inherit the qualification of a terminal
+  construction. Strict source replay of that record stays unresolved.
+
+The triangle report joins containment with the plane decision.
+Division failure carries the scalar problem separately from Unknown.
+The vertical property checks the expected point and location against
+integer halfplanes under both policies, even on misses. The 512-case
+segment report benchmark requires certified local validation and the
+expected relation on each input. Its workload changed. Existing dispatch
+assertions and the separate benchmark trace comparison passed. The
+[layout probes](feature-tradeoffs.md#segment-crossing-receipts-31-december-2026)
+record eight more inline bytes for each report on this host.
+
+Workspace formatting and focused Clippy passed. Library runs passed
+304 default, 331 all-feature and 304 minimal tests. The all-feature
+run passed 546 tests including the library. Eleven doctests, six README
+snippets and sixteen benchmark smoke cases passed. Both E0506 checks
+and their controls passed. Rust 1.95 and WASI each passed 83 selected
+tests, nightly 89. The address-sanitized target replayed 36 packets.
+The atlas passed 17 tests and reported Exact on all 28 quick crossings
+across integer, rational, algebraic and transcendental inputs.
+
+Public, private and hidden library Rustdoc built with warnings denied
+in three configurations. Checked rendered signatures and decision
+contracts. Expanded checks found 331 documented unit tests and 137
+integration tests in the selected targets, plus 17 atlas tests.
+Hidden inventories counted 349 derived members without direct prose,
+355 with all features. Raw hidden checks flagged 23 compiler Eq
+methods per view. Separate generated notes verified. Private benchmark,
+atlas and quickstart links passed. Private fuzz docs built. Generated
+fuzz entry points still require separate review.
+
+All 1,302 block locals had literal docs. Of 106,552 parsed declarations,
+104,556 had literal docs, 1,993 had inner module docs and three included
+READMEs. All 115 integration digests matched. Nine new or refreshed
+reviews bring Hyperlimit to 46 of 73 and the repository to 1,369 of
+3,664 current Rust versions. The CORE report matched archived serial
+failures and controls, R9, C3 and T5. No new upstream finding.
+Full workflows remain waived.
+
+Local evidence branch `rustdoc-segment-plane-20261231` at
+`e688cb3168de2918ca0ae9a93a5e7f325876021d` retains
+`docs/evidence/2026-12-31-segment-plane` (88 files, 712,635 bytes,
+digest `147946d52ade6d2360403de1841c850f28f4cd38e4e0c44325561a10fed8baa9`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/segment_plane.rs` `2b0616d05fb80b2dff7577407d601b746604571418bf12bc8fb32ea715ee487d`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/triangle.rs` `3e84976bc2be755539eafc1eb34f8e3dc3fe1c9881baf0a7ee06312a22f6bef0`
+- Whole-file SHA-256 `crates/hyperlimit/src/lib.rs` `2596bf3c662d0fb9808c9d5dc4dc5b3233df4a4a893f3183c7e34200b5207b36`
+- Whole-file SHA-256 `crates/hyperlimit/tests/repeated_symbolic_products.rs` `cee0d3da18882245796ca84635203fdda1b679169fa871524ac3810d016a77f0`
+- Whole-file SHA-256 `crates/hyperlimit/tests/adversarial_predicates.rs` `cf145a4f98fea4db7d93c36a17dfd36e527242b9c3b40934046abfe55a0e4a18`
+- Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `786b21f90fbd8bb423771f2478b5f72d19588a2b3a89d7ea93c8f25862cf23ba`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas.rs` `038ee9a067d8b71ff72b2283b961605f2a2d7d920e4846d278c6c1ec6f002d27`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas/tests.rs` `1a8062edf1ba56bfacb937602ccbe35c09549c3007de872fbeeee4b23285fe0d`
+- Whole-file SHA-256 `crates/hyperlimit/tests/adversarial_props.rs` `68f8452773ce4df7180e52cd5cd62f531dd55aece29222e40342d31c37c72d2c`
