@@ -314,10 +314,9 @@ impl RadicalTower {
     /// A guard failure or unrecognized form leaves the source unchanged.
     fn divided_atan_coordinate(
         &mut self,
-        argument: &Computable,
+        (rotation, depth): (AtanRotation, u64),
         sine: bool,
     ) -> Option<RadicalElement> {
-        let (rotation, depth) = AtanRotation::from_angle(argument)?;
         let (swap, sin_sign, cos_sign) = quarter_turn_signs(&rotation.pi_multiple, false)?;
         let mut quadrant = (rotation.pi_multiple * Rational::new(2)).to_big_integer()?;
         let q = rotation.tangent;
@@ -493,7 +492,15 @@ fn radical_tower_sign_of(value: &Computable) -> Option<RealSign> {
                     Approximation::PrescaledSin(_)
                 );
                 let argument = AtanRotation::bounded_argument(argument)?;
-                if sine && let Some(angle) = argument.pi_rational_multiple() {
+                let scaled = match ScaledAngle::read(&argument) {
+                    Some(angle) => Some(angle.resolve()?),
+                    None => None,
+                };
+                let pure_pi = || match &scaled {
+                    Some((pi, terms)) => terms.atoms.is_empty().then(|| pi.clone()),
+                    None => argument.pi_rational_multiple(),
+                };
+                if sine && let Some(angle) = pure_pi() {
                     let root_sign = if angle == Rational::fraction(1, 8).expect("eight is nonzero")
                     {
                         -1
@@ -511,7 +518,11 @@ fn radical_tower_sign_of(value: &Computable) -> Option<RealSign> {
                         .scale(&Rational::fraction(1, 4).expect("four is nonzero"));
                     tower.square_root(radicand)?
                 } else {
-                    tower.divided_atan_coordinate(&argument, sine)?
+                    let rotation = match scaled {
+                        Some((pi, terms)) => AtanRotation::from_terms(pi, terms)?,
+                        None => AtanRotation::from_angle(&argument)?,
+                    };
+                    tower.divided_atan_coordinate(rotation, sine)?
                 }
             }
             Approximation::Negate(value) => child(value)?.neg(),

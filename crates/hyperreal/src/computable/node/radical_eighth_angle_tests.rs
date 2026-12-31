@@ -347,6 +347,141 @@ mod radical_eighth_angle_tests {
         }
     }
 
+    /// A common tiny scale distributes over a sum. Both distributive
+    /// forms cancel exactly even at the minimum representable exponent.
+    /// Retain the unscaled triangle and distinguish a remaining tiny term.
+    #[test]
+    fn angle_scale_distributed_cancellation() {
+        let a = atan_ratio(3, 4);
+        let b = atan_ratio(5, 12);
+        let tiny = |v| raw(Approximation::Offset(v, i32::MIN));
+        let difference = add(tiny(add(a.clone(), b.clone())), neg(tiny(a.clone())));
+        let remainder = add(a.clone(), difference);
+        let other = raw(Approximation::PrescaledCos(remainder.clone()));
+        assert_eq!(other.radical_tower_sign(), None);
+        assert_rotation(add(remainder, neg(tiny(b))), 3, 4, 5);
+    }
+
+    /// A shift on the rational multiplier and one on the angle must
+    /// cancel before constructing their powers, regardless of factor order.
+    #[test]
+    fn angle_scale_product_and_sum_limits() {
+        for (s, t) in [(i32::MIN, i32::MAX), (i32::MAX, i32::MIN)] {
+            let a = atan_ratio(3, 4);
+            let b = atan_ratio(5, 12);
+            let factor = raw(Approximation::Offset(number(-2), s));
+            let angle = raw(Approximation::Offset(add(a.clone(), b.clone()), t));
+            for product in [
+                mul(factor.clone(), angle.clone()),
+                mul(angle.clone(), factor.clone()),
+            ] {
+                assert!(ScaledAngle::read(&product).is_some());
+                assert_rotation(product, -56, 33, 65);
+            }
+            let huge = raw(Approximation::Offset(a.clone(), s));
+            let residual = add(huge.clone(), b.clone());
+            assert!(ScaledAngle::read(&residual).unwrap().resolve().is_none());
+            for leaf in [
+                Approximation::PrescaledSin(residual.clone()),
+                Approximation::PrescaledCos(residual),
+            ] {
+                let value = raw(leaf);
+                assert_eq!(value.radical_tower_sign(), None);
+                assert_eq!(value.radical_tower_sign(), None);
+            }
+            let doubled = raw(Approximation::Offset(huge.clone(), 1));
+            let triple = raw(Approximation::LinearCombination3(
+                LinearCombination3 {
+                    coefficients: [huge, doubled, a],
+                    values: [Rational::new(2), Rational::new(-1), Rational::one()],
+                }
+                .into(),
+            ));
+            assert!(ScaledAngle::read(&triple).is_some());
+            assert_rotation(triple, 3, 4, 5);
+        }
+    }
+
+    /// For odd n, (2^n + 1)/3 is an odd integer. Adding that many
+    /// turns before halving reverses the first-quadrant half angle.
+    /// The adjacent even n leaves a third, outside the projection.
+    #[test]
+    fn angle_scale_turn_parity_after_division() {
+        let tau = raw(Approximation::Constant(SharedConstant::Tau));
+        for n in [257, i32::MAX - 1, i32::MAX] {
+            let turns = add(raw(Approximation::Offset(tau.clone(), n)), tau.clone());
+            let third = raw(Approximation::Ratio(Rational::fraction(1, 3).unwrap()));
+            let base = add(mul(turns, third), atan_ratio(3, 4));
+            let half = raw(Approximation::Offset(base, -1));
+            assert!(ScaledAngle::read(&half).is_some());
+            for (leaf, expected) in [
+                (Approximation::PrescaledCos(half.clone()), 3),
+                (Approximation::PrescaledSin(half.clone()), 1),
+            ] {
+                let residual = add(
+                    mul(raw(leaf), raw(Approximation::Sqrt(number(10)))),
+                    number(expected),
+                );
+                let sign = (n % 2 == 1).then_some(RealSign::Zero);
+                assert_eq!(residual.radical_tower_sign(), sign);
+                #[cfg(feature = "serde")]
+                {
+                    let bytes = serde_json::to_vec(&residual).unwrap();
+                    let copy: Computable = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(copy.radical_tower_sign(), sign);
+                    assert_eq!(serde_json::to_vec(&copy).unwrap(), bytes);
+                }
+            }
+        }
+    }
+
+    /// Adding a full turn to π/8 or 3π/8 changes neither sine.
+    /// A rational translation must cancel exactly before this route
+    /// can consume the remaining pure π coefficient.
+    #[test]
+    fn angle_scale_eighth_angles_and_translation() {
+        let pi = raw(Approximation::Constant(SharedConstant::Pi));
+        let full = raw(Approximation::Offset(pi.clone(), i32::MAX));
+        let tiny = raw(Approximation::Offset(number(1), i32::MIN));
+        for n in [1, 3] {
+            let base = raw(Approximation::Offset(mul(number(n), pi.clone()), -3));
+            let displaced = add(add(base, neg(full.clone())), tiny.clone());
+            assert!(ScaledAngle::read(&displaced).unwrap().resolve().is_none());
+            assert_eq!(
+                raw(Approximation::PrescaledSin(displaced.clone())).radical_tower_sign(),
+                None
+            );
+            let restored = add(displaced, neg(tiny.clone()));
+            let sine_leaf = raw(Approximation::PrescaledSin(restored));
+            let difference = add(sine_leaf, neg(sine(n.into(), 8)));
+            assert_eq!(difference.radical_tower_sign(), Some(RealSign::Zero));
+        }
+    }
+
+    /// Charge one denominator clearing per grouped operand. The second
+    /// attempt reuses the declined root without reconstructing its scale.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn angle_scale_decline_is_local_to_the_root() {
+        use crate::dispatch_trace as trace;
+        let angle = atan_ratio(3, 4);
+        let huge = raw(Approximation::Offset(angle.clone(), 1_048_576));
+        let bad = raw(Approximation::PrescaledCos(add(
+            huge.clone(),
+            angle.clone(),
+        )));
+        for expected in [1, 0] {
+            trace::reset();
+            assert_eq!(trace::with_recording(|| bad.radical_tower_sign()), None);
+            let paths = trace::take_trace();
+            assert_eq!(
+                paths.path_count("rational", "common-scale", "clear-denominator-slice"),
+                expected
+            );
+        }
+        assert_rotation(add(add(huge.clone(), angle), neg(huge)), 3, 4, 5);
+    }
+
     /// atan(2)+atan(3) = 3π/4 since the product direction is (-5,5).
     /// Reconstruct the half angle and its reflection across the real axis.
     /// Adding a full turn before halving must negate both coordinates.

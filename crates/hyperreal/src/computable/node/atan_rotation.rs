@@ -29,9 +29,8 @@ impl AtanRotation {
     /// extreme shifts can cancel. The 64-level scan fits in i64.
     ///
     /// Return a temporary reduced argument only for nested shifts. Leave
-    /// products and sums to the ordinary readers, since their coefficients
-    /// can cancel. This is a local check on a single atom, not a bound on
-    /// all allocations in compound angle recognition.
+    /// products and sums to [`ScaledAngle`] and the ordinary readers, since
+    /// their coefficients can cancel. This is a local check on a single atom.
     fn bounded_argument(argument: &Computable) -> Option<std::borrow::Cow<'_, Computable>> {
         use std::borrow::Cow;
         let mut child = argument;
@@ -144,6 +143,13 @@ impl AtanRotation {
                 terms.insert_atom(atom.atan_argument()?, weight);
             }
         }
+        Self::from_terms(pi, terms)
+    }
+
+    /// Compose grouped atan operands after either Laurent or sparse
+    /// linear projection. The π coefficient may differ by an even integer
+    /// in the original angle, before clearing its dyadic denominator.
+    fn from_terms(pi: Rational, terms: RadicalCoefficient) -> Option<(Self, u64)> {
         let mut depth = pi.dyadic_denominator_shift()?.saturating_sub(1);
         for (_, weight) in &terms.atoms {
             depth = depth.max(weight.dyadic_denominator_shift()?);

@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sparse angle coefficients (31 December 2026)
+
+Keep the [sparse projection](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026).
+The exact projection now handles distributed cancellation at the minimum
+signed shift. For a two-atan cosine query with one shift of magnitude
+1,048,576, the requested heap fell from 131,936 bytes for either sign to
+744 for a positive shift and 536 for a negative one. These are debug
+observations on prebuilt inputs. Ordinary angles now pay for an extra
+bounded scan. Large shifts on supported forms can require a common
+denominator and modular arithmetic. Other forms retain the ordinary
+reader's costs. Check shared graphs, traversal costs and denominator
+growth at the next phase review.
+
 ### Rational arctangent rotations (31 December 2026)
 
 Keep the [rotation proof](rustdoc-audit.part-6.md#rational-arctangent-rotations-31-december-2026).

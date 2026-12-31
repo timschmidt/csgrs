@@ -2,6 +2,13 @@
 
 ## [0.14.0] - Unreleased
 
+### Shifted angle coefficients
+
+- Keep large binary shifts separate while proving signs of sine and
+  cosine for recognized linear angles. Cancel distributed terms and
+  preserve turn parity through half angles. Other expression shapes can
+  still expand large powers of two.
+
 ### Arctangent rotations
 
 - Extend `Real::radical_tower_sign` to sine and cosine of recognized

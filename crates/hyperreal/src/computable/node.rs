@@ -84,6 +84,8 @@ include!("node/ring_trig_relations_tests.rs");
 include!("node/cyclotomic_zero.rs");
 include!("node/cyclotomic_zero_tests.rs");
 include!("node/quadratic_tower.rs");
+include!("node/angle_scale.rs");
+include!("node/angle_scale_tests.rs");
 include!("node/atan_rotation.rs");
 include!("node/radical_tower.rs");
 include!("node/radical_eighth_angle_tests.rs");

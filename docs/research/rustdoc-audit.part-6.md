@@ -17577,3 +17577,126 @@ digest `aad17da32595f410685deba9d6f14145058b6386ab5a2d7b4a1abe2c01d02a39`).
 - Whole-file SHA-256 `crates/hyperreal/src/computable/node/integral_atan_range_tests.rs` `d58b5604c1a22d97f02d59de70b85d539d825d57856e11b4b592df1bd0d804ad`
 - Whole-file SHA-256 `crates/hyperreal/src/computable/node/integral_atan_facts_tests.rs` `8f743f93b922ca41b123e87d50e4f1001b3249a1d464384ebadd17e826e44dd5`
 - Whole-file SHA-256 `crates/hyperreal/src/computable/node/trig_range_proof_tests.rs` `7a1e9a3efd1b189b6f116a2641cdb2108416518a1f8c11f22a9c2a956f9beb95`
+
+## Sparse angle coefficients (31 December 2026)
+
+### Compound shifts and the proof boundary
+
+On `a012f07d21e548ad2fd435798f8081bbb218f42d` the existing 94 focused
+tests passed. With a and b the principal arctangents of 3/4 and 5/12
+and s the minimum i32, the new raw test failed to prove the 3–4–5
+coordinates for `a + 2^s (a+b) − 2^s a − 2^s b`. Omitting the last
+term must still decline. A first implementation missed the shift on
+the scalar in a product. Both factor orders now recover the signed
+rotation even when the shifts sum to −1 across the i32 limits.
+
+Hyperreal owns these temporary proofs for defined graphs (P1–P6,
+P8–P11). No source graph, public signature, serialized tag, policy or
+resolver order changes. The unary guard still runs first. For a shift
+of magnitude at least 256 the linear reader can collect sums,
+negations, binary scales, products with a possibly shifted or negated
+rational leaf and three-term linear forms. Leaves include rational
+translations, π, τ and principal atan. Group atan terms by structural
+operand identity and require translations to cancel. Scan and collection
+each have 64 levels and 512 visits including repeated visits. A shape
+or traversal miss leaves the original readers available, with their
+allocation costs. Once collected, failed coefficient admission declines
+without expanding a rejected scale.
+
+Clear a common positive denominator D within each weight. Scale by
+2¹⁰, or by 2¹¹ for a multiplier of π. Below grid zero, carry signed
+digits from the smallest exponent upward. Any nonzero discarded bit
+would survive all higher digits, excluding integrality. Above the grid
+an admissible atan numerator has magnitude below D times 2²⁶⁶.
+Before shifting a high part down to the next digit, bound the largest
+possible cancellation by the sum of all digit magnitudes. Reject a bit
+length larger than that combined bound permits. For π use residues
+modulo 4096 D for the final angle, preserving odd denominators and
+the sign change when a full turn precedes halving. Require exact
+division by D, then apply the existing joint limits on weights,
+tangents and radicals. Denominator growth, comparisons and nested work
+remain outside a total budget. There is no new stop poll or typed
+reason for a declined optional proof.
+
+### Reviewed sources and validation
+
+Read 19 files (4,180 lines) including five updated versions. Checked
+the node includes, sparse and ordinary angle readers, tower consumer,
+public limits and the raw and independent tests. Checked the computable
+and approximation facades and constant documentation against fresh
+construction, cache ownership and interrupted returns. Reviewed integer
+scaling and cache tests for signed halfway cases, 65,536-bit inputs,
+extreme grid gaps and eight writers. Checked the 16,995 integer/precision
+pairs, exact exponent-pair oracle, magnitude/sign separation and packed
+facts, including delayed unresolved writes. Reviewed the 257-prefix
+root enclosure, demand saturation, stop/retry, exponential reduction
+and coarse trig samples. Checked the Chudnovsky sample grid, 4,151
+factorial thresholds, 93 directed e enclosures and 315 negative-tail
+threshold pairs.
+
+- Exact dense rationals checked 4,680 weight cases. Regressions cover
+  signed carry, distributed cancellation, pure eighth angles, odd
+  division before halving and JSON replay. A rejected shared root
+  cleared one denominator on its first query and none on repeat.
+  All seven new tests passed under a 240,000 KiB address-space limit.
+  Independent integer rotations still matched 288 coordinates and
+  576 more half-angle signs and squares.
+- For cosine of `2^s atan(1/5) + atan(3/4)` with s = ±1,048,576,
+  requested heap fell from 131,936 bytes for either sign to 744 for
+  positive and 536 for negative. The same final amounts held at
+  magnitudes 512, 4,096 and 65,536. These debug probes exclude graph
+  construction. No lifetime memory or speed claim.
+- Stable passed 1,830 selected tests plus eight reduced-feature constant
+  and exponential tests. Four pre-existing allocation stresses stayed
+  ignored. Rust 1.95 and nightly each passed 151 focused units and four
+  point tests. Formatting and affected Clippy passed. Release Hypercurve
+  and Hyperbrep passed 133 tests. WASI passed four point and three cone
+  tests. These downstream runs used the same production code before the
+  final two scalar tests. The direct Hyperreal WASI unit build failed in
+  wait-timeout 0.2.1 (missing imp). A separate WASI executable ran all
+  21 original test bodies from the two angle suites in a disposable copy.
+- Nightly all-feature public/private Rustdoc, field, generated-method
+  and link checks passed on 141/806 Hyperreal and 628/1,023 Hyperlimit
+  pages. Expanded documentation covered 1,286/1,286 scalar tests and
+  4/4 point tests. Scans found 1,301/1,301 block locals and literal docs
+  on 104,292/106,249 declarations. The rest resolved to 1,954 inner
+  comments and three README inclusions. All 115 integration digests
+  matched. CORE still matches 40 archived failures, four controls
+  and five R9 entries. No new CORE execution or finding. Full workflows
+  remain waived.
+
+### Extreme grid probes
+
+In a separate scratch build on this patch, four isolated child probes
+ran with 180,000 KiB address spaces and 15-second deadlines.
+Planning e at the minimum i32 and rounding zero there both overflowed
+on negation. At the maximum i32 the e kernel requested 268,435,464 bytes
+to obtain zero. Converting a zero interval endpoint on the finest grid
+requested 268,435,472 bytes. Both allocation requests failed under the
+cap. See next.rs and endpoint.log. These findings are independent of
+angle projection.
+
+Local evidence branch `rustdoc-scales-20261231` at
+`03e276fe1f7d69d5ed476f637929ece3f5fcaedf` retains
+`docs/evidence/2026-12-31-scales` (92 files, 292,398 bytes,
+digest `450c0d3c0e5db2c19abd968f054e3cb617ab7b0e9f0673f6ad62105437072278`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node.rs` `ee053f63190e8cb349402a199cc81ba93055bab35726eed37c015eda9b8f9329`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/atan_rotation.rs` `58fc363655c6ca3073514c61345a38b900ff97d1920217b16163fffa140a5dfb`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/radical_eighth_angle_tests.rs` `9f63f07e4b7ceb52260205db762111b9e848dd147d12934541d7c281b9dcd81c`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/radical_tower.rs` `9ec3a190c4efe3af0c08469f6c6b0fdefdc5af871c9391057ca569d0a103fd72`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/quadratic_tower_sign.rs` `b1953404746c39552b3b174d95cb60fdd7e69b97d0c38f134dc4abfd96014cfd`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/angle_scale.rs` `f8d33b26ab9e2024f969ef5dfa0df849bd3b870a89bfd7109b5375327c2230fa`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/angle_scale_tests.rs` `b35a39be58273c4b5bb1b00cdb156b26ae292aa2fab0081521d861eb9b1fbe69`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/scale.rs` `712f07e16b386d450bce5e5c161f0f7fa35eddd65108bc6e886e7ba1d3e8d052`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/precision_boundary_tests.rs` `f1660b608f8337defe5ee399706edb151c0d1c7d1abc20e297d1c6466c00cab2`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/cache_rescale_tests.rs` `2f7d98782173ae16f44259b35332efd86f24341b9a3deb37900c900d559f5cb3`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/magnitude_boundary_tests.rs` `e00e770cf9a4c43628dbecd6fc8b57dcd74d8170c9e232ce46e5d4a7e5fb69ee`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/exact_sign_cache_tests.rs` `9e9f4345c43e827c117da5e788a3f38a38bb8fcba95db39c6b875bce94c3dcb9`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/linear_demand_tests.rs` `d41f68aa7c43947f0bdf0e734ec780a93caa94a674cb57ad6ab5b03f302535a6`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/range_reduction_tests.rs` `b6994336bd9669e0d62191c9bf610cd13fbf71ee0297db5e6feb70f31e91cb97`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/mod.rs` `3c57578fc59a2ac11ec5dcbecf8ee45f7c67cd672d572c7eee566b95de87fe8d`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/constants.rs` `aac9a8e97e505a6541ea1b643160c557741d5a317aa5f9fb244eed95dcf1b530`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation.rs` `d8dad123aeb0140bcaa3e22e52863b21d503449a870e4c445daa007462989713`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/e_plan_tests.rs` `e0c2c02974e2c4d73b089b3a08fabd53307cabd3bfe776425d5ccacf4aabd071`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/exp_tail_tests.rs` `a7858275d482661fa4d8421b38518988854602a684d389e4eb925a2f5f90d6fe`

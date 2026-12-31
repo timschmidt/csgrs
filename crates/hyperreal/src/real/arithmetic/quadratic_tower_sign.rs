@@ -122,15 +122,22 @@ impl Real {
     /// carries signed quarter turns through addition and halving, so a
     /// full turn before division by two reverses both coordinates.
     ///
-    /// The retained Laurent form must expose at least one arctangent
-    /// after collection. With the least common dyadic scale cleared,
+    /// The sum must expose at least one arctangent after collection.
+    /// With the least common dyadic scale cleared,
     /// the absolute arctangent weights have at most 256 bits in total.
     /// Input and composed tangents each have at most 4,096 canonical
     /// numerator plus denominator bits. The Laurent reader and the
     /// radical tower can decline earlier under their own limits.
+    ///
     /// Shifts and negations on a single arctangent are checked before
-    /// expanding its binary weight. Compound angles can still allocate
-    /// large intermediate coefficients before these checks.
+    /// expanding its weight. For linear sums with a binary shift of
+    /// magnitude at least 256, a separate projection collects shifted
+    /// rational factors before expanding them. It preserves cancellation
+    /// and reduces only whole turns of the final angle. Its scan and
+    /// collection each allow 64 levels and 512 visits, counting repeated
+    /// subexpressions. If the graph falls outside that grammar or traversal
+    /// allowance, the ordinary readers can still form large coefficients.
+    /// Common denominators and intermediate products have no total size cap.
     /// A decline returns `None` and leaves the symbolic representation intact.
     ///
     /// As with [`Self::quadratic_tower_sign`], zero/rational cases return directly and the
