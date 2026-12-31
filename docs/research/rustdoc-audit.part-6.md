@@ -22962,3 +22962,85 @@ digest `8a76bbef479ebc0e65ba91d3a301821e4e4bbc776cf8a506503cbdf178c49e8c`).
 - Whole-file SHA-256 `crates/comparisons/src/lines.rs` `f3c7fa42266b08940ed6fd78deee528e9eff4b9ceff94aedc059eca8f809d635`
 - Whole-file SHA-256 `crates/comparisons/src/spatial.rs` `618bf8495aa4c82f5627f51b03315ec5943a56e2eac4ede72fd7236a23e243c2`
 - Whole-file SHA-256 `crates/comparisons/tests/singleton_segments.rs` `ba71baee1bdb9fd629c757211d6d17b81c65b511c9d7900cb66f607be74ab9b3`
+
+## Hyperpath PCB clearance (31 December 2026)
+
+Reviewed eight files against
+`673b85388cc1edec94d79c06cc309945669c76ba`. Hyperpath owns the
+swept trace, net and layer rules, board containment and via fabrication
+reports. Hyperlimit supplies certified scalar comparisons, incidence
+and point-to-segment threshold decisions (P4, P6, P8–P11, P35–P37).
+Followed callers in routing, shape-specific checks and the shared
+test inputs. No whole-file credit for those additional excerpts.
+Both policies disable terminal approximation in these checks.
+The existing API expects nonnegative clearances in board units.
+
+The parent passed 28 certainty and 23 selected trace tests. Four new
+tests failed. Circular pads, via lands and orthogonal boards returned
+Unknown for a diagonal with exact positive clearance. An unresolved
+radius sign hid a provable violation. Retained all four regressions.
+
+- Kept axial gaps and used closed-segment projection for a diagonal
+  against a circular pad. The same rule consumes via lands and drills
+  after their span and diameter checks. The center (2,11) projects onto
+  (6,8) on the segment from (0,0) to (12,16). A width of two leaves
+  two units to a diameter-four land and three to its diameter-two drill.
+  The tests reverse traversal, exercise both caps, preserve same-net
+  and layer exemptions, reject tangency, and distinguish a rational
+  excess of 2⁻⁶⁰⁰ from an unresolved symbolic one of 2⁻²⁰⁴⁸.
+- Extended the orthogonal board rule to straight traces at any angle.
+  The open segment between distinct endpoints must remain strictly
+  inside. This excludes a touch at a reflex vertex along the way.
+  Test boundary chords by their midpoint after checking incidence.
+  For disjoint segments a closest pair includes an endpoint. Compare
+  the four candidate squared distances directly with the squared
+  limit. No ordering among candidates is needed. An unknown incidence
+  cannot certify clearance. A failing endpoint can still reject it.
+- For disk and capsule containment, a center distance greater than
+  the absolute remaining radius proves failure for either sign.
+  A square within the limit still needs a proved nonnegative radius.
+  Replayed both signs around zero for traces and circular pads.
+
+The separate consumer tried all 1,764 directed nonaxial chords of a
+seven by seven grid per policy. Integer parameter clipping against a
+forbidden quadrant predicted 834 rejected and 930 accepted board
+chords. Minimizing a scaled integer quadratic predicted 796 disk
+contacts, 544 spacing violations and 424 clearances. Both sets of
+predictions matched. Three fresh processes of the same debug executable
+completed in 493–537 ms with 5,264–5,272 KiB peak RSS. This includes
+the integer checks and startup. It gives no comparative speed or
+allocation result. Both policies used seven axial and five diagonal
+rational comparisons on the recorded pad fixtures, 142 and 128 on
+the rectangle, and no approximate sign decisions.
+
+Passed 745 all-feature Hyperpath tests including doctests, 31 default
+PCB tests and 33 traced PCB tests each on Rust 1.95 and WASI. All 196
+benchmark smoke rows completed. Formatting, targeted Clippy, stable
+private docs, 84 Hypercircuit routing tests and 41 HyperDRC track tests
+passed. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived observations. No new upstream issue was identified.
+Full workflows were waived.
+
+Nightly private and public checks passed on 1,367 and 591 library pages,
+1,247 fields and 1,236 and 1,071 derived methods. Checked rendered
+contracts and expanded unit and integration tests. The hidden unit build
+still lacks direct prose for 60 generated Eq checks. Verified the
+supplement separately. The source scan resolved 2,000 module declarations
+and three README inclusions beyond 104,736 literal items in 106,739
+parsed declarations. All 1,303 local declarations and 115 integration
+digests passed. Whole-file versions now cover 29 of 116 Hyperpath Rust
+files.
+
+Local evidence branch `rustdoc-pcb-20261231` at
+`ba26e44b693e93f93e06f5056e3327bc455e31a3` retains
+`docs/evidence/2026-12-31-pcb` (81 files, 292,667 bytes,
+digest `4e044608d06d57f391d64b84527d6b8e8b06f78f464cc7011e41ecee444806e0`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/pcb.rs` `1ed1a357880c55e132b3da1f449c5ae9fc71e546981680c318de65da54c9a49a`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_shared.rs` `c2d7fe4eee60917ce5f5787097e550f75773b9c02675eeda7edd6a5abe55dd48`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb/drill_policy.rs` `13d1f3f68df2aa55069a882ddb05b1fb5716c2027a7a6cd20ef4381420cb9237`
+- Whole-file SHA-256 `crates/hyperpath/tests/pcb_clearance_certainty.rs` `51083aa7a68380a8270ade0891e8d4e95d9d225a1f687b478eac3f4c57474903`
+- Whole-file SHA-256 `crates/hyperpath/src/swept.rs` `0a2b404ea95891f1927aef30143c0d2f277535b4f3de60441822083147dfd586`
+- Whole-file SHA-256 `crates/hyperpath/tests/pcb_diagonal.rs` `19f9abbc61d490f57c5cbc70f79ad914c850eaa86f8913986f6fe1f7f37d3029`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_circular_board.rs` `195834529f6bb1480c7af2fd0bb6b5b2aca24fa4b220533d59a922dd089d804e`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_obround_board.rs` `3bff903755b602e167b9d691c7274515b031072ef59871aa77a7bee302faa904`

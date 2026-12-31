@@ -6,20 +6,24 @@
 //! This module starts that boundary for straight trace segments. See Lee,
 //! "An Algorithm for Path Connections and Its Applications," *IRE
 //! Transactions on Electronic Computers* 1961, and Hightower, "A solution to
-//! line-routing problems on the continuous plane," DAC 1969. Rule reports certify individual geometric comparisons for nonnegative clearance
-//! requirements. An undecided predicate can leave a rule or its optional gap unknown.
+//! line-routing problems on the continuous plane," DAC 1969.
+//!
+//! Supply nonnegative clearances in the units of the retained coordinates.
+//! Rule checks disable terminal approximation. An undecided predicate can
+//! leave a rule or its optional gap unknown.
 
 use std::cmp::Ordering;
 
 use hyperlimit::{
     Escalation, Point2, PredicateOutcome, PredicatePolicy, RefinementNeed, SegmentIntersection,
-    classify_segment_intersection_with_facts, compare_reals,
+    classify_segment_intersection_with_facts, compare_point_segment2_distance_squared,
+    compare_reals,
 };
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::pcb_shared::{
-    classify_margins, classify_swept_distance, pad_margin_report, segment_segment_distance_squared,
-    update_minimum_distance,
+    classify_margins, classify_swept_distance, pad_margin_report, point_segment_distance_squared,
+    segment_segment_distance_squared, update_minimum_distance,
 };
 use crate::segment::{Axis, LinePathSegment, real_sign_with_policy};
 use crate::swept::SweptLineSegment;
@@ -205,7 +209,7 @@ pub struct PcbTraceFacts {
     pub exact: RealExactSetFacts,
     /// Trace width class.
     pub width_class: TraceWidthClass,
-    /// Whether this trace is axis-aligned.
+    /// Certified centerline axis, with horizontal chosen for a stationary trace.
     pub axis_aligned: Option<Axis>,
 }
 
@@ -550,7 +554,10 @@ impl PcbConvexBoardOutline {
 }
 
 impl PcbOrthogonalBoardOutline {
-    /// Construct a simple orthogonal board outline under an explicit predicate policy.
+    /// Retain a simple horizontal and vertical loop in either winding.
+    /// The closing edge is implicit. Consecutive edges may subdivide a wall.
+    /// Reject insufficient vertices, zero area, invalid edges, intersections
+    /// and unresolved admission predicates even under a permissive policy.
     pub fn new(vertices: Vec<Point2>, policy: PredicatePolicy) -> Result<Self, BoardContourError> {
         let policy = policy.certified_only();
         if vertices.len() < 3 {
@@ -854,7 +861,9 @@ const fn inclusive_layer_count(start: TraceLayer, end: TraceLayer) -> u32 {
 }
 
 impl PcbViaStack {
-    /// Construct a via stack under an explicit predicate policy.
+    /// Retain a circular land over an ordered inclusive span with no drill data.
+    /// Reject reversed layers or a negative or unresolved diameter. Board
+    /// layer count and fabrication limits are checked separately.
     pub fn new(
         net: NetId,
         start_layer: TraceLayer,
@@ -877,7 +886,9 @@ impl PcbViaStack {
         })
     }
 
-    /// Construct a plated drilled via stack under an explicit predicate policy.
+    /// Retain a plated drill under the same layer and diameter checks as
+    /// [explicit drill intent](Self::with_drill_intent). A zero drill is
+    /// retained and will fail the aspect rule for positive board thickness.
     pub fn with_drill(
         net: NetId,
         start_layer: TraceLayer,
@@ -900,7 +911,8 @@ impl PcbViaStack {
     }
 
     /// Construct a drilled via stack after certifying both diameters are nonnegative.
-    /// The given intent determines how fabrication rules consume the retained drill.
+    /// Reject reversed spans. A drill may exceed the land diameter at this
+    /// stage. The given intent determines whether fabrication checks the ring.
     #[allow(clippy::too_many_arguments)]
     pub fn with_drill_intent(
         net: NetId,
@@ -1441,11 +1453,12 @@ fn trace_clearance_from_axis_gap(
 
 /// Check same-layer different-net clearance between a trace and a circular pad.
 ///
-/// The predicate compares squared exact distances and squared required
-/// separation, avoiding square roots and primitive tolerances. This is the
-/// same exact-predicate strategy as the trace/trace checker: candidate routing
-/// may be heuristic, but copper overlap and clearance acceptance are certified
-/// by exact scalar comparisons.
+/// Project the center onto the closed centerline, including its end caps.
+/// For center distance `d`, trace width `w` and pad diameter `D`, contact
+/// (`2d <= w + D`) violates the no-short rule. Otherwise a nonnegative
+/// spacing `s` passes at `2d >= w + D + 2s`. Unresolved projections or
+/// comparisons yield [unknown](ClearanceStatus::Unknown). This report
+/// supplies neither an axis gap nor a centerline intersection.
 pub fn check_trace_pad_clearance(
     trace: &PcbTrace,
     pad: &PcbCircularPad,
@@ -1461,7 +1474,7 @@ pub fn check_trace_pad_clearance(
         };
     }
     let Some(distance_squared) =
-        axis_aligned_point_segment_distance_squared(trace.swept.centerline(), pad.center(), policy)
+        trace_point_distance_squared(trace.swept.centerline(), pad.center(), policy)
     else {
         return TraceClearanceReport {
             status: ClearanceStatus::Unknown,
@@ -1497,7 +1510,9 @@ pub fn check_trace_pad_clearance(
     }
 }
 
-/// Check a trace against a via stack on the trace's layer.
+/// Apply [circular pad spacing](check_trace_pad_clearance) to the land.
+/// A layer outside the span is exempt. If the land diameter cannot be
+/// revalidated the result is unknown. Same-net copper is exempt.
 pub fn check_trace_via_clearance(
     trace: &PcbTrace,
     via: &PcbViaStack,
@@ -1525,13 +1540,11 @@ pub fn check_trace_via_clearance(
 
 /// Check a trace against the exact drill keepout of a via stack.
 ///
-/// This is a fabrication-rule predicate distinct from copper-land clearance:
-/// the via land participates in routing clearance, while the drill diameter is
-/// the manufactured hole that must not cut into unrelated copper. The drill is
-/// represented as an exact circular keepout and checked with the same
-/// squared-distance predicate as round pads. This follows Yap's exact
-/// object/predicate split and mirrors IPC-2221-style separation between
-/// annular ring and hole-to-copper clearance rules.
+/// Outside the via span this rule is inapplicable. Inside, a missing or
+/// unresolved drill diameter gives [unknown](ClearanceStatus::Unknown).
+/// Otherwise apply [circular pad spacing](check_trace_pad_clearance) with
+/// the hole diameter and via net, including the same-net exemption.
+/// Plating intent and annular ring acceptance are separate fabrication checks.
 pub fn check_trace_via_drill_clearance(
     trace: &PcbTrace,
     via: &PcbViaStack,
@@ -1820,17 +1833,18 @@ pub fn check_trace_convex_board_clearance(
     }
 }
 
-/// Check exact clearance from an axis-aligned trace to an orthogonal board.
+/// Check exact clearance from a straight trace to a simple orthogonal board.
 ///
 /// The centerline endpoints must be inside or on the retained simple polygon,
-/// the centerline must avoid proper crossings and positive-length overlaps
-/// (including an entire edge in either direction), and the
-/// open trace interior must lie in material. An exact midpoint distinguishes an
+/// and the open segment between distinct endpoints must be strictly inside.
+/// Crossing, running along an edge or touching a vertex in the open segment
+/// fails even at zero required separation. An exact midpoint distinguishes an
 /// interior chord from an exterior one once open-segment contacts are excluded.
 /// The squared distance to every board edge must be at least
 /// `(trace_width / 2 + clearance)^2`. Supply a nonnegative clearance.
-/// Missing axial alignment returns [`ClearanceStatus::Unknown`]. An undecided
-/// check also leaves the status unknown unless another check proves a violation.
+/// Axial traces use coordinate gaps. For disjoint diagonal traces, test
+/// both pairs of endpoints against the opposite segment. An undecided check
+/// leaves the status unknown unless another check proves a violation.
 /// A constant number of scans visits the retained contour. Scalar refinement
 /// costs depend on the coordinates and the predicate policy.
 pub fn check_trace_orthogonal_board_clearance(
@@ -1840,9 +1854,6 @@ pub fn check_trace_orthogonal_board_clearance(
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
     let policy = policy.certified_only();
-    if trace.facts().axis_aligned.is_none() {
-        return unknown_clearance_report();
-    }
     let mut status = ClearanceStatus::CertifiedClear;
     let mut has_inside_endpoint = false;
     for point in [
@@ -1865,7 +1876,15 @@ pub fn check_trace_orthogonal_board_clearance(
 
     let trace_segment = trace.swept.centerline();
     let required_doubled = trace.swept.width().clone() + required_clearance.clone() * Real::from(2);
-    let required_squared = required_doubled.clone() * required_doubled;
+    // Axial gaps are compared at twice their length. Hyperlimit takes
+    // the actual squared distance threshold for point projections.
+    let axial = trace_segment.facts().axis_aligned.is_some();
+    let limit = if axial {
+        required_doubled
+    } else {
+        Real::average_pair(&required_doubled, &Real::zero())
+    };
+    let required_squared = limit.clone() * limit;
     for edge_index in 0..board.vertices.len() {
         let Ok(edge) = LinePathSegment::new(
             board.vertices[edge_index].clone(),
@@ -1875,7 +1894,7 @@ pub fn check_trace_orthogonal_board_clearance(
             status = ClearanceStatus::Unknown;
             continue;
         };
-        match classify_segment_intersection_with_facts(
+        let intersection = classify_segment_intersection_with_facts(
             trace_segment.start(),
             trace_segment.end(),
             edge.start(),
@@ -1884,8 +1903,8 @@ pub fn check_trace_orthogonal_board_clearance(
             edge.facts().segment,
             policy,
         )
-        .value()
-        {
+        .value();
+        match intersection {
             Some(
                 SegmentIntersection::Proper
                 | SegmentIntersection::CollinearOverlap
@@ -1910,19 +1929,27 @@ pub fn check_trace_orthogonal_board_clearance(
             Some(SegmentIntersection::Disjoint) => {}
             None => status = ClearanceStatus::Unknown,
         }
-        let Some(distance_squared) =
+        let meets_spacing = if axial {
             axis_aligned_segment_segment_distance_squared(trace_segment, &edge, policy)
-        else {
-            status = ClearanceStatus::Unknown;
-            continue;
+                .and_then(|d| {
+                    compare_reals(&(d * Real::from(4)), &required_squared, policy).value()
+                })
+                .map(|order| order != Ordering::Less)
+        } else {
+            diagonal_edge_meets_spacing(
+                trace_segment,
+                &edge,
+                intersection,
+                &required_squared,
+                policy,
+            )
         };
-        let lhs = distance_squared * Real::from(4);
-        match compare_reals(&lhs, &required_squared, policy).value() {
-            Some(Ordering::Less) => {
+        match meets_spacing {
+            Some(false) => {
                 status = ClearanceStatus::ClearanceViolation;
                 break;
             }
-            Some(Ordering::Equal | Ordering::Greater) => {}
+            Some(true) => {}
             None => status = ClearanceStatus::Unknown,
         }
     }
@@ -2349,10 +2376,56 @@ fn classify_point_in_orthogonal_polygon(
     })
 }
 
+/// For disjoint planar segments a closest pair includes an endpoint.
+/// Test the four candidates directly, without ordering them or dividing by
+/// squared length. When incidence is unresolved, a close endpoint still
+/// proves a violation, but passing all four tests cannot exclude a crossing.
+/// The caller has already rejected crossings and overlaps.
+fn diagonal_edge_meets_spacing(
+    trace: &LinePathSegment,
+    edge: &LinePathSegment,
+    intersection: Option<SegmentIntersection>,
+    required_squared: &Real,
+    policy: PredicatePolicy,
+) -> Option<bool> {
+    if required_squared
+        .exact_rational_ref()
+        .is_some_and(|r| r.is_zero())
+    {
+        return Some(true);
+    }
+    if intersection == Some(SegmentIntersection::EndpointTouch) {
+        return compare_reals(&Real::zero(), required_squared, policy)
+            .value()
+            .map(|order| order != Ordering::Less);
+    }
+    let mut meets_spacing = intersection.map(|_| true);
+    for (point, segment) in [
+        (trace.start(), edge),
+        (trace.end(), edge),
+        (edge.start(), trace),
+        (edge.end(), trace),
+    ] {
+        match compare_point_segment2_distance_squared(
+            point,
+            segment.start(),
+            segment.end(),
+            required_squared,
+            policy,
+        )
+        .value()
+        {
+            Some(Ordering::Less) => return Some(false),
+            Some(Ordering::Equal | Ordering::Greater) => {}
+            None => meets_spacing = None,
+        }
+    }
+    meets_spacing
+}
+
 /// Locate a singleton contact already certified between a trace and a board edge.
-/// At a contact strictly inside an axial trace, the other edge incident to the
-/// board vertex either continues across the trace or overlaps it. Both violate
-/// the orthogonal board rule. A true result proves contact at a trace endpoint.
+/// Only the edge needs axial alignment. A true result proves contact at a
+/// trace endpoint. A false result places the contact in the open segment.
 fn contact_at_trace_end(
     trace: &LinePathSegment,
     edge: &LinePathSegment,
@@ -2482,8 +2555,9 @@ fn coordinate_gap(first: &Real, second: &Real, policy: PredicatePolicy) -> Optio
     }
 }
 
-/// Sum the squared longitudinal and transverse gaps to a closed axis-aligned centerline.
-fn axis_aligned_point_segment_distance_squared(
+/// Use longitudinal and transverse gaps on an axial trace. Otherwise project
+/// onto the closed segment. Either path can leave a required order unresolved.
+fn trace_point_distance_squared(
     segment: &LinePathSegment,
     point: &Point2,
     policy: PredicatePolicy,
@@ -2497,7 +2571,7 @@ fn axis_aligned_point_segment_distance_squared(
             interval_point_gap(&segment.start().y, &segment.end().y, &point.y, policy)?,
             coordinate_gap(&segment.start().x, &point.x, policy)?,
         ),
-        None => return None,
+        None => return point_segment_distance_squared(point, segment, policy),
     };
     Some(Real::signed_product_sum(
         [true, true],

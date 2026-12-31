@@ -1,10 +1,9 @@
 //! Swept path geometry.
 //!
-//! A swept line segment is the geometry used by both simple cutter-width
-//! planning and PCB trace checking. The first implementation preserves exact
-//! centerline facts and width facts; specialized axis-aligned clearance lives
-//! in the PCB module while general curve offsets remain future `hypercurve`
-//! work.
+//! Sweeping a closed disk along a straight centerline gives a capsule.
+//! The full width is its diameter. Coincident endpoints give a disk and
+//! zero width retains just the centerline. PCB spacing checks use the
+//! original segment and width directly, including the two round end caps.
 
 use hyperlimit::{PredicatePolicy, Sign, classify_real_sign};
 use hyperreal::{Real, RealExactSetFacts};
@@ -77,7 +76,8 @@ impl SweptLineSegment {
         &self.facts
     }
 
-    /// Return an exact centerline axis length if the segment is axis-aligned.
+    /// Return the unsigned axial length, including zero for a point.
+    /// Diagonals and unresolved endpoint orders give `None`.
     pub fn axis_centerline_length(&self, policy: PredicatePolicy) -> Option<Real> {
         self.centerline.axis_length(policy)
     }

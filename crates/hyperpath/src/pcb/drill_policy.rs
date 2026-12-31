@@ -66,7 +66,8 @@ impl ViaFabricationPolicy {
         }
     }
 
-    /// Construct a policy that permits every retained via transition class.
+    /// Permit every transition class. Plating is still required for layer
+    /// changes and a missing drill still leaves the aspect ratio unknown.
     pub fn all_transitions(
         board_layer_count: u16,
         board_thickness: Real,
@@ -87,7 +88,9 @@ impl ViaFabricationPolicy {
     }
 }
 
-/// Exact drill aspect-ratio certification.
+/// Compare the full board thickness with the drill diameter times the
+/// allowed ratio, including for blind and buried spans. A retained zero
+/// diameter fails for every admitted positive board thickness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ViaAspectRatioReport {
     /// `board_thickness <= drill_diameter * maximum_aspect_ratio` was certified.

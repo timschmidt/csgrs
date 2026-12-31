@@ -25,7 +25,8 @@ pub struct PcbObroundBoardOutlineFacts {
     pub exact: RealExactSetFacts,
     /// Certified zero or positive diameter, recorded at admission.
     pub diameter_class: TraceWidthClass,
-    /// Whether the retained spine endpoints are structurally identical.
+    /// Cached displacement evidence for a point spine. A missing structural
+    /// decision leaves this field unset even when endpoint order is known.
     pub degenerate_spine: Option<bool>,
 }
 
@@ -33,7 +34,7 @@ pub struct PcbObroundBoardOutlineFacts {
 ///
 /// The board is the Minkowski sum of a retained spine segment and a disk of
 /// `diameter / 2`. A trace or circular pad is certified inside the board by
-/// eroding the board diameter by the copper diameter plus required clearance,
+/// eroding the board diameter by the copper diameter plus twice the required clearance,
 /// then checking exact point-to-spine squared distances for the retained
 /// centerline endpoints or pad center.
 ///
@@ -109,8 +110,9 @@ impl PcbObroundBoardOutline {
 /// trace centerline is certified inside that eroded board by checking both
 /// exact endpoints against the retained spine. The squared-distance replay is
 /// `4*d^2 <= (board_diameter - trace_width - 2*clearance)^2`, with the
-/// allowable doubled radius sign checked before squaring so impossible
-/// clearances cannot pass through a positive square. Supply a nonnegative clearance.
+/// remaining diameter required to be nonnegative for success. A distance
+/// above the squared limit proves failure even if the sign is unresolved.
+/// Supply a nonnegative clearance.
 /// Either endpoint can establish a violation even if the other is unresolved.
 /// The report leaves the gap and centerline intersection unspecified.
 pub fn check_trace_obround_board_clearance(
@@ -144,7 +146,9 @@ pub fn check_trace_obround_board_clearance(
 /// clearance. The retained circular pad contributes its exact diameter to the
 /// board erosion budget, and the pad center is checked against the eroded
 /// capsule without triangulating the board arcs. Supply a nonnegative clearance.
-/// Tangency satisfies the rule. The report carries the status without a radial gap.
+/// Tangency satisfies the rule. A negative remaining diameter or a failed
+/// squared distance test proves a violation. Both comparisons must pass to
+/// certify containment. The report carries the status without a radial gap.
 pub fn check_circular_pad_obround_board_clearance(
     pad: &PcbCircularPad,
     board: &PcbObroundBoardOutline,

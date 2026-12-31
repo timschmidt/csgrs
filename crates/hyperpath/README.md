@@ -179,6 +179,13 @@ them carry no import provenance.
   (`NoShortViolation`). A strictly positive gap equal to the requested
   clearance passes. `Unknown` means the check could not decide. Use a
   nonnegative clearance and check fabrication requirements separately.
+- Straight traces at any angle use closed-segment distance for circular
+  pads, via lands and drills. On an orthogonal board, endpoints may touch
+  the boundary at zero width and zero clearance. The open segment between
+  distinct endpoints must stay strictly inside, even at a notch vertex.
+- Circular and obround boards require a nonnegative radius after allowing
+  for copper and clearance. Exceeding its squared limit proves a violation
+  even when the remaining radius has unresolved sign.
 
 ### CAM and additive planning
 

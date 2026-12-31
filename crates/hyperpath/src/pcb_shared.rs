@@ -58,19 +58,20 @@ pub(crate) fn pad_margin_report(
 /// A negative remaining diameter makes containment impossible. Otherwise every
 /// supplied squared distance must satisfy `4*d² <= remaining_diameter²`. A
 /// missing distance or unresolved comparison leaves the result unknown unless
-/// another distance proves a violation. Callers supply at least one center.
+/// another distance proves a violation. Even with an unresolved sign,
+/// `2*d > |remaining_diameter|` proves failure. A passing square alone
+/// cannot establish containment. Callers supply at least one center.
 pub(crate) fn classify_radial_containment(
     remaining_diameter: Real,
     distances_squared: impl IntoIterator<Item = Option<Real>>,
     policy: PredicatePolicy,
 ) -> ClearanceStatus {
-    match compare_reals(&remaining_diameter, &Real::zero(), policy).value() {
+    let mut status = match compare_reals(&remaining_diameter, &Real::zero(), policy).value() {
         Some(Ordering::Less) => return ClearanceStatus::ClearanceViolation,
-        Some(Ordering::Equal | Ordering::Greater) => {}
-        None => return ClearanceStatus::Unknown,
-    }
+        Some(Ordering::Equal | Ordering::Greater) => ClearanceStatus::CertifiedClear,
+        None => ClearanceStatus::Unknown,
+    };
     let limit_squared = remaining_diameter.clone() * remaining_diameter;
-    let mut status = ClearanceStatus::CertifiedClear;
     for distance in distances_squared {
         let order = distance
             .and_then(|d| compare_reals(&(d * Real::from(4)), &limit_squared, policy).value());

@@ -93,9 +93,9 @@ impl PcbCircularBoardOutline {
 /// the disk by at least `required_clearance`. It compares the larger endpoint
 /// center distance against `radius - trace_width/2 - clearance`, represented as
 /// `4*d^2 <= (2*radius - trace_width - 2*clearance)^2`. The sign of the
-/// allowable doubled radius is checked before squaring so an impossible
-/// clearance budget cannot be accepted by a positive square. If neither endpoint can
-/// be proved farther, each is tested against the limit. One proved violation suffices.
+/// allowable doubled radius must be certified nonnegative for success.
+/// Even if its sign is unresolved, exceeding the squared limit proves failure.
+/// If neither endpoint can be proved farther, test each against the limit.
 /// Supply a nonnegative clearance. The report leaves the gap and intersection unspecified.
 pub fn check_trace_circular_board_clearance(
     trace: &PcbTrace,
@@ -128,13 +128,11 @@ pub fn check_trace_circular_board_clearance(
 
 /// Check exact clearance from a circular pad to a circular board outline.
 ///
-/// This is the curved-board counterpart of rectangular pad board clearance:
-/// the retained pad and retained board are both circles, and the decision is
-/// `center_distance + pad_diameter/2 + clearance <= board_radius`. The
-/// implementation compares squared exact distances after validating the
-/// retained allowable doubled radius sign. Supply a nonnegative clearance. Equality
-/// is clear, an unresolved required comparison yields an unknown status, and the
-/// report leaves the radial copper gap unmaterialized.
+/// Supply a nonnegative clearance. The center distance must be at most
+/// `board_radius - pad_diameter/2 - clearance`. A negative limit or a
+/// squared distance above its square proves a violation. Equality with
+/// a nonnegative limit passes. Any remaining uncertainty yields an unknown
+/// status. The report leaves the radial copper gap unmaterialized.
 pub fn check_circular_pad_circular_board_clearance(
     pad: &PcbCircularPad,
     board: &PcbCircularBoardOutline,

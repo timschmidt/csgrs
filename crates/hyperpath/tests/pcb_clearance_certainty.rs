@@ -1141,3 +1141,42 @@ fn symbolic_orthogonal_pad_keeps_ordered_endpoints() {
         );
     }
 }
+
+/// Both boards have radius three. With the remaining radius unresolved
+/// near zero, a unit displacement still proves failure. A zero displacement
+/// cannot certify clearance from the square alone.
+#[test]
+fn radial_limits_retain_violations_when_the_sign_is_unknown() {
+    use hyperpath::{
+        PcbCircularBoardOutline, PcbCircularPad, PcbObroundBoardOutline,
+        check_circular_pad_circular_board_clearance, check_circular_pad_obround_board_clearance,
+        check_trace_circular_board_clearance, check_trace_obround_board_clearance,
+    };
+    for policy in POLICIES {
+        let disk = PcbCircularBoardOutline::new(point(0, 0), Real::from(3), policy).unwrap();
+        let capsule = PcbObroundBoardOutline::new(horizontal(0), Real::from(6), policy).unwrap();
+        for rule in [
+            Real::from(3) + hidden_positive(),
+            Real::from(3) - hidden_positive(),
+        ] {
+            for (y, expected) in [
+                (1, ClearanceStatus::ClearanceViolation),
+                (0, ClearanceStatus::Unknown),
+            ] {
+                let pad =
+                    PcbCircularPad::new(NetId(1), TraceLayer(0), point(0, y), Real::zero(), policy)
+                        .unwrap();
+                let trace = board_test_trace(point(0, 0), point(0, y), policy);
+                for status in [
+                    check_trace_circular_board_clearance(&trace, &disk, &rule, policy).status,
+                    check_trace_obround_board_clearance(&trace, &capsule, &rule, policy).status,
+                    check_circular_pad_circular_board_clearance(&pad, &disk, &rule, policy).status,
+                    check_circular_pad_obround_board_clearance(&pad, &capsule, &rule, policy)
+                        .status,
+                ] {
+                    assert_eq!(status, expected);
+                }
+            }
+        }
+    }
+}
