@@ -66753,18 +66753,26 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Separating independent algebraic images](rustdoc-audit.part-6.md#separating-independent-algebraic-images-30-december-2026)
 
+## Adaptive root separation and square storage (31 December 2026)
+
+[Adaptive root separation and square storage](rustdoc-audit.part-6.md#adaptive-root-separation-and-square-storage-31-december-2026)
+
 ## Next work
 
-At this checkpoint 828 Rust files match explicit versions and 2,801
+At this checkpoint 831 Rust files match explicit versions and 2,798
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
 the iterative walk. Check recursive clone, drop, simplification and
 differentiation, addressable large powers, repeated extraction after
 GCD, storage for coefficient tables, candidate bindings and reports,
-and repeated operand evaluation for nested domain checks. Investigate adaptive separation for
-very wide binary image boxes and close conjugates beyond 64 steps
-per source. Keep degree, work and memory bounds distinct.
+and repeated operand evaluation for nested domain checks.
+Review the fixed refinement schedules in `certify_algebraic_image_interval`
+and direct rational denominator certification. Check pole selection,
+enclosure convergence and unresolved callbacks before extending either.
+Check the box for `RefinedRationalImageDomain`, shared root result lists
+and diagnostic storage separately from scalar allocation.
+Keep degree, work and memory bounds distinct.
 Check wide derivative lookups, boxed symbolic inputs and large scalar
 allocations. Revisit aggregate accounting across nested QR, Taylor and
 adaptive histories, including repeated queries of shared operands.

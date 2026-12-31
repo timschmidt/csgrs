@@ -461,9 +461,10 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   endpoint/monotonicity proofs first, then exact Bernstein variation, a
   repeated-quadratic discriminant rule, square-free reduction, and Sturm as the
   complete fallback; a variation greater than one is never treated as a
-  disproof. Algebraic image admission uses `(lower, upper]` for positive-width
-  enclosures, strictly replays and collapses exact image witnesses, and bounds
-  source refinement to eight rounds.
+  disproof. Polynomial and rational image constructors using the shared
+  unary enclosure test allow eight rounds of source refinement. They
+  count the endpoints owned by the image and collapse proved point
+  selections before returning a root.
 - `represent_univariate_algebraic_roots` and
   `validate_algebraic_root_representation` create and check retained isolated
   roots.
@@ -508,26 +509,29 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   polynomial replay, interval GCD evidence, narrowed-operand construction, or
   a represented difference sign. Rational sign decisions stay in rational
   payloads. A refused row in the shared-root or translation proof stops
-  difference comparison with `StorageUnavailable` and no ordering. The
-  optional translation and affine relation helpers return `None` on this
-  failure. That result cannot establish that two roots are independent.
-- Möbius transforms strictly replay their source carrier, accept general exact
-  `Real` defining coefficients, and retain the power-sum construction as a
-  fallback when homogeneous Horner trimming is undecided. Exact rational
-  witnesses become canonical linear point representations, while mapped
-  exact-`Real` points use zero-width isolating representations rather than
-  being mislabeled as rational witnesses. Foreign poles are separated by
-  bounded source refinement, selected-root poles remain explicit, and
-  decreasing maps preserve `(lower, upper]` ownership. Rational determinant,
-  denominator, endpoint, and homogeneous-polynomial work stays in rational
-  payloads until final report values are constructed.
-- Affine root transforms also strictly replay source evidence. Homogeneous
-  Horner replaces repeated machine-binomial expansion, so degree is no longer
-  limited by `u64` binomial storage; rational coefficients stay in rational
-  payloads, exact point sources become canonical linear representations with
-  truthful rational-versus-exact-`Real` metadata, and the certified scale sign
-  orients reflected interval endpoints directly after bounded refinement has
-  removed any ownership-changing endpoint roots.
+  difference comparison with `StorageUnavailable` and no ordering.
+  `translated_algebraic_root_difference` and `algebraic_root_affine_relation`
+  propagate resource failures through `Err`. An inconclusive `Ok(None)`
+  cannot establish that two roots are independent.
+- Möbius transforms strictly replay their source carrier and accept
+  general exact `Real` coefficients. A singular map, a proved pole and
+  an unresolved pole have separate outcomes. A point witness gives a
+  linear equation for its image. Otherwise homogeneous Horner substitution
+  constructs the equation, with an expanded sum available when trimming
+  symbolic coefficients is inconclusive. Rational coefficients and
+  endpoint calculations use exact rational arithmetic where possible.
+- Affine transforms use homogeneous Horner substitution without a
+  machine-sized binomial limit. A zero scale is invalid for an invertible
+  change of coordinates. A negative scale reverses the endpoints.
+- Before reversing a proper interval, affine maps, Möbius maps and
+  negation separate boundary roots so the result still owns
+  `(lower, upper]`. This refinement, linear pole exclusion and separation
+  of competing independent-root images start with eight batches of
+  eight bisections per active source. For stored rational source data
+  and rational pole coefficients where applicable, later batches double
+  the total depth. Other inputs retain the initial limit. Use
+  `work_budget::with_budget` to limit bisections and promotions. These
+  units do not bound coefficient growth, scalar storage or total time.
 - Represented-root arithmetic distinguishes stored exact rational results from
   general exact `Real` results without a rational payload, accepts either as a
   scalar for supported affine or Möbius lowering, and uses policy-certified

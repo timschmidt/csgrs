@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Budget adaptive root separation (2026-12-31)
+
+Allow for more than 64 bisections per source when separating competing
+binary images, excluding a linear pole or reversing a selected interval.
+This also applies when comparison constructs a difference with zero
+comparison rounds. For rational source data and rational pole coefficients
+where relevant, previous refusals can become certified results. Under a
+finite budget the next bisection can instead return `BudgetExhausted`.
+
+Use `hypersolve::work_budget::with_budget` to bound promotions and
+refinements. Retry exhausted attempts in a fresh scope. These counters
+leave total time, scalar sizes and heap use unbounded. Symbolic source
+data and general unary image enclosure tests retain the short schedule.
+Handle `StorageUnavailable` when squaring a represented root and consume
+only a successful result.
+
 ## Consume refined binary images (2026-12-30)
 
 `transform_algebraic_roots_binary` can now return `Transformed`

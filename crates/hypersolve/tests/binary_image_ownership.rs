@@ -337,7 +337,7 @@ fn quotient_separates_a_foreign_pole_before_promotion() {
 #[test]
 fn separation_charges_each_bisection_and_retries() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        for (power, steps) in [(3, 18), (20, 50), (90, 128)] {
+        for (power, steps) in [(3, 18), (20, 50), (90, 258)] {
             let upper = int(2).powi_i64(power).unwrap();
             let left = root(&[-2, 0, 1], int(1), upper.clone());
             let right = root(&[-3, 0, 1], int(1), upper);
@@ -350,7 +350,13 @@ fn separation_charges_each_bisection_and_retries() {
                 );
                 assert!(report.representation.is_none());
             };
-            for refinements in [0, 8, steps - 2, steps - 1] {
+            let mut limits = vec![0, 8, steps - 2, steps - 1];
+            if power == 90 {
+                // The old 64 steps per operand left both signs in the box.
+                // Deny the first additional step, then either side of the next batch.
+                limits.extend([126, 127, 128, 191, 192]);
+            }
+            for refinements in limits {
                 let attempt = with_budget(
                     WorkBudget {
                         promotions: 1,
@@ -376,23 +382,206 @@ fn separation_charges_each_bisection_and_retries() {
             assert_eq!(retry.usage.promotions, 1);
             assert_eq!(retry.usage.refinements, steps);
             let report = retry.result.unwrap();
-            if power == 90 {
+
+            assert_eq!(
+                report.status,
+                AlgebraicRootBinaryTransformStatus::Transformed
+            );
+            represented_roots::assert_selects_root_of(
+                &report.representation.unwrap(),
+                &(represented_roots::sqrt(2) - represented_roots::sqrt(3)),
+                &[1, 0, -10, 0, 1],
+            );
+        }
+    }
+}
+
+/// Positive roots differ by δ/(√(2+δ)+√2). Their difference and its
+/// negative are both roots of (z²−4−δ)²−8(2+δ) in the first box.
+#[test]
+fn close_difference_separates_both_signs() {
+    use represented_roots::{assert_selects_root_of_rationals, rational, sqrt, unchecked_root};
+    let delta = int(2).powi_i64(-180).unwrap();
+    let b = int(2) + &delta;
+    let left = represented_roots::sqrt2();
+    let right = unchecked_root(vec![-b.clone(), int(0), int(1)], int(1), int(2));
+    let factor = [
+        &delta * &delta,
+        int(0),
+        -int(2) * (int(4) + &delta),
+        int(0),
+        int(1),
+    ]
+    .map(|x| rational(&x));
+    let gap = (&delta / (sqrt(2) + b.sqrt().unwrap())).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (l, r, expected, order) in [
+            (&left, &right, -gap.clone(), std::cmp::Ordering::Less),
+            (&right, &left, gap.clone(), std::cmp::Ordering::Greater),
+        ] {
+            let run = || transform_algebraic_roots_binary(l, r, Subtract, policy);
+            let result = with_budget(
+                WorkBudget {
+                    promotions: 1,
+                    refinements: 514,
+                },
+                run,
+            );
+            let report = result.result.unwrap();
+            assert_eq!(
+                report.status,
+                AlgebraicRootBinaryTransformStatus::Transformed
+            );
+            assert_eq!(result.usage.promotions, 1);
+            assert_eq!(result.usage.refinements, 514);
+            assert_selects_root_of_rationals(&report.representation.unwrap(), &expected, &factor);
+            use hypersolve::{
+                AlgebraicRootComparisonStatus, AlgebraicRootRefinementComparisonConfig,
+                compare_algebraic_root_representations_by_difference as compare,
+            };
+            let comparison = compare(
+                l,
+                r,
+                AlgebraicRootRefinementComparisonConfig {
+                    policy,
+                    max_refinement_rounds: 0,
+                    steps_per_round: 0,
+                },
+            );
+            assert_eq!(
+                comparison.comparison.status,
+                AlgebraicRootComparisonStatus::Compared
+            );
+            assert_eq!(comparison.comparison.ordering, Some(order));
+            assert_eq!(comparison.refinement.refinement_rounds, 0);
+            assert!(comparison.difference.is_some());
+            let arithmetic =
+                arithmetic_algebraic_root_representations(l, Some(r), Subtract, policy);
+            assert_eq!(
+                arithmetic.status,
+                AlgebraicRootArithmeticStatus::ComputedRepresentation
+            );
+            assert_selects_root_of_rationals(
+                &arithmetic.result_representation.unwrap(),
+                &expected,
+                &factor,
+            );
+        }
+    }
+}
+
+/// With lower bound zero and a second root at √2, the excluded
+/// endpoint persists for over 64 steps. Both reciprocal maps need
+/// the pole removed before they can evaluate the endpoints.
+#[test]
+fn distant_pole_is_excluded_before_division() {
+    use hypersolve::{AlgebraicRootMobiusTransformStatus, transform_algebraic_root_mobius};
+    let right = root(&[0, -2, 0, 1], int(0), int(2).powi_i64(100).unwrap());
+    let left = exact(&int(1));
+    let expected = represented_roots::sqrt(2) * q(1, 2);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let stop = with_budget(
+            WorkBudget {
+                promotions: 0,
+                refinements: 64,
+            },
+            || {
+                let report = transform_algebraic_roots_binary(&left, &right, Divide, policy);
                 assert_eq!(
                     report.status,
-                    AlgebraicRootBinaryTransformStatus::NonIsolatingImageInterval
+                    AlgebraicRootBinaryTransformStatus::BudgetExhausted
                 );
                 assert!(report.representation.is_none());
-            } else {
-                assert_eq!(
-                    report.status,
-                    AlgebraicRootBinaryTransformStatus::Transformed
-                );
-                represented_roots::assert_selects_root_of(
-                    &report.representation.unwrap(),
-                    &(represented_roots::sqrt(2) - represented_roots::sqrt(3)),
-                    &[1, 0, -10, 0, 1],
-                );
-            }
+            },
+        );
+        assert_eq!(stop.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(stop.usage.refinements, 64);
+        assert_eq!(stop.usage.promotions, 0);
+        let quotient = transform_algebraic_roots_binary(&left, &right, Divide, policy);
+        assert_eq!(
+            quotient.status,
+            AlgebraicRootBinaryTransformStatus::Transformed
+        );
+        let reciprocal =
+            transform_algebraic_root_mobius(&right, int(0), int(1), int(1), int(0), policy);
+        assert_eq!(
+            reciprocal.status,
+            AlgebraicRootMobiusTransformStatus::Transformed
+        );
+        for image in [
+            quotient.representation.unwrap(),
+            reciprocal.representation.unwrap(),
+        ] {
+            represented_roots::assert_selects_root_of(&image, &expected, &[-1, 0, 2]);
         }
+    }
+}
+
+/// The excluded zero of x(x²−2) would become an included endpoint
+/// under reflection. Narrow the original selection before reversal.
+#[test]
+fn distant_boundary_survives_reflection() {
+    use hypersolve::{AlgebraicRootAffineTransformStatus, transform_algebraic_root_affine};
+    let source = root(&[0, -2, 0, 1], int(0), int(2).powi_i64(100).unwrap());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let negated = arithmetic_algebraic_root_representations(
+            &source,
+            None,
+            AlgebraicRootArithmeticOp::Negate,
+            policy,
+        );
+        assert_eq!(
+            negated.status,
+            AlgebraicRootArithmeticStatus::ComputedRepresentation
+        );
+        represented_roots::assert_selects_root_of(
+            &negated.result_representation.unwrap(),
+            &-represented_roots::sqrt(2),
+            &[-2, 0, 1],
+        );
+        let reflected = transform_algebraic_root_affine(&source, int(-1), int(0), policy);
+        assert_eq!(
+            reflected.status,
+            AlgebraicRootAffineTransformStatus::Transformed
+        );
+        let negative = reflected.representation.unwrap();
+        represented_roots::assert_selects_root_of(
+            &negative,
+            &-represented_roots::sqrt(2),
+            &[-2, 0, 1],
+        );
+        let back = transform_algebraic_root_affine(&negative, int(-1), int(0), policy);
+        assert_eq!(back.status, AlgebraicRootAffineTransformStatus::Transformed);
+        represented_roots::assert_selects_root_of(
+            &back.representation.unwrap(),
+            &represented_roots::sqrt(2),
+            &[-2, 0, 1],
+        );
+    }
+}
+
+/// Zero divides (−1,1/2] at a non-dyadic fraction of the width.
+/// Waiting for a midpoint equal to the pole can never terminate.
+#[test]
+fn selected_zero_requires_no_bisections() {
+    let divisor = root(&[0, -2, 1], int(-1), q(1, 2));
+    let left = represented_roots::sqrt2();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let denied = with_budget(WorkBudget::ZERO, || {
+            transform_algebraic_roots_binary(&left, &divisor, Divide, policy)
+        });
+        let arithmetic = with_budget(WorkBudget::ZERO, || {
+            arithmetic_algebraic_root_representations(&left, Some(&divisor), Divide, policy)
+        });
+        assert_eq!(
+            arithmetic.result.unwrap().status,
+            AlgebraicRootArithmeticStatus::CertifiedZeroDenominator
+        );
+        let report = denied.result.unwrap();
+        assert_eq!(
+            report.status,
+            AlgebraicRootBinaryTransformStatus::DenominatorMayContainZero
+        );
+        assert!(report.representation.is_none());
     }
 }

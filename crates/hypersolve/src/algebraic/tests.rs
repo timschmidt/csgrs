@@ -3564,3 +3564,24 @@ fn derivative_transport_enclosure_retries() {
         assert_eq!(image.interval.exact_root, Some(real(0)));
     }
 }
+
+/// An easy proof never asks about continuation. A symbolic source
+/// keeps its eight short batches. Cumulative rational depth doubles
+/// while the next total remains representable.
+#[test]
+fn image_batch_depth_is_lazy_and_checked() {
+    let mut batches = image_refinement_batches(|| panic!("unexpected continuation"));
+    for _ in 0..8 {
+        assert_eq!(batches.next(), Some(8));
+    }
+    assert_eq!(
+        image_refinement_batches(|| false).collect::<Vec<_>>(),
+        [8; 8]
+    );
+    let mut total = 0usize;
+    for (index, batch) in image_refinement_batches(|| true).enumerate() {
+        assert_eq!(batch, if index < 8 { 8 } else { total });
+        total = total.checked_add(batch).unwrap();
+    }
+    assert_eq!(total, 1usize << (usize::BITS - 1));
+}

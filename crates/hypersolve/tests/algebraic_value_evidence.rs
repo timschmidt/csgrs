@@ -506,29 +506,70 @@ fn mobius_foreign_pole_refinement_can_retry() {
     );
 }
 
-/// A rational dyadic near √2 is a different point. The finite subdivision
-/// schedule can stop with that pole still inside the source interval.
+/// For r just below √2, the positive root of (r²−2)y²+2ry+1
+/// selects 1/(√2−r). Its other root is negative. Preserve the foreign
+/// pole refusal for symbolic bounds and require successful separation
+/// with the original rational bounds after a budget denial.
 #[test]
 fn mobius_unseparated_foreign_pole_does_not_certify_zero() {
     use hypersolve::{
         AlgebraicRootMobiusTransformStatus as Status, transform_algebraic_root_mobius,
+        work_budget::{WorkBudget, WorkKind, with_budget},
     };
+    use represented_roots::{int, ints, rational, sturm_root_count};
     let [lower, _] = Real::from(2)
         .sqrt()
         .unwrap()
         .certified_dyadic_interval(-2048)
         .unwrap();
+    let r = Real::new(lower);
+    let two = int(2);
+    assert!(&r * &r < two && r > int(1));
+    let quadratic = [int(1), &two * &r, &r * &r - &two];
+    let symbolic =
+        represented_roots::unchecked_root(ints(&[-2, 0, 1]), int(1), represented_roots::sqrt(3));
+    let source = represented_roots::sqrt2();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let report = transform_algebraic_root_mobius(
-            &represented_roots::sqrt2(),
-            Real::zero(),
-            Real::one(),
-            Real::one(),
-            -Real::new(lower.clone()),
-            policy,
-        );
+        let map = |root| {
+            transform_algebraic_root_mobius(
+                root,
+                Real::zero(),
+                Real::one(),
+                Real::one(),
+                -r.clone(),
+                policy,
+            )
+        };
+        let report = map(&symbolic);
         assert_eq!(report.status, Status::DenominatorMayVanish);
         assert!(report.representation.is_none());
+        let stopped = with_budget(
+            WorkBudget {
+                refinements: 64,
+                promotions: 0,
+            },
+            || {
+                let report = map(&source);
+                assert_eq!(report.status, Status::BudgetExhausted);
+                assert!(report.representation.is_none());
+            },
+        );
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(stopped.usage.refinements, 64);
+        let retry = with_budget(WorkBudget::UNLIMITED, || map(&source));
+        let report = retry.result.unwrap();
+        assert_eq!(report.status, Status::Transformed);
+        assert_eq!(retry.usage.refinements, 4096);
+        let image = report.representation.unwrap();
+        assert!(image.has_valid_local_evidence());
+        assert_eq!(image.polynomial_coefficients, quadratic);
+        let lo = rational(&image.interval.lower);
+        let hi = rational(&image.interval.upper);
+        assert!(lo.is_positive());
+        assert_eq!(
+            sturm_root_count(&quadratic.each_ref().map(rational), &lo, &hi),
+            1
+        );
     }
 }
 

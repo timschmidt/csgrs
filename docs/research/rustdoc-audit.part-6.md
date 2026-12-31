@@ -15711,3 +15711,140 @@ Local evidence branch `rustdoc-box-20261230` at
 `5c2fef24bfe571b2f0685a58612734d0b9d3fb80` retains
 `docs/evidence/2026-12-30-box` (76 files, 393,977 bytes,
 digest `fcba2af0ba234d6a1fd0d8650fea19a9f41c798d4b3785e5c73b20a4240ffc35`).
+
+## Adaptive root separation and square storage (31 December 2026)
+
+### Reproduced failures and independent expectations
+
+At `6eef2f931`, four new Hypersolve tests failed in debug and release.
+The previous 14 ownership tests passed. P6, P8–P10 and P35–P37 require
+the selected value and its evidence to survive composition or a typed
+failure to reach the caller. The regressions exercise both policies.
+
+- For δ = 2⁻¹⁸⁰, subtract the positive roots of x²−2 and x²−(2+δ)
+  in both orders. The first enclosure retained competing roots. Check
+  the signs and values using ±δ/(√2+√(2+δ)) and isolate a root of
+  z⁴−(8+2δ)z²+δ². Each direction takes 514 bisections and one promotion.
+  Arithmetic consumes the result and difference comparison recovers
+  the order even with zero outer refinement rounds.
+- On x(x²−2) in (0,2¹⁰⁰], the foreign lower root blocked reflection
+  and division. Test negation, affine reflection and its inverse, then
+  verify both reciprocal constructors independently against 2y²−1
+  and √2/2 on the original selection.
+- On x(x−2) in (−1,1/2], zero lies two thirds of the way across.
+  Bisection can never hit it. The parent requested refinement with
+  a zero budget. When the constant term is zero, consult the admitted
+  sign before trying to exclude a pole. Binary division now guards
+  the denominator and arithmetic certifies zero without refinement.
+- In a separate release regression, refusing a 144-byte allocation
+  during squaring aborted the process. A fixed three-element array
+  supplies x² to the checked polynomial path. Refusal now reports
+  `StorageUnavailable` before promotion and publishes no image.
+  Retry squares the positive sixth root of two to the cube root of two.
+
+### Separation and limits
+
+Keep eight initial batches of eight steps per active source. When
+coefficients, endpoints and any witness have stored rational values,
+double cumulative depth up to the largest representable power of two.
+Linear pole exclusion also requires rational denominator coefficients.
+An excluded boundary root or a foreign pole has positive distance from
+the selected root. Once the denominator is separated, the arithmetic
+enclosures shrink to the image by continuity. The fixed nonconstant
+resultant has finitely many distinct roots. Reuse it and count again
+after narrowing. This argument assumes valid selections and decisive
+predicates. Symbolic inputs retain the short limit. General unary
+enclosures still use their own limit. The binary degree product after
+reduction remains bounded by nine.
+
+The √2−√3 fixture with upper bound 2⁹⁰ reaches 258 refinement units.
+The former refusal at 128 now requests another step, giving typed
+exhaustion under that cap. Tests retain short budgets, late denial,
+cancellation, retry, dispatch counts and refused proof storage.
+The old Möbius refusal test also detected a new success. For the
+dyadic r immediately below √2 at resolution 2⁻²⁰⁴⁸, check that
+1/(√2−r) selects the unique positive root of (r²−2)y²+2ry+1 by an
+independent Sturm count. The rational fixture exhausts at a cap of
+64 and succeeds after 4,096 steps on retry. With symbolic upper bound
+√3 the unresolved pole still returns `DenominatorMayVanish`.
+
+Reviewed eight whole files (9,710 lines) including the arithmetic,
+binary and Möbius constructors, interval migration, ownership,
+storage and evidence tests and the hidden positive helper. The
+additional changes to `algebraic/tests.rs` and `tensor_sign_storage.rs`
+have partial review only. Corrected the README's account of relation
+errors and the separate refinement schedules.
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_binary.rs` `dd71f38c3be183eba083bedc6659b805d6558febb77bc9be7eba6f707d417287`
+- Whole-file SHA-256 `crates/hypersolve/tests/binary_image_ownership.rs` `297e43b4c9d607c1e3925c049605a9934569c041487f93ebd132d17628b82427`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_mobius.rs` `ed8557505bec0287aa0c1bf89f5de32dc8f4bc6c103d3d51213b7a9ebe656483`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic.rs` `5ce195acfafd20cb3fc6648edef37d6aa5bfbf937f402f6608f4ae0b32fa9dd3`
+- Whole-file SHA-256 `crates/hypersolve/src/interval_migration/algebraic.rs` `5da1be0e9debe14af80af2b00e7053eae7e27120599b4c9835d30f3d5470b2a1`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/mobius.rs` `a24f79fadb8f471445dac6337c4d730fdbdc5dc24d7eed37de8d812be0233927`
+- Whole-file SHA-256 `crates/hypersolve/tests/algebraic_value_evidence.rs` `f2f3ec5392b8c3a9d6fd6ece54cb09bdd1074b9cb5e546ab4d40c762ab52a5dd`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/hidden_positive.rs` `beb7606182c150840ea7f202577df55d974388b490d42cdbc40ecff69873d403`
+
+### Checks and limits
+
+Stable passed 756 all-feature units, 590 integrations across ten
+suites, 41 doctests and 122 integrations without default features.
+Formatting and all-feature Hypersolve library and test Clippy passed
+with warnings denied. All four README tests and their Clippy check
+passed after the final guide edit. Release passed 127 units and 590
+integrations. Hypercurve passed 17 relation, sign and parameter
+units and 42 integrations. All Hypersolve fuzz binaries checked and
+the binary driver's private JSON passed 11 field checks.
+
+Nightly checked documentation on all 756 units and 435 tests across
+four integration binaries. It ran 127 units and the 435 integrations.
+Release WASI under Node passed 18 ownership, 21 evidence and 381
+storage tests. Only `sturm_word_temporaries` was host only. Public
+and private Rustdoc passed with warnings denied, 2,338 local field
+checks, 1,363 and 1,674 derived method checks and no link errors on
+1,098 and 2,478 pages respectively.
+
+The inventory found literal docs on 1,300 of 1,300 block locals and
+104,132 of 106,069 declarations. The remaining 1,934 module bodies and
+three included READMEs supply documentation. Full semantic review
+remains open. Full CI was waived.
+
+### Release measurements
+
+The signed grid retained all 378 exact values and 14 guarded zero
+divisors. Across both policies the 16 binary and eight arithmetic
+reports and dispatch traces matched. Only square allocation changed.
+It took 212 requests instead of 213, 20,004 bytes instead of 20,148
+and peak live growth of 6,720 bytes instead of 6,864. Six alternating
+samples on CPU 8 used 256 calls after eight warmups with report drop.
+Median changes ranged from −4.84% to +0.28% for binary cases and
+−3.52% to −0.77% for arithmetic after removing an unused scratch
+import. The first arithmetic series is also archived. Development
+text, data and BSS totaled 3,190,524 bytes on both binary probes
+and fell from 3,321,592 to 3,317,500 on the arithmetic probe.
+
+On CPU 9, five individual calls including report drop yielded these
+medians. Peak live growth uses three separate measurements after
+eight warmups. Coefficient and endpoint sizes are maxima over rational
+numerator and denominator bits. No comparable completed parent timing
+exists for these fixtures.
+
+| Case | Promotions | Bisections | Coefficient / endpoint bits | Peak bytes | Strict µs | Approximate 512 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Wide subtraction | 1 | 258 | 4 / 130 | 9,576 | 543.92 | 535.84 |
+| Close subtraction | 1 | 514 | 364 / 258 | 9,744 | 1,088.77 | 1,071.62 |
+| Negation | 0 | 128 | 2 / 39 | 3,544 | 163.61 | 162.89 |
+| Möbius pole | 0 | 4,096 | 4,095 / 4,097 | 21,080 | 20,005.15 | 19,889.82 |
+
+After one metered warmup, the initial strict wide and pole samples
+still showed 280 and 1,312 bytes of live growth after drop. All 24
+later measurements returned to zero. These samples do not bound
+total work, scalar storage, stack, RSS or shipped artifact size.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived 20 IDs with 40 failures and four controls, plus
+R7 and R9. No new upstream run or finding.
+
+Local evidence branch `rustdoc-adaptive-20261231` at
+`bb35155cc3ee8805a39e43d87af2ea5276c45c3a` retains
+`docs/evidence/2026-12-31-adaptive` (103 files, 480,863 bytes,
+digest `5fefa7ca1f6cc6f4351943983baf524813f4163972ce9cf98e08d7be8fa121df`).

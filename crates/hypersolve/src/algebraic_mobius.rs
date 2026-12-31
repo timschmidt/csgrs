@@ -24,8 +24,7 @@ use crate::algebraic::{
 use crate::algebraic_rational_image::polynomial_mul;
 use crate::integer_interpolation::{array_row, reserved_row};
 use crate::root_isolation::{
-    ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, IsolatedRootInterval,
-    IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
+    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
     polynomial_vanishes_at_owned_root, refine_isolated_univariate_polynomial_interval,
 };
 use crate::work_budget::check_work;
@@ -43,7 +42,7 @@ pub enum AlgebraicRootMobiusTransformStatus {
     /// The denominator vanishes at the selected root of an invertible map.
     CertifiedZeroDenominator,
     /// The available proofs did not separate the selected root from a possible
-    /// pole, or bounded refinement did not produce a pole-free source interval.
+    /// pole, or refinement did not produce a pole-free source interval.
     DenominatorMayVanish,
     /// Local validation refuted the transformed polynomial or its isolator.
     InvalidTransformedEvidence,
@@ -91,8 +90,10 @@ pub struct AlgebraicRootMobiusTransformReport {
 ///
 /// The transform is accepted only when the source evidence is valid,
 /// `a*d - b*c != 0`, and `c*x + d` is certified nonzero at the selected root.
-/// A conservative interval that contains a foreign pole is boundedly refined
-/// for at most eight rounds of eight bisections. Pole exclusion and
+/// Separate a foreign pole by refining the source. After eight batches
+/// of eight bisections, double the cumulative depth for stored rational
+/// sources and linear denominators. Each bisection consumes a refinement
+/// unit in an active work scope. Pole exclusion and
 /// endpoint reversal each reserve a private selector when needed.
 /// A refused reservation leaves the source available for retry.
 /// The source must carry a valid isolation
@@ -582,8 +583,10 @@ fn transform_exact_point_mobius(
 
 /// Narrow and revalidate the source until the closed denominator range excludes
 /// zero. Both independent division and Möbius substitution need this
-/// proof before inverting the endpoints. Preserve refinement failures.
-/// Stagnation, failed revalidation or the round limit leave the proof
+/// proof before inverting the endpoints. The caller must exclude a
+/// selected pole before adaptive refinement. The remaining pole then
+/// has positive distance from the selected root. Preserve failures.
+/// Stagnation, failed revalidation or the end of the schedule leave the proof
 /// undecided. Reserve a private copy so a failed attempt can be retried.
 pub(crate) fn refine_away_from_linear_pole(
     root: &AlgebraicRootRepresentation,
@@ -594,14 +597,21 @@ pub(crate) fn refine_away_from_linear_pole(
     let mut owner = crate::algebraic::copy_boxed_selector(root)
         .map_err(|_| IsolatedRootRefinementStatus::StorageUnavailable)?;
     let refined_root = &mut owner[0];
-    for _ in 0..ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
+    for steps in crate::algebraic::image_refinement_batches(|| {
+        denominator_scale.exact_rational_ref().is_some()
+            && denominator_offset.exact_rational_ref().is_some()
+            && crate::algebraic::rational_image_source(
+                &root.interval,
+                &root.polynomial_coefficients,
+            )
+    }) {
         let refinement = refine_isolated_univariate_polynomial_interval(
             &refined_root.polynomial_coefficients,
             &refined_root.interval,
             RootIsolationConfig {
                 policy,
                 max_interval_width: None,
-                max_refinement_steps: ALGEBRAIC_IMAGE_REFINEMENT_STEPS,
+                max_refinement_steps: steps,
             },
         );
         if !matches!(

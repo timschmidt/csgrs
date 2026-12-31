@@ -1,12 +1,12 @@
-//! Exact represented algebraic roots for solver residuals.
+//! Represent selected roots, compare them and construct arithmetic images.
 //!
-//! This module is intentionally a representation layer, not a floating-point
-//! approximation layer and not a complete algebraic-number field package. A
-//! represented root carries the exact univariate polynomial row and the
-//! certified isolating interval produced by [`crate::root_isolation`]. This is
-//! a small exactness boundary: construction keeps exact object evidence, while
-//! later predicates or candidate replay decide how that evidence may be
-//! consumed.
+//! A defining equation can have several real roots. Each representation
+//! retains its selection and source identifiers. Local validation checks
+//! the payload and any explicit witness. Callers importing an untrusted
+//! interval must also verify the root count, for example with
+//! [`represent_univariate_algebraic_roots_from_reports`] for an entire
+//! equation. Ordering and construction use only certified predicates.
+//! Symbolic coefficients can leave a question unresolved.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -178,7 +178,7 @@ pub enum AlgebraicRootArithmeticStatus {
     /// The chosen image constructor cannot use the supplied scalar representation.
     /// Other arithmetic paths can accept nonrational coefficients or witnesses.
     NonRationalInput,
-    /// Source replay, a scalar predicate or a bounded image construction did
+    /// Source replay, a scalar predicate or an image construction did
     /// not produce a value. This includes a divisor that could not be proved
     /// nonzero and a resultant beyond the binary constructor's degree limit.
     Undecided,
@@ -275,7 +275,7 @@ pub enum AlgebraicRootPolynomialEvaluationStatus {
     /// Interval arithmetic proved the polynomial value is strictly negative
     /// throughout the isolating interval.
     IntervalCertifiedNegative,
-    /// The conservative interval enclosure contains zero.
+    /// Both endpoint signs prove that the conservative enclosure contains zero.
     IntervalContainsZero,
     /// The represented root failed structural validation.
     InvalidEvidence,
@@ -327,7 +327,7 @@ pub enum AlgebraicRootRationalEvaluationStatus {
     IntervalEvaluated,
     /// The denominator is exactly zero at the selected algebraic root.
     CertifiedZeroDenominator,
-    /// The denominator interval contains zero, so division is not certified.
+    /// The denominator enclosure did not certify a strict sign.
     DenominatorMayContainZero,
     /// The represented root failed structural validation.
     InvalidEvidence,
@@ -646,9 +646,7 @@ pub fn validate_algebraic_root_representation(
 /// `(lower, upper]`; a point at an excluded lower endpoint is a different root.
 /// Otherwise, overlapping intervals produce
 /// [`AlgebraicRootComparisonStatus::OverlappingIntervals`] instead of sampling
-/// a primitive approximation. This follows the exact construction/decision
-/// separation and the Collins-Loos isolating-interval model cited in the module
-/// docs. A recorded work denial or observed cancellation suppresses
+/// a primitive approximation. A recorded work denial or observed cancellation suppresses
 /// even an identity ordering. A zero allowance still permits direct
 /// comparisons that require no charged work.
 pub fn compare_algebraic_root_representations(
@@ -1515,8 +1513,10 @@ pub(super) fn admitted_exact_point_is_represented_root(
 /// Two stored point witnesses can supply a scalar result. One stored witness
 /// can act as a scalar in an affine or linear-fractional map. For two matching
 /// selections, identities and the defining polynomial can avoid a binary
-/// resultant. Independent interval selections use the bounded binary image
-/// constructor. Negation reflects the selected root and preserves endpoint
+/// resultant. Independent interval selections use the degree-limited
+/// [`transform_algebraic_roots_binary`]. Its source refinement can exceed
+/// 64 steps per root for rational data. Supply a [`crate::work_budget`]
+/// scope to limit bisections. Negation reflects the root and preserves endpoint
 /// ownership. Interval-only inputs rely on upstream one-root isolation.
 ///
 /// Division distinguishes a proved zero denominator from an unresolved
@@ -1953,17 +1953,11 @@ pub(crate) fn canonical_linear_value_representation(
     Ok(representation)
 }
 
-/// Lower a supported mixed exact-point/interval operation to an affine image.
-///
-/// the exact-geometric-computation model separates construction of exact
-/// algebraic objects from later predicate decisions. A scalar affine image of one represented
-/// root is a safe construction because `scale^n * P((y - offset) / scale)`
-/// gives exact polynomial evidence for the image and preserves interval
-/// evidence by exact endpoint transforms. An exact point divided by a
-/// represented nonzero root is delegated to the linear-fractional construction
-/// package. General products, sums, or quotients of two independent
-/// non-rational algebraic roots need resultants or a full algebraic-number
-/// package, so this helper refuses those cases.
+/// Treat the sole explicit witness as a scalar. Apply an affine map
+/// for a translation or a nonzero scale, and a linear-fractional map
+/// for a nonzero scalar divided by a selected root. Zero products and
+/// dividends need separate validation because those maps are singular.
+/// Return no report for unary operations or matching witness counts.
 fn arithmetic_with_one_exact_point_scalar(
     left: &AlgebraicRootRepresentation,
     right: Option<&AlgebraicRootRepresentation>,
@@ -2264,7 +2258,9 @@ fn arithmetic_with_same_representation(
             if let Some(report) = same_rational_quadratic_square_report(left, operation, policy) {
                 return Some(report);
             }
-            vec![Real::zero(), Real::zero(), Real::one()]
+            // The polynomial constructor reserves its own report row.
+            // Borrow the fixed map so no unchecked allocation precedes it.
+            [Real::zero(), Real::zero(), Real::one()]
         }
         AlgebraicRootArithmeticOp::Divide => {
             if let Some(report) = arithmetic_replay_failure(left, None, operation) {
@@ -2576,8 +2572,10 @@ pub(super) fn transform_input_failure<S>(
 /// `beta` is represented by `scale^n * P((y - offset) / scale)`. This keeps
 /// all coefficients exact and preserves the isolating interval by transforming
 /// endpoints, rather than sampling a midpoint. Positive-width isolators own
-/// `(lower, upper]`; a decreasing transform therefore boundedly refines any
-/// source endpoint roots before reversing a proper interval. Coincident
+/// `(lower, upper]`. A decreasing transform separates boundary roots
+/// before reversing a proper interval. After eight batches of eight
+/// bisections, rational source rows and bounds admit doubling the
+/// cumulative depth until separation or work refusal. Coincident
 /// bounds transport the selected point directly. If the mapped payload cannot
 /// be certified, one outward dyadic enclosure can supply independently ordered
 /// bounds when strict polynomial replay isolates a unique root there. An
@@ -2844,10 +2842,44 @@ fn integer_mod_prime(value: &Rational) -> Option<u64> {
     })
 }
 
-/// Boundedly refines a source isolator until reversing it preserves `(l, u]`
-/// root ownership, or until the selected endpoint root becomes an exact point.
-/// Propagates an invalid or nonunit isolator. Inconclusive endpoint predicates
-/// and failure to separate the boundaries within the round limit are undecided.
+/// Schedule short batches first so easy images stop at the original
+/// depths. After 64 steps, double the cumulative depth only when
+/// shrinking the bounds must eventually separate the selected value.
+/// A depth that would overflow ends the schedule without a proof.
+/// Each refiner charges its own bisections, including partial batches.
+pub(crate) fn image_refinement_batches(
+    can_continue: impl FnOnce() -> bool,
+) -> impl Iterator<Item = usize> {
+    let initial = std::iter::repeat_n(
+        ALGEBRAIC_IMAGE_REFINEMENT_STEPS,
+        ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS,
+    );
+    let deeper = std::iter::once_with(can_continue).flat_map(|allowed| {
+        let depth = ALGEBRAIC_IMAGE_REFINEMENT_STEPS * ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS;
+        // Generate representable cumulative depths, then request only
+        // the new half of each one.
+        std::iter::successors(allowed.then_some(2 * depth), |total| total.checked_mul(2))
+            .map(|total| total / 2)
+    });
+    initial.chain(deeper)
+}
+
+/// Require stored rational data for adaptive bisection. Exact midpoint
+/// signs then decide every split. Symbolic endpoints or coefficients
+/// keep the finite schedule because sign decisions can remain open.
+pub(crate) fn rational_image_source(interval: &IsolatedRootInterval, polynomial: &[Real]) -> bool {
+    polynomial
+        .iter()
+        .chain([&interval.lower, &interval.upper])
+        .chain(interval.exact_root.as_ref())
+        .all(|v| v.exact_rational_ref().is_some())
+}
+
+/// Refine until reversing the isolator preserves `(l, u]` ownership or
+/// yields a point. A distinct excluded endpoint has positive distance
+/// from the selected root, so rational bisection eventually removes it.
+/// Propagate invalid or nonunit evidence. Inconclusive endpoint tests,
+/// stagnation and the end of the schedule leave ownership undecided.
 /// Reserve the source equation and diagnostic before refining. A refusal
 /// leaves the original ownership intact and returns `StorageUnavailable`.
 pub(crate) fn refine_reversed_algebraic_root_ownership(
@@ -2858,23 +2890,26 @@ pub(crate) fn refine_reversed_algebraic_root_ownership(
     let mut owner =
         copy_boxed_selector(root).map_err(|_| IsolatedRootRefinementStatus::StorageUnavailable)?;
     let refined_root = &mut owner[0];
-    for round in 0..=ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
+    let mut batches = image_refinement_batches(|| {
+        rational_image_source(&root.interval, &root.polynomial_coefficients)
+    });
+    loop {
         if refined_root.interval.exact_root.is_some()
             || !algebraic_root_interval_endpoints_are_roots(refined_root, policy)
                 .ok_or(IsolatedRootRefinementStatus::Undecided)?
         {
             return Ok(owner);
         }
-        if round == ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
+        let Some(steps) = batches.next() else {
             break;
-        }
+        };
         let refinement = refine_isolated_univariate_polynomial_interval(
             &refined_root.polynomial_coefficients,
             &refined_root.interval,
             RootIsolationConfig {
                 policy,
                 max_interval_width: None,
-                max_refinement_steps: ALGEBRAIC_IMAGE_REFINEMENT_STEPS,
+                max_refinement_steps: steps,
             },
         );
         if !matches!(

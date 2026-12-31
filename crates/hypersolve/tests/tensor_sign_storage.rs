@@ -5016,6 +5016,13 @@ fn selected_image_count_failure_stops_refinement_and_arithmetic() {
                 policy,
             )
         };
+        // The first owned x² row must be fallible even when arithmetic
+        // supplies the map rather than taking caller-owned coefficients.
+        let trial = with_budget(WorkBudget::UNLIMITED, || refuse_row::<Real, _>(3, multiply));
+        assert_eq!(trial.usage.promotions, 0);
+        let failed = trial.result.unwrap();
+        assert_eq!(failed.status, Arithmetic::StorageUnavailable);
+        assert!(failed.result_representation.is_none() && failed.exact_result.is_none());
         // Source normalization, Bernstein variation and primitive reduction.
         for skip in [0, 1, 2, 3] {
             let trial = with_budget(WorkBudget::UNLIMITED, || {

@@ -27,9 +27,8 @@ use crate::integer_interpolation::{
 };
 use crate::resultant::resultant_exact_rational_polynomials_value;
 use crate::root_isolation::{
-    ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, IntervalOwnership,
-    IsolatedRootInterval, IsolatedRootRefinementReport, IsolatedRootRefinementStatus,
-    RootIsolationConfig, SturmError, refine_interval_with_ownership,
+    IntervalOwnership, IsolatedRootInterval, IsolatedRootRefinementReport,
+    IsolatedRootRefinementStatus, RootIsolationConfig, SturmError, refine_interval_with_ownership,
     refine_interval_with_selection, refine_isolated_univariate_polynomial_interval, sign_at,
     square_free_part,
 };
@@ -94,8 +93,8 @@ pub struct AlgebraicRootBinaryTransformReport {
 /// checks the recorded evidence, including any witness, and relies on
 /// upstream isolation for the unit count. Coefficients must carry exact
 /// rationals. Both policies use only certified decisions. Division requires
-/// a closed divisor interval away from zero. If necessary, try up to
-/// eight rounds of eight bisections before elimination to prove this.
+/// a closed divisor interval away from zero. Exclude a selected zero
+/// and, if needed, narrow the divisor before elimination.
 /// An excluded endpoint at zero need not block a quotient.
 ///
 /// For source equations `P` and `Q`, the candidate equations in `y` are
@@ -124,8 +123,11 @@ pub struct AlgebraicRootBinaryTransformReport {
 /// replays the source root counts or uses an already validated witness.
 /// A non-unit source count stops selection. Original inputs are unchanged.
 ///
-/// Elimination charges one promotion. Up to eight further rounds each
-/// allow eight bisections per source. A separated image allows two more
+/// Elimination charges one promotion. Pole exclusion and subsequent
+/// image separation each start with eight batches of eight bisections
+/// per active source. For stored rational bounds and witnesses, double
+/// the cumulative depth after that until separation, a failed proof or
+/// a work or machine limit. A separated image allows two more
 /// bisections. Every bisection consumes a root refinement in an active
 /// work scope. These limits do not bound coefficient growth, allocation
 /// or total work. A refused proof row or observed exhaustion leaves no
@@ -214,11 +216,14 @@ pub fn transform_algebraic_roots_binary(
                 ),
             )
         };
+        // If zero solves the equation and lies in the owned interval,
+        // it is the selected root. Bisection need never hit it exactly.
         if !has_exact_coefficients(&right.polynomial_coefficients)
-            || right
-                .exact_point_witness()
-                .and_then(Real::exact_rational_ref)
+            || (right.polynomial_coefficients[0]
+                .exact_rational_ref()
                 .is_some_and(|q| q.is_zero())
+                && crate::algebraic::represented_root_sign_admitted(right, policy)
+                    == Some(Ordering::Equal))
         {
             return unproved();
         }
@@ -515,12 +520,21 @@ fn separate_binary_image(
     policy: PredicatePolicy,
 ) -> Option<IsolatedRootRefinementReport> {
     let mut sources = [left.clone(), right.clone()];
-    for round in 1..=ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
+    // Each operation is continuous on these boxes after pole exclusion.
+    // Their widths tend to zero and a nonconstant resultant has finitely
+    // many distinct roots, even if some roots have multiplicity.
+    let mut batches = crate::algebraic::image_refinement_batches(|| {
+        crate::algebraic::rational_image_source(left, p)
+            && crate::algebraic::rational_image_source(right, q)
+    });
+    let mut first = true;
+    let mut steps = batches.next()?;
+    loop {
         for (source, equation) in sources.iter_mut().zip([p, q]) {
             if let Some(point) = &source.exact_root {
                 // A replayed witness determines the value even inside
                 // a wider interval. Later rounds already hold a singleton.
-                if round == 1 {
+                if first {
                     source.lower = point.clone();
                     source.upper = point.clone();
                 }
@@ -528,7 +542,7 @@ fn separate_binary_image(
             }
             // A bare singleton needs an explicit candidate for the
             // refiner to check against the equation before using it.
-            if round == 1
+            if first
                 && compare_reals(&source.lower, &source.upper, policy).value()? == Ordering::Equal
             {
                 source.exact_root = Some(source.lower.clone());
@@ -539,7 +553,7 @@ fn separate_binary_image(
                 RootIsolationConfig {
                     policy,
                     max_interval_width: None,
-                    max_refinement_steps: ALGEBRAIC_IMAGE_REFINEMENT_STEPS,
+                    max_refinement_steps: steps,
                 },
             );
             let Some(next) = refined.refined_interval else {
@@ -547,6 +561,7 @@ fn separate_binary_image(
             };
             *source = next;
         }
+        first = false;
         let [a, b] = &sources;
         let mut image = binary_image_interval(a, b, operation, policy)?;
         image.exact_root = certified_binary_point_witness(a, b, &image, operation, policy);
@@ -561,13 +576,15 @@ fn separate_binary_image(
             IntervalOwnership::Closed,
         );
         if refined.status != IsolatedRootRefinementStatus::NonUnitIsolation
-            || round == ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS
             || (a.exact_root.is_some() && b.exact_root.is_some())
         {
             return Some(refined);
         }
+        let Some(next) = batches.next() else {
+            return Some(refined);
+        };
+        steps = next;
     }
-    unreachable!("the image refinement schedule includes at least one round")
 }
 
 /// Interpolate the eliminant from exact integer samples of the operation-specific resultant and discard a constant carrier.

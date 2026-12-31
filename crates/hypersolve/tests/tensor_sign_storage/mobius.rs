@@ -154,3 +154,63 @@ fn pole_and_binary_separation_storage() {
         }
     }
 }
+
+/// The first 64 steps leave a competing conjugate or an excluded
+/// boundary in each box. Interrupt selection and replay the exact same
+/// operands. The last quartic count must still propagate storage refusal.
+#[test]
+fn adaptive_selection_storage() {
+    use hypersolve::{
+        AlgebraicRootAffineTransformStatus as Affine, AlgebraicRootArithmeticOp::Subtract,
+        AlgebraicRootBinaryTransformStatus as Binary, AlgebraicRootRepresentation,
+        transform_algebraic_root_affine, transform_algebraic_roots_binary,
+    };
+    let upper = Real::from(2).powi_i64(90).unwrap();
+    let left = support::root(&[-2, 0, 1], Real::one(), upper.clone());
+    let right = support::root(&[-3, 0, 1], Real::one(), upper.clone());
+    let boundary = support::root(&[0, -2, 0, 1], Real::zero(), upper);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let difference = || transform_algebraic_roots_binary(&left, &right, Subtract, policy);
+        let reflect =
+            || transform_algebraic_root_affine(&boundary, Real::from(-1), Real::zero(), policy);
+        let reciprocal = || {
+            transform_algebraic_root_mobius(
+                &boundary,
+                Real::zero(),
+                Real::one(),
+                Real::one(),
+                Real::zero(),
+                policy,
+            )
+        };
+        let failed = refuse_final_row::<Real, _>(5, difference);
+        assert_eq!(failed.status, Binary::StorageUnavailable);
+        assert!(failed.representation.is_none());
+        cancel_row::<AlgebraicRootRepresentation>(1, || {
+            let report = reflect();
+            assert_eq!(report.status, Affine::BudgetExhausted);
+            assert!(report.representation.is_none());
+        });
+        cancel_row::<AlgebraicRootRepresentation>(1, || {
+            let report = reciprocal();
+            assert_eq!(report.status, Status::BudgetExhausted);
+            assert!(report.representation.is_none());
+        });
+        assert_eq!(difference().status, Binary::Transformed);
+        assert_eq!(reflect().status, Affine::Transformed);
+        assert_eq!(reciprocal().status, Status::Transformed);
+        #[cfg(feature = "dispatch-trace")]
+        {
+            for (trace, comparisons) in [
+                (check_quotient_dispatch(difference, 22, 418, 11), 439),
+                (check_quotient_dispatch(reflect, 9, 229, 0), 247),
+                (check_quotient_dispatch(reciprocal, 11, 222, 3), 241),
+            ] {
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    comparisons
+                );
+            }
+        }
+    }
+}

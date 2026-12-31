@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Adaptive root separation and square storage (31 December 2026)
+
+Keep the short initial batches and double subsequent cumulative depths
+for rational selections. The [release probes](rustdoc-audit.part-6.md#adaptive-root-separation-and-square-storage-31-december-2026)
+separated close radical differences and a nearby Möbius pole in both
+policies. The latter took 4,096 bisections and requested 26,601,800
+heap bytes cumulatively after warmup. Retain explicit work limits and
+review the cost of overshooting the first sufficient depth. The 16
+matched binary cases kept dispatch and heap measurements unchanged.
+A fixed array removed a 144-byte request and an abort on the square path.
+Development probe sizes were unchanged or smaller. Stack and shipped
+size remain unmeasured.
+
+
 ### Separating independent algebraic images (30 December 2026)
 
 Keep bounded source refinement and shared pole exclusion. The
