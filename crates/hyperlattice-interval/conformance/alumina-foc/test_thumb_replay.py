@@ -15,24 +15,38 @@ class Replay(unittest.TestCase):
                        for reverse in (False, True)]
 
     def test_order_matches_node_exports(self):
-        """Pin just the raw name/argument lists captured from wasm/check.mjs in both orders."""
+        """Pin the transform and boundary calls, then the common unsigned selector cases."""
         for calls, digest in zip(self.orders, (
             "902a2a585ae2c3c2747357546cca3741b1666d79de13d180646b54ed32bd088d",
             "ff4752e784a02672c4b0cac8664bb0bc1c73282db1d2064b0e794eb3f378fa7a",
         )):
-            raw = json.dumps([row[:2] for row in calls], separators=(",", ":")).encode()
-            self.assertEqual(sha256(raw).hexdigest(), digest)
+            for rows, expected in (
+                (calls[:4391], digest),
+                (calls[4391:], "c4d8e1e1cbf9c169be5384d750e8033102242678cbe618f363d6a251c12ff746"),
+            ):
+                raw = json.dumps([row[:2] for row in rows], separators=(",", ":")).encode()
+                self.assertEqual(sha256(raw).hexdigest(), expected)
         validate_orders(self.orders)
 
     def test_same_count_substitution(self):
         """The wrap control and the last range boundary must both be exercised."""
-        for order, index, replacement in [(0, 5, 6), (1, -1, -2)]:
+        for order, index, replacement in [(0, 5, 6), (1, 4390, 4389), (1, -1, -2)]:
             calls = self.orders[order]
             original = calls[index]
             calls[index] = calls[replacement]
             with self.subTest(order=order), self.assertRaises(ValueError):
                 validate_orders(self.orders)
             calls[index] = original
+
+    def test_host_must_not_reduce_selectors(self):
+        """Even equal results cannot justify sending a pre-reduced argument to Thumb."""
+        for index, argument, modulus in [(4391, 0, 165), (4392, 1, 5), (-1, 2, 5)]:
+            args = self.orders[0][index][1]
+            original = args[argument]
+            args[argument] %= modulus
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, "expected"):
+                validate_orders(self.orders)
+            args[argument] = original
 
     def test_register_aliases(self):
         """Reject extra arguments, modulo aliases and noninteger JSON numbers before zip/mask."""

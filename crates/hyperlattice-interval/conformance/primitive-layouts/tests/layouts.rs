@@ -250,8 +250,11 @@ fn ieee_bits_subnormals_rounding_and_overflow() {
             );
             let zero = Soa::from_vector(&point(-0.0)).to_vector().unwrap();
             assert_eq!(zero.lanes().unwrap()[0].bounds().unwrap().0.to_bits(), 0);
-            assert!(<$interval>::new(<$float>::NAN, 0.0).is_err());
-            assert!(<$interval>::new(0.0, <$float>::INFINITY).is_err());
+            for (lo, hi) in [(<$float>::NAN, 0.0), (0.0, <$float>::INFINITY)] {
+                let invalid = Err(IntervalError::NonFiniteEndpoint);
+                assert_eq!(<$interval>::new(lo, hi), invalid);
+                assert_eq!(<$interval>::restore(lo, hi), invalid);
+            }
             assert_eq!(
                 <$interval>::new(1.0, -1.0),
                 Err(IntervalError::ReversedEndpoints)

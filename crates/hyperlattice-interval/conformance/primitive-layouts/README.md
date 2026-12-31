@@ -19,6 +19,7 @@ cargo +1.88.0 clippy --locked --all-targets -- -D warnings
 cargo +1.88.0 run --locked --release --bin cost
 cargo +1.88.0 run --locked --release --bin native-probe -- 7
 cargo +1.88.0 run --locked --release --bin soa-probe -- 7
+cargo +1.88.0 test --locked --manifest-path wasm/Cargo.toml --lib
 cargo +1.88.0 build --locked --release --manifest-path wasm/Cargo.toml --target wasm32-unknown-unknown
 ```
 
@@ -37,8 +38,14 @@ four add/subtract pairs, intersection, hull, and dot. Exact outputs are compared
 before timing, and every measured path asserts zero allocations.
 
 The Wasm consumer exports full fixed-point result endpoints and IEEE endpoint
-bits for the same chains. Its original `float_qualification` probe reports which
-IEEE backends reject ingress; it returns zero on qualified wasm32-unknown-unknown.
+bits for the same chains. The `float_qualification` probe sets bit zero
+for binary32 and bit one for binary64 when the backend reports
+`UnqualifiedEnvironment`. A clear bit requires the expected bounds
+`[0,1]`. Unexpected errors or bounds trap. The WASI driver checks
+mask 0 with the opt-in and 3 without it. It also exercises both layouts
+at seeds 0, 17 and the maximum unsigned 32-bit value. All three reduce
+to zero modulo 17. Host tests on unwinding targets check that empty
+results and overflow cannot clear the rejection bit.
 The execution ledger and evidence archive
 hold the independent Wasm oracle, raw measurements, adverse results, and the
 adoption decision. Timing probes do not establish general performance bounds.

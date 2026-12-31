@@ -5,7 +5,7 @@ the ABI and rejects conversions that would hide a change in the saved corpus.
 """
 from collections import Counter
 
-CALLS = {"conformance_probe": 825, "output_word": 3315, "range_probe": 251}
+CALLS = {"conformance_probe": 837, "output_word": 3363, "range_probe": 269}
 
 
 def schedule(reverse):
@@ -35,6 +35,18 @@ def schedule(reverse):
                 yield "range_probe", [a, b, 4]
     for value in (low, 0, high):
         yield "range_probe", [value, value, 4]
+
+    # Preserve the unsigned words. Reducing these on the host would bypass
+    # the guest's action, sample and rotation selection.
+    wrapped = (5, 6, 7, 8, 9, 0xffffffff)
+    for index in (0xfffffffe, 0xffffffff):
+        for action in wrapped:
+            yield "conformance_probe", [index, action]
+            for word in (3, 0, 1, 2):
+                yield "output_word", [index, action, word]
+    for rotation in wrapped:
+        for a, b in ((low, 0), (0, low), (high, high)):
+            yield "range_probe", [a, b, rotation]
 
 
 def validate_orders(orders):

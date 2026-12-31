@@ -23,7 +23,11 @@ node crates/hyperlattice-interval/conformance/alumina-foc/wasm/check.mjs
 The Node runner accepts an explicit Wasm file path when using a custom Cargo
 target directory, followed by an optional new JSON replay-file path. It checks
 full tagged endpoints and range outcomes against the integer oracle in two fresh
-instances. The guest panic handler spins; use an external timeout when running
+instances. Each instance receives 4,469 calls, including the two largest
+unsigned sample indices and action and rotation selectors 5 through 9
+and `u32::MAX`. Only the expected values use reduced selectors. The raw
+arguments reach both guests unchanged.
+The guest panic handler spins. Use an external timeout when running
 the driver directly. Replay-file creation happens after validation and refuses
 to overwrite an existing file.
 
@@ -72,15 +76,19 @@ consumer are `no_std` and need no allocator; tests and native probes use `std`.
 `clarke` keeps wide Q30 numerators until division/scaling, including differences
 that exceed i32 but have representable outputs. Its alpha path uses an exact
 integer affine image and subtractions, followed by `div_integer(3)`. Park and
-its inverse retain the
-current sequence of rounded products and sums/differences. For example, the
+its inverse retain the current sequence of rounded products and
+sums/differences. For example, the
 current Park implementation can reject an intermediate `MIN * -1` even when the
 mathematical final result fits. A signed matrix rewrite must not silently change
 that failure contract. Separately rounding the Clarke coefficients `2/3` and
 `-1/3` changes exact output endpoints. Both cases are maintained regressions.
 
-The corpus compares full outputs and typed failures, then checks successful
-outputs against independent exact integer corner expectations. It includes signed
+The boundary and seeded transform tests compare both providers against
+integer predictions for each rounding stage, including range failures
+and rejection of unbalanced phases. Integer square comparisons and
+adjacency checks verify the positive radical brackets. Successful outputs
+also have to enclose the ideal expressions at every input corner.
+The corpus includes signed
 i32 extremes, zero-crossing intervals, valid uncertain rotations, balance
 rejection, seeded intervals, widened products/divisions and repeated transforms.
 The cost probe first verifies equal completed results, then reports timing,

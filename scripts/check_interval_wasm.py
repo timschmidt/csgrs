@@ -146,6 +146,8 @@ def required_lattice_cases(midpoint_replay):
         "unqualified_centered": centered_cases,
         "unqualified_allocation": {allocation_case},
         "qualified_layout": layout_cases, "unqualified_layout": layout_cases,
+        "qualified_layout_abi": {"tests::qualification_and_wrapped_seed"},
+        "unqualified_layout_abi": {"tests::qualification_and_wrapped_seed"},
         "unqualified_affine": affine_cases, "unqualified_reductions": reduction_cases,
         "unqualified_cartesian": cartesian,
         "replay": {"arbitrary_dimensions_and_output_replay", "malformed_replay_and_empty_canonicalization",
@@ -323,6 +325,7 @@ def main():
         midpoint_replay = "binary64_replay_checks_the_receiving_environment"
         lattice_package = ["-p", "hyperlattice-interval"]
         layout_package = ["--manifest-path", str(root / "crates/hyperlattice-interval/conformance/primitive-layouts/Cargo.toml")]
+        layout_guest = ["--manifest-path", str(lattice_manifest)]
         required = required_lattice_cases(midpoint_replay)
         for name, package, features, selection in [
             ("arithmetic", lattice_package, "fixed,dyadic,float-enclosure-wasip1", ["--lib", "--tests"]),
@@ -339,9 +342,12 @@ def main():
             ("shape_replay", lattice_package, "fixed,serde", ["--test", "shape_replay"]),
             ("qualified_layout", layout_package, "float-enclosure-wasip1", ["--lib", "--test", "layouts"]),
             ("unqualified_layout", layout_package, "", ["--lib", "--test", "layouts"]),
+            ("qualified_layout_abi", layout_guest, "float-enclosure-wasip1", ["--lib"]),
+            ("unqualified_layout_abi", layout_guest, "", ["--lib"]),
         ]:
             log = f"wasi-lattice-{name}"
-            command = [*test_command, *guest_runner(), *package, "--features", features, *selection, "--"]
+            options = ["--env", "EXPECTED_LAYOUT_MASK", "0" if features else "3"] if package == layout_guest else []
+            command = [*test_command, *guest_runner(*options), *package, "--features", features, *selection, "--"]
             run(log + "-list", [*command, "--list"])
             # A guest panic can trap before libtest flushes its captured diagnostics.
             run(log, [*command, "--test-threads=1", "--nocapture"])

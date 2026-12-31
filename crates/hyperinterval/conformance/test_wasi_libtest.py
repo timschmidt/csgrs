@@ -161,6 +161,8 @@ class LatticeEvidence(unittest.TestCase):
                                       "allocation_requests_and_reset",
                                       "ordered_relations_stop_before_unaffordable_lanes"},
             "unqualified_cartesian": floating,
+            "qualified_layout_abi": {"tests::qualification_and_wrapped_seed"},
+            "unqualified_layout_abi": {"tests::qualification_and_wrapped_seed"},
         }.items():
             for case in cases:
                 with self.subTest(group=group, missing=case):

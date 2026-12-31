@@ -19065,3 +19065,100 @@ digest `83a830bf4388e12b09cbef10c91d0b2ef05987a6b0323fe03a66cc1e839d1841`).
 - Whole-file SHA-256 `crates/hyperlattice-interval/conformance/no_alloc_wasm.rs` `70505f9a55d74ee86a4df57a2a3033d3fe6c6b71d467ef4b1e53eda82e59dec8`
 - Whole-file SHA-256 `crates/hyperlattice-interval/conformance/centered-wasm/lib.rs` `cbc2d9c3c3562d02221c58c11128c22ed7607fa541aea8c4e827ba9b1e13098e`
 - Whole-file SHA-256 `crates/hyperlattice-interval/conformance/centered-wasm/check.mjs` `3bab9a659a342195fbc3dff3f8376df666615500375e5000495a0648e993faad`
+
+## Layout and firmware conformance (31 December 2026)
+
+Reviewed the remaining 13 Rust files (2,054 lines) in Hyperlattice-interval
+against `d47a316c36600b1fd99be7adcb3d40bc13a46c6b` and the changes below.
+They complete the 71 current Rust source versions in this crate. Checked
+the accompanying clients, manifests and instructions and rechecked the
+changed portions of the two previously reviewed Python driver files.
+The conformance clients own these checks (P1, P5, P6, P35–P37).
+Production arithmetic and public library APIs are unchanged.
+
+- In scratch copies, both implementations returned `Range` for a negative
+  balance limit. The old six transform tests passed. Independent signed
+  integer predictions now require `UnbalancedPhases` first and check
+  separate product rounding, widening and narrowing at each stage.
+  Integer squares verify the adjacent positive radical bounds. Retained
+  ideal corner checks complement the staged expectations for 319,950
+  boundary and 80,000 seeded transforms. Checked five intermediate
+  results on each of 64 chains and 12,025 product and division pairs.
+- The original Node check accepted clamping instead of wrapping the
+  sample, action or rotation selector. Each change now fails separately.
+  Preserved the first 4,391 calls in each order and pinned 78 additional
+  calls with unreduced arguments including unsigned extremes. The Thumb
+  reader also rejects premature reduction with unchanged result strings.
+- The old layout probe accepted injected binary32 overflow as qualified
+  ingress. Only the requested bounds clear a bit now. Only
+  `UnqualifiedEnvironment` sets it. Empty and overflow results panic in
+  host tests and the injected overflow traps on bare Wasm. Checked typed
+  nonfinite endpoint errors in construction and restoration. The ABI test
+  checks both layouts and both widths at seeds 0, 17 and 2^32 − 1.
+  The driver requires the test in both Preview 1 configurations. Omitting
+  either suite failed the new reader tests against the old driver.
+
+### Checks and limits
+
+- Used firmware `9c874b2b8f9e10e7ab7fcbe6fe3d325add525fb7`.
+  Sixteen tests passed in each of Rust 1.88 debug and release and
+  stable all-features. Affected Clippy, formatting, private docs,
+  Thumb library compilation and six paired probe seeds passed. The
+  6,912 layout and 200 transform release samples recorded zero
+  allocation requests. These measurements establish no speed bound.
+- Eight replay tests passed. Two Wasm instances each supplied 837
+  digests, 3,363 output words and 269 range checks. Cortex-M4 emulation
+  completed 35,752 calls across two orders, two stack fills and cold
+  and reused state. Each observed stack span was 900 bytes. This
+  supplies neither a stack bound nor physical board evidence.
+- Bare Wasm and Preview 1 each passed 61,575 scalar cases, 172,284
+  fixed calls, 5,070 centered numeric calls and 612 layout chains
+  per arithmetic family. Preview 1 passed 123 lattice cases with 17
+  replay receipts. Eleven reader and 17 Node corpus tests passed.
+  Rust 1.88 also passed the layout ABI tests with masks 0 and 3.
+- Checked nightly public and private views of both libraries, six
+  binaries and two Wasm clients, plus six test harnesses. All 16
+  registered tests had expanded documentation. The 26 link checks
+  covered 277 page visits. The raw hidden test page lacks prose for
+  the compiler method `Output::assert_fields_are_eq`. Verified the
+  generated field description and annotated link separately.
+- The source inventory found literal comments on 104,380 of 106,360
+  declarations, 1,977 inner module comments, three README inclusions
+  and 1,299 of 1,299 local declarations. All 115 integration digests
+  matched. CORE report checks matched archived evidence including R9
+  and T5. The repository budget, 114 archive, ledger, field and
+  scope tests and the final scope scan passed. No fresh upstream
+  run or full CI suite was performed.
+
+Local evidence branch `rustdoc-layout-foc-20261231` at
+`8a05c20ffb3b57993d0f916e2efa2388886fb76e` retains
+`docs/evidence/2026-12-31-layout-foc` (98 files, 308,946 bytes,
+digest `e129e1cdcc2518e71dfe86502b368ba3149dfe578fac455f216a3ebe3d79776b`).
+
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/Cargo.toml` `c0d8c39c467205ba2cb5c57beda628d2c8688e605ee6b066d58de2e5b1e40437`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/README.md` `2062f77c4f280b4b0d6b630d5cbb7a58220f6704e8b9e607bd88e7b0be40b194`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/check-thumb.py` `4c680003cbbec10009e5d55faba68f217fadc00969e5ff949ab5611a291d1a01`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/src/bin/native_probe.rs` `7c5f2d206709f81f035cda19b69ddd06013e0321b868a7722dfd40b8e6be3b0e`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/src/bin/probe_body.inc` `1d4acc10ef87bef5832775741eff054a3550a20e554d1e122560e80460349a53`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/src/bin/shared_probe.rs` `0c52370266a3979c7c20370db2aa5076dea5baf560ab5357b767471715d8ac10`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/src/lib.rs` `23a3fe56d8690b85328db61e177ee245fe40d285e3cee0a07cf10708d4e2cf1c`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/src/samples.rs` `a39a8c1bd173a9d6452e2946cfbe72dcccd9cd4f6a7bc2795d01fa66865d971a`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/test_thumb_replay.py` `11c49b461943f3a7c8fc8c2809068b15abe1d7a058f08f4ef41b2de5b024cc14`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/tests/transforms.rs` `862c709a760a814beef07b6c33274e1f14f8bdf83a8fb8522734b6c9829fd8a6`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/thumb_replay.py` `e3f7e04d1e452e79b2a020b47b1a1d8c2bc62a2276f9d5f634d0d4c37faa7541`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/wasm/Cargo.toml` `c35292b55e2f68c5d9669d8d88d73a376f0266f103ec87f1819b3e536bfc87b5`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/wasm/check.mjs` `4f7411ee49f56d53fe2f2a3c58dcec89cb8ebbde413f64deae3314fd24afba27`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/wasm/lib.rs` `3417c9292e8a8dec6f75723775c223cf6fd17a80704e24fda9d9fd250c67d546`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/wasm/oracle.mjs` `7864e2ef13d4da2dec71d39aae4a09b462cbd18933286b984566a207c61d9432`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/Cargo.toml` `a5a05629bc44c459274081d80abff8bd7b55fc88b834d78c933abd3e90ba8158`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/README.md` `c554b60c63ed1a42df61ebe23de30079846b5acafef06d6a38e18013a883c96d`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/src/bin/native-probe.rs` `fc0f826b9b6ef493463ff69fda1f5a7d6b80020910106f40badabf12f6750760`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/src/bin/soa-probe.rs` `9698fc2aecc3102d8a30cb197d4cb46e90b5bb318d01106ea30f49feece270a6`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/src/lib.rs` `879909e999cc06647cd6b6b0a90f67a3d38b4059e9dc57f45d134da9cf674aef`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/src/probe.rs` `3fabd915164cb70e655ebef42a8ccf18e7b8e401b144df247c29eb9370633bfc`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/src/workload.rs` `ab76253e0f2f3189bf94aace568baec2fc7dc50abb11f3f80ec929f7bb100f1e`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/tests/layouts.rs` `ba3904d93d0bd669221a4196bddf93bb56a662c608db2147213c042e3fcdad3f`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/wasm/Cargo.toml` `575826e3a80bfbf2a0f73ad8eac5aad567b60aa753ccb848dbfa5d8260dbec9e`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/wasm/src/lib.rs` `a18e6a89d9df42e63a44b1153d3f7767a24a45419bcaa3a310a46ec5477b2d4d`
+- Whole-file SHA-256 `scripts/check_interval_wasm.py` `d11916a250810050a7ede36ed20bdc04ca6806d6374f638b61868106a4a66391`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/test_wasi_libtest.py` `33446a98f92aba61d59c7a03717315d796ca0b7f004c6571a3e470eb54c3ae6f`

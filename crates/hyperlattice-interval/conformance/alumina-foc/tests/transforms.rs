@@ -2,8 +2,9 @@
 //!
 //! Q abbreviates Alumina's ordered nonempty Q30 interval. Transform corner checks
 //! prove containment of the specified multi-affine expression on each fixture box,
-//! not tightness, correlation preservation or correctness of every native failure.
-//! Primitive product/division checks additionally compare exact rounded endpoints.
+//! independently of the staged rounding checks. The latter predict both endpoints
+//! and typed failures from integer formulas for each sampled operation. Neither
+//! check proves correlation preservation or coverage of every input.
 //! Native and shared paths can use the same scalar kernel; their agreement alone
 //! is not the independent oracle. Fixed boundary and seeded corpora are finite.
 use alumina_foc::{AlphaBeta, DqInterval, FocError, Phase3, Q30, Q30Interval as Q, Rotation};
@@ -19,6 +20,92 @@ fn q(a: i32, b: i32) -> Q {
 /// Sign-extend both raw endpoints for exact integer oracle arithmetic without rounding.
 fn endpoints(value: Q) -> [i128; 2] {
     [value.lower().bits().into(), value.upper().bits().into()]
+}
+
+/// Floor the lower rational and ceil the upper rational, then check both raw endpoints fit i32.
+/// Callers provide ordered bounds with positive denominators and arithmetic fitting i128.
+fn rounded(lo: (i128, i128), hi: (i128, i128)) -> Result<Q, FocError> {
+    let lower = lo.0.div_euclid(lo.1);
+    let upper = hi.0.div_euclid(hi.1) + i128::from(hi.0.rem_euclid(hi.1) != 0);
+    Ok(q(
+        i32::try_from(lower).map_err(|_| FocError::Range)?,
+        i32::try_from(upper).map_err(|_| FocError::Range)?,
+    ))
+}
+
+/// Round one Q30 product at its four integer corners, including the wide
+/// difference in Clarke. A product outside the signed grid fails here,
+/// before a subsequent sum or difference can bring it back into range.
+fn product(a: [i128; 2], b: [i128; 2]) -> Result<Q, FocError> {
+    let corners = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]];
+    rounded(
+        (*corners.iter().min().unwrap(), SCALE),
+        (*corners.iter().max().unwrap(), SCALE),
+    )
+}
+
+/// Add two rounded grid intervals, checking the range of both endpoints.
+fn sum(a: Q, b: Q) -> Result<Q, FocError> {
+    let [al, au] = endpoints(a);
+    let [bl, bu] = endpoints(b);
+    rounded((al + bl, 1), (au + bu, 1))
+}
+
+/// Subtract two rounded intervals without first narrowing a negated endpoint.
+fn difference(a: Q, b: Q) -> Result<Q, FocError> {
+    let [al, au] = endpoints(a);
+    let [bl, bu] = endpoints(b);
+    rounded((al - bu, 1), (au - bl, 1))
+}
+
+/// Predict the balance decision from the largest absolute corner residual.
+/// Keep the integer numerators wide until division or radical scaling. The
+/// radical constants are checked for sign, adjacency and containment separately.
+fn expected_clarke(value: Phase3, bound: Q30) -> Result<AlphaBeta, FocError> {
+    let [al, au] = endpoints(value.a);
+    let [bl, bu] = endpoints(value.b);
+    let [cl, cu] = endpoints(value.c);
+    let residual = (al + bl + cl).abs().max((au + bu + cu).abs());
+    if residual > i128::from(bound.bits()) {
+        return Err(FocError::UnbalancedPhases);
+    }
+    Ok(AlphaBeta {
+        alpha: rounded((2 * al - bu - cu, 3), (2 * au - bl - cl, 3))?,
+        beta: product([bl - cu, bu - cl], endpoints(alumina_foc::INV_SQRT_3))?,
+    })
+}
+
+/// Reflect the half-grid hull before combining it with the rounded beta
+/// term. Halving an i32 numerator guarantees its reflection fits the grid.
+fn expected_inverse_clarke(value: AlphaBeta) -> Result<Phase3, FocError> {
+    let [lo, hi] = endpoints(value.alpha);
+    let negative_half = rounded((-hi, 2), (-lo, 2))?;
+    let beta = product(endpoints(value.beta), endpoints(alumina_foc::SQRT_3_OVER_2))?;
+    Ok(Phase3 {
+        a: value.alpha,
+        b: sum(negative_half, beta)?,
+        c: difference(negative_half, beta)?,
+    })
+}
+
+/// Predict signed Park bounds or failure with four separately rounded products.
+fn expected_park(value: AlphaBeta, rotation: Rotation) -> Result<DqInterval, FocError> {
+    let (a, b) = (endpoints(value.alpha), endpoints(value.beta));
+    let (s, c) = (endpoints(rotation.sine()), endpoints(rotation.cosine()));
+    Ok(DqInterval {
+        d: sum(product(a, c)?, product(b, s)?)?,
+        q: difference(product(b, c)?, product(a, s)?)?,
+    })
+}
+
+/// Predict inverse Park with the subtraction stage preceding the sum.
+fn expected_inverse_park(value: DqInterval, rotation: Rotation) -> Result<AlphaBeta, FocError> {
+    let (d, q) = (endpoints(value.d), endpoints(value.q));
+    let (s, c) = (endpoints(rotation.sine()), endpoints(rotation.cosine()));
+    Ok(AlphaBeta {
+        alpha: difference(product(d, c)?, product(q, s)?)?,
+        beta: sum(product(d, s)?, product(q, c)?)?,
+    })
 }
 
 /// Assert containment of a rational number measured in raw Q30 grid units.
@@ -144,14 +231,17 @@ struct Outcomes {
 }
 /// Exact result comparison followed by outcome accounting; unexpected errors fail the test.
 impl Outcomes {
-    /// Assert full Result equality, count its category, and return only successful values.
+    /// Compare the full shared and firmware results against each other and the
+    /// independent staged expectation. Count the outcome and return successful values.
     /// Range/UnbalancedPhases return None after accounting; other errors panic rather
     /// than becoming accepted exclusions. Native failure agreement is not an independent proof.
     fn check<T: std::fmt::Debug + PartialEq>(
         &mut self,
         actual: Result<T, FocError>,
+        firmware: Result<T, FocError>,
         expected: Result<T, FocError>,
     ) -> Option<T> {
+        assert_eq!(actual, firmware);
         assert_eq!(actual, expected);
         match actual {
             Ok(value) => {
@@ -186,19 +276,23 @@ fn full_endpoint_transform_matrix_matches_outputs_errors_and_exact_corners() {
             if let Some(output) = inverse_clarke.check(
                 shared::inverse_clarke(value),
                 alumina_foc::inverse_clarke(value),
+                expected_inverse_clarke(value),
             ) {
                 inverse_clarke_oracle(value, output);
             }
             for r in rotations() {
-                if let Some(output) =
-                    park.check(shared::park(value, r), alumina_foc::park(value, r))
-                {
+                if let Some(output) = park.check(
+                    shared::park(value, r),
+                    alumina_foc::park(value, r),
+                    expected_park(value, r),
+                ) {
                     park_oracle(value, r, output);
                 }
                 let value = DqInterval { d: a, q: b };
                 if let Some(output) = inverse.check(
                     shared::inverse_park(value, r),
                     alumina_foc::inverse_park(value, r),
+                    expected_inverse_park(value, r),
                 ) {
                     inverse_park_oracle(value, r, output);
                 }
@@ -213,7 +307,8 @@ fn full_endpoint_transform_matrix_matches_outputs_errors_and_exact_corners() {
 #[test]
 /// Compare 273,375 Clarke cases: three selected balance bounds for every triple of 45 intervals.
 /// Negative, zero and maximum bounds exercise balance priority and wide numerators.
-/// Check independent corners only on success and require success, Range and unbalanced outcomes.
+/// Check the expected category for every case and the exact corners on success.
+/// Require all three populations, including Range and unbalanced outcomes.
 fn clarke_full_endpoint_matrix_preserves_balance_priority_and_widening() {
     let intervals = intervals();
     let mut stats = Outcomes::default();
@@ -225,6 +320,7 @@ fn clarke_full_endpoint_matrix_preserves_balance_priority_and_widening() {
                     if let Some(output) = stats.check(
                         shared::clarke(value, bound),
                         alumina_foc::clarke(value, bound),
+                        expected_clarke(value, bound),
                     ) {
                         clarke_oracle(value, output);
                     }
@@ -253,6 +349,7 @@ fn original_hard_cases_preclude_dense_or_prerounded_rewrites() {
     };
     assert_eq!(shared::park(value, r), Err(FocError::Range));
     assert_eq!(alumina_foc::park(value, r), Err(FocError::Range));
+    assert_eq!(expected_park(value, r), Err(FocError::Range));
     let dense = IntervalMatrix::new([[p(0), p(-(1 << 30))], [p(1 << 30), p(0)]])
         .unwrap()
         .mul_vector(&IntervalVector::new([p(i32::MIN), p(0)]).unwrap(), &mut ())
@@ -292,8 +389,10 @@ fn original_hard_cases_preclude_dense_or_prerounded_rewrites() {
     clarke_oracle(phases, actual);
     // Validate the authored radical enclosures independently in integers.
     let [lo, hi] = endpoints(alumina_foc::INV_SQRT_3);
+    assert!(lo > 0 && hi == lo + 1);
     assert!(3 * lo * lo < SCALE * SCALE && 3 * hi * hi > SCALE * SCALE);
     let [lo, hi] = endpoints(alumina_foc::SQRT_3_OVER_2);
+    assert!(lo > 0 && hi == lo + 1);
     assert!(4 * lo * lo < 3 * SCALE * SCALE && 4 * hi * hi > 3 * SCALE * SCALE);
 }
 
@@ -306,16 +405,24 @@ fn completed_chains_keep_each_intermediate_and_contain_source() {
         let sample = shared::samples::sample(index);
         let a = shared::clarke(sample.phases, shared::samples::BALANCE).unwrap();
         assert_eq!(
+            Ok(a),
+            expected_clarke(sample.phases, shared::samples::BALANCE)
+        );
+        assert_eq!(
             a,
             alumina_foc::clarke(sample.phases, shared::samples::BALANCE).unwrap()
         );
         let dq = shared::park(a, sample.rotation).unwrap();
+        assert_eq!(Ok(dq), expected_park(a, sample.rotation));
         assert_eq!(dq, alumina_foc::park(a, sample.rotation).unwrap());
         let b = shared::inverse_park(dq, sample.rotation).unwrap();
+        assert_eq!(Ok(b), expected_inverse_park(dq, sample.rotation));
         assert_eq!(b, alumina_foc::inverse_park(dq, sample.rotation).unwrap());
         let phases = shared::inverse_clarke(b).unwrap();
+        assert_eq!(Ok(phases), expected_inverse_clarke(b));
         assert_eq!(phases, alumina_foc::inverse_clarke(b).unwrap());
         let again = shared::clarke(phases, Q30::from_bits(1 << 20)).unwrap();
+        assert_eq!(Ok(again), expected_clarke(phases, Q30::from_bits(1 << 20)));
         assert_eq!(
             again,
             alumina_foc::clarke(phases, Q30::from_bits(1 << 20)).unwrap()
@@ -349,7 +456,7 @@ fn generated(state: &mut u64) -> Q {
 }
 
 #[test]
-/// Run 20,000 seeded interval triples through four transforms and the successful-result oracles.
+/// Check 20,000 seeded triples against all four staged predictions and successful-result oracles.
 /// Cycle the eleven validated rotations, use maximum balance tolerance for Clarke,
 /// and require all three outcome categories among the 80,000 comparisons.
 fn seeded_full_width_intervals_match_native_and_exact_corners() {
@@ -362,19 +469,25 @@ fn seeded_full_width_intervals_match_native_and_exact_corners() {
         let c = generated(&mut state);
         let r = rotations[index % rotations.len()];
         let value = AlphaBeta { alpha: a, beta: b };
-        if let Some(out) = stats.check(shared::park(value, r), alumina_foc::park(value, r)) {
+        if let Some(out) = stats.check(
+            shared::park(value, r),
+            alumina_foc::park(value, r),
+            expected_park(value, r),
+        ) {
             park_oracle(value, r, out);
         }
         let dq = DqInterval { d: a, q: b };
         if let Some(out) = stats.check(
             shared::inverse_park(dq, r),
             alumina_foc::inverse_park(dq, r),
+            expected_inverse_park(dq, r),
         ) {
             inverse_park_oracle(dq, r, out);
         }
         if let Some(out) = stats.check(
             shared::inverse_clarke(value),
             alumina_foc::inverse_clarke(value),
+            expected_inverse_clarke(value),
         ) {
             inverse_clarke_oracle(value, out);
         }
@@ -383,6 +496,7 @@ fn seeded_full_width_intervals_match_native_and_exact_corners() {
         if let Some(out) = stats.check(
             shared::clarke(phases, bound),
             alumina_foc::clarke(phases, bound),
+            expected_clarke(phases, bound),
         ) {
             clarke_oracle(phases, out);
         }
@@ -412,16 +526,6 @@ fn primitive_and_widened_products_divisions_match_exact_rational_corners() {
             Err(e) => panic!("unexpected {e:?}"),
         }
     }
-    /// Floor the lower rational and ceil the upper rational, then check both raw endpoints fit i32.
-    /// Callers provide ordered bounds with positive denominators and arithmetic fitting i128.
-    fn rounded(lo: (i128, i128), hi: (i128, i128)) -> Result<Q, FocError> {
-        let lower = lo.0.div_euclid(lo.1);
-        let upper = hi.0.div_euclid(hi.1) + i128::from(hi.0.rem_euclid(hi.1) != 0);
-        Ok(q(
-            i32::try_from(lower).map_err(|_| FocError::Range)?,
-            i32::try_from(upper).map_err(|_| FocError::Range)?,
-        ))
-    }
     /// Derive product extrema and sign-normalized quotient extrema independently in i128.
     /// A zero-containing divisor predicts DivideByZero before quotient construction.
     /// Otherwise sort four rational corners by cross-products, outward-round, and
@@ -431,14 +535,7 @@ fn primitive_and_widened_products_divisions_match_exact_rational_corners() {
         let j = I::new(b.lower().bits(), b.upper().bits()).unwrap();
         let wide_i = i.convert::<i64>().unwrap();
         let wide_j = j.convert::<i64>().unwrap();
-        let products: Vec<_> = endpoints(a)
-            .into_iter()
-            .flat_map(|x| endpoints(b).map(|y| x * y))
-            .collect();
-        let exact = rounded(
-            (*products.iter().min().unwrap(), SCALE),
-            (*products.iter().max().unwrap(), SCALE),
-        );
+        let exact = product(endpoints(a), endpoints(b));
         assert_eq!(fixed_result(i.checked_mul(&j)), exact);
         assert_eq!(a.checked_mul(b), exact);
         assert_eq!(

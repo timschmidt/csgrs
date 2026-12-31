@@ -47,6 +47,28 @@ function outputDigest(tag, lanes) {
   return BigInt.asIntN(64, hash);
 }
 
+// Pass selectors unchanged to the guest. Only the independent host selects
+// the expected output by residue. Check the digest, tag and all signed lanes.
+function checkOutput(exports, index, action, [tag, lanes]) {
+  const digest = exports.conformance_probe(index, action);
+  if (action % 5 === 1 && index % 5 < cardinal.length) {
+    assert.equal(digest, parkDigest(index), `cardinal Park at sample ${index}`);
+  }
+  const at = `sample ${index}, action ${action}`;
+  assert.equal(digest, outputDigest(tag, lanes), at);
+  assert.equal(exports.output_word(index, action, 3), BigInt(tag), at);
+  for (let word = 0; word < 3; word++) {
+    const bits = exports.output_word(index, action, word);
+    const actual = [BigInt.asIntN(32, bits), BigInt.asIntN(32, bits >> 32n)];
+    assert.deepEqual(actual, lanes[word] ?? [0n, 0n], `${at}, lane ${word}`);
+  }
+  if (index === 0) {
+    assert.equal(exports.output_word(index, action, 4), exports.output_word(index, action, 0));
+    assert.equal(exports.output_word(index, action, 0xffffffff), BigInt(tag));
+  }
+  return digest;
+}
+
 const previous = [];
 // Capture actual call names, numeric arguments and decimal-string return values
 // for Thumb replay. Calls execute before capture; no guessed result is logged.
@@ -69,23 +91,7 @@ for (let pass = 0; pass < 2; pass++) {
     const index = pass === 0 ? i : 164 - i;
     const outputs = transforms(index);
     for (let action = 0; action < 5; action++) {
-      const digest = exports.conformance_probe(index, action);
-      if (action === 1 && index % 5 < cardinal.length) {
-        assert.equal(digest, parkDigest(index), `cardinal Park at sample ${index}`);
-      }
-      const [tag, lanes] = outputs[action];
-      const at = `sample ${index}, action ${action}`;
-      assert.equal(digest, outputDigest(tag, lanes), at);
-      assert.equal(exports.output_word(index, action, 3), BigInt(tag), at);
-      for (let word = 0; word < 3; word++) {
-        const bits = exports.output_word(index, action, word);
-        const actual = [BigInt.asIntN(32, bits), BigInt.asIntN(32, bits >> 32n)];
-        assert.deepEqual(actual, lanes[word] ?? [0n, 0n], `${at}, lane ${word}`);
-      }
-      if (index === 0) {
-        assert.equal(exports.output_word(index, action, 4), exports.output_word(index, action, 0));
-        assert.equal(exports.output_word(index, action, 0xffffffff), BigInt(tag));
-      }
+      const digest = checkOutput(exports, index, action, outputs[action]);
       const slot = 5 * index + action;
       if (pass === 0) previous[slot] = digest;
       else assert.equal(digest, previous[slot], `sample ${index}, action ${action}`);
@@ -121,10 +127,26 @@ for (let pass = 0; pass < 2; pass++) {
   for (const [value, expected] of [[min, 1], [0, 0], [max, 1]]) {
     assert.equal(exports.range_probe(value, value, 4), expected);
   }
+  // Cover unsigned arguments that JavaScript passes as negative i32 words.
+  // Consecutive values above the action and rotation limits exercise every
+  // residue. The maximum word also distinguishes unsigned from signed modulo.
+  const wrapped = [5, 6, 7, 8, 9, 0xffffffff];
+  for (const index of [0xfffffffe, 0xffffffff]) {
+    const outputs = transforms(index);
+    for (const action of wrapped) {
+      checkOutput(exports, index, action, outputs[action % 5]);
+    }
+  }
+  for (const rotation of wrapped) {
+    for (const [a, b] of [[min, 0], [0, min], [max, max]]) {
+      assert.equal(exports.range_probe(a, b, rotation), parkRange(BigInt(a), BigInt(b), rotation),
+        `wrapped Park at (${a}, ${b}), rotation ${rotation}`);
+    }
+  }
   if (replayFile) replay.push(calls);
 }
-// Two arrays of 4,391 calls: 825 digest, 3,315 word and 251 range queries each.
+// Two arrays of 4,469 calls: 837 digest, 3,363 word and 269 range queries each.
 // Existing files fail here after validation rather than being overwritten. File
 // creation/write failures propagate; a replay log is not a firmware execution proof.
 if (replayFile) await writeFile(replayFile, JSON.stringify(replay), { flag: "wx" });
-console.log("825 full transform outputs and 251 range checks passed in each of two fresh instances.");
+console.log("837 full transform outputs and 269 range checks passed in each of two fresh instances.");

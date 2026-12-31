@@ -170,7 +170,7 @@ def replay_order(segments, entries, calls, pattern):
 
 
 # Build/validate two replay orders and run each with two fills, on four fresh CPUs
-# with two passes apiece: 35,128 simulated calls. Require the complete ordered
+# with two passes apiece: 35,752 simulated calls. Require the complete ordered
 # argument lists, canonical ABI values and consistent repeated observations
 # before starting the first replay. The Node host supplies the oracle.
 # Print observed touched spans, linked load extent (including address gaps), and
