@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Simplex predicates (2026-12-31)
+
+Hyperlimit's `orient_d`, `insphere_d` and `affine_independent_d` now return
+`Result<PredicateOutcome<T>, hyperlimit::error::SimplexError>`. Use
+`orient_d(&vertices, policy)?` in a caller that propagates the shape error.
+Correct empty inputs, zero dimension, vertex count or coordinate widths
+before retrying. These failures previously returned `Unknown(Unsupported)`.
+For well-shaped input, keep handling `Unknown` and qualified decisions.
+Affine dependence still yields a zero orientation when proved.
+
 ## Rectangular material records (2026-12-31)
 
 Hyperpath keeps a rest-material graph and its stages read-only so that

@@ -751,13 +751,13 @@ pub use predicates::interval::closed_intervals_intersect_with_policy as closed_i
 /// Accepts either bound order and includes equality with either endpoint.
 ///
 pub use predicates::interval::real_in_closed_interval_with_policy as real_in_closed_interval;
-/// Tests for a nonzero orientation of a full simplex while preserving certainty.
+/// Tests a full simplex for a nonzero orientation after shape validation.
 ///
 pub use predicates::nd::affine_independent_d_with_policy as affine_independent_d;
-/// Signs a lifted determinant for an ordered simplex followed by a query point.
+/// Signs the raw lifted determinant after checking vertex and query dimensions.
 ///
 pub use predicates::nd::insphere_d_with_policy as insphere_d;
-/// Uses differences from the first vertex as columns in arbitrary dimension.
+/// Uses differences from the first vertex as columns in positive dimension.
 ///
 pub use predicates::nd::orient_d_with_policy as orient_d;
 /// Distinguishes a projection, reversed bounds and a conditional candidate.

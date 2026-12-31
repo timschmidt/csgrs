@@ -2579,7 +2579,8 @@ fn nd_terms(frame: &Frame, pts: &[Vec<Int>]) -> Vec<Term> {
 /// Orientation rows cover generic, exact affine dependence, and a one-unit last-axis
 /// perturbation of 44-bit bases. An extra f64 series returns affine_independent_d's
 /// decision. Decided false is a completed test of independence. Each probe retains
-/// its qualification or unresolved reason. The known sign is not checked independently.
+/// its qualification or unresolved reason. As in the row decoders, any shape
+/// error panics as a broken fixture. Signs are not independently checked.
 ///
 /// Sphere fixtures use a 44-bit center and positive odd 40-bit radius with a full
 /// axis simplex. Queries lie inside at the negative half-radius rounded toward the
@@ -2616,7 +2617,13 @@ fn nd_predicates(atlas: &mut Atlas) {
                     nd_build,
                 )
             },
-            |input| input.run(|pts, pol| orient_d(pts, pol).staged()),
+            |input| {
+                input.run(|pts, pol| {
+                    orient_d(pts, pol)
+                        .expect("validated simplex fixture")
+                        .staged()
+                })
+            },
         );
     }
     atlas.sweep(
@@ -2630,7 +2637,13 @@ fn nd_predicates(atlas: &mut Atlas) {
                 nd_build,
             )
         },
-        |input| input.run(|pts, pol| affine_independent_d(pts, pol).staged()),
+        |input| {
+            input.run(|pts, pol| {
+                affine_independent_d(pts, pol)
+                    .expect("validated simplex fixture")
+                    .staged()
+            })
+        },
     );
 
     atlas.operation(
@@ -2664,7 +2677,13 @@ fn nd_predicates(atlas: &mut Atlas) {
                     nd_sphere_build,
                 )
             },
-            |input| input.run(|(simplex, q), pol| insphere_d(simplex, q, pol).staged()),
+            |input| {
+                input.run(|(simplex, q), pol| {
+                    insphere_d(simplex, q, pol)
+                        .expect("validated simplex fixture")
+                        .staged()
+                })
+            },
         );
     }
 }

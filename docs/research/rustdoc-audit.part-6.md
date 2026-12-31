@@ -21707,3 +21707,88 @@ digest `27283cadf5a806156c8931a4519e4193f4a6bdb60b5888c4bdfd42711be80027`).
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/cam_rest_material.rs` `d03683d3290ab8859cc59dc77ea745b9c4d5d555840483f39e6f0a030f9c521a`
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/cam_pocket_link.rs` `ac5fb3edf170e9a8edecc5f8b6a19921693839d9c2c764d7f3dd0b425fdb858f`
 - Whole-file SHA-256 `crates/hyperpath/examples/perf_atlas.rs` `fcbc0fc247f6aee71f880e4a90e2852d4d02c1b65dfb23d942cc05486581f417`
+
+## Simplex determinants (31 December 2026)
+
+Hyperlimit owns P3, P4, P6, P8–P10 and P19 for ordered simplices
+of positive dimension. Read the dimension-generic implementation and
+integration suite, including the rational pivot and parity paths,
+query reduction, symbolic constructions and small cofactor oracle.
+Rechecked the error vocabulary, exports and atlas changes against
+their recorded versions. Traced the five benchmark rows and Hypertri
+orientation, sphere, evaluator and validation paths. Those two files
+still need complete review.
+
+At `ae294608d`, both policies reported empty, short and ragged inputs
+and a mismatched query as Unsupported at Exact. Shape validation now
+returns [SimplexError](../../crates/hyperlimit/src/error.rs) before
+arithmetic. Hypertri converts unexpected internal shape failures to
+its existing static InvalidInput reasons, losing per-row counts. The
+atlas treats malformed generated fixtures as programming errors.
+Valid dependence remains a decision. The angle-addition fixture
+keeps strict RealRefinement at Undecided, approximate false at
+Refined, then strict refusal again. See [migration](../MIGRATIONS.md#simplex-predicates-2026-12-31).
+
+For the origin and twice the coordinate axes, the circumcenter is
+all ones and the squared radius is d. In dimensions 1–8, the center,
+all twos and all threes check interior, boundary and exterior under
+both orders and both policies. With the first vertex as anchor,
+the interior lifted sign reverses in odd dimensions. Three collinear
+sites and an off-line query retain a nonzero lifted determinant.
+No sphere classification follows from that sign alone.
+
+The parent exceeded the five-second process guard on the dense 17D
+matrix of ones plus identity with the first diagonal changed to π.
+This positive definite matrix now yields Exact/Structural positive
+under both policies. The first attempted recursion cutoff forced
+even a 65D diagonal through characteristic coefficients. Its two
+calls took 2.379 s against 0.033 s on the parent. Discarded that
+cutoff. The final probe took 0.007 s. These are isolated debug
+observations with 1 GiB address-space guards. See [allocation windows](feature-tradeoffs.md#simplex-validation-and-large-determinants-31-december-2026).
+
+Above order 16, the final implementation tracks active columns and
+partial sums on an explicit stack. At most n² descents precede a
+restart from the original matrix by the division-free Berkowitz
+recurrence. No partial sum reaches the decision on refusal. That
+fallback takes O(n⁴) scalar operations. The schedule does not bound
+expression size, scalar work, allocation or cancellation latency.
+Compared all three schedules with recursive expansion on 800 small
+integer matrices. Also checked a singular dense restart and exactly
+64 descents for the diagonal and its row swap. The rational path
+keeps its Bareiss dispatch. The sampled benchmark trace matched
+byte for byte. All five 4D benchmark rows required certified signs
+or independence. All 120 quick atlas points completed with Exact
+receipts. That sweep checks qualification without an independent
+sign oracle.
+
+Workspace formatting passed. Hyperlimit passed default, all-feature
+and minimal library tests and Clippy, 574 all-feature unit and
+integration tests, 12 doctests, the atlas and README tests, eight
+README programs and five benchmark smoke rows. Fourteen focused
+tests passed on Rust 1.95, WASI and nightly. Hypertri passed the
+18 focused nd tests, 300 all-feature unit and integration tests,
+five doctests, Clippy and private links. Hyperlimit default, minimal
+and all-feature public, private and hidden pages passed link and
+render checks. Hidden inventories counted 361 derived members
+without direct prose, 367 with all features. Raw hidden checks
+flagged 26 compiler Eq methods including SimplexError. Verified
+generated notes separately. All 335 expanded library tests and
+seven simplex registrations had documentation.
+
+The repository scan counted 1,300 documented block locals and
+104,598 of 106,598 literal declarations. The rest matched 1,997
+inner module docs and three README inclusions. All 115 integration
+digests matched. Whole-file records cover 62/73 Hyperlimit and
+1,393/3,664 Rust files overall. Rechecked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived controls. No new upstream finding or full workflow run.
+
+Local evidence branch `rustdoc-simplex-20261231` at
+`c7eb49d172351601b96b6402829b484d51db2d82` retains
+`docs/evidence/2026-12-31-simplex` (102 files, 686,855 bytes,
+digest `eb1d4b74528e08ddcf3c4b3b135b30f11344705b5a403d489822241a1cd31608`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/nd.rs` `a360976122a1dec3598a28acecde45f1ead76d375bb68f6400b70059fb888c39`
+- Whole-file SHA-256 `crates/hyperlimit/tests/nd_predicates.rs` `ac4645fce7e878d8a741ded1479f91184c452d1cdf1e7165ea21158deb8cdb19`
+- Whole-file SHA-256 `crates/hyperlimit/src/error.rs` `d71e22e93f4b46495ed3f316e3bbea1cce0d567cd97b7a5044b61990ed8d365f`
+- Whole-file SHA-256 `crates/hyperlimit/src/lib.rs` `f5c5e34a26d61e17bb920d2b00a2cdb339908260b3b86c61862b01ff4aa7734f`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas.rs` `07c63d3a88475943993911e1456fb1863581c863b6912a312b057d5853a02343`

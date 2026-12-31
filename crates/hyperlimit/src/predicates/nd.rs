@@ -1,9 +1,9 @@
 //! D-dimensional exact determinant predicates.
 //!
 //! These functions provide the predicate-owner boundary for D-dimensional
-//! triangulation crates. They accept coordinate slices, build exact determinant
-//! expressions over [`hyperreal::Real`], and return [`crate::PredicateOutcome`]
-//! values carrying the decision or its unresolved status. Object crates own the
+//! triangulation crates. Invalid tuples return [`SimplexError`] before any
+//! scalar work. Valid inputs yield a [`crate::PredicateOutcome`] carrying
+//! the decision or its unresolved status. Object crates own the
 //! combinatorics. This layer decides orientation and lifted in-sphere signs.
 //!
 //! Structurally rational inputs use Bareiss elimination; other inputs retain
@@ -11,11 +11,12 @@
 //! Shape validation does not require a nondegenerate simplex. Neither path
 //! imposes a total arithmetic-work, coefficient-size or allocation budget.
 
+use crate::error::SimplexError;
 use crate::predicate::PredicatePolicy;
 use hyperreal::{Rational, Real};
 
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, RefinementNeed, Sign};
-use crate::resolve::resolve_real_sign_direct;
+use crate::resolve::{map_outcome, resolve_real_sign_direct};
 
 /// Decides the orientation sign of `dimension + 1` points in `dimension` space.
 ///
@@ -24,24 +25,30 @@ use crate::resolve::resolve_real_sign_direct;
 /// In three dimensions this is the opposite sign to
 /// [`crate::orient3`]'s last-point-anchored convention.
 ///
-/// Requires a positive dimension and equal coordinate counts. Invalid shape
-/// returns Unknown/Unsupported at Exact stage. Structurally rational inputs
+/// Returns [`SimplexError`] unless there are exactly `d + 1` vertices of
+/// the same positive dimension `d`. Structurally rational inputs
 /// return Exact certainty at Structural stage; other inputs use the policy's
 /// scalar sign resolver. An approximate terminal sign remains qualified, and
 /// an unresolved decision remains Unknown. Zero does not reject the input.
 pub fn orient_d_with_policy(
     points: &[Vec<Real>],
     policy: PredicatePolicy,
-) -> PredicateOutcome<Sign> {
-    let Some(dimension) = validate_orientation_points(points) else {
-        return PredicateOutcome::unknown(RefinementNeed::Unsupported, crate::Escalation::Exact);
-    };
+) -> Result<PredicateOutcome<Sign>, SimplexError> {
+    let dimension = simplex_dimension(points)?;
     if let Some(sign) = orient_d_exact_rational_sign(points, dimension) {
         crate::trace_dispatch!("hyperlimit", "orient_d", "exact-rational-bareiss");
-        return PredicateOutcome::decided(sign, Certainty::Exact, Escalation::Structural);
+        return Ok(PredicateOutcome::decided(
+            sign,
+            Certainty::Exact,
+            Escalation::Structural,
+        ));
     }
     let determinant = orient_d_determinant(points, dimension);
-    resolve_real_sign_direct(&determinant, policy, RefinementNeed::RealRefinement)
+    Ok(resolve_real_sign_direct(
+        &determinant,
+        policy,
+        RefinementNeed::RealRefinement,
+    ))
 }
 
 /// Decides the lifted D-dimensional in-sphere determinant sign.
@@ -52,71 +59,81 @@ pub fn orient_d_with_policy(
 /// The returned sign is raw; interpreting inside/outside requires a
 /// nondegenerate simplex and the caller's orientation convention.
 ///
-/// Shape errors return Unknown/Unsupported at Exact stage. Rational success is
-/// Exact/Structural; otherwise the scalar sign resolver preserves the active
+/// For a nonzero [`crate::orient_d`] sign, an interior query gives that sign
+/// in even dimensions and its reverse in odd dimensions. An exterior query
+/// gives the opposite of the interior sign. A point on the sphere gives zero.
+/// Consume both receipts before using that rule.
+///
+/// Shape errors return [`SimplexError`]. Structurally rational inputs give
+/// Exact/Structural. Otherwise the scalar sign resolver preserves the active
 /// policy's qualification or unresolved outcome. A zero determinant alone
 /// does not establish existence of a unique circumsphere.
 pub fn insphere_d_with_policy(
     simplex: &[Vec<Real>],
     query: &[Real],
     policy: PredicatePolicy,
-) -> PredicateOutcome<Sign> {
-    let Some(dimension) = validate_insphere_points(simplex, query) else {
-        return PredicateOutcome::unknown(RefinementNeed::Unsupported, crate::Escalation::Exact);
-    };
+) -> Result<PredicateOutcome<Sign>, SimplexError> {
+    let dimension = simplex_dimension(simplex)?;
+    if query.len() != dimension {
+        return Err(SimplexError::QueryDimension {
+            expected: dimension,
+            actual: query.len(),
+        });
+    }
     if let Some(sign) = insphere_d_exact_rational_sign(simplex, query, dimension) {
         crate::trace_dispatch!("hyperlimit", "insphere_d", "exact-rational-bareiss");
-        return PredicateOutcome::decided(sign, Certainty::Exact, Escalation::Structural);
+        return Ok(PredicateOutcome::decided(
+            sign,
+            Certainty::Exact,
+            Escalation::Structural,
+        ));
     }
     let determinant = insphere_d_determinant(simplex, query, dimension);
-    resolve_real_sign_direct(&determinant, policy, RefinementNeed::RealRefinement)
+    Ok(resolve_real_sign_direct(
+        &determinant,
+        policy,
+        RefinementNeed::RealRefinement,
+    ))
 }
 
 /// Returns whether a `dimension + 1` point set is affinely independent.
 ///
+/// Requires the same shape as [`crate::orient_d`] and propagates [`SimplexError`].
 /// Maps the orientation sign to `sign != Zero`, preserving its certainty,
 /// stage and any Unknown outcome. An approximate false result is not an
 /// exact proof of affine dependence; callers must consume the receipt.
 pub fn affine_independent_d_with_policy(
     points: &[Vec<Real>],
     policy: PredicatePolicy,
-) -> PredicateOutcome<bool> {
-    match orient_d_with_policy(points, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => PredicateOutcome::decided(value != Sign::Zero, certainty, stage),
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
+) -> Result<PredicateOutcome<bool>, SimplexError> {
+    Ok(map_outcome(orient_d_with_policy(points, policy)?, |sign| {
+        sign != Sign::Zero
+    }))
 }
 
-/// Returns the positive dimension of a consistently shaped simplex tuple.
-///
-/// Requires exactly `dimension + 1` rows; performs no independence test.
-fn validate_orientation_points(points: &[Vec<Real>]) -> Option<usize> {
-    let dimension = points.first()?.len();
-    if dimension == 0 || points.len() != dimension + 1 {
-        return None;
+/// Infer a positive dimension from the first vertex, then validate arity
+/// and all remaining widths before inspecting any coordinate values.
+fn simplex_dimension(points: &[Vec<Real>]) -> Result<usize, SimplexError> {
+    let dimension = points.first().ok_or(SimplexError::Empty)?.len();
+    if dimension == 0 {
+        return Err(SimplexError::ZeroDimension);
     }
-    points
-        .iter()
-        .all(|point| point.len() == dimension)
-        .then_some(dimension)
-}
-
-/// Checks positive dimension, simplex arity, and all row/query lengths.
-///
-/// Returns `None` for shape errors, without testing sphere existence.
-fn validate_insphere_points(simplex: &[Vec<Real>], query: &[Real]) -> Option<usize> {
-    let dimension = simplex.first()?.len();
-    if dimension == 0 || simplex.len() != dimension + 1 || query.len() != dimension {
-        return None;
+    if points.len() != dimension + 1 {
+        return Err(SimplexError::VertexCount {
+            expected: dimension + 1,
+            actual: points.len(),
+        });
     }
-    simplex
-        .iter()
-        .all(|point| point.len() == dimension)
-        .then_some(dimension)
+    for (vertex, point) in points.iter().enumerate().skip(1) {
+        if point.len() != dimension {
+            return Err(SimplexError::VertexDimension {
+                vertex,
+                expected: dimension,
+                actual: point.len(),
+            });
+        }
+    }
+    Ok(dimension)
 }
 
 /// Builds the rational edge-column matrix and returns its Bareiss sign.
@@ -269,7 +286,11 @@ fn orient_d_determinant(points: &[Vec<Real>], dimension: usize) -> Real {
 /// columns without a symbolic pivot or sign decision.
 fn insphere_d_determinant(simplex: &[Vec<Real>], query: &[Real], dimension: usize) -> Real {
     let mut matrix = Vec::with_capacity(dimension + 2);
-    for point in simplex.iter().chain(std::iter::once(&query.to_vec())) {
+    for point in simplex
+        .iter()
+        .map(Vec::as_slice)
+        .chain(std::iter::once(query))
+    {
         let mut row = Vec::with_capacity(dimension + 2);
         row.extend(point.iter().cloned());
         row.push(squared_norm(point));
@@ -288,14 +309,59 @@ fn squared_norm(point: &[Real]) -> Real {
 
 /// Constructs a square matrix determinant without scalar division.
 ///
-/// Uses subset expansion through size sixteen, recursive minors above it.
-/// This threshold limits the subset table, not total work or expression size;
-/// the recursive fallback can take factorially many expansion steps.
+/// Use the subset table through order 16. Above that, try at most n²
+/// cofactor descents, then restart from the original matrix with Berkowitz
+/// if needed. These limits control the schedule, not total scalar costs,
+/// coefficient growth or the size of retained expressions.
 fn determinant(matrix: &[Vec<Real>]) -> Real {
-    if matrix.len() <= 16 {
-        determinant_subset_dp(matrix)
+    let n = matrix.len();
+    if n <= 16 {
+        return determinant_subset_dp(matrix);
+    }
+    expand_minors(matrix, &mut n.saturating_mul(n)).unwrap_or_else(|| determinant_berkowitz(matrix))
+}
+
+/// Compute the determinant of a square matrix by the Berkowitz recurrence.
+///
+/// For a trailing block `[[a, R], [C, M]]`, multiply the descending
+/// coefficients of `det(xI - M)` by the series with coefficients
+/// `1, -a, -RC, -RMC, ...`, truncating to the new degree. This follows
+/// by expanding the block determinant at infinity. The final constant
+/// coefficient is `(-1)^n det(A)`, including one for the empty matrix.
+///
+/// No division or pivot tests are needed. O(n⁴) scalar operations and
+/// O(n) extra scalar slots exclude retained expression graphs and bit costs.
+fn determinant_berkowitz(matrix: &[Vec<Real>]) -> Real {
+    debug_assert!(matrix.iter().all(|row| row.len() == matrix.len()));
+    let mut coefficients = vec![Real::one()];
+    for i in (0..matrix.len()).rev() {
+        let row = &matrix[i][i + 1..];
+        let lower = &matrix[i + 1..];
+        let mut series = Vec::with_capacity(row.len() + 2);
+        series.extend([Real::one(), -&matrix[i][i]]);
+        let mut column: Vec<_> = lower.iter().map(|r| r[i].clone()).collect();
+        for power in 0..row.len() {
+            let product = |v: &[Real]| v.iter().zip(&column).map(|(a, b)| a * b).sum::<Real>();
+            series.push(-product(row));
+            if power + 1 < row.len() {
+                column = lower.iter().map(|r| product(&r[i + 1..])).collect();
+            }
+        }
+        coefficients = (0..series.len())
+            .map(|degree| {
+                coefficients
+                    .iter()
+                    .zip(series[..=degree].iter().rev())
+                    .map(|(a, b)| a * b)
+                    .sum()
+            })
+            .collect();
+    }
+    let constant = coefficients.pop().expect("monic characteristic polynomial");
+    if matrix.len().is_multiple_of(2) {
+        constant
     } else {
-        determinant_recursive(matrix)
+        -constant
     }
 }
 
@@ -344,55 +410,50 @@ fn determinant_subset_dp(matrix: &[Vec<Real>]) -> Real {
     sums[state_count - 1].take().unwrap_or_else(Real::zero)
 }
 
-/// Expands a square matrix along its first row, recursively cloning minors.
+/// Try first-row expansion of a square matrix without cloning submatrices.
+/// The stack depth selects the next row. Active columns keep their original
+/// order, so the removed slot gives the cofactor parity in the current minor.
+/// Each frame saves that slot, its original column and the preceding sum.
 ///
-/// Skips only structurally known zero coefficients, preserving symbolic
-/// possibilities. The empty determinant is one; dense expansion has factorial
-/// work and supplies no total-resource bound.
-fn determinant_recursive(matrix: &[Vec<Real>]) -> Real {
-    match matrix.len() {
-        0 => Real::one(),
-        1 => matrix[0][0].clone(),
-        size => {
-            let mut total = Real::zero();
-            for column in 0..size {
-                if matrix[0][column].definitely_zero() {
-                    continue;
-                }
-                let minor = determinant_minor(matrix, 0, column);
-                let term = &matrix[0][column] * &determinant_recursive(&minor);
-                if column % 2 == 0 {
-                    total += term;
-                } else {
-                    total -= term;
-                }
-            }
-            total
-        }
+/// Skip only structural zeros. Charge each descent against one shared
+/// allowance. Refusal discards every partial sum. Each descent and return
+/// costs at most linear index work. The explicit stack and column list
+/// use O(n) slots, excluding expression storage. The empty determinant is one.
+fn expand_minors(matrix: &[Vec<Real>], remaining: &mut usize) -> Option<Real> {
+    if matrix.is_empty() {
+        return Some(Real::one());
     }
-}
+    let mut columns: Vec<_> = (0..matrix.len()).collect();
+    let mut pending = Vec::with_capacity(matrix.len());
+    let mut next = 0;
+    let mut total = Real::zero();
+    loop {
+        let row = &matrix[pending.len()];
+        if columns.len() == 1 {
+            total = row[columns[0]].clone();
+        } else if let Some(slot) =
+            (next..columns.len()).find(|&i| !row[columns[i]].definitely_zero())
+        {
+            *remaining = remaining.checked_sub(1)?;
+            pending.push((slot, columns.remove(slot), total));
+            total = Real::zero();
+            next = 0;
+            continue;
+        }
 
-/// Clones entries except the selected row and column for cofactor expansion.
-///
-/// Internal callers supply valid indices in a square matrix; this helper
-/// filters rather than validating those preconditions.
-fn determinant_minor(
-    matrix: &[Vec<Real>],
-    remove_row: usize,
-    remove_column: usize,
-) -> Vec<Vec<Real>> {
-    matrix
-        .iter()
-        .enumerate()
-        .filter(|(row, _)| *row != remove_row)
-        .map(|(_, row)| {
-            row.iter()
-                .enumerate()
-                .filter(|(column, _)| *column != remove_column)
-                .map(|(_, value)| value.clone())
-                .collect()
-        })
-        .collect()
+        let Some((slot, column, mut sum)) = pending.pop() else {
+            return Some(total);
+        };
+        let term = &matrix[pending.len()][column] * &total;
+        if slot.is_multiple_of(2) {
+            sum += term;
+        } else {
+            sum -= term;
+        }
+        columns.insert(slot, column);
+        next = slot + 1;
+        total = sum;
+    }
 }
 
 /// Determinant-schedule comparisons, symbolic fallbacks and explicit failures.
@@ -402,6 +463,57 @@ mod tests {
 
     /// Policy permitting the qualified terminal used by fallback fixtures.
     const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
+
+    /// Expands a square matrix along its first row, recursively cloning minors.
+    ///
+    /// Skips only structurally known zero coefficients, preserving symbolic
+    /// possibilities. The empty determinant is one; dense expansion has factorial
+    /// work and supplies no total-resource bound.
+    fn determinant_recursive(matrix: &[Vec<Real>]) -> Real {
+        match matrix.len() {
+            0 => Real::one(),
+            1 => matrix[0][0].clone(),
+            size => {
+                let mut total = Real::zero();
+                for column in 0..size {
+                    if matrix[0][column].definitely_zero() {
+                        continue;
+                    }
+                    let minor = determinant_minor(matrix, 0, column);
+                    let term = &matrix[0][column] * &determinant_recursive(&minor);
+                    if column % 2 == 0 {
+                        total += term;
+                    } else {
+                        total -= term;
+                    }
+                }
+                total
+            }
+        }
+    }
+
+    /// Clones entries except the selected row and column for cofactor expansion.
+    ///
+    /// Internal callers supply valid indices in a square matrix; this helper
+    /// filters rather than validating those preconditions.
+    fn determinant_minor(
+        matrix: &[Vec<Real>],
+        remove_row: usize,
+        remove_column: usize,
+    ) -> Vec<Vec<Real>> {
+        matrix
+            .iter()
+            .enumerate()
+            .filter(|(row, _)| *row != remove_row)
+            .map(|(_, row)| {
+                row.iter()
+                    .enumerate()
+                    .filter(|(column, _)| *column != remove_column)
+                    .map(|(_, value)| value.clone())
+                    .collect()
+            })
+            .collect()
+    }
 
     /// Advances a deterministic xorshift stream and emits an integer in -5..=5.
     fn next_coordinate(state: &mut u64) -> Real {
@@ -515,7 +627,7 @@ mod tests {
         ];
         assert_eq!(orient_d_exact_rational_sign(&points, 2), None);
         assert_eq!(
-            crate::orient_d(&points, APPROX).value(),
+            crate::orient_d(&points, APPROX).unwrap().value(),
             Some(Sign::Positive)
         );
 
@@ -526,7 +638,9 @@ mod tests {
             vec![Real::zero(), Real::one()],
         ];
         let rational_query = vec![quarter.clone(), quarter.clone()];
-        let expected = crate::insphere_d(&rational_simplex, &rational_query, APPROX).value();
+        let expected = crate::insphere_d(&rational_simplex, &rational_query, APPROX)
+            .unwrap()
+            .value();
 
         let translated_simplex = vec![
             vec![Real::pi(), Real::zero()],
@@ -539,7 +653,9 @@ mod tests {
             None
         );
         assert_eq!(
-            crate::insphere_d(&translated_simplex, &translated_query, APPROX).value(),
+            crate::insphere_d(&translated_simplex, &translated_query, APPROX)
+                .unwrap()
+                .value(),
             expected
         );
 
@@ -556,7 +672,10 @@ mod tests {
         let invalid_simplex = vec![vec![Real::zero()], vec![Real::one()]];
         assert_eq!(
             insphere_d_with_policy(&invalid_simplex, &[], PredicatePolicy::STRICT),
-            PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Exact)
+            Err(SimplexError::QueryDimension {
+                expected: 1,
+                actual: 0
+            })
         );
 
         let terminal_zero = {
@@ -572,10 +691,17 @@ mod tests {
             crate::test_support::terminally_unresolved_zero()
         };
         let unresolved = vec![vec![Real::zero()], vec![terminal_zero]];
-        assert!(matches!(
-            affine_independent_d_with_policy(&unresolved, PredicatePolicy::STRICT),
-            PredicateOutcome::Unknown { .. }
-        ));
+        for policy in [PredicatePolicy::STRICT, APPROX, PredicatePolicy::STRICT] {
+            let expected = if policy == PredicatePolicy::STRICT {
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            } else {
+                PredicateOutcome::decided(false, Certainty::Approximate, Escalation::Refined)
+            };
+            assert_eq!(
+                affine_independent_d_with_policy(&unresolved, policy),
+                Ok(expected)
+            );
+        }
 
         assert_eq!(exact_rational_determinant_sign(Vec::new()), Sign::Positive);
 
@@ -586,9 +712,42 @@ mod tests {
         );
     }
 
-    /// Compares subset and recursive exact values for integer matrices of sizes 0–7.
+    /// One active column per row needs exactly n−1 descents even above
+    /// order 64. A swap of distant columns must reverse the product.
+    #[test]
+    fn sparse_determinant_keeps_linear_descent_count() {
+        let mut matrix = vec![vec![Real::zero(); 65]; 65];
+        for (i, row) in matrix.iter_mut().enumerate() {
+            row[i] = Real::from(2);
+        }
+        matrix[0][0] = Real::pi();
+        let expected = Real::pi() * Real::from(2).powi_i64(64).unwrap();
+        for value in [expected.clone(), -expected] {
+            let mut remaining = 64;
+            assert_eq!(expand_minors(&matrix, &mut remaining).unwrap(), value);
+            assert_eq!(remaining, 0);
+            assert_eq!(determinant(&matrix), value);
+            matrix.swap(0, 64);
+        }
+    }
+
+    /// A shared allowance must stop expansion even after one cofactor
+    /// succeeded. The exact determinant of this singular matrix is zero.
+    #[test]
+    fn partial_minor_expansion_cannot_publish_a_determinant() {
+        let matrix = vec![vec![Real::one(); 17]; 17];
+        let mut remaining = 17 * 17;
+        assert_eq!(expand_minors(&matrix, &mut remaining), None);
+        assert_eq!(remaining, 0);
+        assert_eq!(
+            determinant(&matrix).exact_rational(),
+            Some(Rational::zero())
+        );
+    }
+
+    /// Compares iterative cofactor, subset and Berkowitz values with recursive expansion for integer matrices of sizes 0–7.
     ///
-    /// This checks two schedules sharing scalar arithmetic, not a universal proof.
+    /// This compares schedules sharing scalar arithmetic, not a universal proof.
     #[test]
     fn subset_determinant_matches_recursive_minors() {
         let mut state = 0xa409_3822_299f_31d0_u64;
@@ -601,9 +760,21 @@ mod tests {
                             .collect::<Vec<_>>()
                     })
                     .collect::<Vec<_>>();
+                let expected = determinant_recursive(&matrix);
+                let mut remaining = usize::MAX;
+                assert_eq!(
+                    expand_minors(&matrix, &mut remaining).as_ref(),
+                    Some(&expected),
+                    "size={size}, matrix={matrix:?}"
+                );
+                assert_eq!(
+                    determinant_berkowitz(&matrix),
+                    expected,
+                    "size={size}, matrix={matrix:?}"
+                );
                 assert_eq!(
                     determinant_subset_dp(&matrix),
-                    determinant_recursive(&matrix),
+                    expected,
                     "size={size}, matrix={matrix:?}",
                 );
             }

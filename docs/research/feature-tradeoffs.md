@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Simplex validation and large determinants (31 December 2026)
+
+Keep [the shape checks and division-free fallback](rustdoc-audit.part-6.md#simplex-determinants-31-december-2026).
+Relative to `ae294608d`, the Linux x86-64 debug orientation result grew
+from 3 to 32 bytes to carry indexed shape diagnostics. Four warmed
+17D rational orientations allocated 71,840 bytes on each revision. Four
+sparse symbolic orientations went from 694,048 to 66,112 requested
+bytes. The corresponding strict lifted calls went from 5,063,040
+to 97,440 bytes. The explicit stack stores active column indices
+and partial sums in place of copied minors.
+
+The dense 17D witness exceeded five seconds on the parent. The new
+schedule completed both policies inside that guard. Four warmed strict
+calls requested 7,194,312 bytes, with peak live growth of 125,864 bytes
+and 77,080 bytes still live at window end. These allocator measurements
+include result inspection and destruction. They exclude fixture setup,
+stack, and process overhead. No completed parent comparison is available
+for the dense case. Revisit the cofactor allowance with larger mixed symbolic
+matrices and measurements of retained scalar storage.
+
 ### Scalar projection and interval validity (31 December 2026)
 
 Keep [the clamp result](rustdoc-audit.part-6.md#scalar-projection-and-rectangular-material-31-december-2026)

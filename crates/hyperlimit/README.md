@@ -53,6 +53,7 @@ policy outside this crate.
 | Report and validation types | Replayable classifications with retained intermediate evidence. |
 | `SupportDop3`, `WitnessedSupportDop3` | Directional support intervals with policy-qualified extrema and optional source witnesses. |
 | `error::PredicateError`, `error::Result<T>` | Construction and validation errors. |
+| `error::SimplexError` | Invalid vertex count, missing dimension or mismatched coordinate counts. |
 
 ## Quick start
 
@@ -175,11 +176,20 @@ For repeated tests, prepare the defining sites in order. Call
 the sites. Use `Incircle2Evidence::from([a, b, c])` or
 `Insphere3Evidence::from([a, b, c, d])` to transfer ownership.
 
-An interior point has the same determinant sign as the ordered sites
+For `incircle2` and `insphere3`, an interior point has the same determinant sign as the ordered sites
 under `orient2` or `orient3`. Swapping two sites reverses that sign.
 This interpretation requires a noncollinear triple or a noncoplanar
 quadruple. Degenerate sites still give a determinant, which can be
 nonzero even when there is no circle or sphere through them.
+
+For `orient_d`, `affine_independent_d` and `insphere_d`, supply exactly
+`d + 1` vertices of the same positive dimension. Match `Err(SimplexError)`
+before consuming the predicate outcome. A sphere query also needs `d`
+coordinates. The origin followed by the ordered basis gives positive
+`orient_d` in every dimension, the opposite convention to `orient3` in 3D.
+Given a nonzero orientation, the raw `insphere_d` sign for an interior
+query agrees with `orient_d` in even dimensions and reverses in odd
+dimensions. Keep the certainty of both decisions.
 
 ```rust
 use hyperlimit::{

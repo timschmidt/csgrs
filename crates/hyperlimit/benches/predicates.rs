@@ -990,16 +990,29 @@ fn bench_plane_composition_filters(c: &mut Criterion) {
 
 /// Time 4D orientation and in-sphere at the center of a dense pi-scaled orthogonal simplex.
 ///
-/// The simplex and center are prepared once; full outcomes are black-boxed without
-/// asserting signs or receipts. No independent construction or cache-reset cost is timed.
+/// The sign matrix has determinant 16. Positive scaling preserves orientation,
+/// and the center is strictly inside in even dimension. Require certified
+/// positive signs for both prebuilt fixtures, without resetting caches.
 fn bench_nd_symbolic_scale(c: &mut Criterion) {
     let mut group = c.benchmark_group("nd_symbolic_scale");
     let (simplex, center) = symbolic_orthogonal_simplex4();
     group.bench_function("orient_d/4d_dense_pi", |bench| {
-        bench.iter(|| black_box(orient_d(black_box(&simplex), APPROX)))
+        bench.iter(|| {
+            assert_eq!(
+                receipt::certified(black_box(orient_d(black_box(&simplex), APPROX)).unwrap()),
+                Sign::Positive
+            )
+        })
     });
     group.bench_function("insphere_d/4d_dense_pi_center", |bench| {
-        bench.iter(|| black_box(insphere_d(black_box(&simplex), black_box(&center), APPROX)))
+        bench.iter(|| {
+            assert_eq!(
+                receipt::certified(
+                    black_box(insphere_d(black_box(&simplex), black_box(&center), APPROX)).unwrap()
+                ),
+                Sign::Positive
+            )
+        })
     });
     group.finish();
 }
@@ -1664,6 +1677,8 @@ fn repeat_cases<T: Clone>(base: Vec<T>, count: usize) -> Vec<T> {
 /// triangle report rows require certified results and local validation on every
 /// crossing. Both check contact against the three integer inequalities including
 /// the boundary. Ring reports validate only on potential inclusion.
+/// The 4D simplex rows require certified orientation, independence and sphere
+/// signs against triangular determinants and exact squared radii.
 /// Other rows can score Unknown, a negative answer and failed validation alike.
 ///
 /// All predicate calls use APPROXIMATE_512 and no aggregate score is asserted.
@@ -2199,36 +2214,32 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     let orient_d_cases = exact_rational_orient_d_cases();
     group.bench_function("orient_d/4d_common_denominator", |b| {
         b.iter(|| {
-            let mut score = 0_i64;
             for case in &orient_d_cases {
-                score += sign_score(black_box(orient_d(black_box(case), APPROX)));
+                assert_eq!(
+                    receipt::certified(black_box(orient_d(black_box(case), APPROX)).unwrap()),
+                    Sign::Positive
+                );
             }
-            black_box(score)
         });
     });
 
     let insphere_d_cases = exact_rational_insphere_d_cases();
     group.bench_function("insphere_d/4d_common_denominator", |b| {
         b.iter(|| {
-            let mut score = 0_i64;
-            for (simplex, query) in &insphere_d_cases {
-                score += sign_score(black_box(insphere_d(
-                    black_box(simplex),
-                    black_box(query),
-                    APPROX,
-                )));
+            for (simplex, query, expected) in &insphere_d_cases {
+                let result = black_box(insphere_d(black_box(simplex), black_box(query), APPROX));
+                assert_eq!(receipt::certified(result.unwrap()), *expected);
             }
-            black_box(score)
         });
     });
 
     group.bench_function("affine_independent_d/4d_common_denominator", |b| {
         b.iter(|| {
-            let mut score = 0_i64;
             for case in &orient_d_cases {
-                score += bool_score(black_box(affine_independent_d(black_box(case), APPROX)));
+                assert!(receipt::certified(
+                    black_box(affine_independent_d(black_box(case), APPROX)).unwrap()
+                ));
             }
-            black_box(score)
         });
     });
 
@@ -3621,8 +3632,10 @@ fn symbolic_orthogonal_simplex4() -> (Vec<Vec<hyperreal::Real>>, Vec<hyperreal::
 
 /// Build 512 4D sphere queries over nineteen against the origin and four axis sites at 8/19.
 ///
-/// Query coordinates use positive modular numerators; each tuple clones the fixed simplex.
-fn exact_rational_insphere_d_cases() -> Vec<(Vec<Vec<hyperreal::Real>>, Vec<hyperreal::Real>)> {
+/// In numerator units the center is (4,4,4,4) and squared radius is 64.
+/// Positive orientation in 4D gives a positive interior sign.
+fn exact_rational_insphere_d_cases() -> Vec<(Vec<Vec<hyperreal::Real>>, Vec<hyperreal::Real>, Sign)>
+{
     let simplex = vec![
         rational_point_d(&[0, 0, 0, 0], 19),
         rational_point_d(&[8, 0, 0, 0], 19),
@@ -3633,10 +3646,14 @@ fn exact_rational_insphere_d_cases() -> Vec<(Vec<Vec<hyperreal::Real>>, Vec<hype
     let mut cases = Vec::with_capacity(BATCH);
     for i in 0..BATCH {
         let j = i as i64;
-        cases.push((
-            simplex.clone(),
-            rational_point_d(&[j % 13 + 1, j % 17 + 1, j % 19 + 1, j % 23 + 1], 19),
-        ));
+        let query = [j % 13 + 1, j % 17 + 1, j % 19 + 1, j % 23 + 1];
+        let distance = query.iter().map(|x| (x - 4).pow(2)).sum::<i64>();
+        let expected = match distance.cmp(&64) {
+            std::cmp::Ordering::Less => Sign::Positive,
+            std::cmp::Ordering::Equal => Sign::Zero,
+            std::cmp::Ordering::Greater => Sign::Negative,
+        };
+        cases.push((simplex.clone(), rational_point_d(&query, 19), expected));
     }
     cases
 }

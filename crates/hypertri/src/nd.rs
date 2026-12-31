@@ -2260,10 +2260,11 @@ fn simplex_has_empty_sphere(
     Ok(true)
 }
 
-/// Convert the orientation to the inside sign of the lifted determinant for this dimension.
+/// Convert a nonzero first-vertex orientation to the interior sign of
+/// [`hyperlimit::insphere_d`]. A zero orientation cannot define a sphere.
 fn insphere_inside_sign(dimension: usize, orientation: Sign) -> Sign {
     // The lifted determinant's inside sign alternates with dimension under the
-    // row layout `[x_0, ..., x_d, ||x||^2, 1]`. The 2D case matches the usual
+    // row layout `[x_0, ..., x_(d-1), ||x||^2, 1]`. The 2D case matches the usual
     // in-circle orientation, while 3D reverses it. Keeping that convention
     // explicit here prevents higher-dimensional code from inheriting an
     // accidental 2D-only sign rule.
@@ -2373,12 +2374,29 @@ fn canonicalize_simplex_list(cells: &mut [Simplex]) {
     cells.sort_by(|left, right| left.indices.cmp(&right.indices));
 }
 
-/// Retain the consumed certainty or the predicate name and outstanding request.
+/// Use the existing input diagnostics for malformed coordinate tables.
+/// Public constructors validate dimensions and arity before this point.
+/// Only a well-shaped determinant can consume certainty or request refinement.
 fn nd_sign(
     evaluator: &PredicateEvaluator,
-    outcome: hyperlimit::PredicateOutcome<hyperlimit::Sign>,
+    outcome: std::result::Result<
+        hyperlimit::PredicateOutcome<hyperlimit::Sign>,
+        hyperlimit::error::SimplexError,
+    >,
     predicate: &'static str,
 ) -> Result<Sign> {
+    use hyperlimit::error::SimplexError;
+    let outcome = outcome.map_err(|error| Error::InvalidInput {
+        reason: match error {
+            SimplexError::Empty | SimplexError::VertexCount { .. } => {
+                "D-dimensional simplex has wrong arity"
+            }
+            SimplexError::ZeroDimension => "D-dimensional simplex dimension must be positive",
+            SimplexError::VertexDimension { .. } | SimplexError::QueryDimension { .. } => {
+                "D-dimensional points must share one ambient dimension"
+            }
+        },
+    })?;
     evaluator
         .decide(outcome, predicate)
         .map(map_hyperlimit_nd_sign)
@@ -3208,6 +3226,25 @@ mod tests {
         assert_eq!(
             report.reason(),
             Some("D-dimensional flip inserted cell is affinely dependent")
+        );
+    }
+
+    /// Malformed private coordinate gathers fail before evaluator refinement.
+    #[test]
+    fn simplex_shape_failure_is_invalid_input() {
+        let evaluator = PredicateEvaluator::new(&APPROX);
+        let points = [p(&[0]), p(&[1])];
+        assert_eq!(
+            simplex_orientation(&evaluator, &points, &[0]),
+            Err(Error::InvalidInput {
+                reason: "D-dimensional simplex has wrong arity"
+            })
+        );
+        assert_eq!(
+            insphere_sign_for_query(&evaluator, &points, &[0, 1], &p(&[1, 2])),
+            Err(Error::InvalidInput {
+                reason: "D-dimensional points must share one ambient dimension"
+            })
         );
     }
 

@@ -51,3 +51,68 @@ impl fmt::Display for PredicateError {
 #[cfg(feature = "std")]
 /// Integrate with standard errors without an underlying source or backtrace payload.
 impl std::error::Error for PredicateError {}
+
+/// A shape defect that prevents forming a simplex determinant.
+///
+/// Dimension comes from the first vertex. Validation checks the vertex
+/// count before checking further rows in order, then checks the query.
+/// Coincidence and affine dependence are valid determinant inputs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SimplexError {
+    /// No first vertex from which to infer dimension.
+    Empty,
+    /// The first vertex has no coordinates.
+    ZeroDimension,
+    /// The number of vertices differs from the dimension plus one.
+    VertexCount {
+        /// Required number of vertices.
+        expected: usize,
+        /// Supplied number of vertices, excluding any query.
+        actual: usize,
+    },
+    /// A subsequent vertex differs in width from the first.
+    VertexDimension {
+        /// Zero-based index of the first mismatched vertex.
+        vertex: usize,
+        /// Coordinate count of the first vertex.
+        expected: usize,
+        /// Coordinate count of the mismatched vertex.
+        actual: usize,
+    },
+    /// The sphere query lies in a different ambient dimension.
+    QueryDimension {
+        /// Coordinate count of each simplex vertex.
+        expected: usize,
+        /// Coordinate count of the query.
+        actual: usize,
+    },
+}
+
+impl fmt::Display for SimplexError {
+    /// Identify the failed shape requirement and, when known, both counts.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("simplex has no vertices"),
+            Self::ZeroDimension => f.write_str("simplex dimension must be positive"),
+            Self::VertexCount { expected, actual } => {
+                write!(f, "simplex has {actual} vertices, expected {expected}")
+            }
+            Self::VertexDimension {
+                vertex,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "simplex vertex {vertex} has dimension {actual}, expected {expected}"
+            ),
+            Self::QueryDimension { expected, actual } => write!(
+                f,
+                "sphere query has dimension {actual}, expected {expected}"
+            ),
+        }
+    }
+}
+
+/// Shape validation uses only slice lengths and has no underlying error.
+#[cfg(feature = "std")]
+impl std::error::Error for SimplexError {}
