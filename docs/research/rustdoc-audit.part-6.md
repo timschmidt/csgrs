@@ -20308,3 +20308,60 @@ digest `de0a818e58395bc37c8d061cc230fbceb51c651dfef49b0931abe682d4bfcab7`).
 - Whole-file SHA-256 `crates/hypermesh/src/surface_arrangement/overlay.rs` `b5f7ff59ea4deb2999a55e4d3ea128f4ca6caaaf4de8f2a2f4fb5f5b33b80076`
 - Whole-file SHA-256 `crates/hypermesh/src/test_support.rs` `68d0498e7405246c03cc26c4f4ed9a9173bdf4920a567865ecc717bcdf91701f`
 - Whole-file SHA-256 `crates/hypermesh/src/surface_arrangement/overlay/tests.rs` `97cd047eeedea0ee152d6e3d54ae56f4dd24dee531f0ffafb1a0ab21047646e2`
+
+## Hypermesh point pruning (31 December 2026)
+
+Reviewed the owned and borrowed point hierarchies and public point
+tests against `4e6ed3a72`. Traced point extrema selection and the convex
+hull face consumer without crediting those complete files. The affected
+contracts include P4, P6, P8, P9, P19, P20, P35 and P37.
+
+- A negative normal component of magnitude 2⁻²¹⁰⁰ can appear tied
+  with zero under the approximate policy. Multiplication by 2²¹⁰¹
+  contributes −2. With offset 1 the two point signs are opposite.
+  The parent tested the wrong corner and skipped the origin. Placing
+  the small factor in a coordinate instead caused a terminal tie at
+  build time and lost another hit. Each two-point test returned no
+  indices instead of index 1. A third test returned all 20 indices
+  instead of the ten even ones. Reproduced all three failures on
+  stable and Rust 1.95.
+- [Whole-node decisions](../MIGRATIONS.md#hypermesh-point-pruning-2026-12-31)
+  require certified build extrema and a certified local box test.
+  Local receipts include the sign used to select each corner. An
+  undecided or qualified test requires descent. Matching approximate
+  builds use the original permutation for a linear scan. The approximate
+  policy preserves the build qualification and strict scans classify
+  the points independently. Changed coordinates still use a fresh scan.
+  This preserves callback order. Callbacks already delivered before a
+  later error remain provisional. The change gives no total work bound
+  and does not address infallible tree and snapshot allocations.
+- The new tests cover both half-space signs, both determinant
+  orientations, repeated queries, strict retries and multiple levels.
+  A separate sweep passed 72 selections against integer signs across
+  three axes, 2, 9 and 17 points, either location of the small factor,
+  both normal signs and both policies.
+- Formatting and scoped Clippy passed. Passed 95 default and 98
+  all-feature checks including doctests, 206 downstream tests,
+  seven fuzz harness tests and all six point tests on both Rust 1.95
+  and WASI. The unrelated release-only soup mutation matrix stayed
+  ignored. Full workflows were waived.
+- Both library views passed 556 field checks, public and private links,
+  153 public and 335 ordinary private derived checks. The hidden views
+  have 348 derived gaps per library and 349 in the test build. Each
+  has 25 rendered Eq signatures without inline prose. Verified separate
+  generated notes, 343 passing nightly tests and their expanded
+  descriptions, and links on 688 test pages.
+- Checked 104,472 literal declarations of 106,461, 1,302 locals,
+  1,986 inner module comments, three README inclusions and all 115
+  integration digests. The CORE report still matches the archived
+  serial, R9, C3 and T5 observations. No new CORE run. Budget, scope
+  and 114 audit and archive tests passed. Explicit versions now match
+  38 of 84 Hypermesh files and 1,315 of 3,661 repository Rust files.
+
+Local evidence branch `rustdoc-point-pruning-20261231` at
+`7b17d60f41696bd512699d96569d80fba681be75` retains
+`docs/evidence/2026-12-31-point-pruning` (63 files, 279,311 bytes,
+digest `0b30f9f27d6680d6292115e4894dd97b33bbd671375651ca706707044e0d7abf`).
+
+- Whole-file SHA-256 `crates/hypermesh/src/bvh/point.rs` `fa6d4ed2f096b17e065ab3c32e2efc026bae260c673cda2cf1fd731cb45b7b39`
+- Whole-file SHA-256 `crates/hypermesh/tests/point_bvh.rs` `774218e1015e5e491dec2bac16af2adf0e38a1fcf40b3d4d2408ea633b8fc22e`

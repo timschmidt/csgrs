@@ -2,6 +2,10 @@
 
 ## [0.1.0] - Unreleased
 
+- Fix [point hierarchy queries](../../docs/MIGRATIONS.md#hypermesh-point-pruning-2026-12-31)
+  that could skip or include entire groups after a terminal comparison
+  selected an incorrect box extremum or plane corner.
+
 - Name the [homogeneous plane form](../../docs/MIGRATIONS.md#hypermesh-plane-classifications-2026-12-31)
   explicitly. Axis splits now use policy decisions for symbolic components
   and propagate required sign and division errors. If the rational plane

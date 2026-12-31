@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh point pruning (2026-12-31)
+
+Recompute stored point selections that used `APPROXIMATE_512` for
+hierarchy construction or queries. A terminal tie could hide a small
+coordinate or a negative normal component. Multiplication by a large
+factor could then give opposite, certifiable signs within a group
+previously returned or skipped as a unit.
+
+`ExactPointBvh` now scans points when the build consumed a terminal
+comparison. The approximate policy keeps the build qualification for
+matching inputs. Strict queries decide point signs independently.
+On a certified tree, an inconclusive box test forces descent. The same
+rule protects the borrowed hierarchy used during convex hull construction.
+Call signatures and index order are unchanged.
+
 ## Hypermesh plane classifications (2026-12-31)
 
 Replace `classify_projective_point` with `classify_homogeneous_plane_form`

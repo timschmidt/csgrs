@@ -47,6 +47,11 @@ finds exactly one nonzero normal component. Check the receipt before
 treating the split as exact. An unresolved required sign returns
 `PredicateUndecided`.
 
+`ExactPointBvh` can classify a whole group only with certified box
+extrema and a certified plane test. An approximate build can require
+a linear scan. Queries retain any terminal decisions they consume,
+including those that force descent.
+
 ## Boolean pipeline
 
 ```text

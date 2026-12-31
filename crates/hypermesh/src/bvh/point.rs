@@ -16,10 +16,15 @@ use crate::{
 /// Queries report indices in the supplied slice. Passing [`Self::points`]
 /// binds the query to the indexed geometry in constant time. Other slices
 /// of the same length are checked for structural equality before pruning.
-/// Changed coordinates or an inadmissible build receipt require a linear
-/// point classification under the query policy. A different length returns
+/// Changed coordinates or approximate build extrema require a linear
+/// scan under the query policy. For matching inputs the approximate
+/// policy retains the build qualification. Strict scans decide every
+/// sign afresh. A different length returns
 /// [`HypermeshError::PointCountMismatch`] before invoking the callback.
 ///
+/// Whole-node decisions require certified extrema and plane tests.
+/// A terminal test still qualifies the query and forces descent.
+/// Callbacks visit source indices in tree order, including on a scan.
 /// A callback can receive hits before a later predicate returns an error.
 /// Only a successful outcome carries a receipt for the complete query.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +62,8 @@ impl ExactPointBvh {
     /// Indexes a snapshot of `points`, preserving their order and build
     /// certainty. Empty inputs succeed. An undecided required extremum
     /// comparison propagates its error before a hierarchy is returned.
+    /// Building uses linear storage for the copied points, keys, permutation
+    /// and nodes. These allocations can abort on memory exhaustion.
     pub fn build(context: &MeshContext, points: &[Point3]) -> HypermeshResult<MeshOutcome<Self>> {
         let decisions = DecisionContext::new(context);
         let tree = BoundsBvh::build_points(&decisions, points)?;
@@ -91,8 +98,8 @@ impl ExactPointBvh {
 
     /// Reports every point strictly on the positive side of `plane`.
     ///
-    /// Admissible box extrema can accept or reject every point in a node.
-    /// A box crossing the plane requires descent or individual point tests.
+    /// Tests the supplied form directly, including a constant form.
+    /// A crossing or inconclusive box requires descent or individual tests.
     pub fn query_positive_halfspace<F>(
         &self,
         context: &MeshContext,
@@ -112,6 +119,8 @@ impl ExactPointBvh {
     /// Reports every point strictly on the positive side of the oriented plane
     /// through `a`, `b`, and `c` in the `orient3` sign convention.
     ///
+    /// This sign is opposite to the cross-product plane expression.
+    /// Collinear inputs define a zero form, with no hits when certified.
     /// Undecided box tests descend. Individual points use the plane expression
     /// first and fall back to `orient3` when that classification is undecided.
     pub fn query_positive_oriented_plane<F>(
@@ -135,9 +144,9 @@ impl ExactPointBvh {
     /// Reports every point strictly on the negative `orient3` side of the
     /// plane through `a`, `b`, and `c`.
     ///
-    /// This is the positive side of [`Plane::from_points`], so its exact AABB
-    /// expression can accelerate the query without changing predicate
-    /// semantics.
+    /// This is the positive side of [`Plane::from_points`]. An unresolved
+    /// point sign falls back to the negated determinant sign. Collinear
+    /// inputs give no hits when the zero form is certified.
     pub fn query_negative_oriented_plane<F>(
         &self,
         context: &MeshContext,
@@ -259,8 +268,10 @@ impl<P: AsRef<[Point3]>> PointHierarchy<P> {
         )
     }
 
-    /// Uses whole-node decisions only for matching coordinates and an admissible
-    /// build receipt. Both paths visit hits in the tree permutation order.
+    /// Use whole-node decisions only for matching coordinates and certified
+    /// build extrema. A terminal tie can omit an extremum or select the
+    /// wrong corner. Even a small error can change a separated sign when
+    /// multiplied by a large coordinate or plane coefficient.
     fn query_positive_with<F, C>(
         &self,
         decisions: &DecisionContext,
@@ -284,9 +295,13 @@ impl<P: AsRef<[Point3]>> PointHierarchy<P> {
             return Ok(());
         }
 
-        if !(std::ptr::eq(points, indexed) || points == indexed)
-            || !decisions.consume_fact(self.certainty)
-        {
+        let matches = std::ptr::eq(points, indexed) || points == indexed;
+        if !matches || self.certainty != MeshCertainty::Certified {
+            if matches {
+                // Keep the build receipt when admissible, even though
+                // only the permutation is reused for the scan.
+                decisions.consume_fact(self.certainty);
+            }
             for &index in &self.tree.order {
                 if classify(&points[index])? == Classification::Positive {
                     callback(index);
@@ -301,14 +316,15 @@ impl<P: AsRef<[Point3]>> PointHierarchy<P> {
             stack_len -= 1;
             let node_index = stack[stack_len];
             let node = &self.tree.nodes[node_index];
-            let bounds_classification =
-                match classify_bounds_against_plane(decisions, &node.bounds, plane) {
-                    Ok(classification) => classification,
-                    Err(HypermeshError::PredicateUndecided { .. }) => {
-                        BoundsPlaneClassification::Crossing
-                    }
-                    Err(error) => return Err(error),
-                };
+            let bounds_classification = match decisions.with_local_receipt(|| {
+                classify_bounds_against_plane(decisions, &node.bounds, plane)
+            }) {
+                Ok(outcome) if outcome.certainty == MeshCertainty::Certified => outcome.value,
+                Ok(_) | Err(HypermeshError::PredicateUndecided { .. }) => {
+                    BoundsPlaneClassification::Crossing
+                }
+                Err(error) => return Err(error),
+            };
             match bounds_classification {
                 BoundsPlaneClassification::NonPositive => continue,
                 BoundsPlaneClassification::Positive => {
@@ -360,14 +376,15 @@ fn orient3(
 enum BoundsPlaneClassification {
     /// Even the maximum is on or below the plane.
     NonPositive,
-    /// The maximum is positive and the minimum is on or below the plane.
+    /// The box straddles the plane or its signs cannot certify one side.
     Crossing,
     /// Even the minimum is strictly above the plane.
     Positive,
 }
 
 /// Selects the maximizing and minimizing box corners by normal signs.
-/// An undecided sign leaves the caller free to descend.
+/// The caller must descend on an undecided or terminal comparison,
+/// including a terminal tie when choosing a corner.
 fn classify_bounds_against_plane(
     decisions: &DecisionContext,
     bounds: &ApproxBounds,
