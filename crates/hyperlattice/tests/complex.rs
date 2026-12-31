@@ -1,4 +1,4 @@
-//! Finite exact-rational complex arithmetic and display regressions.
+//! Complex arithmetic, unresolved divisor and display regressions.
 //!
 //! Expectations use scalar formulas or exact literal values; these checks cover the
 //! listed fixtures and ownership forms, not every symbolic representation or domain.
@@ -6,7 +6,7 @@
 /// Shared exact-rational fixture constructors used by these tests.
 mod common;
 
-use common::{frac, r};
+use common::{frac, r, unknown_zero};
 use hyperlattice::{Complex, Problem, Real};
 
 /// Check the BitXor power alias sends i squared to exact -1+0i.
@@ -120,5 +120,41 @@ fn checked_complex_operations_reject_zero_denominators() {
     assert_eq!(
         value.div_real_checked(r(2)).unwrap(),
         Complex::new(frac(3, 2), frac(2, 1))
+    );
+}
+
+/// A fresh sine difference is nonzero but lacks a cheap sign certificate.
+/// Checked operations must distinguish this state from an exact zero denominator.
+/// At exponent zero a known nonzero imaginary component suffices on its own.
+#[test]
+fn checked_complex_operations_preserve_unknown_zero() {
+    let unresolved = Complex::new(unknown_zero(), r(0));
+    assert_eq!(
+        unresolved.clone().powi_checked(0),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        unresolved.clone().powi_checked(-1),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        unresolved.clone().reciprocal_checked(),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        Complex::one().div_checked(unresolved),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        Complex::one().div_real_checked(unknown_zero()),
+        Err(Problem::UnknownZero)
+    );
+    assert_eq!(
+        Complex::one().div_checked(Complex::zero()),
+        Err(Problem::DivideByZero)
+    );
+    assert_eq!(
+        Complex::new(unknown_zero(), r(1)).powi_checked(0),
+        Ok(Complex::one())
     );
 }

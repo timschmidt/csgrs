@@ -19321,3 +19321,78 @@ digest `452adb5db55d84b1eda11ccae1c8c76bcd9225508c22c018d3811c3af2c01418`).
 - Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/engines.rs` `a5404bec18c4a9d0c5cecc7b030cc155201f276021b247f86a9539168509f7f5`
 - Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/comparisons.rs` `688e0ffaf746be6e0b5e099c7a3a8a70eaad17b62b47995854cef49bca975c84`
 - Whole-file SHA-256 `crates/hyperlattice/tests/mathbench_engines.rs` `76991e2b7fa9975e659ebd960d74ff5033361be94804f70b646e2b0adbba83aa`
+
+## Hyperlattice benchmark operands (31 December 2026)
+
+Reviewed seven complete sources against parent
+`e74e8093401b6b14548920c3173fdd054d815e56`, including a refresh of
+the complex tests. Explicit versions now cover 40 of 81 Hyperlattice
+files and 1,233 of 3,660 Rust files across the repository.
+
+### Operand and reporting contracts
+
+- Hyperlattice owns the timing boundaries and curated report
+  (P35–P37). Only native mixed scalar operators consume the owned
+  operand. Batched preparation excludes setup and result destruction.
+  The explicit clone variants include both. Three external adapters
+  always borrowed both arguments and registered the same clone
+  twice per side. Their distinct clone rows now name the side.
+- The imaginary unit had two names per backend. Each external
+  complex adapter also registered five ordinary operations a second
+  time under checked names. Removed the duplicates and included both
+  negative-one powers in the curated report where registered.
+  Varying inputs alone cannot establish a cold cache. Other scalar,
+  vector and matrix schedules need separate review.
+- The parent read retired estimates even when malformed. Unregistered
+  cells now bypass storage. Invalid active medians still fail the
+  refresh. Finite inputs could print an infinite ratio or a spurious
+  zero. Overflow and division by zero yield a dash. Positive times
+  and ratios that would round to zero show an upper bound. Signed
+  zero displays as zero. Stored history stays intact.
+- Arithmetic fixtures cover mixed scalar ownership, both complex
+  norms, a quotient, a four-lane dot and a determinant with independent
+  rational expectations (P1, P5, P6). All five scalar divisors must
+  be known nonzero. Projection and sign queries must succeed on the
+  selected inputs. Added binary64 import checks including both zeros,
+  the exact dyadic value of 0.1 and typed nonfinite failures. A fresh
+  unresolved sine difference exercises checked complex failure,
+  including exponent zero with and without another nonzero component.
+  These tests make no cache hit or general decision guarantee.
+
+### Checks and limits
+
+- Three driver tests reproduced failures on the parent. All 16 final
+  driver tests passed. The 1,604 parent and 1,560 final Criterion
+  registrations ran once in test mode. Exactly 1,536 kept their names
+  and order, 24 received distinct clone names and 44 duplicates left
+  the schedule. The complete debug dispatch report matched byte for
+  byte. Neither run measures coverage of every cycling fixture.
+- Verified the 276 borrowed, 85 complex and five varying-input
+  backend cells using unique synthetic medians. Also matched five
+  actual Criterion medians to a fresh report. These short debug
+  measurements test publication only. No library API, performance
+  or equivalence claim follows from the timing comparisons.
+- Passed 44 default and 24 trace-enabled integration tests, workspace
+  and included-source formatting, affected Clippy in both modes,
+  Rust 1.95 compilation and nightly all-feature private library docs.
+  Six private inventories checked 411 page visits and 60 derived
+  method visits. All 24 expanded harness tests were documented and
+  passed on nightly. The source scan found 104,380 of 106,360 literal
+  declarations and all 1,300 locals documented. The remainder use
+  1,977 inner comments and three README inclusions. All 115 integration
+  digests matched. Budget, 114 audit and archive tests and scope
+  checks passed. The CORE report still agrees with archived failures
+  and controls, R9 and T5. No fresh CORE run or full CI suite was run.
+
+Local evidence branch `rustdoc-operands-20261231` at
+`295f8f4a432a624a860cb2c58841ee75eba45080` retains
+`docs/evidence/2026-12-31-operands` (52 files, 543,557 bytes,
+digest `20fe94018ad018a8abe6ec763265cbd015df84c5ce36825b99e8c933c61b4674`).
+
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/borrowed_ops.rs` `6d1b4cf542a809f456d1c05574fe6e1233694c07d5d858ef2e3be9be1cea1594`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/complex_ops.rs` `2a011c353d02453533e07357a5a5e3aa6e2168d092ed9aaaed3b710c8eb83827`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/report.rs` `c1848e27ff077e58fdf2f1ae440ad52c41b7d2dedb252977a9a8a0b630bf4195`
+- Whole-file SHA-256 `crates/hyperlattice/tests/adversarial_borrowed_owned.rs` `16de94251272dcd162842337cdad4db86b24b1c9d79ea2e8b108fc8f152c403e`
+- Whole-file SHA-256 `crates/hyperlattice/tests/borrowed_ops.rs` `80ee37e4359610eb61b179a5e2468b818b5b6f1d4e94f8f7b6861de130f9501b`
+- Whole-file SHA-256 `crates/hyperlattice/tests/adversarial_scalar_semantics.rs` `a6c7fc01dcba7d34f7e9d953266c361015788a214b38397de879a8f13941f5d0`
+- Whole-file SHA-256 `crates/hyperlattice/tests/complex.rs` `cd8a5e9553872d5aaf6911a48008aca5d0c512ae5c87d6199bdbbc5cc246e64c`

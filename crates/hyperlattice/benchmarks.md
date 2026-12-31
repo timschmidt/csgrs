@@ -49,7 +49,32 @@ Refresh this file from existing Criterion estimates without rerunning the full s
 cargo bench --bench mathbench -- --update-benchmarks-md
 ```
 
-The `mathbench` suite benchmarks the Real-primary crate path and refreshes the Benchmark Results section from stored Criterion medians. The exact-dyadic column imports each finite binary64 fixture as its exact dyadic rational value; it does not perform binary64 arithmetic. The explicit-rational column constructs the corresponding authored rational inputs directly. The `numerica128` comparison column runs at 128-bit precision, `gmp_mpfr128` uses Rug's GMP/MPFR stack with 128-bit MPFR scalars, and the `symbolica` column exercises Symbolica's symbolic expression engine. Missing cells mean that the corresponding estimate was not present in the selected Criterion directory when this file was generated.
+The first Hyperreal column imports finite binary64 fixtures exactly. For
+example, `0.1_f64` represents 3602879701896397/36028797018963968. The
+second column uses the authored fixture, which can be a decimal such as
+1/10, an exact ratio or a symbolic constant. Compare the input values
+and the work performed before interpreting a timing ratio.
+
+The 128 in `numerica128` and `gmp_mpfr128` specifies import precision in
+bits. Result precision [depends on the operation and adapter](PERFORMANCE.md#reading-the-evidence).
+The `symbolica` rows build expressions. Scalar, vector and matrix rows
+can pair a native checked or abort-aware operation with ordinary adapter
+arithmetic. A dash in a refreshed table can mean a missing measurement,
+an unregistered operation or an unavailable ratio.
+
+In `borrowed_ops`, only native scalars consume mixed owned and borrowed
+arguments. The `owned_ref` and `ref_owned` timers exclude input preparation
+and result destruction. Their `_with_clone` counterparts include both.
+Adapter rows borrow two scalars. Use `refs` for retained inputs and
+`refs_clone_lhs` or `refs_clone_rhs` to time an explicit clone of one side.
+Historical adapter rows with mixed ownership labels also borrowed the clone.
+
+In `complex_ops`, use `i` for the imaginary unit. Historical `free_i` rows
+repeated that construction. Only native rows run checked complex methods.
+Historical checked adapter rows repeated ordinary arithmetic. The curated
+report now includes both power cases, with exponents five and minus one.
+The `complex_mul_cold` group builds fresh inputs on a varying sequence.
+Caches elsewhere in the process can survive between iterations.
 
 The suite includes cases with near-zero values, large and tiny magnitudes, cancellation-prone vectors, near-singular matrices, range-reduction-heavy trigonometric arguments, and boundary-adjacent inverse trigonometric and inverse hyperbolic values.
 
@@ -60,7 +85,9 @@ For a fixed matrix divisor, use `direct_div_matrix_checked` or
 Historical tables and dispatch reports can contain matrix `reciprocal`
 rows. The [matrix migration](../../docs/MIGRATIONS.md#hyperlattice-matrix-inversion-2026-12-26)
 lists current filters. Refreshing the curated tables reads only the
-registered backend and operation paths. Stored estimates can span runs.
+registered backend and operation paths. The complete catalog can also
+list retired cases from disk. Use an empty `CRITERION_HOME` directory
+for a run whose results must come from one revision.
 
 ## Operation Coverage
 

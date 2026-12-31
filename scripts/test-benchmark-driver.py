@@ -346,6 +346,76 @@ class MathbenchReports(unittest.TestCase):
             for size in (3, 4) for op in methods for model in ("from-f64", "rational")
         ])
 
+    def test_complex_and_borrowed_registrations_match_their_operands(self):
+        """Only native rows consume mixed scalar operands or apply checked complex methods."""
+        native = ("hyperreal", "hyperreal-rational")
+        adapters = ("numerica128", "gmp_mpfr128", "symbolica")
+        shared = {"zero", "one", "i", "conjugate", "norm_squared", "reciprocal", "powi",
+                  "powi_negative_one", "from_scalar", "add", "sub", "neg", "mul", "div", "div_real"}
+        checked = {"reciprocal_checked", "powi_checked", "powi_checked_negative_one",
+                   "div_checked", "div_real_checked"}
+        listing = self.invoke("--list", "^(borrowed_ops|complex_ops)/", mode="trace").stdout.splitlines()
+        for model in native + adapters:
+            with self.subTest(model=model):
+                modes = (["owned_ref", "ref_owned", "refs", "owned_ref_with_clone", "ref_owned_with_clone"]
+                         if model in native else ["refs", "refs_clone_lhs", "refs_clone_rhs"])
+                for prefix, expected in [
+                    (f"complex_ops/{model}/", shared | checked if model in native else shared),
+                    (f"borrowed_ops/{model}/scalar ",
+                     [f"{op} {mode}" for op in ("add", "sub", "mul", "div") for mode in modes]),
+                ]:
+                    with self.subTest(prefix=prefix):
+                        self.assertCountEqual(
+                            [row.removeprefix(prefix).removesuffix(": benchmark")
+                             for row in listing if row.startswith(prefix)], expected)
+
+    def test_estimates_cannot_cross_ownership_or_checked_boundaries(self):
+        """Ignore stale backend cells, even malformed ones, and show both negative power paths."""
+        for key in ("complex_ops/hyperreal_free_i", "complex_ops/symbolica_powi_checked",
+                    "complex_ops/numerica128_div_checked", "complex_ops/gmp_mpfr128_div_real_checked",
+                    "complex_ops/gmp_mpfr128_powi_checked_negative_one",
+                    "borrowed_ops/symbolica_scalar add owned_ref",
+                    "borrowed_ops/gmp_mpfr128_scalar div ref_owned_with_clone",
+                    "borrowed_ops/hyperreal_scalar mul refs_clone_rhs"):
+            self.estimate(key, "invalid retired estimate")
+        self.invoke("--update-benchmarks-md")
+        self.assertFalse(self.report.exists())
+        for value, key in enumerate((
+            "complex_ops/hyperreal_powi_negative_one",
+            "complex_ops/numerica128_powi_negative_one",
+            "complex_ops/hyperreal-rational_powi_checked_negative_one",
+            "borrowed_ops/symbolica_scalar add refs_clone_lhs",
+            "borrowed_ops/hyperreal_scalar add owned_ref",
+            "borrowed_ops/gmp_mpfr128_scalar div refs_clone_rhs",
+        ), start=1):
+            self.estimate(key, json.dumps({"median": {"point_estimate": value}}))
+        self.invoke("--update-benchmarks-md")
+        report = self.report.read_text()
+        self.assertNotIn("free i", report)
+        for cells in [
+            "`powi negative one` | 1.00 ns | - | 2.00 ns | - | - | 0.50x | - | -",
+            "`powi checked negative one` | - | 3.00 ns | - | - | - | - | - | -",
+            "`scalar add refs_clone_lhs` | - | - | - | - | 4.00 ns | - | - | -",
+            "`scalar add owned_ref` | 5.00 ns | - | - | - | - | - | - | -",
+            "`scalar div refs_clone_rhs` | - | - | - | 6.00 ns | - | - | - | -",
+        ]:
+            self.assertEqual(report.count(f"| {cells} |"), 1, cells)
+
+    def test_ratio_range_does_not_publish_infinity_or_false_zero(self):
+        """Two finite positive medians can yield an overflowing or vanishing quotient."""
+        for op, a, b in (("zero", 1e308, 1e-300), ("one", 1e-300, 1e308),
+                         ("add", 1, 1000), ("sub", 0, 2), ("mul", 2, 0), ("div", -0.0, 1)):
+            for model, value in (("hyperreal", a), ("numerica128", b)):
+                self.estimate(f"scalar_ops/{model}_{op}", json.dumps({"median": {"point_estimate": value}}))
+        self.invoke("--update-benchmarks-md")
+        scalar = self.report.read_text().split("#### Real API Operations")[1].split("### Complex Operations")[0]
+        for op, expected in (("zero", "-"), ("one", "<0.01x"), ("add", "<0.01x"),
+                             ("sub", "0.00x"), ("mul", "-"), ("div", "0.00x")):
+            [row] = [line for line in scalar.splitlines() if line.startswith(f"| `{op}`")]
+            self.assertEqual(row.split("|")[7].strip(), expected, op)
+        self.assertIn("| `one` | <0.01 ns |", scalar)
+        self.assertIn("| `div` | 0.00 ns |", scalar)
+
     def test_transform_batch_consumers_visit_every_vector(self):
         """Check four vector exports and one extra sign and zero query per lane over construction."""
         self.invoke("--dispatch-trace-only", "--trace-dispatch-filter",

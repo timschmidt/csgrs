@@ -1,4 +1,4 @@
-/// Register 21 native complex-operation rows for one scalar-conversion label.
+/// Register 20 native complex-operation rows for one scalar-conversion label.
 ///
 /// Constructs four retained left/right complex pairs and four real divisors before
 /// timing: moderate values, tiny values, large mixed scales and rounded floating
@@ -9,7 +9,7 @@
 /// | Row suffix | Measured operation |
 /// | --- | --- |
 /// | zero, one | Construct the additive/multiplicative identity. |
-/// | i, free_i | Both call Complex::i; free_i is a duplicate label, not a free-function call. |
+/// | i | Construct the imaginary unit with `Complex::i`. |
 /// | conjugate | Clone and conjugate the current left value. |
 /// | norm_squared | Borrow the current left value and construct its squared modulus. |
 /// | reciprocal, reciprocal_checked | Clone and unwrap the native reciprocal or checked reciprocal. |
@@ -31,7 +31,7 @@
 /// cases once: powi, mul, div, div_checked, powi_negative_one, powi_checked and
 /// powi_checked_negative_one. Their setup is outside recording but cloning and
 /// operations are inside. Trace filtering/enablement belongs to trace_dispatch_cases;
-/// these probes are not per-iteration timing or a complete trace of all 21 rows.
+/// these probes are not per-iteration timing or a complete trace of all 20 rows.
 fn bench_complex_operations_for<F>(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
@@ -122,9 +122,6 @@ fn bench_complex_operations_for<F>(
         b.iter(|| black_box(Complex::one()))
     });
     group.bench_function(format!("{label}/i"), |b| b.iter(|| black_box(Complex::i())));
-    group.bench_function(format!("{label}/free_i"), |b| {
-        b.iter(|| black_box(Complex::i()))
-    });
     group.bench_function(format!("{label}/conjugate"), |b| {
         let cursor = Cell::new(0);
         b.iter(|| black_box(black_box(next_case(&lhs_cases, &cursor).clone()).conjugate()))
@@ -281,10 +278,10 @@ fn bench_complex_operations_for<F>(
 ///
 /// Native hyperreal uses s (exact binary64 import); hyperreal-rational uses qr
 /// (exact rational parsing of the float's displayed decimal). The other labels use
-/// the local Numerica, Rug/GMP/MPFR and Symbolica adapters. Each supplies 21 row names,
-/// giving 105 registrations, with group timing settings inherited from Criterion.
-/// Shared names do not establish equal input values, precision, checked semantics,
-/// algorithms or completed numerical contracts; this function compares no results.
+/// local Numerica, Rug/MPFR and Symbolica adapters. Only native registrations
+/// exercise checked operations. The two native sets of twenty and three adapter
+/// sets of fifteen give 85 rows under inherited Criterion settings. This
+/// function compares no results or precision guarantees.
 fn bench_complex_operations(c: &mut Criterion) {
     let mut group = c.benchmark_group("complex_ops");
     bench_complex_operations_for::<_>(&mut group, "hyperreal", s);
@@ -445,7 +442,7 @@ fn bench_complex_mul_cold(c: &mut Criterion) {
     group.finish();
 }
 
-/// Expand 21 comparison rows for a local engine module, group and label.
+/// Expand fifteen comparison rows for a local engine module, group and label.
 ///
 /// The engine identifier must supply Ctx and Complex adapters with the invoked
 /// constructors/arithmetic methods. Evaluates the context expression once and
@@ -454,11 +451,11 @@ fn bench_complex_mul_cold(c: &mut Criterion) {
 /// this macro; current callers pass stable variables. Expands a statement block,
 /// without defining additional functions or types.
 ///
-/// Rows bearing _checked names reuse the ordinary adapter operations and add no
-/// structural nonzero guard or typed Result. Both negative-one names call powi(1)
-/// then reciprocal; the local adapters implement positive powers by multiplying
-/// from one repeatedly. This is not the native signed-exponent schedule. free_i
-/// repeats the i constructor. All cases are black-boxed without value assertions.
+/// The adapters provide ordinary arithmetic without the native structural
+/// nonzero guards or typed division failures. They have no checked rows.
+/// For exponent minus one the adapter raises to one by multiplying from
+/// the identity, then takes the reciprocal. The native path goes directly
+/// to inversion. No value assertions run in these rows.
 ///
 /// Each nonconstant row uses its own rotating cursor and borrowed retained inputs;
 /// internal adapter cloning still contributes to timing. Native explicit operand
@@ -491,9 +488,6 @@ macro_rules! bench_external_complex_operations {
         $group.bench_function(format!("{}/i", $label), |b| {
             b.iter(|| black_box($engine::Complex::i(&ctx)))
         });
-        $group.bench_function(format!("{}/free_i", $label), |b| {
-            b.iter(|| black_box($engine::Complex::i(&ctx)))
-        });
         $group.bench_function(format!("{}/conjugate", $label), |b| {
             let cursor = Cell::new(0);
             b.iter(|| black_box(next_case(&lhs_cases, &cursor).conjugate(&ctx)))
@@ -502,44 +496,22 @@ macro_rules! bench_external_complex_operations {
             let cursor = Cell::new(0);
             b.iter(|| black_box(next_case(&lhs_cases, &cursor).norm_squared(&ctx)))
         });
-        for name in ["reciprocal", "reciprocal_checked"] {
-            $group.bench_function(format!("{}/{}", $label, name), |b| {
-                let cursor = Cell::new(0);
-                b.iter(|| black_box(next_case(&lhs_cases, &cursor).reciprocal(&ctx)))
-            });
-        }
-        for name in ["powi", "powi_checked"] {
-            $group.bench_function(format!("{}/{}", $label, name), |b| {
-                let cursor = Cell::new(0);
-                b.iter(|| black_box(next_case(&lhs_cases, &cursor).powi(5, &ctx)))
-            });
-        }
-        for name in ["powi_negative_one", "powi_checked_negative_one"] {
-            $group.bench_function(format!("{}/{}", $label, name), |b| {
-                let cursor = Cell::new(0);
-                b.iter(|| {
-                    black_box(
-                        next_case(&lhs_cases, &cursor)
-                            .powi(1, &ctx)
-                            .reciprocal(&ctx),
-                    )
-                })
-            });
-        }
-        $group.bench_function(format!("{}/div_checked", $label), |b| {
+        $group.bench_function(format!("{}/reciprocal", $label), |b| {
             let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs_cases.len());
-                black_box(lhs_cases[index].div(&rhs_cases[index], &ctx))
-            })
+            b.iter(|| black_box(next_case(&lhs_cases, &cursor).reciprocal(&ctx)))
         });
-        $group.bench_function(format!("{}/div_real_checked", $label), |b| {
+        $group.bench_function(format!("{}/powi", $label), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(next_case(&lhs_cases, &cursor).powi(5, &ctx)))
+        });
+        $group.bench_function(format!("{}/powi_negative_one", $label), |b| {
             let cursor = Cell::new(0);
             b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs_cases.len());
-                black_box(lhs_cases[index].div_real(&real_cases[index], &ctx))
+                black_box(
+                    next_case(&lhs_cases, &cursor)
+                        .powi(1, &ctx)
+                        .reciprocal(&ctx),
+                )
             })
         });
         $group.bench_function(format!("{}/from_scalar", $label), |b| {
@@ -613,9 +585,8 @@ fn bench_gmp_complex_operations(
 /// Instantiate the external-row macro for the local Symbolica Atom adapter.
 ///
 /// The stateless context imports components through Atom::num(f64) and combines
-/// them using Atom arithmetic. The label does
-/// not certify a 128-bit evaluation or native Real equivalence. Initialization and
-/// license handling occur in the driver; this wrapper does not validate results.
+/// them using Atom arithmetic. The driver handles initialization and licensing.
+/// This wrapper requests no numerical evaluation and checks no results.
 fn bench_symbolica_complex_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,

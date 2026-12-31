@@ -1,8 +1,8 @@
 //! Fixed scalar regressions for structural equality, fact consistency and domain boundaries.
 //!
-//! Repeated-query stability is checked separately before and after warming attempts;
-//! facts may legitimately strengthen between those snapshots. Equality of lossy
-//! conversion Results is supplemental evidence, not an exact-value oracle. The tests
+//! Repeated-query stability is checked separately before and after successful queries;
+//! facts may legitimately strengthen between those snapshots. Agreement of lossy
+//! conversions supplies supplemental evidence only. The tests
 //! use selected symbolic identities and finite binary64 imports, not every scalar
 //! representation, cache transition or invalid floating-point encoding.
 
@@ -37,23 +37,24 @@ fn assert_stable_facts(value: &Real) {
     }
 }
 
-/// Compares structural equality, zero status, full facts, sign-query results and lossy conversion Results.
-///
-/// Uses refine_sign_until(-64) after the fact comparisons. Equal optional/error
-/// results do not prove a successful sign or numerical evaluation; the leading
-/// structural equality is the exact representation check for these chosen pairs.
+/// Compare structure, zero knowledge and full facts before asking for a sign
+/// at floor −64 and a finite lossy projection. Both requests must succeed on
+/// these fixtures. The leading equality checks exact representation.
 fn assert_same_semantics(left: Real, right: Real) {
     assert_eq!(left, right);
     assert_eq!(left.zero_status(), right.zero_status());
     assert_eq!(left.structural_facts(), right.structural_facts());
-    assert_eq!(left.refine_sign_until(-64), right.refine_sign_until(-64));
-    assert_eq!(left.to_f64_lossy(), right.to_f64_lossy());
+    let sign = left.refine_sign_until(-64).expect("resolved fixture sign");
+    assert_eq!(right.refine_sign_until(-64), Some(sign));
+    let projection = left.to_f64_lossy().expect("finite fixture projection");
+    assert!(projection.is_finite());
+    assert_eq!(right.to_f64_lossy(), Some(projection));
 }
 
-/// Checks per-state query stability on eleven rational/symbolic/unknown fixtures before and after warming attempts.
-///
-/// Lossy conversion and refine_sign_until(-128) Results are discarded. Each helper
-/// call takes a fresh snapshot, so stronger facts after warming are not forbidden.
+/// Check stability on eleven fixtures before and after a finite projection
+/// and a resolved sign at floor −128. The final sine difference is negative
+/// because sine increases on the short interval above one radian. Each pass
+/// uses its own fact snapshot to allow evidence to strengthen.
 #[test]
 fn scalar_fact_queries_survive_repeated_cache_warming() {
     let values = [
@@ -70,10 +71,16 @@ fn scalar_fact_queries_survive_repeated_cache_warming() {
         unknown_zero(),
     ];
 
-    for value in values {
+    use RealSign::{Negative, Positive, Zero};
+    let signs = [
+        Zero, Positive, Negative, Positive, Positive, Positive, Positive, Positive, Positive,
+        Positive, Negative,
+    ];
+    assert_eq!(values.len(), signs.len());
+    for (value, expected) in values.into_iter().zip(signs) {
         assert_stable_facts(&value);
-        let _ = value.to_f64_lossy();
-        let _ = value.refine_sign_until(-128);
+        assert!(value.to_f64_lossy().is_some_and(f64::is_finite));
+        assert_eq!(value.refine_sign_until(-128), Some(expected));
         assert_stable_facts(&value);
     }
 }
@@ -158,9 +165,9 @@ fn checked_reciprocal_distinguishes_zero_nonzero_and_unknown_zero() {
 
 /// Checks successful finite binary64 imports, repeated fact stability and zero/nonzero status on twelve values.
 ///
-/// Includes signed zeros, a normal minimum, the smallest subnormal and decimal-looking
-/// binary values. It does not assert exact rational coordinates, float roundtrip bits,
-/// NaN/infinity rejection or equality to the corresponding decimal fractions.
+/// Check the immediate binary view, including the sign of zero, the smallest
+/// normal and the smallest subnormal. An independent dyadic ratio distinguishes
+/// imported 0.1 from an authored tenth. Check both infinities and one NaN.
 #[test]
 fn float_import_regressions_cover_zero_subnormals_decimals_and_large_values() {
     let cases = [
@@ -181,19 +188,32 @@ fn float_import_regressions_cover_zero_subnormals_decimals_and_large_values() {
     for value in cases {
         let imported = Real::try_from(value).unwrap();
         assert_stable_facts(&imported);
+        assert_eq!(
+            imported.to_f64_lossy().map(f64::to_bits),
+            Some(value.to_bits())
+        );
         if value == 0.0 {
             assert_eq!(imported.zero_status(), ZeroKnowledge::Zero);
         } else {
             assert_eq!(imported.zero_status(), ZeroKnowledge::NonZero);
         }
     }
+
+    let tenth = Real::try_from(0.1).unwrap();
+    assert_eq!(tenth, frac(3_602_879_701_896_397, 1_u64 << 55));
+    assert_ne!(tenth, frac(1, 10));
+    for infinity in [f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(Real::try_from(infinity), Err(Problem::Infinity));
+    }
+    assert_eq!(Real::try_from(f64::NAN), Err(Problem::NotANumber));
 }
 
 /// Copies all returned fact fields into a new packet and checks per-state stability on five expressions.
 ///
 /// The copied packet is not an independent expected-facts oracle. Inputs include
-/// recognized cancellations, rational approximants to π/sqrt(2), and an exact small
-/// residual from large rational terms.
+/// two cancellations, π below 355/113, √2 below 99/70 and a residual of one.
+/// Check their signs after the structural queries so refinement cannot supply
+/// evidence for the earlier stability check.
 #[test]
 fn fact_api_invariants_are_self_consistent_for_adversarial_forms() {
     let cases = [
@@ -204,7 +224,10 @@ fn fact_api_invariants_are_self_consistent_for_adversarial_forms() {
         r(1_000_000) * (Real::one() + frac(1, 1_000_000)) - r(1_000_000),
     ];
 
-    for value in cases {
+    use RealSign::{Negative, Positive, Zero};
+    let signs = [Zero, Zero, Negative, Negative, Positive];
+    assert_eq!(cases.len(), signs.len());
+    for (value, expected) in cases.into_iter().zip(signs) {
         let facts = value.structural_facts();
         let expected_facts = RealStructuralFacts {
             sign: facts.sign,
@@ -214,5 +237,6 @@ fn fact_api_invariants_are_self_consistent_for_adversarial_forms() {
         };
         assert_eq!(facts, expected_facts);
         assert_stable_facts(&value);
+        assert_eq!(value.refine_sign_until(-128), Some(expected));
     }
 }

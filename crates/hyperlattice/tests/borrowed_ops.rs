@@ -10,11 +10,21 @@ mod common;
 use common::{frac, r};
 use hyperlattice::{Complex, Matrix3, Real, Vector3};
 
-/// Compare borrowed/owned addition, subtraction, multiplication and valid division for scalars six and three.
+/// Test exact integer answers and both mixed operand orders for the four
+/// operations that mathbench measures with a single owned operand.
 #[test]
 fn borrowed_scalar_ops_match_owned_ops() {
     let a = r(6);
     let b = r(3);
+
+    assert_eq!(a.clone() + &b, r(9));
+    assert_eq!(&a + b.clone(), r(9));
+    assert_eq!(a.clone() - &b, r(3));
+    assert_eq!(&a - b.clone(), r(3));
+    assert_eq!(a.clone() * &b, r(18));
+    assert_eq!(&a * b.clone(), r(18));
+    assert_eq!((a.clone() / &b).unwrap(), r(2));
+    assert_eq!((&a / b.clone()).unwrap(), r(2));
 
     assert_eq!(&a + &b, a.clone() + b.clone());
     assert_eq!(&a - &b, a.clone() - b.clone());
@@ -57,7 +67,8 @@ fn borrowed_matrix_ops_match_owned_ops() {
     assert_eq!((lhs.clone() / &scalar).unwrap(), (lhs / scalar).unwrap());
 }
 
-/// Compare selected complex ownership forms for arithmetic, negation and scalar division on fixed rational inputs; no independent branch or zero-domain expectations are supplied.
+/// Compare complex ownership forms and check the product and quotient of
+/// 3+4i and 1−2i independently. The divisor has squared modulus five.
 #[test]
 fn borrowed_complex_ops_match_owned_ops() {
     let lhs = Complex::new(r(3), r(4));
@@ -68,6 +79,8 @@ fn borrowed_complex_ops_match_owned_ops() {
     assert_eq!(&lhs - &rhs, lhs.clone() - rhs.clone());
     assert_eq!(-&lhs, -lhs.clone());
     assert_eq!(&lhs * &rhs, lhs.clone() * rhs.clone());
+    assert_eq!(&lhs * &rhs, Complex::new(r(11), r(-2)));
+    assert_eq!((&lhs / &rhs).unwrap(), Complex::new(r(-1), r(2)));
     assert_eq!((&lhs / &rhs).unwrap(), (lhs.clone() / rhs).unwrap());
     assert_eq!((lhs.clone() / &scalar).unwrap(), (lhs / scalar).unwrap());
 }

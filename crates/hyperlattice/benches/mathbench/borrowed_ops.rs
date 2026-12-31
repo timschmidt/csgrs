@@ -507,14 +507,13 @@ fn bench_borrowed_operations_for<F>(
     });
 }
 
-/// Registers and finishes the 300-row `borrowed_ops` Criterion group.
+/// Registers and finishes the 276-row `borrowed_ops` Criterion group.
 ///
-/// Each of two native input models and three external adapters contributes sixty
-/// rows under the inherited Criterion settings. Native `s` preserves binary-float
-/// values; `qr` authors their displayed-decimal rationals, so the inputs need not
-/// be equal. External ownership labels do not promise the native ownership or
-/// batching behavior: see `bench_external_borrowed_operations`. Only native
-/// registrations emit the sixty diagnostic trace rows, distinct from timing.
+/// The two native models contribute sixty rows each. The three adapters add
+/// fifty-two each because they take both scalar operands by reference. Only
+/// native registrations emit the sixty diagnostic traces. Native `s` preserves
+/// binary floats and `qr` authors displayed-decimal rationals, so the inputs
+/// can differ. All rows inherit the group settings.
 fn bench_borrowed_operations(c: &mut Criterion) {
     let mut group = c.benchmark_group("borrowed_ops");
     bench_borrowed_operations_for::<_>(&mut group, "hyperreal", s);
@@ -525,22 +524,18 @@ fn bench_borrowed_operations(c: &mut Criterion) {
     group.finish();
 }
 
-/// Registers sixty adapter rows sharing the native borrowed-operation row names.
+/// Register fifty-two borrowed adapter operations without native trace hooks.
 ///
-/// Evaluates the group, label and context expressions once and retains four
-/// cases per operand family before timing. The engine identifier supplies the
-/// scalar, vector, matrix and complex methods used with that context. The
-/// schedule has twenty scalar rows, fourteen vector rows, eighteen matrix rows,
-/// two matrix-vector products and six complex rows, without native trace hooks.
+/// Evaluate group, label and context once. Retain four cases per family for
+/// twelve scalar, fourteen vector, eighteen matrix, two matrix-vector and
+/// six complex rows. Each ordinary `iter` measures selection, cursor update,
+/// adapter arithmetic and result destruction.
 ///
-/// Every row uses ordinary `iter`, timing cursor/selection, adapter work and output
-/// destruction. Scalar `owned_ref`, `ref_owned` and `refs` all call the same adapter
-/// methods with both operands borrowed; their names do not select different Rust
-/// ownership signatures. The `_with_clone` rows clone the named side inside timing
-/// and then borrow that clone. Unlike native mixed-ownership scalar rows, none use
-/// batched setup. Vector/matrix scalar operations and complex real division borrow
-/// their receivers without an explicit caller clone; adapter implementations can
-/// still clone or allocate internally (matrix scalar mapping clones the entries).
+/// All three scalar modes borrow both arguments. The `refs_clone_lhs` and
+/// `refs_clone_rhs` modes first clone the indicated side inside timing, then
+/// borrow the clone. Only the native suite exercises mixed ownership.
+/// Vector and matrix scalar operations and complex real division borrow the
+/// receiver directly. The adapter can still allocate or clone internally.
 ///
 /// Matrix addition/subtraction and scalar arithmetic act entrywise; matrix
 /// multiplication and right division use `A * B` and `A * B⁻¹`. Matrix-vector
@@ -586,30 +581,6 @@ macro_rules! bench_external_borrowed_operations {
         ];
 
         for name in ["add", "sub", "mul", "div"] {
-            group.bench_function(format!("{label}/scalar {name} owned_ref"), |b| {
-                let cursor = Cell::new(0);
-                b.iter(|| {
-                    let (lhs, rhs) = next_case(&scalar_pairs, &cursor);
-                    black_box(match name {
-                        "add" => ctx.add(lhs, rhs),
-                        "sub" => ctx.sub(lhs, rhs),
-                        "mul" => ctx.mul(lhs, rhs),
-                        _ => ctx.div(lhs, rhs),
-                    })
-                })
-            });
-            group.bench_function(format!("{label}/scalar {name} ref_owned"), |b| {
-                let cursor = Cell::new(0);
-                b.iter(|| {
-                    let (lhs, rhs) = next_case(&scalar_pairs, &cursor);
-                    black_box(match name {
-                        "add" => ctx.add(lhs, rhs),
-                        "sub" => ctx.sub(lhs, rhs),
-                        "mul" => ctx.mul(lhs, rhs),
-                        _ => ctx.div(lhs, rhs),
-                    })
-                })
-            });
             group.bench_function(format!("{label}/scalar {name} refs"), |b| {
                 let cursor = Cell::new(0);
                 b.iter(|| {
@@ -622,7 +593,7 @@ macro_rules! bench_external_borrowed_operations {
                     })
                 })
             });
-            group.bench_function(format!("{label}/scalar {name} owned_ref_with_clone"), |b| {
+            group.bench_function(format!("{label}/scalar {name} refs_clone_lhs"), |b| {
                 let cursor = Cell::new(0);
                 b.iter(|| {
                     let (lhs, rhs) = next_case(&scalar_pairs, &cursor);
@@ -635,7 +606,7 @@ macro_rules! bench_external_borrowed_operations {
                     })
                 })
             });
-            group.bench_function(format!("{label}/scalar {name} ref_owned_with_clone"), |b| {
+            group.bench_function(format!("{label}/scalar {name} refs_clone_rhs"), |b| {
                 let cursor = Cell::new(0);
                 b.iter(|| {
                     let (lhs, rhs) = next_case(&scalar_pairs, &cursor);
@@ -904,12 +875,11 @@ macro_rules! bench_external_borrowed_operations {
     }};
 }
 
-/// Instantiates the sixty-row adapter schedule using Symbolica's `Float` backend.
+/// Instantiates the fifty-two-row adapter schedule using Symbolica's `Float` backend.
 ///
 /// The `numerica128` label denotes Numerica's Float re-exported by Symbolica.
 /// Imports request 128 bits. Arithmetic can change the result precision.
-/// The shared macro's borrowed ownership
-/// semantics and ordinary timing apply, without native exactness certification.
+/// The shared macro times borrowed arithmetic without certifying exactness.
 fn bench_numerica_borrowed_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
@@ -922,7 +892,7 @@ fn bench_numerica_borrowed_operations(
     );
 }
 
-/// Instantiates the sixty-row adapter schedule using Rug/MPFR at 128-bit precision.
+/// Instantiates the fifty-two-row adapter schedule using Rug/MPFR at 128-bit precision.
 ///
 /// Retained inputs originate as binary floats. The shared macro times borrowed
 /// adapter arithmetic and its explicit clone variants using ordinary `iter`;
@@ -934,7 +904,7 @@ fn bench_gmp_borrowed_operations(
     bench_external_borrowed_operations!(gmp_engine, gmp_engine::Ctx::new(128), group, label);
 }
 
-/// Instantiates the sixty-row adapter schedule using Symbolica `Atom` expressions.
+/// Instantiates the fifty-two-row adapter schedule using Symbolica `Atom` expressions.
 ///
 /// The stateless context builds expressions. Fixtures enter through
 /// `Atom::num` from binary floats. Borrowed adapter calls and clone variants follow

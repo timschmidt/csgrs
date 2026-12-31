@@ -1,9 +1,9 @@
 //! Ownership-path comparisons on fixed exact scalar, complex, vector and matrix inputs.
 //!
 //! Equality checks compare owned and borrowed implementations, with selected checked
-//! paths and an unset abort flag. Lossy evaluations are attempted before some checks,
-//! but their Results and cache-hit effects are not asserted. These tests do not
-//! measure performance or prove behavior under every cache state.
+//! paths and an unset abort flag. Before selected comparisons, verify exact
+//! rational intermediates and require finite lossy projections. These checks
+//! do not establish cache hits or measure performance.
 
 /// Shared exact rational, scalar-status and abort fixtures used by this integration target.
 mod common;
@@ -13,7 +13,7 @@ use hyperlattice::{Complex, Matrix3, Matrix4, Real, Vector3, Vector4};
 
 /// Compares arithmetic ownership forms on five exact integer/rational/binary64-derived pairs.
 ///
-/// Division is checked only when the right scalar has known nonzero status.
+/// All five divisors must be known nonzero before testing division.
 /// The binary64 fixtures 0.125 and -0.25 are exactly representable dyadics.
 #[test]
 fn scalar_owned_and_borrowed_paths_match_for_adversarial_values() {
@@ -32,46 +32,56 @@ fn scalar_owned_and_borrowed_paths_match_for_adversarial_values() {
         assert_eq!(&left + &right, left.clone() + right.clone());
         assert_eq!(&left - &right, left.clone() - right.clone());
         assert_eq!(&left * &right, left.clone() * right.clone());
-        if right.zero_status() == hyperlattice::ZeroKnowledge::NonZero {
-            assert_eq!(
-                (&left / &right).unwrap(),
-                (left.clone() / right.clone()).unwrap()
-            );
-        }
+        assert_eq!(right.zero_status(), hyperlattice::ZeroKnowledge::NonZero);
+        assert_eq!(
+            (&left / &right).unwrap(),
+            (left.clone() / right.clone()).unwrap()
+        );
     }
 }
 
 /// Compares complex arithmetic and scalar-division ownership forms on rational fixtures.
 ///
-/// Attempts lossy squared-norm evaluation first, but does not assert its success,
-/// cache effects or equality with a separate cold run.
+/// Check both squared norms after projection. The quotient expectation uses
+/// the conjugate and the independently reduced squared norm of the divisor.
 #[test]
 fn complex_owned_and_borrowed_division_paths_match_after_cache_warming() {
     let lhs = Complex::new(frac(11, 7), frac(-13, 5));
     let rhs = Complex::new(frac(7, 5), frac(-17, 11));
     let scalar = frac(13, 8);
 
-    let _ = lhs.norm_squared().to_f64_lossy();
-    let _ = rhs.norm_squared().to_f64_lossy();
+    for (norm, expected) in [
+        (lhs.norm_squared(), frac(11_306, 1_225)),
+        (rhs.norm_squared(), frac(13_154, 3_025)),
+    ] {
+        assert!(norm.to_f64_lossy().is_some_and(f64::is_finite));
+        assert_eq!(norm, expected);
+    }
 
     assert_eq!(&lhs + &rhs, lhs.clone() + rhs.clone());
     assert_eq!(&lhs - &rhs, lhs.clone() - rhs.clone());
     assert_eq!(&lhs * &rhs, lhs.clone() * rhs.clone());
     assert_eq!((&lhs / &rhs).unwrap(), (lhs.clone() / rhs.clone()).unwrap());
+    assert_eq!(
+        lhs.clone().div_checked(rhs).unwrap(),
+        Complex::new(frac(9_405, 6_577), frac(-12_826, 46_039))
+    );
     assert_eq!((lhs.clone() / &scalar).unwrap(), (lhs / scalar).unwrap());
 }
 
-/// Compares Vector4 arithmetic ownership forms after attempting lossy evaluation of one dot product.
+/// Compare Vector4 ownership forms after a finite projection of a dot product.
 ///
-/// Uses rational coordinates with a shared zero lane. Cache hits, execution cost
-/// and the warming conversion's Result are not asserted by this equivalence test.
+/// Both inputs have a zero third lane. The fourth lane contributes to the
+/// independently reduced dot product.
 #[test]
 fn vector_owned_borrowed_and_cached_paths_are_semantically_flat() {
     let lhs = Vector4::new([frac(11, 7), frac(1, 3), r(0), frac(-13, 5)]);
     let rhs = Vector4::new([frac(-5, 7), frac(17, 11), r(0), frac(99, 70)]);
     let scalar = frac(9, 4);
 
-    let _ = lhs.dot(&rhs).to_f64_lossy();
+    let dot = lhs.dot(&rhs);
+    assert!(dot.to_f64_lossy().is_some_and(f64::is_finite));
+    assert_eq!(dot, frac(-346_397, 80_850));
 
     assert_eq!(&lhs + &rhs, lhs.clone() + rhs.clone());
     assert_eq!(&lhs - &rhs, lhs.clone() - rhs.clone());
@@ -84,8 +94,8 @@ fn vector_owned_borrowed_and_cached_paths_are_semantically_flat() {
 
 /// Compares 3×3 matrix/scalar ownership forms and checked division on rational matrices.
 ///
-/// The transformed vector includes π. A determinant conversion is attempted first;
-/// results are compared across library paths, not to an independent matrix oracle.
+/// Check the exact left determinant and its finite projection. The transform
+/// uses π and compares the two implementations structurally.
 #[test]
 fn matrix_owned_borrowed_and_checked_paths_match_on_mixed_forms() {
     let lhs = Matrix3::new([
@@ -97,7 +107,9 @@ fn matrix_owned_borrowed_and_checked_paths_match_on_mixed_forms() {
     let vector = Vector3::new([frac(2, 3), Real::pi(), r(-1)]);
     let scalar = frac(7, 3);
 
-    let _ = lhs.determinant().to_f64_lossy();
+    let determinant = lhs.determinant();
+    assert!(determinant.to_f64_lossy().is_some_and(f64::is_finite));
+    assert_eq!(determinant, frac(407, 84));
 
     assert_eq!(&lhs + &rhs, lhs.clone() + rhs.clone());
     assert_eq!(&lhs - &rhs, lhs.clone() - rhs.clone());
