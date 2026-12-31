@@ -22683,3 +22683,89 @@ digest `dbcf02340d8ab39851193ed75103ac8b4384a92a6a6d0e579c0ea4f78c36e9c0`).
 - Whole-file SHA-256 `crates/hypertri/tests/real_representations.rs` `69c012092999becb46bb851fd84e255ada3e5caf1190c902beed691b1ef2e673`
 - Whole-file SHA-256 `crates/hypertri/tests/corefinement_cells.rs` `30ad3815107e62fdf658dda7f519bcb951748ffe302d47e62963cef7efb9132e`
 - Whole-file SHA-256 `crates/hypertri/benches/dispatch_trace.rs` `8526952d7a9ca900d7a20170aeb1333e1c58a3b4f6f1f6b5e38c69e75372f412`
+
+## N-dimensional site and sphere decisions (31 December 2026)
+
+At `c7b4bbf6e8f0`, reviewed the dynamic triangulation tables, incidence,
+facet orientation and geometry reports, exhaustive enumeration, insertion
+and both flip paths, the example, public surface and adversarial tests.
+Refreshed the previously reviewed crate root, error handling, constraint
+recovery and representation fixtures against their recorded hashes and
+the changes here. Hyperlimit owns coordinate comparison and determinant
+signs. Hypertri owns which signs are required, report contents and the
+certainty consumed by an operation (P4, P6, P8, P9, P19, P30, P37).
+
+- The parent stopped at a symbolic zero before a later coordinate proved
+  distinctness. It also stopped at a boundary tie before an interior site
+  excluded the simplex. A blocked flip lost both cell lists. A first fix
+  still used a terminal on one replacement before another proved the
+  exchange blocked. The final search checks for certified evidence first,
+  requires every circuit minor, defers only optional unresolved predicates
+  and propagates resource failures. Inconclusive conjunctions keep the
+  first required refinement. The detailed TDS report still visits later
+  queries and retains individual violations.
+- Regression controls include the sine addition identity, a duplicate,
+  four radius-five sites with and without an interior site, and an
+  asymmetric exchange with a tie on only one replacement. Tested strict,
+  permissive and strict again. A rational square used four orientation and
+  four sphere calls under each policy on both revisions.
+- A collinear cell acquired the unchecked Delaunay label on the parent.
+  Removed that wrapper and updated callers. The remaining wrapper checks
+  table structure and supplied links. Finite-facet and geometric checks are
+  separate. Legal cells alone do not prove coverage or unique incidence.
+  Two parent JSON decoders accepted missing refinement data. The new
+  diagnostics require a decision and keep the unresolved predicate and
+  request together. Replay tests reject absent and null requests. See
+  [the migration](../MIGRATIONS.md#hypertri-n-dimensional-validation-2026-12-31).
+- A separate consumer checked both policies, input identity, JSON replay
+  and fresh geometric validation. Exact rational perpendicular bisectors
+  and squared distances independently predicted all 1,414 emitted cells
+  across 452 runs, including all 120 site orders of the diamond, six sparse
+  pairs up to dimension 64 and 100 integer lists in dimensions one to five.
+  Enumeration may grow combinatorially. These cases give no general
+  completeness, allocation or performance bound.
+
+Checks and limits
+
+- All-feature tests and doctests passed for Hypertri (342) and Hyperlimit
+  (594), with library and test Clippy and private docs denying warnings.
+  Separate ND, ND with Serde, ND with tracing and CDT selections passed.
+  ND-only Clippy exposed an unnecessary vector in the symbolic fixture.
+  Replaced it with an array and exercised the same duplicate through ND.
+  Focused Rust 1.95 and WASI runs passed. WASI skipped one expected-panic
+  control exercised on the host. Workspace formatting passed.
+- Paired nightly private and public builds passed field, export, derived
+  member and link checks. Expanded checks covered 206 library tests, 42
+  adversarial cases, eight API cases, nine representation cases and the
+  example test. Raw hidden pages lack prose for 40 compiler-generated
+  Eq field checks among 309 derived members. Verified separate annotations
+  on a copy. Repository source inventory found 1,303 documented block
+  locals and 104,692 literal docs among 106,694 declarations. The other
+  entries resolve to 1,999 module files with inner docs and three README
+  inclusions. All 115 integration hashes and patch replay matched.
+- The standalone comparison workspace passed ten triangulation tests
+  and nine planar benchmark controls. The intentional duplicate-coordinate
+  discrepancy stays ignored. Active tests separately require the adapter
+  to retain both indices and Hypertri to reject duplicate sites. Rebuilt
+  T5 through T7 against CORE `e9b4e4af` with temporary MPFR headers.
+  Output matched the running report. Other report checks used archived
+  observations. No new upstream finding. Full CI waived for this session.
+
+Hypertri has 43 of 55 current Rust hashes recorded. The remaining twelve
+cover benchmarks, a size harness, allocation profiling, UI and fuzz targets.
+Repository-wide source review remains open.
+
+Local evidence branch `rustdoc-nd-20261231` at
+`f91fc3d477300c5769b9050da5562587d382553f` retains
+`docs/evidence/2026-12-31-nd` (93 files, 453,321 bytes,
+digest `194a32eed5e320134591118cbf8cff5c051ecf1a0532615afe122380698020c9`).
+
+- Whole-file SHA-256 `crates/hypertri/src/nd.rs` `6df63045677f960cabb2c0836872beb265386f4690e4cffc09e3d46704c5a1f9`
+- Whole-file SHA-256 `crates/hypertri/tests/api_surface_coverage.rs` `ab826e9e0b972fc8967fbb0b5991971fa8c8abe41ed16d2796e956625da24b99`
+- Whole-file SHA-256 `crates/hypertri/tests/adversarial.rs` `7e6934079c4a1098bc914140478e8c54ff06c3925c605bbc61154d6bb365c758`
+- Whole-file SHA-256 `crates/hypertri/src/nd/tests/witnesses.rs` `6e545d5d77f7ec110e20cf18188b38054ff319960fd9548ef10acea9ec274569`
+- Whole-file SHA-256 `crates/hypertri/src/lib.rs` `4ee86e38508195140ded1ee568e7d72a635161dd10885ca39e8a642db09b64a4`
+- Whole-file SHA-256 `crates/hypertri/src/error.rs` `a5a0601b82a44c73565acda83d1c7d46577dc916403fc3560752b02b449c3b5e`
+- Whole-file SHA-256 `crates/hypertri/src/cdt_insert.rs` `ea54eeac3de511866dd12515f011d87bf9a7420e7efc0d7695347395f62891d6`
+- Whole-file SHA-256 `crates/hypertri/examples/nd.rs` `93b8e4e4ad5abe0b71e859dabc8aef1bb53227ba472ade11ed4a40ea8ce6f87f`
+- Whole-file SHA-256 `crates/hypertri/tests/real_representations.rs` `a96ab0b1ebb0960aa3a28dd9241e58eeefc943dd8c6b2cfdd929291bd06781d6`

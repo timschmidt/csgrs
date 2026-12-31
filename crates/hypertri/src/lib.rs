@@ -146,10 +146,6 @@ pub use nd::DelaunayComplex;
 #[cfg(feature = "nd")]
 pub use nd::DelaunayInsertionReportD;
 
-/// Delaunay-labelled wrapper over combinatorially validated storage.
-#[cfg(feature = "nd")]
-pub use nd::DelaunayTriangulationD;
-
 /// Lower-dimensional face addressed by cell and local vertex slots.
 #[cfg(feature = "nd")]
 pub use nd::Face;

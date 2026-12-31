@@ -2,6 +2,13 @@
 
 ## [0.5.0] - Unreleased
 
+- Search for certified site differences and occupied spheres across
+  unresolved comparisons, including across flip replacements. Preserve
+  the first required refinement when the search is inconclusive.
+- Remove `DelaunayTriangulationD`. Check combinatorics with `TriangulationD`
+  and validate geometry separately. Regenerate serialized cell violations
+  and flip reports with the required decision and refinement data.
+
 - Use strict separation along either rational coordinate when checking
   sites, constraints and faces. A symbolic coordinate could previously
   force an undecided or approximate intersection test between disjoint

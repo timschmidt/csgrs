@@ -61,7 +61,25 @@ pub enum Error {
     },
 }
 
-#[cfg(any(feature = "earcut", feature = "cdt"))]
+#[cfg(any(feature = "cdt", feature = "nd"))]
+/// Retain the first missing predicate proof while looking for a decisive
+/// alternative. A storage refusal or any other error stops the search.
+/// Callers must propagate the saved error if the search is inconclusive.
+pub(crate) fn candidate_decision<T>(
+    result: Result<T>,
+    undecided: &mut Option<Error>,
+) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is_deferrable_predicate() => {
+            undecided.get_or_insert(error);
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(any(feature = "earcut", feature = "cdt", feature = "nd"))]
 impl Error {
     /// An independent witness may replace an unresolved optional predicate.
     /// A failed reservation must reach the caller even during a search.

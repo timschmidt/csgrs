@@ -236,17 +236,27 @@ point. Crossing or touching boundaries are rejected.
 | Task | API |
 | --- | --- |
 | Construct points and simplexes | `PointD::new`, `Simplex::new` |
-| Build the small exact oracle | `nd::delaunay_complex`, `DelaunayComplex::from_parts` |
+| Enumerate all passing simplices | `nd::delaunay_complex` |
+| Store unchecked sites and cells | `DelaunayComplex::from_parts` |
 | Inspect and validate | `points`, `cells`, `validate` |
 | Create mutable storage | `TriangulationDataStructureD::new`, `add_finite_vertex`, `add_infinite_vertex`, `add_cell` |
 | Inspect stable handles | `vertex`, `cell`, `facet`, `facet_key`, `vertices`, `cells` |
 | Validate the TDS | combinatorial, manifold, and geometric `validate_*` methods and reports |
-| Wrap valid storage | `TriangulationD::new`, `DelaunayTriangulationD::new` |
+| Check and wrap combinatorial storage | `TriangulationD::new` |
 | Analyze insertion | `insert_point_oracle`, `DelaunayInsertionReportD` |
 | Analyze/apply flips | `validate_bistellar_flip`, `flip_oracle`, `BistellarFlipD` and report types |
 
-The D-dimensional complex is intended as a small semantic oracle and validation
-surface. It is not presented as a production large-data tessellator.
+Use the exhaustive builder for small inputs. It visits every subset of
+`d + 1` distinct sites and keeps each affinely independent simplex whose
+open sphere is empty under the chosen policy. Cospherical sites can yield
+overlapping cells. Validating a supplied list checks its cells individually.
+A passing list may still omit cells or repeat them.
+
+`TriangulationD::new` checks table structure and supplied neighbor links.
+On `tds()`, use `validate_manifold` for local finite-facet incidence and
+`validate_geometric` for finite-cell orientation and empty spheres. Keep
+the certainty from each geometric operation. Neither check proves global
+coverage.
 
 ### Use finite-float adapters (`f64-interop`)
 

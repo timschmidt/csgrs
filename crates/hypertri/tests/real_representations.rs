@@ -375,7 +375,7 @@ fn serialized_certificate_tags_make_the_private_inventory_drift_detecting() {
 #[test]
 /// A symbolic duplicate needs the terminal comparison. Earcut can
 /// remove a closing endpoint. Point-set insertion rejects duplicates
-/// even when spatial scheduling is enabled.
+/// in both planar schedules and the dynamic-dimensional oracle.
 fn unresolved_opaque_terminal_form_still_crosses_policy_boundary() {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
@@ -384,7 +384,7 @@ fn unresolved_opaque_terminal_form_still_crosses_policy_boundary() {
             (&sine * &sine + &cosine * &cosine + Real::from(2)) - Real::from(3),
         );
     let right = Real::from(3);
-    let vertices = vec![
+    let vertices = [
         Point2::new(left.clone(), Real::zero()),
         Point2::new(&left + Real::one(), Real::zero()),
         Point2::new(&left + Real::one(), Real::one()),
@@ -423,6 +423,31 @@ fn unresolved_opaque_terminal_form_still_crosses_policy_boundary() {
                     error,
                     hypertri::Error::InvalidInput {
                         reason: "duplicate points are not supported"
+                    }
+                );
+            }
+        }
+    }
+    #[cfg(feature = "nd")]
+    {
+        let sites = vertices
+            .each_ref()
+            .map(|p| hypertri::PointD::new(vec![p.x.clone(), p.y.clone()]));
+        for context in [STRICT, APPROX, STRICT] {
+            let error = hypertri::nd::delaunay_complex(&context, &sites).unwrap_err();
+            if context == STRICT {
+                assert!(matches!(
+                    error,
+                    hypertri::Error::PredicateUndecided {
+                        predicate: "D-dimensional point equality",
+                        refinement: Some(_)
+                    }
+                ));
+            } else {
+                assert_eq!(
+                    error,
+                    hypertri::Error::InvalidInput {
+                        reason: "duplicate D-dimensional points are not supported"
                     }
                 );
             }

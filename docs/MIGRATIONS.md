@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypertri N-dimensional validation (2026-12-31)
+
+Replace `DelaunayTriangulationD` with `TriangulationD::new(tds)?`. The
+wrapper checks combinatorial storage. Run `tds().validate_geometric(&context)`
+for finite-cell checks and retain the returned certainty. Use
+`nd::delaunay_complex` to enumerate all full-dimensional candidates.
+
+Regenerate stored geometric and flip diagnostics. In JSON the cell violation
+has a required `failure` of `Invalid` or `Undecided`. The flip report has a
+required `decision` of `Legal`, `Blocked` or `Failed` carrying the failure.
+An `Undecided` value requires both the predicate and its refinement request.
+Use `blocks_delaunay()` to distinguish an occupied sphere from a validation
+failure. Only the latter has a reason. A certified inequality or interior
+site can now settle a decision despite an earlier unresolved comparison.
+
 ## Mesh interchange diagnostics (2026-12-31)
 
 Match `ValidationError::PredicateUndecided { predicate, policy, refinement }`
@@ -6235,10 +6250,7 @@ chain exposes the request when present. The modeling category remains
 Matching on the displayed error text can now miss the added detail.
 
 Hypertri's `TdsGeometricViolationD` and `BistellarFlipReportD` expose
-`refinement()`. With Serde, the new trailing field is an object with
-`needed` and `stage` or null in JSON. Older JSON reports decode with
-`None`. For positional formats, decode older reports with their original
-schema before migrating. Revalidate geometry to obtain fresh evidence.
+`refinement()`. See the 31 December entry for the current report schema.
 
 ## Checked geometry buffer reservations (2026-12-21)
 

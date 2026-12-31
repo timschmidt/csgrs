@@ -13,12 +13,11 @@
 use hypertri::cdt::{ConstrainedTriangulation, DelaunayTriangulation};
 use hypertri::polygon::{RingRange, rings_from_hole_indices};
 use hypertri::{
-    BistellarFlipD, Cell, CellHandle, Constraint, DelaunayComplex, DelaunayTriangulationD, Error,
-    Face, Facet, FacetKey, Point2, PointD, PolygonInput, PolygonTriangulationAlgorithm,
-    PredicatePolicy, QualityPolicy, Rational, Real, Sign, Simplex, TdsBoundaryPolicyD,
-    TdsCombinatorialViolationD, TdsGeometricViolationD, TdsManifoldViolationD, TriangleLocation,
-    TriangulationContext, TriangulationD, TriangulationDataStructureD, TriangulationOptions,
-    VertexD, VertexHandle,
+    BistellarFlipD, Cell, CellHandle, Constraint, DelaunayComplex, Error, Face, Facet, FacetKey,
+    Point2, PointD, PolygonInput, PolygonTriangulationAlgorithm, PredicatePolicy, QualityPolicy,
+    Rational, Real, Sign, Simplex, TdsBoundaryPolicyD, TdsCombinatorialViolationD,
+    TdsGeometricViolationD, TdsManifoldViolationD, TriangleLocation, TriangulationContext,
+    TriangulationD, TriangulationDataStructureD, TriangulationOptions, VertexD, VertexHandle,
 };
 
 /// Require decisions without using the approximate terminal.
@@ -446,8 +445,7 @@ fn nd_public_value_tds_and_report_surfaces_are_executable() {
 
     let triangulation = TriangulationD::new(tds.clone()).unwrap();
     assert_eq!(triangulation.tds(), &tds);
-    let labelled = DelaunayTriangulationD::new(triangulation.clone());
-    assert_eq!(labelled.triangulation(), &triangulation);
+    triangulation.tds().validate_geometric(&STRICT).unwrap();
 
     let simplex = Simplex::new(vec![0, 1, 2]);
     assert_eq!(simplex.indices(), &[0, 1, 2]);
@@ -591,4 +589,21 @@ fn exact_rational_constructor_still_accepts_nontrivial_storage() {
     let expected = Rational::fraction(7, 13).unwrap();
     let value = Real::from(expected.clone());
     assert_eq!(value.exact_rational_ref(), Some(&expected));
+}
+
+/// Combinatorial admission alone accepts a collinear cell.
+#[test]
+fn combinatorial_admission_requires_separate_geometry_checks() {
+    let mut table = TriangulationDataStructureD::new(2).unwrap();
+    let row = (0..3)
+        .map(|i| table.add_finite_vertex(pd(&[i, 0])).unwrap())
+        .collect();
+    table.add_cell(Cell::new(row, vec![None; 3])).unwrap();
+    let shape = TriangulationD::new(table).unwrap();
+    assert_eq!(
+        shape.tds().validate_geometric(&STRICT).unwrap_err(),
+        Error::InvalidInput {
+            reason: "D-dimensional simplex is affinely dependent"
+        }
+    );
 }

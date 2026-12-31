@@ -1031,8 +1031,9 @@ proptest! {
 /// Retain the unknown edge count when a trigonometric identity lacks a structural zero decision.
 #[test]
 fn polygon_input_counts_edges_with_unknown_zero_status() {
-    // sin(2e) - 2 sin(e) cos(e) + 1 is exactly one, but no structural fact
-    // proves either coordinate difference zero or nonzero.
+    // sin(2e) - 2 sin(e) cos(e) + 1 is exactly one. Each incident
+    // edge has an unresolved x difference in the structural scan.
+    // Its y difference is known, even on the vertical edge.
     let e = Real::e();
     let one = (Real::from(2) * e.clone()).sin() - Real::from(2) * e.clone().sin() * e.cos()
         + Real::from(1);

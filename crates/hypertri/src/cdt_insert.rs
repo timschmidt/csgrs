@@ -19,7 +19,7 @@
 //! preserves its collection cause and never triggers a geometric retry.
 
 use crate::cdt::{RoundedSite, reserve_more, reset_buffer, try_push};
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, candidate_decision};
 use crate::polygon::{copy_buffer, polygon_buffer};
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::predicates;
@@ -1135,20 +1135,6 @@ fn triangulate_cavity_side(
         )?);
     }
     Ok(())
-}
-
-/// Retain the first missing predicate proof while looking for a decisive
-/// alternative. A storage refusal or any other error stops the search.
-/// Callers must propagate the saved error if the search is inconclusive.
-fn candidate_decision<T>(result: Result<T>, undecided: &mut Option<Error>) -> Result<Option<T>> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.is_deferrable_predicate() => {
-            undecided.get_or_insert(error);
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
 }
 
 /// A proper crossing requires strict separation in both directions.
