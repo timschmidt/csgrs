@@ -921,15 +921,31 @@ fn backoff_defers_proposals_after_retained_wins_and_resets_after_proposed_wins()
     assert_eq!(run(backoff(16)), "R.PR.R..R....R..");
 }
 
-/// Decode legacy options lacking the schedule and exercise the original comparison default.
+/// Replay must not guess the frame schedule or switch Taylor refinement
+/// to Picard by silently supplying a missing order.
 #[cfg(feature = "serde")]
 #[test]
-fn options_without_a_proposal_schedule_compare_every_window() {
+fn replay_requires_explicit_frame_and_trajectory_choices() {
     use hyperdynamics::field::coordinates::qr_evolution::QrProposalPolicy;
-    let mut value = serde_json::to_value(options(d(1, 1, -3))).unwrap();
-    value.as_object_mut().unwrap().remove("proposals").unwrap();
-    let old: QrEvolutionOptions = serde_json::from_value(value).unwrap();
-    assert_eq!(old.proposals, QrProposalPolicy::EveryWindow);
+    for proposals in [QrProposalPolicy::EveryWindow, QrProposalPolicy::default()] {
+        for taylor_order in [None, Some(3)] {
+            let options = QrEvolutionOptions {
+                proposals,
+                taylor_order,
+                ..options(d(1, 1, -3))
+            };
+            let value = serde_json::to_value(options).unwrap();
+            let restored: QrEvolutionOptions = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(restored.proposals, proposals);
+            assert_eq!(restored.taylor_order, taylor_order);
+            for key in ["proposals", "taylor_order"] {
+                let mut incomplete = value.clone();
+                incomplete.as_object_mut().unwrap().remove(key).unwrap();
+                let err = serde_json::from_value::<QrEvolutionOptions>(incomplete).unwrap_err();
+                assert!(err.to_string().contains(key), "{err}");
+            }
+        }
+    }
 }
 
 /// Exhaust the shared budget between two source projections of a deferred rotation window.

@@ -1,7 +1,7 @@
 //! Automatic frame proposals composed with independent QR and trajectory proofs.
 use super::{
     CoordinateField, CoordinateFieldError, CoordinateFieldTransition, CoordinateTransport,
-    CoordinateTransportError, QrCoordinateField, QrFieldError,
+    CoordinateTransportError, QrCoordinateField, QrFieldError, field_row,
 };
 use crate::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, FieldError,
@@ -20,7 +20,9 @@ use hyperreal::Real;
 use hypersolve::expression_program::ExpressionError;
 use std::{cmp::Ordering, fmt};
 
-/// Explicit finite window search contract; native step controls apply per window.
+/// Finite frame schedule and trajectory controls. Native search limits
+/// apply per window. Replay requires the proposal policy and Taylor order
+/// fields, including an explicit null order for Picard-only trajectories.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct QrEvolutionOptions {
@@ -30,11 +32,14 @@ pub struct QrEvolutionOptions {
     pub maximum_windows: usize,
     /// Optional trajectory Taylor order. None uses native Picard endpoints;
     /// Some(order) requires the existing whole-tube analytic Taylor contract.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "serde::Deserialize::deserialize")
+    )]
     pub taylor_order: Option<usize>,
     /// Existing native search controls within each selected frame.
     pub native: EvolutionOptions,
     /// Which windows factor the proposed basis and integrate a second branch.
-    #[cfg_attr(feature = "serde", serde(default = "every_window"))]
     pub proposals: QrProposalPolicy,
 }
 impl Default for QrEvolutionOptions {
@@ -76,12 +81,6 @@ impl Default for QrProposalPolicy {
         }
     }
 }
-/// Preserve per-window comparison when reading options written before schedules existed.
-#[cfg(feature = "serde")]
-fn every_window() -> QrProposalPolicy {
-    QrProposalPolicy::EveryWindow
-}
-
 /// A selection, construction, transport or original native failure.
 #[derive(Clone, Debug)]
 pub enum QrEvolutionFailure {
@@ -559,7 +558,8 @@ impl<const N: usize> QrEvolution<N> {
     pub fn policy(&self) -> EnclosurePolicy {
         self.policy
     }
-    /// All frame attempts, including the final staged failure if present.
+    /// Recorded predictors, including any final interrupted window. Failure
+    /// to construct a predictor or reserve its slot leaves no new window.
     pub fn windows(&self) -> &[QrEvolutionWindow<N>] {
         &self.windows
     }
@@ -677,6 +677,7 @@ impl<const N: usize> QrEvolution<N> {
             let selection = select_frame(chart, time, duration, initial, budget)?;
             let deferred = wait > 0;
             budget.graph.charge(1)?;
+            budget.reserve_record(&mut self.windows)?;
             self.windows.push(QrEvolutionWindow {
                 selection,
                 frame: None,
@@ -783,6 +784,9 @@ impl<const N: usize> CoordinateField<N> {
     /// The selected native chart endpoint continues, and both proofs remain available.
     /// Singular or undecided frame proposals stop with
     /// their original diagnostic; there is no silent identity-frame fallback.
+    /// Refusing storage for predictor rows, windows or projected segment
+    /// records stops the run with the previous completed prefix. Inspect
+    /// staged branches separately. Scalar allocations are outside this check.
     /// This opt-in strategy can be slower or wider than fixed-chart integration.
     pub fn integrate_qr(
         &self,
@@ -838,10 +842,20 @@ impl<const N: usize> QrEvolutionWindow<N> {
                 .and_then(|v| v.checked_add(N))
                 .ok_or(ExpressionError::SizeExhausted)?,
         )?;
+        // Keep the predictor available even if preparing the independent
+        // factorization fails. Only the scalar handles are shared.
+        let mut basis = field_row(N)?;
+        for source in &s.basis {
+            let mut row = field_row(N)?;
+            row.extend_from_slice(source);
+            basis.push(row);
+        }
+        let mut origin = field_row(N)?;
+        origin.extend_from_slice(&s.origin);
         self.frame = Some(
             s.chart
                 .original_field()
-                .in_qr_coordinates(s.basis.clone(), s.origin.clone(), budget)
+                .in_qr_coordinates(basis, origin, budget)
                 .map_err(QrEvolutionFailure::Qr)?,
         );
         let frame = self.frame.as_ref().expect("certified frame");
@@ -1008,6 +1022,7 @@ impl<const N: usize> QrEvolutionBranch<N> {
                 .source_enclosure(end, budget)
                 .map_err(QrEvolutionFailure::Coordinate)?;
             budget.graph.charge(1)?;
+            budget.reserve_record(&mut self.source_segments)?;
             self.source_segments.push((tube, end));
             Ok(())
         };
@@ -1059,7 +1074,7 @@ fn select_frame<const N: usize>(
         .graph
         .check_entries(&[square, square, square, N, N, N])?;
     budget.graph.charge(N)?;
-    let mut midpoints = Vec::with_capacity(N);
+    let mut midpoints = field_row(N)?;
     for lane in initial.lanes().expect("nonempty initial product") {
         midpoints.push(lane.midpoint(&mut budget.arithmetic)?);
     }
@@ -1069,21 +1084,21 @@ fn select_frame<const N: usize>(
         .jacobian(&time, &midpoint, budget)?;
     budget.graph.charge(square)?;
     let h = midpoint_real(&duration, budget)?;
-    let mut local = Vec::with_capacity(N);
+    let mut local = field_row(N)?;
     for (i, row) in jacobian
         .rows()
         .expect("nonempty Jacobian")
         .iter()
         .enumerate()
     {
-        let mut values = Vec::with_capacity(N);
+        let mut values = field_row(N)?;
         for (j, value) in row.iter().enumerate() {
             values.push(Real::from(u8::from(i == j)) + h.clone() * midpoint_real(value, budget)?);
         }
         local.push(values);
     }
     budget.graph.charge(N)?;
-    let mut center = Vec::with_capacity(N);
+    let mut center = field_row(N)?;
     for lane in midpoint.lanes().expect("nonempty midpoint") {
         center.push(midpoint_real(lane, budget)?);
     }
@@ -1095,10 +1110,10 @@ fn select_frame<const N: usize>(
             .ok_or(ExpressionError::SizeExhausted)?,
     )?;
     let change = chart.transformation().change();
-    let mut basis = Vec::with_capacity(N);
-    let mut origin = Vec::with_capacity(N);
+    let mut basis = field_row(N)?;
+    let mut origin = field_row(N)?;
     for (i, a) in change.to_source.iter().enumerate() {
-        let mut row = Vec::with_capacity(N);
+        let mut row = field_row(N)?;
         for j in 0..N {
             row.push(
                 a.iter()

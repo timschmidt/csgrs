@@ -455,10 +455,7 @@ impl<const N: usize> ClockEvolution<N> {
                 .and_then(RationalInterval::upper)
                 .unwrap_or(self.field.clock().start());
             let physical = budget.arithmetic.rational().interval(start.clone(), end)?;
-            self.physical
-                .try_reserve(1)
-                .map_err(ExpressionError::from)?;
-            budget.graph.charge(0)?;
+            budget.reserve_record(&mut self.physical)?;
             self.physical.push(physical);
         }
         if matches!(self.normalized.status(), EvolutionStatus::Completed) {

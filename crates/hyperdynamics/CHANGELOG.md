@@ -2,6 +2,11 @@
 
 ## 0.1.0 (unreleased)
 
+- QR and affine-noise replay now require explicit method choices, including
+  nullable fields. See the [caller changes](../../docs/MIGRATIONS.md#record-qr-and-affine-noise-choices-2026-12-30).
+- QR transport, window projections and Taylor and affine evolution histories
+  report storage refusal. Stopped horizons retain the accepted prefix.
+
 - RK4 proposals can now pad a finite trajectory whose full span overflows
   binary64. The proposer scales the endpoints separately in this case.
   Nonfinite padded bounds still fail before exact verification.
@@ -36,8 +41,7 @@
   - Use `Lagrange` for the previous remainder choice. To recover settings
     from before 26 November, also select `FlowTaylorCoefficients::Formulas`.
     See the [migration notes](../../docs/MIGRATIONS.md#hyperdynamics-affine-noise-endpoint-remainders-2026-11-27).
-  - Struct literals of either type need the new field (serialized values
-    default it).
+  - Struct literals and serialized inputs of either type need the field.
 
 - `FlowTaylorProgram::with_coefficients(FlowTaylorCoefficients::Recurrence)`
   encloses each step's trajectory Taylor coefficients with Hypersolve's
@@ -53,16 +57,15 @@
   fields ran 3–6% slower. The separate transcendental quotient test gave a 5% narrower
   endpoint.
 - `QrProposalPolicy::default()` is now `Backoff { maximum_interval: 16 }`
-  (owner decision, 26 November). Options serialized without the field still
-  read as `EveryWindow`. See `docs/MIGRATIONS.md`.
+  (owner decision, 26 November). See `docs/MIGRATIONS.md`.
 
 - `QrEvolutionOptions::proposals` selects a frame-proposal schedule.
   `QrProposalPolicy::Backoff { maximum_interval }` runs only the
   incoming chart for doubling runs of windows after it wins, and compares every
   window again after a proposed win.
   Windows gain `deferred()` and `choice()`; `comparison()`
-  is `None` for a deferred window. Options serialized without the field
-  deserialize as `EveryWindow`.
+  is `None` for a deferred window. Select `EveryWindow` explicitly
+  to compare in every window.
 
 - Add opt-in `flow-sensitivity`: `EvolutionReport::sensitivity` encloses the
   derivative of the flow with respect to the initial state over a certified
@@ -95,9 +98,8 @@
 
 - Correlated flow endpoints can round their exact center and columns down
   onto the policy grid (`round_coefficients`), adding each enclosed rounding
-  error, scaled by its parameter domain, to its row's residual. Single
-  requests read from older serialized inputs keep it off; `FlowNoiseEvolutionOptions::default()`
-  enables it. Exact coefficients previously grew until nonlinear horizons
+  error, scaled by its parameter domain, to its row's residual. The
+  `FlowNoiseEvolutionOptions` constructor default enables rounding. Exact coefficients previously grew until nonlinear horizons
   such as Van der Pol, Lotka-Volterra and Lorenz stopped after two steps with
   `SizeExhausted`.
 

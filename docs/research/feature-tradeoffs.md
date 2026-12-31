@@ -14,6 +14,17 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Chart transport and replay (30 December 2026)
+
+Keep fallible chart and history buffers and compact conversion of exact
+dyadic points. In [18 measured cases](rustdoc-audit.part-6.md#chart-transport-and-replay-30-december-2026)
+allocation requests and peak live bytes never increased. Eight Taylor QR
+windows saved 990 requests and 18,480 requested bytes. Their median time
+fell 9.4%. Rounding −3/8 to integer bounds took 204 ns instead of 182 ns
+on this host. The optimized development example `coordinates` grew by
+4,084 combined text, data and BSS bytes and 3,880 bytes on disk.
+Recheck rounded inputs and larger charts before extrapolating these costs.
+
 ### Field and evolution storage (30 December 2026)
 
 Keep fallible Hyperdynamics field bindings, chart and clock owners,

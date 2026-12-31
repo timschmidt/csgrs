@@ -1081,16 +1081,28 @@ mod bridge {
         Ok(())
     }
 
-    /// Read the stored signed ratio and return floor and ceiling grid coordinates without reducing the source.
+    /// Copy the stored signed ratio after charging its actual width.
+    /// Leave delayed reduction and all canonicalization caches untouched.
+    fn rational_operands(
+        value: &Rational,
+        budget: &mut DyadicBudget,
+    ) -> Result<(BigInt, BigInt), IntervalError> {
+        let (sign, numerator, denominator) = value.ratio_parts();
+        budget.reserve(numerator.bits().max(denominator.bits()), 2, false)?;
+        Ok((
+            BigInt::from_biguint(sign, numerator.clone()),
+            BigInt::from(denominator.clone()),
+        ))
+    }
+
+    /// Return integer floor and ceiling coordinates on the requested
+    /// grid. Separate endpoints must agree on this scale before normalization.
     fn round_rational(
         value: &Rational,
         precision: i32,
         budget: &mut DyadicBudget,
     ) -> Result<(BigInt, BigInt), IntervalError> {
-        let (sign, numerator, denominator) = value.ratio_parts();
-        budget.reserve(numerator.bits().max(denominator.bits()), 2, false)?;
-        let n = BigInt::from_biguint(sign, numerator.clone());
-        let d = BigInt::from(denominator.clone());
+        let (n, d) = rational_operands(value, budget)?;
         scaled_quotient(&n, &d, -i64::from(precision), budget)
     }
 
@@ -1102,12 +1114,29 @@ mod bridge {
         /// without forcing a GCD or populating a canonicalization cache. The
         /// source stays exact; only this returned enclosure is rounded. Input
         /// construction and parsing are outside the arithmetic budget.
+        /// An exact point with a power-of-two stored denominator can keep
+        /// its compact scale without expanding the grid index. It still
+        /// spends the full scaling and division reservation.
         pub fn from_rational(
             value: &Rational,
             precision: i32,
             budget: &mut DyadicBudget,
         ) -> Result<Self, IntervalError> {
-            let (lower, upper) = round_rational(value, precision, budget)?;
+            let (n, d) = rational_operands(value, budget)?;
+            let shift = -i64::from(precision);
+            // For d = 2^k the grid coordinate n * 2^(shift-k) is
+            // integral exactly when any negative shift is covered by
+            // factors of two in n. The zero numerator fits every grid.
+            if let Some(k) = d.trailing_zeros()
+                && k + 1 == d.bits()
+                && let Ok(k) = i32::try_from(k)
+                && n.trailing_zeros()
+                    .is_none_or(|zeros| zeros >= (i64::from(k) - shift).max(0) as u64)
+            {
+                admitted_shift(n.bits(), d.bits(), shift, budget)?;
+                return Self::point(n, -k);
+            }
+            let (lower, upper) = scaled_quotient(&n, &d, shift, budget)?;
             Self::new(lower, upper, precision)
         }
 

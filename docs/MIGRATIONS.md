@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Record QR and affine noise choices (2026-12-30)
+
+Rebuild incomplete Hyperdynamics recipes from the original run settings.
+The decoder rejects missing choices. JSON `null` explicitly disables an
+optional method. Changing a choice can change the enclosure or the work
+needed for completion.
+
+- For `QrEvolutionOptions`, supply `proposals` and `taylor_order`. Select
+  `EveryWindow` for a comparison in each window and `None` for Picard
+  alone. Rust construction defaults select backoff up to 16 and order 3.
+- For `FlowNoiseRequest` and `FlowNoiseEvolutionOptions`, supply
+  `remainder`, `round_coefficients` and `column_cutoff_bits`. To run with
+  Lagrange remainders, exact coefficients and no cutoff, use `Lagrange`,
+  `false` and `None`. The evolution constructor defaults to `Adaptive`,
+  `true` and `Some(16)`.
+
+On storage refusal in a QR branch, use the completed window prefix.
+A projected branch alone cannot settle a pending comparison. In Taylor
+and affine evolution a successful refinement can remain in the attempt
+history when recording its accepted index fails. Use the accepted
+segments to determine the reached time. Retry from the original inputs
+with fresh resources to certify the whole horizon.
+
 ## Handle field storage refusal (2026-12-30)
 
 Hyperdynamics reports refused field tables and shared owners through
@@ -11710,8 +11733,8 @@ field.
     of 2–3.5× on long horizons.
 - **Reproducing earlier outputs.** Set `remainder: TaylorRemainder::Lagrange`.
 - **Struct literals.** Literals of either type must name the field.
-  `Default::default()` gives `Lagrange` for the field itself. Serialized
-  values without the field also get `Lagrange`.
+  `Default::default()` gives `Lagrange` for the field itself. Since 30 December,
+  serialized values must specify the field.
 
 ## Hyperdynamics trajectory Taylor and QR defaults (2026-11-26)
 
@@ -11729,8 +11752,7 @@ differ from earlier runs.
   `Backoff { maximum_interval: 16 }`. Deferred windows report `deferred()`
   and have no `comparison()`; read `choice()` instead. Set
   `proposals: QrProposalPolicy::EveryWindow` to compare every window as
-  before. Serialized options without a `proposals` field still deserialize as
-  `EveryWindow`, so stored runs replay unchanged.
+  before. Since 30 December, serialized options must include `proposals`.
 
 ## Exact work-budget receipts (2026-11-23)
 

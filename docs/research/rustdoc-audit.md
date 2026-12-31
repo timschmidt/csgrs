@@ -66697,16 +66697,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Field and evolution storage](rustdoc-audit.part-6.md#field-and-evolution-storage-30-december-2026)
 
+## Chart transport and replay (30 December 2026)
+
+[Chart transport and replay](rustdoc-audit.part-6.md#chart-transport-and-replay-30-december-2026)
+
 ## Next work
 
-At this checkpoint 557 Rust files match explicit versions and 3,060
+At this checkpoint 572 Rust files match explicit versions and 3,046
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Follow field storage into Hyperdynamics chart transitions, QR
-evolution, Taylor bindings and sensitivity. Check allocations
-within later attempts, failed request copies and long histories.
-Separate scalar and boxed local derivative storage from buffer
-reservations. Check Hypersolve's bivariate binding
+Follow Taylor coefficient preparation, expression bindings, shared
+affine history and sensitivity. Check failed request copies and
+long histories. Review wide scalar and boxed local derivative
+storage separately from table reservations. Check Hypersolve's bivariate binding
 and output vectors and local boxed derivative rules. Revisit named
 symbol copying and primitive estimate initialization on wide inputs.
 Review the remaining Hypercurve

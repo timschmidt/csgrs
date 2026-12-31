@@ -419,11 +419,7 @@ impl<const N: usize> ExpressionField<N> {
                     budget.graph.charge(1)?;
                     // Reserve the record before verification so every
                     // attempted step remains available on a later stop.
-                    report
-                        .attempts
-                        .try_reserve(1)
-                        .map_err(ExpressionError::from)?;
-                    budget.graph.charge(0)?;
+                    budget.reserve_record(&mut report.attempts)?;
                     let proposal = PicardProposal {
                         start: start.checked_pow(1, &mut budget.arithmetic)?,
                         end: end.checked_pow(1, &mut budget.arithmetic)?,
@@ -451,11 +447,7 @@ impl<const N: usize> ExpressionField<N> {
                                     .ok_or(ExpressionError::SizeExhausted)?,
                             ])?;
                             budget.graph.charge(1)?;
-                            report
-                                .segments
-                                .try_reserve(1)
-                                .map_err(ExpressionError::from)?;
-                            budget.graph.charge(0)?;
+                            budget.reserve_record(&mut report.segments)?;
                             report.segments.push(index);
                             break 'halving;
                         }

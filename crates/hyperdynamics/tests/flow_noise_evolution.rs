@@ -949,22 +949,47 @@ fn maximum_cutoff_bits_preserve_the_reversible_shear() {
     assert_eq!(state.enclosure(), &initial);
 }
 
-/// Older input recipes retain their original enclosure choices when newer option fields are absent.
+/// Both single steps and complete horizons must carry the actual
+/// enclosure recipe, including an explicit null for no cutoff.
 #[cfg(feature = "serde")]
 #[test]
-fn omitted_endpoint_options_replay_with_legacy_defaults() {
+fn replay_requires_explicit_endpoint_controls() {
+    use hyperdynamics::field::taylor_flow::noise::FlowNoiseRequest;
     use hypersolve::expression_program::TaylorRemainder;
-    let current = FlowNoiseEvolutionOptions::default();
-    let mut encoded = serde_json::to_value(&current).unwrap();
-    let restored: FlowNoiseEvolutionOptions = serde_json::from_value(encoded.clone()).unwrap();
+    /// Remove each control independently to detect silent defaults.
+    fn check<T: serde::Serialize + serde::de::DeserializeOwned>(input: &T) -> T {
+        let encoded = serde_json::to_value(input).unwrap();
+        for key in ["remainder", "round_coefficients", "column_cutoff_bits"] {
+            let mut incomplete = encoded.clone();
+            incomplete.as_object_mut().unwrap().remove(key).unwrap();
+            let Err(err) = serde_json::from_value::<T>(incomplete) else {
+                panic!("accepted missing {key}")
+            };
+            assert!(err.to_string().contains(key), "{err}");
+        }
+        let restored: T = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&restored).unwrap(), encoded);
+        restored
+    }
+    let restored = check(&FlowNoiseEvolutionOptions::default());
     assert_eq!(restored.remainder, TaylorRemainder::Adaptive);
     assert!(restored.round_coefficients);
     assert_eq!(restored.column_cutoff_bits, Some(16));
-    for field in ["remainder", "round_coefficients", "column_cutoff_bits"] {
-        encoded.as_object_mut().unwrap().remove(field).unwrap();
-    }
-    let legacy: FlowNoiseEvolutionOptions = serde_json::from_value(encoded).unwrap();
-    assert_eq!(legacy.remainder, TaylorRemainder::Lagrange);
-    assert!(!legacy.round_coefficients);
-    assert_eq!(legacy.column_cutoff_bits, None);
+    let exact = check(&FlowNoiseEvolutionOptions {
+        remainder: TaylorRemainder::Lagrange,
+        round_coefficients: false,
+        column_cutoff_bits: None,
+        ..restored
+    });
+    assert_eq!(exact.remainder, TaylorRemainder::Lagrange);
+    assert!(!exact.round_coefficients);
+    assert_eq!(exact.column_cutoff_bits, None);
+    check(&FlowNoiseRequest {
+        end: d(1, 1, -2),
+        candidate: BoxN::new([d(-1, 1, 0)]).unwrap(),
+        maximum_noise: exact.maximum_noise,
+        remainder: exact.remainder,
+        round_coefficients: exact.round_coefficients,
+        column_cutoff_bits: exact.column_cutoff_bits,
+    });
 }

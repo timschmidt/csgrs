@@ -325,6 +325,12 @@ available through `retained()` and the window choice pending. The
 default is `Backoff { maximum_interval: 16 }`; `EveryWindow` compares every
 window. A stopped horizon exposes its completed prefix through
 `QrEvolution::prefix_source_end_enclosure`.
+A refused window slot stops before the next window. A refused projection slot
+can leave a partial branch in the current window. Inspect the branch for
+diagnostics and use the last chosen window for the certified horizon prefix.
+Serialized QR options must give both `proposals` and `taylor_order`. In JSON,
+use `null` for Picard alone.
+
 Replay the original chart, request, options and policy. Frame changes can increase
 cost or enclosure width, and a singular Euler-basis proposal stops explicitly.
 Exact scalar payload/refinement, nested proof graphs and total heap remain outside
@@ -392,6 +398,11 @@ discarded contributions and the trajectory remainder remain explicit residuals.
 Those residuals become distinct independent inputs on the next step. The state
 retains the original box and every field/proof association through shared history.
 
+For both `FlowNoiseRequest` and `FlowNoiseEvolutionOptions`, record
+`remainder`, `round_coefficients` and `column_cutoff_bits` when serializing.
+Use JSON `null` to disable the cutoff. Omitting any of these choices makes
+the recipe invalid.
+
 The affine set encloses the reachable set; it does not assert equality with it.
 The next Picard check covers every affine parameter combination, even when a
 separate endpoint proof supplies a narrower Cartesian box. Failed or exhausted
@@ -418,6 +429,10 @@ noise refinement. Only `Completed`, validated `Identity`, or `Empty` exposes
 `end_state`; `prefix_end_state` explicitly exposes a certified prefix after a
 later failure. Empty results retain the requested time and can enter another
 horizon. Invalid times/options are checked before empty or identity shortcuts.
+
+Taylor and affine evolution reserve history space before each native search.
+If storing the accepted segment index fails after refinement, inspect the
+attempt for its evidence. The certified prefix ends at the previous segment.
 
 All calls share the supplied enclosure budget. Structural history checks and
 existing scalar counters do not bound total heap, all retained proof graphs,

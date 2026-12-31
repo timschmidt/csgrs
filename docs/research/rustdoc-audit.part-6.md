@@ -13721,3 +13721,149 @@ Local evidence branch `rustdoc-field-storage-20261230` at
 `b22e024cb685e579e2eff4cbee7df363b24cd307` retains
 `docs/evidence/2026-12-30-field-storage` (119 files, 537,614 bytes,
 digest `e258c0da16df89ec0afbf78709661f04f7747e2a06f49e3126835d0de9129a09`).
+
+## Chart transport and replay (30 December 2026)
+
+### Parent failures and regression tests
+
+On `26b372532` the four new Hyperdynamics storage cases aborted
+in separate processes with status 134. Refusing 24 bytes in
+`direct_transport` reached integer scaling for a point on the
+identity chart. The other three cases refused 4,128 bytes for
+QR windows, 1,328 for Taylor history and 1,824 for affine history.
+These sizes describe this build. The tests derive their layouts
+from the types. They verify diagnosed stops, retained evidence,
+the exact prefix and successful retries on a stationary field.
+
+Reserve each QR predictor row and the separate factorization
+input fallibly. The selected predictor survives interrupted
+factorization. Reserve each window and projected pair before
+publication and check cancellation after reservation. A completed
+proposal alone cannot select the second window. Refusing the
+retained branch's projection leaves the first half certified.
+Taylor and affine refinements reserve their history before
+native search. Refusing an accepted index leaves the completed
+refinement inspectable with no new segment. These checks cover
+individual buffers. Scalar payloads, nested exact graphs and
+total heap remain outside the guarantee.
+
+Both replay tests failed on the parent because incomplete settings
+were accepted. QR now requires a schedule and an explicit optional
+order. Affine requests and evolution require the remainder, rounding
+and optional cutoff. Tests remove each key separately and round-trip
+complete choices including explicit absence. Constructor defaults
+remain available. See [caller changes](../MIGRATIONS.md#record-qr-and-affine-noise-choices-2026-12-30).
+
+### Exact conversion and cost
+
+The parent requested 56 bytes in three calls converting one to
+the grid with exponent −64. For stored denominator 2^k, the grid
+index of n/2^k at exponent p is n times 2^(-p-k). It is integral
+when n is zero or its trailing zero count covers max(0,p+k).
+When k fits a signed 32-bit exponent, Hyperinterval can normalize
+the exact point directly after the same operand, width and work
+reservations. Directed quotient rounding remains for other values.
+Two-endpoint conversion still computes both bounds on one grid.
+The new test checks four points at three precisions each, zero
+allocation requests, exact work, one missing bit and one missing
+work unit. It includes a negative fraction and the −4096 grid.
+
+Across 18 optimized workloads on this host, repeated allocator
+measurements agreed. No count, traffic, peak or retained value
+increased. Every result returned to baseline after drop. Eight
+order-one QR windows for x' = 1 from zero to one saved 990 of
+5,596 requests, 18,480 bytes of traffic and 64 peak bytes.
+Picard saved 462 requests and 8,624 bytes of traffic. Six QR
+pairs matched serialized settings, endpoints, scalar and graph
+work and every dispatch count. The first comparison mixed these
+receipts with changed allocation rows. Separate checks compared
+every allocation row to its own repeated measurement and all
+receipts across revisions. The fixed and QR benchmark endpoints
+also matched exactly on constant, rotation uncertainty and tilted
+equilibrium inputs.
+
+Six alternating pairs on CPU 8 of a shared Xeon E5-2680 v2 gave
+9.4% lower median time for eight Taylor windows, 10.9% lower
+for Picard and 24.2% lower for direct transport. Rounding −3/8
+to integer bounds took 204 versus 182 ns and rounding 1/3
+at exponent −64 took 449.5 versus 439 ns. The optimized
+`coordinates` development example grew by 4,084 combined text,
+data and BSS bytes and 3,880 on disk. These are local measurements
+on short runs. General speed, stack and shipped sizes are unmeasured.
+
+### Review records
+
+The 25 files below span 10,542 lines. Fifteen paths gain their
+first current record. For previously credited files the review
+includes the recorded parent plus review of changed sections and
+their consumers, including the affine settings and both replay
+suites. The unchanged transition definition was checked again.
+
+- Whole-file SHA-256 `crates/hyperdynamics/src/field.rs` `ba22185eaa0c489e52e62ae354dba8cc055bed12ad2ccc6d6f2aef63f34038bd`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/clock.rs` `d74e740297b6a3d2797e3f14a231a6ce9aa23fafd762549ef48841d8b7f1679d`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/evolution.rs` `b44014d7a87dbf80ac6ab01a5fcd8505412ebf070fb83c7461ee1560535a9866`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/coordinates/transition.rs` `dda1c82d33f8990e197bb023c5a509fadfb9c1bc0d1aaeaafd284bb52a767adb`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/coordinates/qr_evolution.rs` `577dcac7713f386b6ecf47bfcbdd6afd11a5098abb5f7f7e521840c994d27989`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/taylor_flow/evolution.rs` `fd0ce75d3688c86c4c2866af91ac94a276a2ec939c7dad24afe7539a0aa05074`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/taylor_flow/noise/evolution.rs` `6166eacba1a3e3efa2f1e6a7f6e2cf8d25d09c009c96c18de3da82bfe7395726`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/taylor_flow/noise.rs` `fe8487fb1c6861613d36d65a04b31a9ebef8de0d9c6651ac6045dfa98918bc66`
+- Whole-file SHA-256 `crates/hyperinterval/src/dyadic.rs` `e624c26f53bf19e5ce4a55bd30bc83149fd97bdbe99250a59329eb6330593280`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/qr_evolution.rs` `ed16927ef6ff5ca721d8bf112a9593ebb55a02eaa50be94367e5729c2538ad59`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/flow_noise_evolution.rs` `b5a1622b47e11a8ec32291af15de2feee8853a1d171545fd5ef5eb65c665642b`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_storage.rs` `826c71927554ca339b34cec635de3963fb7030ead5e25e490d2a2eee43dc1b66`
+- Whole-file SHA-256 `crates/hyperinterval/tests/rational_conversion.rs` `21dd4caab7474d4da220084df22d0dd218a14ede7e5aaaf3a87194847cfbd53a`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_point_storage.rs` `dd7d8e9c13b68a524b2a0eba0d16adc1037a72ae475c505c03dd3d867077d2a1`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/allocations.rs` `89ef8352bb799180888de9b3b96a23ef05568d627a638612c1d8ba7654997162`
+- Whole-file SHA-256 `crates/hyperdynamics/benches/coordinate_transition.rs` `e72bce2d3949cfcca6d7e2e6100bfd08a596e1fe8a1c5658332c59fd1099a07a`
+- Whole-file SHA-256 `crates/hyperdynamics/benches/qr_evolution.rs` `8efb4084670ba2ba6a56a701ca902fb266bc91c8ccfd6542894a62f18b73b39a`
+- Whole-file SHA-256 `crates/hyperdynamics/benches/qr_coordinates.rs` `96d6c5f2fcd7020341cbae749685f097148e65d49c9a1cb1479b6d6e40aa4a02`
+- Whole-file SHA-256 `crates/hyperinterval/src/rational_admission.rs` `ffc8ff887b46297ed40b47f1cfbf11fb4a1a8e33e3e2f0aa2c7b51a478fa90cc`
+- Whole-file SHA-256 `crates/hyperinterval/tests/rational_admission.rs` `0a755f3ffc4017108fb1b5266c8c57a06d417c80a79899afbc30af7d3cfd91c7`
+- Whole-file SHA-256 `crates/hyperinterval/src/dyadic_quotient_tests.rs` `e6cf7ab0b9103964d01754a0a0e59058c73f62a78889a2b7c69c21d116b6dec6`
+- Whole-file SHA-256 `crates/hyperinterval/src/dyadic_order.rs` `925447185055da1d3833d88d51c04ee2755d27a0b353b4fc4b921f153df84424`
+- Whole-file SHA-256 `crates/hyperinterval/src/dyadic_affine.rs` `90dd1b5cd8bd8dc2f2e7ed19b435ff21dff230ef85434ea60b56ff7cf5ba7e2b`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/support/flow_oracles.rs` `74aaff271da7557719290755fb1332cbe2bfc26b7039623445605a7c32e5bac5`
+- Whole-file SHA-256 `crates/hyperdynamics/benches/support/iterations.rs` `4c0f99db3711a8a8df781df7856666f3c5bf74b17fa32457dbe34d1e59e988a2`
+
+### Checks and limits
+
+Stable and nightly passed 235 Hyperdynamics cases in 24 integration
+targets. The empty library list matched the empty expanded entry
+point. Example tests passed 11 cases, ten also registered in the
+all-feature command. No doctests ran for Hyperdynamics. Field,
+flow-noise tracing, QR with Serde and affine evolution with Serde
+passed their selected tests. Optimized checks passed 129 cases
+and 43 benchmark smoke cases. The dynamics platform run passed
+232 direct WASI tests and 21 fresh replay cases plus one native
+thread test and two native platform tests. Hyperphysics passed
+11 certified-flow cases. The validated dynamics and fuzz
+manifests checked.
+
+Hyperinterval passed 350 optimized cases, 24 doctests and four
+focused cases. The dyadic library checked alone. Nightly expanded
+test lists matched the selected targets, including five scalar
+suites with 28 passing cases. A separate WASI consumer passed
+eight scalar checks using the original allocation, conversion
+and admission tests. It excludes unrelated native dependencies.
+
+Formatting and warnings-denied Clippy passed for both owners
+with all features and targets and focused configurations.
+All-feature public and private Rustdoc and link checks covered
+140 and 198 Hyperdynamics pages and 56 and 219 Hyperinterval
+pages. Field checks covered 415 and 57 fields respectively.
+Public and private derived method checks covered 266 and 300
+in Hyperdynamics and 65 and 158 in Hyperinterval. Source scanning
+found literal documentation for 103,864 of 105,769 declarations.
+The remainder used inner module docs (1,902) and included READMEs
+(3). All 1,300 block-local declarations and 115 integration
+digests passed, as did staged patch replay. Full workflows waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived 20 issue IDs, 40 failures, four
+controls and the R7 split of three failures and five passes.
+No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-chart-transport-20261230` at
+`db2f56f05522d2b0facbdb9efb9e61016138af15` retains
+`docs/evidence/2026-12-30-chart-transport` (87 files, 516,629 bytes,
+digest `47599e70530cf94cc4be968b8ea60891a725e4c6db4ac1232a0939255c2e2bf5`).

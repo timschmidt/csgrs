@@ -231,6 +231,9 @@ impl<const N: usize> FlowTaylorProgram<N> {
     /// Integrate at this prepared order, adapting durations with the existing
     /// bounded Picard search. Complete Taylor remainders feed every next step.
     /// Taylor failure stops without substituting a weaker Picard endpoint.
+    /// A refused history slot stops before the next native search. If
+    /// storing its accepted index fails, the refinement remains inspectable
+    /// as an attempt and the previously accepted prefix does not advance.
     pub fn integrate(
         &self,
         request: EvolutionRequest<N>,
@@ -306,6 +309,7 @@ impl<const N: usize> FlowTaylorProgram<N> {
                         .checked_pow(1, &mut budget.arithmetic)?,
                 );
             }
+            budget.reserve_record(&mut report.attempts)?;
             let search = self.field.integrate(
                 EvolutionRequest {
                     start,
@@ -355,6 +359,7 @@ impl<const N: usize> FlowTaylorProgram<N> {
                 return Err(FlowTaylorEvolutionFailure::Taylor(e));
             }
             budget.graph.charge(1)?;
+            budget.reserve_record(&mut report.segments)?;
             report.segments.push(index);
             match report
                 .reached_time()

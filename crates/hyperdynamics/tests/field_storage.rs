@@ -507,3 +507,197 @@ fn proposal_trace() {
         assert!(retry.is_none());
     }
 }
+
+/// Use identical source semantics and independently verified identity charts.
+#[cfg(feature = "coordinate-transition")]
+fn identity_chart() -> hyperdynamics::field::coordinates::CoordinateField<1> {
+    use hypersolve::expression_program::CoordinateChange;
+    let field = stationary();
+    field
+        .in_coordinates(
+            CoordinateChange {
+                variables: field.identity().state().to_vec(),
+                origin: vec![0.into()],
+                to_source: vec![vec![1.into()]],
+                from_source: vec![vec![1.into()]],
+            },
+            &mut budget(),
+        )
+        .unwrap()
+}
+
+/// A direct transport carries both original charts. A failed graph
+/// reservation cannot detach the original box or publish a partial map.
+#[cfg(feature = "coordinate-transition")]
+#[test]
+fn direct_transport() {
+    let from = identity_chart();
+    let to = identity_chart();
+    let relation = interrupt(|| |b: &mut EnclosureBudget| from.transition_to(&to, b));
+    assert_eq!(
+        relation.from().original_field().identity(),
+        from.original_field().identity()
+    );
+    assert_eq!(
+        relation.to().original_field().identity(),
+        to.original_field().identity()
+    );
+    let output = interrupt(|| {
+        let initial = request().initial;
+        let relation = &relation;
+        move |b: &mut EnclosureBudget| relation.enclose(initial, b)
+    });
+    assert_eq!(output.initial(), &request().initial);
+    assert_eq!(output.enclosure(), output.initial());
+}
+
+/// Stop the second window before recording it, or after its proposed
+/// chart completed but before publishing the retained chart's projection.
+#[cfg(feature = "qr-evolution")]
+#[test]
+fn qr_window_prefix() {
+    use hyperdynamics::field::coordinates::qr_evolution::{
+        QrEvolutionFailure, QrEvolutionOptions, QrEvolutionStatus, QrEvolutionWindow,
+    };
+    /// The two boxes in each projection are the tube and its endpoint.
+    type State = BoxN<DyadicInterval, 1>;
+    let chart = identity_chart();
+    let half = DyadicInterval::point(1.into(), -1).unwrap();
+    let mut windows = Vec::<QrEvolutionWindow<1>>::new();
+    windows.try_reserve(1).unwrap();
+    assert_eq!(windows.capacity(), 1);
+    windows.try_reserve(2).unwrap();
+    let second = Layout::array::<QrEvolutionWindow<1>>(windows.capacity()).unwrap();
+    for (layout, attempts) in [(second, 1), (first_growth::<(State, State)>(), 2)] {
+        let (stop, retry) = refuse_last(layout, || {
+            chart.integrate_qr(
+                request(),
+                QrEvolutionOptions {
+                    window: half.clone(),
+                    taylor_order: None,
+                    ..Default::default()
+                },
+                &mut budget(),
+            )
+        });
+        assert!(
+            matches!(
+                stop.status(),
+                QrEvolutionStatus::Stopped(QrEvolutionFailure::Native(EvolutionFailure::Field(
+                    FieldError::Expression(ExpressionError::StorageUnavailable)
+                )))
+            ),
+            "{:?}",
+            stop.status()
+        );
+        assert_eq!(stop.windows().len(), attempts);
+        assert_eq!(stop.completed_windows().len(), 1);
+        assert_eq!(stop.reached_time(), &half);
+        assert_eq!(stop.prefix_source_end_enclosure(), Some(&request().initial));
+        assert!(stop.source_end_enclosure().is_none());
+        if let Some(window) = stop.windows().get(1) {
+            assert!(window.transport().is_some());
+            assert_eq!(window.proposed().unwrap().source_segments().len(), 1);
+            let retained = window.retained().unwrap();
+            assert!(retained.evolution().unwrap().end_enclosure().is_some());
+            assert!(retained.source_segments().is_empty());
+            assert!(window.choice().is_none());
+        }
+        assert_eq!(retry.completed_windows().len(), 2);
+        assert_eq!(retry.source_end_enclosure(), Some(&request().initial));
+    }
+}
+
+/// A completed Taylor refinement without a retained index remains an
+/// attempt. Refusing its history slot must stop before the native search.
+#[cfg(feature = "taylor-evolution")]
+#[test]
+fn taylor_history() {
+    use hyperdynamics::field::taylor_flow::{
+        FlowTaylorStatus,
+        evolution::{
+            FlowTaylorEvolutionAttempt, FlowTaylorEvolutionFailure, FlowTaylorEvolutionStatus,
+        },
+    };
+    let program = stationary().flow_taylor(1, &mut budget()).unwrap();
+    for (layout, count) in [
+        (first_growth::<FlowTaylorEvolutionAttempt<1>>(), 0),
+        (first_growth::<usize>(), 1),
+    ] {
+        let (stop, retry) = refuse_last(layout, || {
+            program.integrate(request(), Default::default(), &mut budget())
+        });
+        assert!(
+            matches!(
+                stop.status(),
+                FlowTaylorEvolutionStatus::Stopped(FlowTaylorEvolutionFailure::Search(
+                    EvolutionFailure::Field(FieldError::Expression(
+                        ExpressionError::StorageUnavailable
+                    ))
+                ))
+            ),
+            "{:?}",
+            stop.status()
+        );
+        assert_eq!(stop.attempts().len(), count);
+        for attempt in stop.attempts() {
+            assert!(matches!(
+                attempt.status(),
+                Some(FlowTaylorStatus::Certified)
+            ));
+        }
+        assert_eq!(stop.segments().len(), 0);
+        assert_eq!(stop.reached_time(), &zero());
+        assert!(stop.prefix_end_enclosure().is_none() && stop.end_enclosure().is_none());
+        assert_eq!(retry.end_enclosure(), Some(&request().initial));
+    }
+}
+
+/// An affine proof cannot enter the reusable trajectory until its
+/// accepted index is stored, even after successful noise refinement.
+#[cfg(feature = "flow-noise-evolution")]
+#[test]
+fn noise_history() {
+    use hyperdynamics::field::taylor_flow::noise::{
+        FlowNoiseState,
+        evolution::{
+            FlowNoiseEvolutionAttempt, FlowNoiseEvolutionFailure, FlowNoiseEvolutionStatus,
+        },
+    };
+    let program = stationary().flow_taylor(1, &mut budget()).unwrap();
+    let input =
+        std::sync::Arc::new(FlowNoiseState::new(zero(), request().initial, &mut budget()).unwrap());
+    for (layout, count) in [
+        (first_growth::<FlowNoiseEvolutionAttempt<1>>(), 0),
+        (first_growth::<usize>(), 1),
+    ] {
+        let (stop, retry) = refuse_last(layout, || {
+            program.integrate_noise(
+                input.clone(),
+                request().end,
+                Default::default(),
+                &mut budget(),
+            )
+        });
+        assert!(
+            matches!(
+                stop.status(),
+                FlowNoiseEvolutionStatus::Stopped(FlowNoiseEvolutionFailure::Search(
+                    EvolutionFailure::Field(FieldError::Expression(
+                        ExpressionError::StorageUnavailable
+                    ))
+                ))
+            ),
+            "{:?}",
+            stop.status()
+        );
+        assert_eq!(stop.attempts().len(), count);
+        for attempt in stop.attempts() {
+            assert!(attempt.noise().unwrap().end_state().is_some());
+        }
+        assert_eq!(stop.segments().len(), 0);
+        assert_eq!(stop.reached_time(), &zero());
+        assert!(stop.prefix_end_state().is_none() && stop.end_state().is_none());
+        assert_eq!(retry.end_state().unwrap().enclosure(), &request().initial);
+    }
+}

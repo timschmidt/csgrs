@@ -247,9 +247,8 @@ pub struct FlowNoiseRequest<const N: usize> {
     /// the mean-value bound alone if every output's remainder width is at most
     /// one sixteenth of its polynomial range width. This bound can exceed
     /// `Lagrange`. Otherwise it intersects both bounds for every output.
-    /// Variable-free adaptive models use `Lagrange`, which is also the value
-    /// of a missing serialized field.
-    #[cfg_attr(feature = "serde", serde(default))]
+    /// Variable-free adaptive models use `Lagrange`. Serialized requests
+    /// must specify the remainder form and coefficient rounding choice.
     pub remainder: TaylorRemainder,
     /// Round the endpoint center and columns down onto the policy grid.
     ///
@@ -258,12 +257,15 @@ pub struct FlowNoiseRequest<const N: usize> {
     /// to the row residual before rounding that residual outward. A singleton
     /// enclosure keeps its exact source. The grid bounds fractional precision.
     /// With `false`, every coefficient keeps its exact source representation.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub round_coefficients: bool,
     /// Fold retained columns whose certified variation is below `2^-bits`
     /// times the largest into residuals. Equality retains the column. All `u32`
     /// shifts are supported. `None` keeps up to `maximum_noise`.
-    #[cfg_attr(feature = "serde", serde(default))]
+    /// Replay requires this field. Use null to disable the cutoff.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "serde::Deserialize::deserialize")
+    )]
     pub column_cutoff_bits: Option<u32>,
 }
 

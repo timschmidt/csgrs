@@ -104,6 +104,13 @@ impl EnclosureBudget {
     pub fn remaining_scalar_work(&self) -> u64 {
         self.arithmetic.remaining_work()
     }
+    /// Reserve one more record after its caller has checked entry and work
+    /// limits. Observe cancellation during growth before publishing a record
+    /// or invoking a search whose evidence needs that slot.
+    fn reserve_record<T>(&mut self, records: &mut Vec<T>) -> Result<(), ExpressionError> {
+        records.try_reserve(1)?;
+        self.graph.charge(0)
+    }
     /// Set or remove cooperative cancellation for subsequent charged stages.
     pub fn set_cancellation(&mut self, token: Option<CancellationToken>) {
         self.graph.cancellation = token;

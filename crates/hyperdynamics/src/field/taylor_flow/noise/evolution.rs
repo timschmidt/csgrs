@@ -6,9 +6,9 @@ use crate::field::evolution::{
 };
 use core::cmp::Ordering;
 
-/// Native search limits and affine endpoint policy. New options use the adaptive
-/// remainder, grid rounding and a 16-bit relative cutoff. Older serialized
-/// options missing those fields use Lagrange, exact coefficients and no cutoff.
+/// Native search limits and affine endpoint policy. Construction by
+/// default selects adaptive remainders, grid rounding and a 16-bit
+/// relative cutoff. Replay requires all three choices explicitly.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FlowNoiseEvolutionOptions {
@@ -17,13 +17,15 @@ pub struct FlowNoiseEvolutionOptions {
     /// Endpoint model remainder form; see [`FlowNoiseRequest`]. The default,
     /// `Adaptive`, keeps the cheap mean-value form where it is negligible and
     /// otherwise intersects it with the order-two bound.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub remainder: TaylorRemainder,
     /// Round each endpoint onto the policy grid; see [`FlowNoiseRequest`].
-    #[cfg_attr(feature = "serde", serde(default))]
     pub round_coefficients: bool,
     /// Relative column cutoff for each endpoint; see [`FlowNoiseRequest`].
-    #[cfg_attr(feature = "serde", serde(default))]
+    /// Replay requires this field. Use null to disable the cutoff.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "serde::Deserialize::deserialize")
+    )]
     pub column_cutoff_bits: Option<u32>,
     /// Outer segment limit and native duration/halving/expansion controls.
     pub native: EvolutionOptions,
@@ -238,6 +240,9 @@ impl<const N: usize> FlowTaylorProgram<N> {
     /// Search a bounded forward horizon while retaining correlated affine states.
     /// Native input/options validation precedes empty, identity and zero-step exits.
     /// A failed noise proof never falls back to a Cartesian-only endpoint.
+    /// A refused history slot stops before the next native search. If
+    /// storing its accepted index fails, the refinement remains inspectable
+    /// as an attempt and the previously accepted prefix does not advance.
     pub fn integrate_noise(
         &self,
         initial: Arc<FlowNoiseState<N>>,
@@ -335,6 +340,7 @@ fn evolve<const N: usize>(
                     .checked_pow(1, &mut budget.arithmetic)?,
             );
         }
+        budget.reserve_record(&mut report.attempts)?;
         let search = report.program.field.integrate(
             EvolutionRequest {
                 start: initial.time.checked_pow(1, &mut budget.arithmetic)?,
@@ -448,6 +454,7 @@ fn evolve<const N: usize>(
             .graph
             .check_entries(&[search_entries, count, accepted])?;
         budget.graph.charge(1)?;
+        budget.reserve_record(&mut report.segments)?;
         report.segments.push(index);
         budget.graph.charge(0)?;
         if order == Ordering::Equal {
