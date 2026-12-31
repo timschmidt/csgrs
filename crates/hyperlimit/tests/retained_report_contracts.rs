@@ -7,9 +7,9 @@
 //! fixture covers a finite set of accepted reports and rejected mutations.
 
 use hyperlimit::{
-    CoplanarProjection, CoplanarTriangleClassification, CoplanarTriangleRelation,
-    CoplanarTriangleValidationError, PlaneSide, Point2, Point3, PointSegmentLocation,
-    PredicateOutcome, PredicatePolicy, RingEvenOddEdgeReport, RingEvenOddReport,
+    Certainty, CoplanarProjection, CoplanarTriangleClassification, CoplanarTriangleRelation,
+    CoplanarTriangleValidationError, Escalation, PlaneSide, Point2, Point3, PointSegmentLocation,
+    PredicateOutcome, PredicatePolicy, RefinementNeed, RingEvenOddEdgeReport, RingEvenOddReport,
     RingEvenOddValidationError, RingPointLocation, SegmentIntersection, Sign, TriangleDegeneracy,
     TriangleLocation, TrianglePlaneRelation, TrianglePlaneReportValidationError,
     TriangleTriangleIntersection, TriangleTriangleValidationError,
@@ -393,29 +393,26 @@ fn coplanar_shared_edge_is_overlap_without_shared_interior() {
 /// are not asserted by this fixture.
 #[test]
 fn triangle_plane_reports_replay_borrowed_and_indexed_sources() {
-    assert_eq!(
-        triangle_plane_relation_from_sides([Some(PlaneSide::Above); 3]),
-        TrianglePlaneRelation::StrictlyAbove
-    );
-    assert_eq!(
-        triangle_plane_relation_from_sides([Some(PlaneSide::Below); 3]),
-        TrianglePlaneRelation::StrictlyBelow
-    );
-    assert_eq!(
-        triangle_plane_relation_from_sides([Some(PlaneSide::On); 3]),
-        TrianglePlaneRelation::Coplanar
-    );
+    let side = |label| PredicateOutcome::decided(label, Certainty::Exact, Escalation::Exact);
+    use PlaneSide::{Above, Below, On};
+    for (sides, relation) in [
+        ([Above; 3], TrianglePlaneRelation::StrictlyAbove),
+        ([Below; 3], TrianglePlaneRelation::StrictlyBelow),
+        ([On; 3], TrianglePlaneRelation::Coplanar),
+        ([Above, Below, On], TrianglePlaneRelation::Straddling),
+    ] {
+        assert_eq!(
+            triangle_plane_relation_from_sides(sides.map(side)),
+            PredicateOutcome::decided(relation, Certainty::Exact, Escalation::Exact)
+        );
+    }
     assert_eq!(
         triangle_plane_relation_from_sides([
-            Some(PlaneSide::Above),
-            Some(PlaneSide::Below),
-            Some(PlaneSide::On),
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided),
+            side(On),
+            side(On)
         ]),
-        TrianglePlaneRelation::Straddling
-    );
-    assert_eq!(
-        triangle_plane_relation_from_sides([None, Some(PlaneSide::On), Some(PlaneSide::On)]),
-        TrianglePlaneRelation::Unknown
+        PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
     );
 
     let plane = [p3(0, 0, 0), p3(1, 0, 0), p3(0, 1, 0)];
@@ -435,7 +432,10 @@ fn triangle_plane_reports_replay_borrowed_and_indexed_sources() {
     );
 
     let mut forged = report.clone();
-    forged.relation = TrianglePlaneRelation::Coplanar;
+    let PredicateOutcome::Decided { value, .. } = &mut forged.relation else {
+        panic!("integer orientations must decide")
+    };
+    *value = TrianglePlaneRelation::Coplanar;
     assert_eq!(
         forged.validate(),
         Err(TrianglePlaneReportValidationError::RelationMismatch)

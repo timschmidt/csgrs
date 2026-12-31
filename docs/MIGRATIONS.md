@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Plane evidence and report receipts (2026-12-31)
+
+Use `classify_point_plane_with_evidence(point, &evidence, policy)`.
+`Plane3Evidence<'a>` borrows the explicit plane passed to
+`plane3_evidence`. End its use before editing that plane and prepare
+fresh evidence for further queries.
+
+`PlaneAabbReport::support_points` replaces the two required point fields.
+Match `Some([lower, upper])` for proved witnesses. A missing product
+ordering in `axis_term_orderings` leaves the pair absent. The values
+remain exact extrema. Recompute reports produced by older code before
+using them for bounds. Keep the outer certainty for the signs and
+relation. Handle both validation methods as
+`PredicateOutcome<Result<(), PlaneAabbReportValidationError>>` so that
+an inconclusive replay remains distinguishable from a contradiction.
+
+`TrianglePlaneReport::vertex_sides` and the input to
+`triangle_plane_relation_from_sides` now contain three
+`PredicateOutcome<PlaneSide>` values. Inspect the relation as
+`PredicateOutcome<TrianglePlaneRelation>`. Match `PredicateOutcome::Unknown`
+for the first refusal. Structural validation compares the aggregate
+receipt. Source replay compares every receipt, including later vertices.
+
 ## Enclosure signs and projection margins (2026-12-31)
 
 Replace `conservative_min_distance` and `conservative_max_distance` with

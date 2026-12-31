@@ -18,7 +18,9 @@
 
 use crate::predicate::{PredicatePolicy, RefinementNeed};
 use crate::predicates::convex::ConvexContacts;
-use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided, max_stage};
+use crate::predicates::decision::{
+    DecisionTrace, ReplayFailure, UnknownDecision, decided, finish_replay, max_stage,
+};
 use core::cmp::Ordering;
 use std::collections::TryReserveError;
 
@@ -33,7 +35,7 @@ use crate::predicates::halfspace::{
     HalfspaceFeasibilityReport, classify_halfspace_feasibility3_with_policy,
 };
 use crate::predicates::order::compare_reals_with_policy;
-use crate::real::{add_ref, mul_ref, sub_ref};
+use crate::real::{add_ref, mul_ref, positive_difference, sub_ref};
 
 /// A refused row allocation supplies no evidence about the geometry.
 const STORAGE_UNAVAILABLE: UnknownDecision = UnknownDecision {
@@ -833,42 +835,6 @@ impl SupportSlab3 {
     pub fn project_point(&self, point: &Point3) -> Real {
         project_point_on_axis(&self.axis, point)
     }
-}
-
-/// Stop on a proved violation, an undecided comparison or a storage refusal.
-/// Each outcome rolls back a pending refresh.
-enum ReplayFailure<E> {
-    /// A structural check or a decided predicate refuted the evidence.
-    Invalid(
-        /// Diagnostic for the rejected input or inconsistent field.
-        E,
-    ),
-    /// Preserve the first required refusal, including its refinement need.
-    Unknown(
-        /// Child refinement need and stage before receipt aggregation.
-        UnknownDecision,
-    ),
-}
-
-impl<E> From<UnknownDecision> for ReplayFailure<E> {
-    /// Propagate a child refusal without manufacturing a field error.
-    fn from(unknown: UnknownDecision) -> Self {
-        Self::Unknown(unknown)
-    }
-}
-
-/// Attach the aggregate receipt to success and proved mismatch. A refusal
-/// keeps the stage of the child that blocked this replay.
-fn finish_replay<T, E>(
-    trace: DecisionTrace,
-    result: Result<T, ReplayFailure<E>>,
-) -> PredicateOutcome<Result<T, E>> {
-    let value = match result {
-        Ok(value) => Ok(value),
-        Err(ReplayFailure::Invalid(error)) => Err(error),
-        Err(ReplayFailure::Unknown(unknown)) => return unknown.into_outcome(),
-    };
-    PredicateOutcome::decided(value, trace.certainty, trace.stage)
 }
 
 /// Diagnostics for the retained box report and its source comparison.
@@ -2225,13 +2191,6 @@ fn projection_bounds(
         }
     }
     Ok(bounds)
-}
-
-/// Compute max(a-b, 0) as (d + |d|)/2 for d = a-b. An unresolved sign
-/// leaves an exact square-root expression in the scalar graph.
-fn positive_difference(a: &Real, b: &Real) -> Real {
-    let difference = sub_ref(a, b);
-    Real::average_pair(&difference, &difference.abs())
 }
 
 /// Location of a scalar relative to an assumed ordered closed interval.

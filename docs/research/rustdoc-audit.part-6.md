@@ -20718,3 +20718,89 @@ digest `fe61980dfcf0a52de22a85fe3a686532364e4a66d864c38a61ca199b79255f9b`).
 - Whole-file SHA-256 `crates/hypersolve/tests/conic_box_certificates.rs` `83628f8cb74227671747d7de9523d0ba673a349875448bfbdecad72ecea3ca73`
 - Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/conic_box_certificates.rs` `897d0c54db29703ad51c9dd067a9029797c18dc1ebd7ea48fb90f566521f5331`
 - Whole-file SHA-256 `crates/hyperlimit/src/trace.rs` `6de40131d3437b33152bb16690b5785808aabfad717cc84cad771470f3628a68`
+
+## Plane evidence and support extrema (31 December 2026)
+
+Four parent failures on `9c7009a9a` motivated corrections in
+Hyperlimit's geometry layer (P3, P4, P6, P8–P11, P19, P35).
+
+- After negating an explicit plane normal, the retained filter still
+  classified the unit-axis query point at x = 2 as Above under STRICT.
+  Evidence now borrows the plane used by both filters and the fallback.
+  Rustc rejected the stale use with E0506 and compiled the control.
+  Preparing again after the change returns Below.
+- A first coordinate of 2^-2100 plus an exact angle-addition zero
+  compared equal to zero at the terminal. The original lower expression
+  exceeded the upper at precision −2304. Each unproved pair of endpoint
+  products a, b now contributes a − max(a−b,0) and b + max(a−b,0).
+  Independent extrema sum over the box. Add the offset once per end.
+  At most three absolute values are needed. Both endpoint orders,
+  mixed signs, independent half-step brackets and stronger proof reuse
+  passed. Keep the outer qualification even when values are exact.
+- An undecided sign was reported as a mismatch. Box validation and
+  source replay now preserve refusals and qualify mismatch as well
+  as success. Replay compares stored representations. A new proof
+  can change which corner witnesses are available.
+- The triangle report for a terminal orientation compared equal to
+  the exact coplanar record. All three orientation outcomes now
+  survive, including the results after a refusal. The relation joins
+  the decided receipts or returns the first unresolved child. Replay
+  checks the complete record. Matching unresolved records do not prove
+  incidence. See the [migration](../MIGRATIONS.md#plane-evidence-and-report-receipts-2026-12-31).
+
+The [cost probe](feature-tradeoffs.md#plane-evidence-and-support-extrema-31-december-2026)
+measured no requested heap allocations in the two integer cases.
+Correcting three uncertain axes increased symbolic peak heap and
+estimated stack use. No uniform resource bound or speedup is claimed.
+
+- Stable formatting and focused Clippy passed. Hyperlimit passed
+  303 default, 330 all-feature and 303 minimal library tests.
+  All-feature tests passed 525 including the library, plus five
+  doctests and six benchmark smoke checks. All 32 development
+  dispatch rows and paths matched the parent byte for byte.
+  The focused 96 passed on Rust 1.95, nightly and WASI.
+- Downstream checks passed 22 Hypervoxel box tests, 38 Hypersdf
+  plane and cell tests and the Hyperbrep separation regression.
+  The predicate target checked and ran 36 fixed packets under
+  AddressSanitizer. Its scaled integer oracle enumerates all eight
+  corner evaluations under both policies. No mutation campaign.
+- Nightly public, private and hidden Rustdoc passed with warnings
+  denied across three library configurations. Field, link and
+  expanded test checks covered the library and five integration
+  suites (330 and 66 documented tests). Hidden inventories still
+  report 347 derived members without direct prose, 353 with all
+  features. Raw rendered checks flagged 22 compiler Eq methods per
+  hidden library view. Separate generated notes verified. The
+  predicate target's private docs passed link checks on 14 pages.
+  Anonymous libFuzzer expansions remain separate from authored review.
+- All 1,302 block locals and 104,524 of 106,513 parsed declarations
+  had literal documentation. The remaining declarations resolved to
+  1,986 modules with inner prose and three README inclusions. All
+  115 integration hashes matched. The CORE report matched archived
+  sources, 40 failed checks, four controls and supplemental probes
+  including R9, C3 and T5. No fresh CORE run or finding.
+- Clean patch replay verified thirteen versions including changed
+  sections of previously reviewed files. The Hyperlimit export root
+  and benchmark received focused review only. The geometry facts
+  are public snapshots. Segment collapse shortcuts still trust that
+  they refer to the supplied points. Check those consumers next.
+  The repository owner waived full CI.
+
+Local evidence branch `rustdoc-plane-20261231` at
+`7513c9b1a9be2862eab71a96bca150e6ba2b37f9` retains
+`docs/evidence/2026-12-31-plane` (74 files, 573,674 bytes,
+digest `4d18933b2496496d910592c5dc9e8c1d11f9648e615072efce8d77abdc1926be`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/geometry/plane.rs` `f994fc6ef0a08738cde766e65f5d19d33284f1eb0fbe57de8e2d969f10642214`
+- Whole-file SHA-256 `crates/hyperlimit/src/plane.rs` `dfffb849cdb96ac4cf8abd6560574e5cba1389c2ff57081c7793ecff09c5a801`
+- Whole-file SHA-256 `crates/hyperlimit/src/geometry/point.rs` `0658006ff942efcd69eca3ba3c06c65f9765933b0967ba706887da04dfb3618a`
+- Whole-file SHA-256 `crates/hyperlimit/src/geometry/mod.rs` `fe00c286311440d966e085e9108d188f33ff2ca0cbb039983ae6437719a2019c`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/decision.rs` `a81f4e555a2866c4ffc4725adc8a8d803a6a3fd6915fda531b838eb4545cf31a`
+- Whole-file SHA-256 `crates/hyperlimit/src/real.rs` `ed60506ea0548502d3b293c8078b700464a5500a5820e29bb6cd27c44f0d9f95`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/dop.rs` `6cabac6f38ec55c41922b3c3726a44ce8f1c5f1b3a3fb75cce054545a272338d`
+- Whole-file SHA-256 `crates/hyperlimit/src/geometry/facts.rs` `f7b5c99df768418a37cb31ee3fbc4b37f40195f1342b2346622018e61aa76d1c`
+- Whole-file SHA-256 `crates/hyperlimit/src/geometry/homogeneous.rs` `cc485e1597ab0d32720c5b412d2b99b840abc6e8d058f60d636b09882f99ffce`
+- Whole-file SHA-256 `crates/hyperlimit/tests/promoted_mesh_helpers.rs` `e69b2558868cc7d48217953ff8b034ba031d4a09a32637ef387c92b19a15853e`
+- Whole-file SHA-256 `crates/hyperlimit/tests/retained_report_contracts.rs` `c7cff956bc3377c2b288d81492d70b0721e0880c2f86f039cae3ad25cfc0fc4d`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/mod.rs` `599c74167097c74386d4ebfc3d37f1fbdf4b421ead5e0d3ff12adea857d52c06`
+- Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `61a72cf15fdefc9710d95fd46862bf44011a88aefbc36b6186dcf6253560ad50`

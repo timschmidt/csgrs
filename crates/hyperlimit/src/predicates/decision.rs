@@ -111,3 +111,38 @@ pub(crate) fn stage_rank(stage: Escalation) -> u8 {
         Escalation::Undecided => 4,
     }
 }
+
+/// Stop a report check on an inconsistency or an unresolved predicate.
+pub(crate) enum ReplayFailure<E> {
+    /// A structural check or a decided predicate refuted the evidence.
+    Invalid(
+        /// Diagnostic for the rejected input or inconsistent field.
+        E,
+    ),
+    /// Preserve the first required refusal, including its refinement need.
+    Unknown(
+        /// Child refinement need and stage before receipt aggregation.
+        UnknownDecision,
+    ),
+}
+
+impl<E> From<UnknownDecision> for ReplayFailure<E> {
+    /// Propagate a child refusal without manufacturing a field error.
+    fn from(unknown: UnknownDecision) -> Self {
+        Self::Unknown(unknown)
+    }
+}
+
+/// Attach the aggregate receipt to success and proved mismatch. A refusal
+/// keeps the stage of the child that blocked this replay.
+pub(crate) fn finish_replay<T, E>(
+    trace: DecisionTrace,
+    result: Result<T, ReplayFailure<E>>,
+) -> PredicateOutcome<Result<T, E>> {
+    let value = match result {
+        Ok(value) => Ok(value),
+        Err(ReplayFailure::Invalid(error)) => Err(error),
+        Err(ReplayFailure::Unknown(unknown)) => return unknown.into_outcome(),
+    };
+    PredicateOutcome::decided(value, trace.certainty, trace.stage)
+}

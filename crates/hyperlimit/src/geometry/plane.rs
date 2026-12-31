@@ -5,13 +5,15 @@
 //! accelerate those same expressions without changing their meaning. A chosen
 //! policy governs unresolved signs, not plane validity or a total work budget.
 //!
-//! Keep operation outcomes with their local certainty. AABB reports rely on
-//! that outer receipt, while triangle-plane reports currently discard child
-//! certainty. Report validation checks specified consistency/replay conditions;
-//! success does not independently establish geometry validity or source fidelity.
+//! Box reports rely on the outer decision for classification certainty.
+//! Triangle reports keep every vertex receipt and the aggregate outcome.
+//! Report validation checks consistency or replay under the supplied
+//! policy. Source fidelity and plane validity require separate evidence.
 
 use crate::predicate::PredicatePolicy;
-use crate::predicates::decision::{max_certainty, max_stage};
+use crate::predicates::decision::{
+    DecisionTrace, ReplayFailure, decided, finish_replay, max_certainty, max_stage,
+};
 use core::cmp::Ordering;
 
 use hyperreal::{
@@ -26,7 +28,7 @@ use crate::geometry::Point3;
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, RefinementNeed, Sign};
 use crate::predicates::order::compare_reals_with_policy;
 use crate::predicates::orient::orient3d_with_policy;
-use crate::real::{add_ref, mul_ref, sub_ref};
+use crate::real::{add_ref, mul_ref, positive_difference, sub_ref};
 use crate::resolve::{
     map_outcome, resolve_real_sign, resolve_real_sign_direct, signed_term_filter,
 };
@@ -84,29 +86,27 @@ pub struct Plane3Facts {
     pub coefficient_unknown_zero_mask: u8,
 }
 
-/// Failure to validate a retained plane/AABB report under the supplied policy.
-///
-/// The report validates the support-extrema reduction used to classify a box
-/// against an oriented plane. These variants conflate some unresolved decisions
-/// with detected mismatches; they do not retain the predicate's Unknown reason
-/// or a validation certainty receipt. The report's validation methods describe
-/// which fields and source relationships each check actually covers.
+/// Inconsistency detected in a plane/box report under the chosen policy.
+/// The enclosing predicate outcome carries the qualification of this
+/// diagnosis or the refinement request that prevented validation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlaneAabbReportValidationError {
-    /// Lower exceeds upper, or the validator could not decide their ordering.
+    /// Support corners must be present exactly when all axis orders are proved.
+    SupportMismatch,
+    /// The lower expression exceeds the upper expression.
     ExtremumOrderMismatch,
-    /// A sign differs from its recomputed value, or a sign could not be decided.
+    /// A stored sign differs from the recomputed sign.
     ExtremumSignMismatch,
     /// The retained extrema signs derive a different coarse relation.
     RelationMismatch,
-    /// Source replay is unresolved or fails stored-field equality with this report.
+    /// A decided source replay differs in at least one stored field.
     SourceReplayMismatch,
 }
 
 /// Coarse vertex-side relation between a query triangle and an oriented plane.
 ///
-/// This label carries no certainty or plane-nondegeneracy proof. The producing
-/// triangle-report API may use approximate signs and does not retain that fact.
+/// Read the enclosing predicate receipt for qualification. A side
+/// classification does not establish plane nondegeneracy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TrianglePlaneRelation {
     /// Every query vertex is strictly above the oriented plane.
@@ -117,8 +117,6 @@ pub enum TrianglePlaneRelation {
     Coplanar,
     /// Query vertices occur on both sides, or on one side plus the plane.
     Straddling,
-    /// At least one required orientation predicate was undecided.
-    Unknown,
 }
 
 /// Structural inconsistency in a retained triangle/plane report.
@@ -132,23 +130,24 @@ pub enum TrianglePlaneReportValidationError {
 
 /// Report-bearing triangle/plane classification with retained side facts.
 ///
-/// Retains only side values or missing decisions: per-vertex certainty,
-/// escalation and Unknown reasons are discarded by the producer. Public fields
-/// may also be authored directly. A self-consistent Unknown report can validate
-/// successfully; this record alone does not certify triangle/plane topology.
+/// Every vertex keeps its own decision or refinement need. The relation
+/// joins the three receipts or reports the first unresolved vertex.
+/// Structural validation accepts consistent unresolved records. Only
+/// certified decisions can establish a geometric relation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrianglePlaneReport {
-    /// Coarse relation.
-    pub relation: TrianglePlaneRelation,
-    /// Per-query-vertex side, or `None` when the predicate was undecided.
-    pub vertex_sides: [Option<PlaneSide>; 3],
+    /// Coarse relation with the weakest certainty and highest consumed stage.
+    pub relation: PredicateOutcome<TrianglePlaneRelation>,
+    /// Three orientation results in query order, including later results
+    /// when an earlier vertex was undecided.
+    pub vertex_sides: [PredicateOutcome<PlaneSide>; 3],
 }
 
 impl TrianglePlaneReport {
     /// Validate that retained vertex side facts imply the reported relation.
     ///
     /// Checks the relation truth table only, without source geometry or predicate
-    /// replay. None sides are consistent with Unknown and can produce Ok.
+    /// replay. The aggregate qualification and first refusal must also match.
     pub fn validate(&self) -> Result<(), TrianglePlaneReportValidationError> {
         if triangle_plane_relation_from_sides(self.vertex_sides) == self.relation {
             Ok(())
@@ -161,8 +160,9 @@ impl TrianglePlaneReport {
     ///
     /// After structural validation, compares the complete relation/side arrays
     /// from the same classifier under `policy`. Matching unresolved reports are
-    /// accepted. No child certainty is available to validate, and neither source
-    /// plane nondegeneracy nor original source identity is established.
+    /// accepted. A changed receipt, even from a stronger proof, fails this
+    /// record comparison. It does not establish plane nondegeneracy or
+    /// original source identity.
     pub fn validate_against_triangles(
         &self,
         plane: [&Point3; 3],
@@ -210,84 +210,98 @@ impl TrianglePlaneReport {
 
 /// Report-bearing closed AABB/oriented-plane classification.
 ///
-/// The coarse [`PlaneAabbRelation`] is retained for cheap callers. This report
-/// keeps selected support points, exact expressions at those points, their sign
-/// classifications and the per-axis term orderings used for selection. Under
-/// certified decisions these points are the extrema. An approximate policy may
-/// qualify selection or signs, so retain the enclosing [`PredicateOutcome`]'s
-/// certainty; this record contains no independent certainty field.
-/// Public fields and derived structural equality do not authenticate the source.
+/// The extrema are exact expressions over the closed box, including
+/// when an approximate term comparison cannot select the support
+/// corners. Keep the enclosing [`PredicateOutcome`] for the certainty
+/// of the classification. Public fields do not authenticate the source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaneAabbReport {
     /// Coarse relation between the closed box and plane.
     pub relation: PlaneAabbRelation,
-    /// Selected lower support corner; minimizing when the selection decisions are certified.
-    pub lower_point: Point3,
-    /// Selected upper support corner; maximizing when the selection decisions are certified.
-    pub upper_point: Point3,
-    /// Exact expression value at [`Self::lower_point`].
+    /// Minimizing and maximizing corners, in that order, when every
+    /// axis choice was proved. A certified tie uses the inputs in order.
+    pub support_points: Option<[Point3; 2]>,
+    /// Exact minimum of the plane expression, without normalizing the normal.
     pub lower_value: Real,
-    /// Exact expression value at [`Self::upper_point`].
+    /// Exact maximum of the plane expression in the same units.
     pub upper_value: Real,
     /// Sign classification of [`Self::lower_value`], qualified by the outer outcome.
     pub lower_sign: Sign,
     /// Sign classification of [`Self::upper_value`], qualified by the outer outcome.
     pub upper_sign: Sign,
-    /// Per-axis ordering of `normal_i * min_i` versus `normal_i * max_i`.
-    pub axis_term_orderings: [Ordering; 3],
+    /// Certified ordering of the first and second endpoint products
+    /// per axis. A terminal choice leaves that entry absent.
+    pub axis_term_orderings: [Option<Ordering>; 3],
 }
 
 impl PlaneAabbReport {
-    /// Validate retained extrema ordering, signs, and derived relation.
+    /// Check corner availability, value order, signs and the derived relation.
     ///
-    /// Checks lower <= upper, each stored sign, and the relation truth table in
-    /// that order. It does not check support points, axis orderings or that the
-    /// values were evaluated from any plane/box. Unresolved comparisons become
-    /// mismatch errors; permitted approximate decisions can produce Ok without
-    /// a returned certainty receipt. Use source replay to compare all fields.
-    pub fn validate(&self, policy: PredicatePolicy) -> Result<(), PlaneAabbReportValidationError> {
-        match compare_reals_with_policy(&self.lower_value, &self.upper_value, policy) {
-            PredicateOutcome::Decided {
-                value: Ordering::Greater,
-                ..
-            } => return Err(PlaneAabbReportValidationError::ExtremumOrderMismatch),
-            PredicateOutcome::Decided { .. } => {}
-            PredicateOutcome::Unknown { .. } => {
-                return Err(PlaneAabbReportValidationError::ExtremumOrderMismatch);
-            }
-        }
-
-        if sign_real_with_policy(&self.lower_value, policy) != Some(self.lower_sign)
-            || sign_real_with_policy(&self.upper_value, policy) != Some(self.upper_sign)
-        {
-            return Err(PlaneAabbReportValidationError::ExtremumSignMismatch);
-        }
-
-        if plane_aabb_relation_from_extrema(self.lower_sign, self.upper_sign) == self.relation {
-            Ok(())
-        } else {
-            Err(PlaneAabbReportValidationError::RelationMismatch)
-        }
+    /// The receipt covers this check only. The points, term orders and
+    /// evaluations require [`Self::validate_against_sources`] for replay.
+    /// A refused comparison returns its original refinement need and stage.
+    pub fn validate(
+        &self,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<(), PlaneAabbReportValidationError>> {
+        let mut trace = DecisionTrace::default();
+        let result = self.check(policy, &mut trace);
+        finish_replay(trace, result)
     }
 
-    /// Replay this report against source plane and box bounds.
-    ///
-    /// Runs [`Self::validate`] first, then requires a decided replay whose whole
-    /// record equals this one by stored-field equality. An equivalent box or
-    /// plane can choose different representations/tie corners and fail equality.
-    /// Replay certainty is discarded, and unresolved replay is SourceReplayMismatch.
+    /// Accumulate the checks shared by local validation and source replay.
+    /// Preserve the first inconsistency or unresolved comparison.
+    fn check(
+        &self,
+        policy: PredicatePolicy,
+        trace: &mut DecisionTrace,
+    ) -> Result<(), ReplayFailure<PlaneAabbReportValidationError>> {
+        use PlaneAabbReportValidationError as Error;
+        if self.support_points.is_some() != self.axis_term_orderings.iter().all(Option::is_some) {
+            return Err(ReplayFailure::Invalid(Error::SupportMismatch));
+        }
+        let order = compare_reals_with_policy(&self.lower_value, &self.upper_value, policy);
+        if decided(order, trace)? == Ordering::Greater {
+            return Err(ReplayFailure::Invalid(Error::ExtremumOrderMismatch));
+        }
+        for (value, sign) in [
+            (&self.lower_value, self.lower_sign),
+            (&self.upper_value, self.upper_sign),
+        ] {
+            let actual = resolve_real_sign_direct(value, policy, RefinementNeed::RealRefinement);
+            if decided(actual, trace)? != sign {
+                return Err(ReplayFailure::Invalid(Error::ExtremumSignMismatch));
+            }
+        }
+        if plane_aabb_relation_from_extrema(self.lower_sign, self.upper_sign) != self.relation {
+            return Err(ReplayFailure::Invalid(Error::RelationMismatch));
+        }
+        Ok(())
+    }
+
+    /// Run the local checks, then compare all fields with a fresh report.
+    /// The receipt combines both steps. A policy refusal remains unknown.
+    /// A change in expression structure, available witnesses or tie order
+    /// can fail replay even for geometrically equivalent inputs.
     pub fn validate_against_sources(
         &self,
         plane: &Plane3,
         min: &Point3,
         max: &Point3,
         policy: PredicatePolicy,
-    ) -> Result<(), PlaneAabbReportValidationError> {
-        self.validate(policy)?;
-        match classify_plane_aabb3_report_with_policy(plane, min, max, policy) {
-            PredicateOutcome::Decided { value, .. } if &value == self => Ok(()),
-            _ => Err(PlaneAabbReportValidationError::SourceReplayMismatch),
-        }
+    ) -> PredicateOutcome<Result<(), PlaneAabbReportValidationError>> {
+        let mut trace = DecisionTrace::default();
+        let result = self.check(policy, &mut trace).and_then(|()| {
+            let replay = classify_plane_aabb3_report_with_policy(plane, min, max, policy);
+            if &decided(replay, &mut trace)? == self {
+                Ok(())
+            } else {
+                Err(ReplayFailure::Invalid(
+                    PlaneAabbReportValidationError::SourceReplayMismatch,
+                ))
+            }
+        });
+        finish_replay(trace, result)
     }
 }
 
@@ -350,14 +364,21 @@ impl Plane3 {
 
 /// Reusable exact-predicate evidence for a fixed explicit plane.
 ///
-/// This value owns coefficient facts plus certified dyadic and rational
-/// linear-form filters, but not the plane. Retain it alongside the source
-/// plane when classifying many points against the same plane.
-/// The Copy record does not bind itself to a source identity or detect changes:
-/// callers must rebuild it after coefficient mutation or transformation. A
-/// missing filter means that specialization declined, not that the plane is invalid.
+/// The borrow binds facts and both linear-form filters to the same
+/// coefficients. Prepare new evidence after changing the plane.
+/// An unavailable filter leaves the other decision paths available.
+///
+/// ```compile_fail,E0506
+/// use hyperlimit::{Plane3, Point3, Real, plane3_evidence};
+/// let mut plane = Plane3::new(Point3::new(1.into(), 0.into(), 0.into()), Real::zero());
+/// let evidence = plane3_evidence(&plane);
+/// plane.normal.x = Real::from(-1);
+/// let _ = evidence.facts();
+/// ```
 #[derive(Clone, Copy, Debug)]
-pub struct Plane3Evidence {
+pub struct Plane3Evidence<'a> {
+    /// Immutable source shared by the prepared filters and scalar fallback.
+    plane: &'a Plane3,
     /// Structural coefficient snapshot used to select exact expression schedules.
     facts: Plane3Facts,
     /// Optional certified floating linear-form filter for eligible exact-dyadic coefficients.
@@ -366,7 +387,7 @@ pub struct Plane3Evidence {
     rational_filter: Option<RationalLinearForm4Filter>,
 }
 
-impl Plane3Evidence {
+impl Plane3Evidence<'_> {
     /// Return structural facts for the source plane.
     pub const fn facts(&self) -> Plane3Facts {
         self.facts
@@ -376,7 +397,7 @@ impl Plane3Evidence {
 /// Derive reusable exact-predicate evidence for an explicit plane.
 /// Prepares dyadic and rational filters before collecting structural facts;
 /// neither filter availability nor the facts validate a nonzero normal.
-pub fn plane3_evidence(plane: &Plane3) -> Plane3Evidence {
+pub fn plane3_evidence(plane: &Plane3) -> Plane3Evidence<'_> {
     crate::trace_dispatch!("hyperlimit", "plane3_evidence", "derive");
     let coefficients = [
         &plane.normal.x,
@@ -387,6 +408,7 @@ pub fn plane3_evidence(plane: &Plane3) -> Plane3Evidence {
     let filter = LinearForm3Filter::from_reals(coefficients);
     let rational_filter = RationalLinearForm4Filter::from_reals(coefficients);
     Plane3Evidence {
+        plane,
         facts: plane.structural_facts(),
         filter,
         rational_filter,
@@ -395,19 +417,17 @@ pub fn plane3_evidence(plane: &Plane3) -> Plane3Evidence {
 
 /// Classify a point using retained explicit-plane evidence and a policy.
 ///
-/// `evidence` must have been derived from `plane` with [`plane3_evidence`].
-/// Its coefficients must still match: no runtime source check protects against
-/// stale or mismatched filters. Tries the retained dyadic filter, then the exact
-/// rational path with its optional retained filter, then the generic Real path
+/// Uses the borrowed plane for every path. Tries the retained
+/// dyadic filter, then the exact rational path with its optional retained filter, then the generic Real path
 /// with trusted facts. Successful filters remain certified under either policy;
 /// only subsequent unresolved sign work may consume an approximate terminal.
 #[inline]
 pub fn classify_point_plane_with_evidence_and_policy(
     point: &Point3,
-    plane: &Plane3,
-    evidence: &Plane3Evidence,
+    evidence: &Plane3Evidence<'_>,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<PlaneSide> {
+    let plane = evidence.plane;
     if let Some(sign) = evidence
         .filter
         .and_then(|filter| filter.sign([&point.x, &point.y, &point.z]))
@@ -844,65 +864,47 @@ pub fn classify_plane_triangle_with_policy(
 /// Classify a query triangle against an oriented plane triangle with an
 /// explicit predicate policy and retained per-vertex side facts.
 ///
-/// Eagerly evaluates all three orientation predicates, then extracts only their
-/// side values. Certainty, stage and Unknown reasons are lost. The bare report
-/// can therefore contain approximate sides without recording their qualification;
-/// it must not alone be treated as certified evidence after an approximate call.
-/// The defining point triple is not checked for noncollinearity.
+/// Evaluates all three orientations in order, retaining even the results
+/// after an unresolved vertex. The defining triple may be collinear.
 pub fn classify_triangle_against_oriented_plane_with_policy(
     plane: [&Point3; 3],
     query: [&Point3; 3],
     policy: PredicatePolicy,
 ) -> TrianglePlaneReport {
-    let outcomes = [
-        orient3d_with_policy(plane[0], plane[1], plane[2], query[0], policy),
-        orient3d_with_policy(plane[0], plane[1], plane[2], query[1], policy),
-        orient3d_with_policy(plane[0], plane[1], plane[2], query[2], policy),
-    ];
-
-    let mut sides = [None, None, None];
-    for (index, outcome) in outcomes.into_iter().enumerate() {
-        sides[index] = outcome.value().map(PlaneSide::from);
-    }
-
+    let vertex_sides = query.map(|point| {
+        map_outcome(
+            orient3d_with_policy(plane[0], plane[1], plane[2], point, policy),
+            PlaneSide::from,
+        )
+    });
     TrianglePlaneReport {
-        relation: triangle_plane_relation_from_sides(sides),
-        vertex_sides: sides,
+        relation: triangle_plane_relation_from_sides(vertex_sides),
+        vertex_sides,
     }
 }
 
-/// Derive a retained triangle/plane relation from per-vertex side facts.
-/// Any missing side yields Unknown, even if present sides already differ.
-/// Three equal sides yield the corresponding strict-side or coplanar label;
-/// every other complete combination is Straddling. No geometry is inspected.
-pub fn triangle_plane_relation_from_sides(sides: [Option<PlaneSide>; 3]) -> TrianglePlaneRelation {
-    let Some([a, b, c]) = transpose_plane_sides(sides) else {
-        return TrianglePlaneRelation::Unknown;
-    };
-    let above = [a, b, c]
-        .iter()
-        .filter(|&&side| side == PlaneSide::Above)
-        .count();
-    let below = [a, b, c]
-        .iter()
-        .filter(|&&side| side == PlaneSide::Below)
-        .count();
-    let on = [a, b, c]
-        .iter()
-        .filter(|&&side| side == PlaneSide::On)
-        .count();
-
-    match (above, below, on) {
-        (3, 0, 0) => TrianglePlaneRelation::StrictlyAbove,
-        (0, 3, 0) => TrianglePlaneRelation::StrictlyBelow,
-        (0, 0, 3) => TrianglePlaneRelation::Coplanar,
+/// Combine three side decisions in vertex order, preserving the first
+/// refusal even if the other sides differ. Equal labels give a strict
+/// side or coplanarity. All other complete triples straddle or touch.
+pub fn triangle_plane_relation_from_sides(
+    sides: [PredicateOutcome<PlaneSide>; 3],
+) -> PredicateOutcome<TrianglePlaneRelation> {
+    let mut trace = DecisionTrace::default();
+    let mut labels = [PlaneSide::On; 3];
+    for (label, side) in labels.iter_mut().zip(sides) {
+        match decided(side, &mut trace) {
+            Ok(value) => *label = value,
+            Err(unknown) => return unknown.into_outcome(),
+        }
+    }
+    use PlaneSide::{Above, Below, On};
+    let relation = match labels {
+        [Above, Above, Above] => TrianglePlaneRelation::StrictlyAbove,
+        [Below, Below, Below] => TrianglePlaneRelation::StrictlyBelow,
+        [On, On, On] => TrianglePlaneRelation::Coplanar,
         _ => TrianglePlaneRelation::Straddling,
-    }
-}
-
-/// Extract three side labels in order, declining on the first missing value.
-fn transpose_plane_sides(sides: [Option<PlaneSide>; 3]) -> Option<[PlaneSide; 3]> {
-    Some([sides[0]?, sides[1]?, sides[2]?])
+    };
+    PredicateOutcome::decided(relation, trace.certainty, trace.stage)
 }
 
 /// Check only index bounds; repeated indices and degenerate geometry remain allowed.
@@ -913,14 +915,9 @@ fn triangle_indices_in_range(points: &[Point3], indices: [usize; 3]) -> bool {
 /// Classify a closed 3D AABB relative to a plane with an explicit escalation
 /// policy.
 ///
-/// This is the Hyper-native counterpart to the mesh-kernel halfspace/bounds
-/// test: it finds the minimum and maximum plane expression over the box by
-/// selecting the lower/upper contribution for each source axis, then certifies
-/// only those two extrema. It preserves exact `Real` arithmetic while avoiding
-/// eight point-plane classifications.
-/// It builds the full report internally and drops its fields while preserving
-/// the outer certainty/stage. Bounds may be supplied in either order per axis;
-/// degenerate boxes are accepted. No validity check rejects a zero plane normal.
+/// Builds the full report and retains the relation with the aggregate
+/// certainty and stage. Each axis accepts either endpoint order and
+/// zero width. A zero normal evaluates a constant expression.
 pub fn classify_plane_aabb3_with_policy(
     plane: &Plane3,
     min: &Point3,
@@ -939,18 +936,16 @@ pub fn classify_plane_aabb3_with_policy(
 
 /// Policy-controlled report-bearing AABB/plane classifier.
 ///
-/// This evaluates the plane expression only at the selected minimum and maximum
-/// support corners. The retained `axis_term_orderings` document which bound was
-/// chosen on each axis, so callers can audit the interval reduction
-/// without enumerating all eight corners.
+/// Compare endpoint products in x/y/z order. A certified tie uses
+/// the first endpoint for the lower corner and the second for the upper.
+/// For an approximate comparison of products `a` and `b`, subtract
+/// `max(a-b, 0)` from `a` and add it to `b`. This preserves both exact
+/// extrema without claiming a corner. At most three absolute values
+/// enter the correction. The policy does not bound total scalar work.
 ///
-/// Each coordinate pair defines a closed interval regardless of argument order.
-/// Products are compared in x/y/z order; ties keep the first bound for the lower
-/// corner and the second for the upper corner. The upper expression is resolved
-/// before the lower, and both are required for a completed report. Every consumed
-/// ordering/sign contributes to the outer certainty; report fields do not retain
-/// their separate receipts. Under approximation, selected corners/signs need not
-/// constitute exact support certificates. Unknown aborts without a partial report.
+/// Resolve the upper sign before the lower. Every consumed decision
+/// qualifies the report. Approximate signs can miss a strict separation.
+/// A refusal stops the query without publishing a partial report.
 pub fn classify_plane_aabb3_report_with_policy(
     plane: &Plane3,
     min: &Point3,
@@ -963,30 +958,39 @@ pub fn classify_plane_aabb3_report_with_policy(
     let box_max = [&max.x, &max.y, &max.z];
     let mut lower_coords = box_min;
     let mut upper_coords = box_max;
-    let mut axis_term_orderings = [Ordering::Equal; 3];
+    let mut axis_term_orderings = [None; 3];
+    let mut correction: Option<Real> = None;
     let mut certainty = Certainty::Exact;
     let mut stage = Escalation::Structural;
 
     for axis in 0..3 {
         let min_term = mul(axis_normals[axis], box_min[axis]);
         let max_term = mul(axis_normals[axis], box_max[axis]);
-        let ordering = match compare_reals_with_policy(&min_term, &max_term, policy) {
+        let (ordering, strength) = match compare_reals_with_policy(&min_term, &max_term, policy) {
             PredicateOutcome::Decided {
                 value,
-                certainty: value_certainty,
-                stage: value_stage,
+                certainty: strength,
+                stage: child_stage,
             } => {
-                absorb_trace(&mut certainty, &mut stage, value_certainty, value_stage);
-                value
+                absorb_trace(&mut certainty, &mut stage, strength, child_stage);
+                (value, strength)
             }
             PredicateOutcome::Unknown { needed, stage } => {
                 return PredicateOutcome::unknown(needed, stage);
             }
         };
-        axis_term_orderings[axis] = ordering;
-        if ordering == Ordering::Greater {
-            lower_coords[axis] = box_max[axis];
-            upper_coords[axis] = box_min[axis];
+        if strength == Certainty::Approximate {
+            let excess = positive_difference(&min_term, &max_term);
+            correction = Some(match correction {
+                Some(sum) => add(&sum, &excess),
+                None => excess,
+            });
+        } else {
+            axis_term_orderings[axis] = Some(ordering);
+            if ordering == Ordering::Greater {
+                lower_coords[axis] = box_max[axis];
+                upper_coords[axis] = box_min[axis];
+            }
         }
     }
 
@@ -998,6 +1002,10 @@ pub fn classify_plane_aabb3_report_with_policy(
         "classify_plane_aabb3",
     );
 
+    let upper_value = match &correction {
+        Some(excess) => add(&upper_value, excess),
+        None => upper_value,
+    };
     let upper_sign =
         match resolve_real_sign_direct(&upper_value, policy, RefinementNeed::RealRefinement) {
             PredicateOutcome::Decided {
@@ -1018,6 +1026,10 @@ pub fn classify_plane_aabb3_report_with_policy(
         Some(facts),
         "classify_plane_aabb3",
     );
+    let lower_value = match &correction {
+        Some(excess) => sub(&lower_value, excess),
+        None => lower_value,
+    };
     let lower_sign =
         match resolve_real_sign_direct(&lower_value, policy, RefinementNeed::RealRefinement) {
             PredicateOutcome::Decided {
@@ -1036,8 +1048,12 @@ pub fn classify_plane_aabb3_report_with_policy(
     PredicateOutcome::decided(
         PlaneAabbReport {
             relation,
-            lower_point: point3_from_coords(lower_coords),
-            upper_point: point3_from_coords(upper_coords),
+            support_points: correction.is_none().then(|| {
+                [
+                    point3_from_coords(lower_coords),
+                    point3_from_coords(upper_coords),
+                ]
+            }),
             lower_value,
             upper_value,
             lower_sign,
@@ -1093,11 +1109,6 @@ fn plane_aabb_relation_from_extrema(lower_sign: Sign, upper_sign: Sign) -> Plane
     } else {
         PlaneAabbRelation::Intersecting
     }
-}
-
-/// Resolve a sign for report validation, dropping certainty, stage and Unknown diagnostics.
-fn sign_real_with_policy(value: &Real, policy: PredicatePolicy) -> Option<Sign> {
-    resolve_real_sign_direct(value, policy, RefinementNeed::RealRefinement).value()
 }
 
 /// Clone three exact scalar coordinates into an owned support-point record.
@@ -1453,37 +1464,54 @@ mod tests {
             .expect("exact rational plane/AABB report should decide");
 
         assert_eq!(report.relation, PlaneAabbRelation::Intersecting);
-        assert_eq!(report.lower_point, p3(0.0, 2.0, 0.0));
-        assert_eq!(report.upper_point, p3(2.0, 0.0, 2.0));
+        assert_eq!(
+            report.support_points,
+            Some([p3(0.0, 2.0, 0.0), p3(2.0, 0.0, 2.0)])
+        );
         assert_eq!(report.lower_sign, Sign::Negative);
         assert_eq!(report.upper_sign, Sign::Positive);
         assert_eq!(
             report.axis_term_orderings,
-            [Ordering::Less, Ordering::Greater, Ordering::Less]
+            [Ordering::Less, Ordering::Greater, Ordering::Less].map(Some)
         );
-        assert_eq!(report.validate(APPROX), Ok(()));
+        assert_eq!(
+            report.validate(APPROX),
+            PredicateOutcome::decided(Ok(()), Certainty::Exact, Escalation::Exact)
+        );
         assert_eq!(
             report.validate_against_sources(&plane, &min, &max, APPROX,),
-            Ok(())
+            PredicateOutcome::decided(Ok(()), Certainty::Exact, Escalation::Exact)
         );
 
         let mut forged = report.clone();
         forged.lower_value = forged.upper_value.clone() + Real::from(1);
         assert_eq!(
             forged.validate(APPROX),
-            Err(PlaneAabbReportValidationError::ExtremumOrderMismatch)
+            PredicateOutcome::decided(
+                Err(PlaneAabbReportValidationError::ExtremumOrderMismatch),
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
 
         let mut forged = report.clone();
         forged.lower_sign = Sign::Positive;
         assert_eq!(
             forged.validate(APPROX),
-            Err(PlaneAabbReportValidationError::ExtremumSignMismatch)
+            PredicateOutcome::decided(
+                Err(PlaneAabbReportValidationError::ExtremumSignMismatch),
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
 
         assert_eq!(
             report.validate_against_sources(&plane, &min, &p3(3.0, 2.0, 2.0), APPROX),
-            Err(PlaneAabbReportValidationError::SourceReplayMismatch)
+            PredicateOutcome::decided(
+                Err(PlaneAabbReportValidationError::SourceReplayMismatch),
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
     }
 
@@ -1518,18 +1546,31 @@ mod tests {
 
         assert_eq!(below.relation, PlaneAabbRelation::Below);
         assert_eq!(below.upper_sign, Sign::Negative);
-        assert_eq!(below.validate(APPROX), Ok(()));
+        assert_eq!(
+            below.validate(APPROX),
+            PredicateOutcome::decided(Ok(()), Certainty::Exact, Escalation::Exact)
+        );
         assert_eq!(above.relation, PlaneAabbRelation::Above);
         assert_eq!(above.lower_sign, Sign::Positive);
-        assert_eq!(above.validate(APPROX), Ok(()));
+        assert_eq!(
+            above.validate(APPROX),
+            PredicateOutcome::decided(Ok(()), Certainty::Exact, Escalation::Exact)
+        );
         assert_eq!(reversed.relation, PlaneAabbRelation::Below);
-        assert_eq!(reversed.validate(APPROX), Ok(()));
+        assert_eq!(
+            reversed.validate(APPROX),
+            PredicateOutcome::decided(Ok(()), Certainty::Exact, Escalation::Exact)
+        );
 
         let mut forged = above.clone();
         forged.relation = PlaneAabbRelation::Intersecting;
         assert_eq!(
             forged.validate(APPROX),
-            Err(PlaneAabbReportValidationError::RelationMismatch)
+            PredicateOutcome::decided(
+                Err(PlaneAabbReportValidationError::RelationMismatch),
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
     }
 
@@ -1571,7 +1612,7 @@ mod tests {
         assert_eq!(evidence.facts(), facts);
         let point = Point3::new(0.into(), 3.into(), 0.into());
         assert_eq!(
-            crate::classify_point_plane_with_evidence(&point, &plane, &evidence, APPROX).value(),
+            crate::classify_point_plane_with_evidence(&point, &evidence, APPROX).value(),
             crate::classify_point_plane(&point, &plane, APPROX).value()
         );
     }
@@ -1593,7 +1634,7 @@ mod tests {
             expected
         );
         assert_eq!(
-            crate::classify_point_plane_with_evidence(&point, &plane, &evidence, APPROX),
+            crate::classify_point_plane_with_evidence(&point, &evidence, APPROX),
             expected
         );
     }
@@ -1629,8 +1670,7 @@ mod tests {
                 expected.value()
             );
             assert_eq!(
-                crate::classify_point_plane_with_evidence(&point, &plane, &evidence, APPROX)
-                    .value(),
+                crate::classify_point_plane_with_evidence(&point, &evidence, APPROX).value(),
                 expected.value()
             );
         }
@@ -1838,7 +1878,7 @@ mod tests {
 
     #[test]
     /// Exercise symbolic filter declines, exact-word completion, changed-triangle replay and unresolved-order validation.
-    /// The unresolved comparison intentionally maps to the existing extremum-order mismatch variant.
+    /// Retain the refinement request when the stored values cannot be ordered.
     fn plane_evidence_and_report_replay_cover_fallback_and_mismatch_paths() {
         let plane = Plane3::new(
             Point3::new(Real::pi(), Real::e(), Real::from(2).sqrt().unwrap()),
@@ -1849,7 +1889,7 @@ mod tests {
         assert!(evidence.filter.is_none());
         assert!(evidence.rational_filter.is_none());
         assert_eq!(
-            classify_point_plane_with_evidence_and_policy(&point, &plane, &evidence, APPROX),
+            classify_point_plane_with_evidence_and_policy(&point, &evidence, APPROX),
             classify_point_plane_with_policy(&point, &plane, APPROX)
         );
 
@@ -1910,7 +1950,7 @@ mod tests {
         unknown_order.upper_value = Real::zero();
         assert_eq!(
             unknown_order.validate(PredicatePolicy::STRICT),
-            Err(PlaneAabbReportValidationError::ExtremumOrderMismatch)
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
         );
     }
 
@@ -1931,7 +1971,6 @@ mod tests {
         let outcome = hyperreal::dispatch_trace::with_recording(|| {
             classify_point_plane_with_evidence_and_policy(
                 &point,
-                &plane,
                 &evidence,
                 PredicatePolicy::STRICT,
             )
@@ -1959,5 +1998,308 @@ mod tests {
             trace.path_count("real", "product_sum", "exact-rational-known-shared-denom"),
             0
         );
+    }
+
+    /// Negating a plane needs a new borrow before using prepared filters again.
+    #[test]
+    fn plane_receipt_cannot_reuse_stale_filter() {
+        let mut plane = Plane3::new(p3(1.0, 0.0, 0.0), Real::zero());
+        let query = p3(2.0, 0.0, 0.0);
+        for (x, expected) in [(1, PlaneSide::Above), (-1, PlaneSide::Below)] {
+            plane.normal.x = Real::from(x);
+            let evidence = plane3_evidence(&plane);
+            for policy in [PredicatePolicy::STRICT, APPROX] {
+                let result = crate::classify_point_plane_with_evidence(&query, &evidence, policy);
+                assert!(
+                    matches!(result, PredicateOutcome::Decided { value, certainty: Certainty::Exact | Certainty::Filtered, .. } if value == expected)
+                );
+            }
+        }
+    }
+
+    /// Reversing endpoints cannot reverse the range. A stronger comparison
+    /// recovers corner witnesses without certifying the earlier receipt.
+    #[test]
+    fn plane_receipt_tie_preserves_box_extrema() {
+        let plane = Plane3::new(p3(1.0, 0.0, 0.0), Real::zero());
+        for reversed in [false, true] {
+            let (step, hidden) = crate::test_support::terminal_displacement(1);
+            let p = Point3::new(hidden, Real::zero(), Real::zero());
+            let origin = p3(0.0, 0.0, 0.0);
+            let (a, b) = if reversed {
+                (&origin, &p)
+            } else {
+                (&p, &origin)
+            };
+            let classify = |policy| crate::classify_plane_aabb3_report(&plane, a, b, policy);
+            let refused =
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided);
+            assert_eq!(classify(PredicatePolicy::STRICT), refused);
+            let PredicateOutcome::Decided {
+                value: report,
+                certainty: Certainty::Approximate,
+                stage,
+            } = classify(APPROX)
+            else {
+                panic!("expected qualified extrema")
+            };
+            assert_eq!(report.support_points, None);
+            assert_eq!(
+                report.axis_term_orderings,
+                [None, Some(Ordering::Equal), Some(Ordering::Equal)]
+            );
+            assert_eq!(
+                crate::classify_plane_aabb3(&plane, a, b, APPROX),
+                PredicateOutcome::decided(report.relation, Certainty::Approximate, stage)
+            );
+            assert_eq!(classify(PredicatePolicy::STRICT), refused);
+            assert_eq!(
+                report.validate_against_sources(&plane, a, b, APPROX),
+                PredicateOutcome::decided(Ok(()), Certainty::Approximate, stage)
+            );
+            let mut forged = report.clone();
+            forged.support_points = Some([a.clone(), b.clone()]);
+            assert_eq!(
+                forged.validate(APPROX).value(),
+                Some(Err(PlaneAabbReportValidationError::SupportMismatch))
+            );
+            assert_eq!(
+                report
+                    .lower_value
+                    .certified_cmp_until(&report.upper_value, -2304)
+                    .ordering(),
+                Some(Ordering::Less)
+            );
+            let half = Real::average_pair(&step, &Real::zero());
+            for (value, target) in [
+                (&report.lower_value, Real::zero()),
+                (&report.upper_value, step),
+            ] {
+                assert_eq!(
+                    value
+                        .certified_cmp_until(&(&target - &half), -2304)
+                        .ordering(),
+                    Some(Ordering::Greater)
+                );
+                assert_eq!(
+                    value
+                        .certified_cmp_until(&(&target + &half), -2304)
+                        .ordering(),
+                    Some(Ordering::Less)
+                );
+            }
+            assert_eq!(
+                p.x.certified_cmp_until(&origin.x, -2304).ordering(),
+                Some(Ordering::Greater)
+            );
+            let recovered = classify(PredicatePolicy::STRICT).value().unwrap();
+            assert_eq!(recovered.support_points, Some([origin, p]));
+        }
+    }
+
+    /// Three hidden products with opposite signs must contribute their
+    /// individual extrema. The offset translates both ends identically.
+    #[test]
+    fn plane_receipt_accumulates_independent_axis_corrections() {
+        for reversed in [false, true] {
+            let (step, hidden) = crate::test_support::terminal_displacement(1);
+            let plane = Plane3::new(p3(1.0, -2.0, 4.0), step.clone());
+            let start = Point3::new(hidden.clone(), hidden.clone(), hidden);
+            let end = p3(0.0, 0.0, 0.0);
+            let (a, b) = if reversed {
+                (&end, &start)
+            } else {
+                (&start, &end)
+            };
+            let report = crate::classify_plane_aabb3_report(&plane, a, b, APPROX)
+                .value()
+                .unwrap();
+            assert_eq!(report.axis_term_orderings, [None; 3]);
+            assert_eq!(report.support_points, None);
+            // x, y and z contribute [0,1], [-2,0], [0,4] in step units.
+            for (bound, k) in [(report.lower_value, -1), (report.upper_value, 6)] {
+                for (side, expected) in [(-1, Ordering::Greater), (1, Ordering::Less)] {
+                    let neighbor =
+                        Real::average_pair(&(&step * Real::from(2 * k + side)), &Real::zero());
+                    assert_eq!(
+                        bound.certified_cmp_until(&neighbor, -2304).ordering(),
+                        Some(expected)
+                    );
+                }
+            }
+        }
+    }
+
+    /// An unresolved evaluation cannot refute a sign. A local proof about
+    /// rational fields cannot erase a refusal during the source replay.
+    #[test]
+    fn plane_receipt_validation_preserves_refusal() {
+        let p = p3(0.0, 0.0, 0.0);
+        let plane = Plane3::new(p3(1.0, 0.0, 0.0), terminal_zero());
+        let report = crate::classify_plane_aabb3_report(&plane, &p, &p, APPROX)
+            .value()
+            .unwrap();
+        let refused =
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided);
+        assert_eq!(report.validate(PredicatePolicy::STRICT), refused);
+        assert_eq!(
+            report.validate(APPROX),
+            PredicateOutcome::decided(Ok(()), Certainty::Approximate, Escalation::Refined)
+        );
+        let exact = Plane3::new(plane.normal.clone(), Real::zero());
+        let other = crate::classify_plane_aabb3_report(&exact, &p, &p, APPROX)
+            .value()
+            .unwrap();
+        assert_eq!(
+            other.validate_against_sources(&plane, &p, &p, PredicatePolicy::STRICT),
+            refused
+        );
+        assert_eq!(
+            other.validate_against_sources(&plane, &p, &p, APPROX),
+            PredicateOutcome::decided(
+                Err(PlaneAabbReportValidationError::SourceReplayMismatch),
+                Certainty::Approximate,
+                Escalation::Refined
+            )
+        );
+    }
+
+    /// Identical side labels can arise from an exact zero and a terminal.
+    /// A strict refusal still leaves every subsequent vertex decision intact.
+    #[test]
+    fn plane_receipt_triangle_retains_qualification() {
+        let a = p3(0.0, 0.0, 0.0);
+        let b = p3(1.0, 0.0, 0.0);
+        let c = p3(0.0, 1.0, 0.0);
+        let d = Point3::new(Real::zero(), Real::zero(), terminal_zero());
+        let query = |p, policy| {
+            crate::classify_triangle_against_oriented_plane([&a, &b, &c], [p, &b, &c], policy)
+        };
+        let exact = query(&a, APPROX);
+        let approx = query(&d, APPROX);
+        assert_ne!(exact, approx);
+        assert_eq!(
+            approx.vertex_sides[0],
+            PredicateOutcome::decided(PlaneSide::On, Certainty::Approximate, Escalation::Refined)
+        );
+        assert_eq!(
+            approx.relation,
+            PredicateOutcome::decided(
+                TrianglePlaneRelation::Coplanar,
+                Certainty::Approximate,
+                Escalation::Refined
+            )
+        );
+        let strict = query(&d, PredicatePolicy::STRICT);
+        assert_eq!(strict.vertex_sides[1..], exact.vertex_sides[1..]);
+        assert_eq!(
+            strict.relation,
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+        );
+        assert_eq!(strict.validate(), Ok(()));
+        assert_eq!(
+            approx.validate_against_triangles([&a, &b, &c], [&a, &b, &c], APPROX),
+            Err(TrianglePlaneReportValidationError::SourceReplayMismatch)
+        );
+        let mut forged = approx;
+        forged.relation = exact.relation;
+        assert_eq!(
+            forged.validate(),
+            Err(TrianglePlaneReportValidationError::RelationMismatch)
+        );
+    }
+
+    /// Enumerate all eight evaluations independently, including repeated
+    /// corners, arbitrary axis reversal and constant plane expressions.
+    #[test]
+    fn plane_box_reports_match_integer_corner_enumeration() {
+        let point = |[x, y, z]: [i32; 3]| Point3::new(x.into(), y.into(), z.into());
+        for [x, y, z, k] in [
+            [1, -2, 3, 5],
+            [-2, 0, 1, -3],
+            [0, 0, 0, -1],
+            [0, 0, 0, 0],
+            [0, 0, 0, 1],
+        ] {
+            let plane = Plane3::new(point([x, y, z]), Real::from(k));
+            for first in [[3, -2, 1], [0, 0, 0], [1, -2, 2]] {
+                let second = [1, -2, 2];
+                let corners = (0..8).map(|mask| {
+                    let [a, b, c] = std::array::from_fn(|i| {
+                        if mask & (1 << i) == 0 {
+                            first[i]
+                        } else {
+                            second[i]
+                        }
+                    });
+                    x * a + y * b + z * c + k
+                });
+                let lo = corners.clone().min().unwrap();
+                let hi = corners.max().unwrap();
+                let relation = if hi < 0 {
+                    PlaneAabbRelation::Below
+                } else if lo > 0 {
+                    PlaneAabbRelation::Above
+                } else {
+                    PlaneAabbRelation::Intersecting
+                };
+                for policy in [PredicatePolicy::STRICT, APPROX] {
+                    let (a, b) = (point(first), point(second));
+                    let report = crate::classify_plane_aabb3_report(&plane, &a, &b, policy)
+                        .value()
+                        .unwrap();
+                    assert_eq!(report.lower_value, Real::from(lo));
+                    assert_eq!(report.upper_value, Real::from(hi));
+                    assert_eq!(report.relation, relation);
+                    assert!(report.support_points.is_some());
+                    assert_eq!(
+                        report.validate_against_sources(&plane, &a, &b, policy),
+                        PredicateOutcome::decided(Ok(()), Certainty::Exact, Escalation::Exact)
+                    );
+                }
+            }
+        }
+    }
+
+    /// A rational box needs three axis orders and two plane evaluations.
+    /// Local validation adds one order, and source replay repeats the scan.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn plane_box_trace_counts_include_replay() {
+        let _guard = dispatch_trace_test_lock().lock().unwrap();
+        let plane = Plane3::new(p3(1.0, -2.0, 1.0), Real::from(-1));
+        let a = p3(0.0, 0.0, 0.0);
+        let b = p3(2.0, 2.0, 2.0);
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            hyperreal::dispatch_trace::reset();
+            hyperreal::dispatch_trace::with_recording(|| {
+                let report = crate::classify_plane_aabb3_report(&plane, &a, &b, policy)
+                    .value()
+                    .unwrap();
+                assert_eq!(
+                    report
+                        .validate_against_sources(&plane, &a, &b, policy)
+                        .value(),
+                    Some(Ok(()))
+                );
+            });
+            let trace = hyperreal::dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlimit", "classify_plane_aabb3", "term-interval"),
+                2
+            );
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                7
+            );
+            assert_eq!(
+                trace.path_count(
+                    "hyperlimit",
+                    "resolve_real_sign_direct",
+                    "structural-real-facts"
+                ),
+                6
+            );
+        }
     }
 }

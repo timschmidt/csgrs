@@ -12,11 +12,14 @@ and plane relations and certified replay against the supplied sources.
 For the five generated spatial points, construction and containment must
 also certify. Integer projections scaled by 720720 check the first minimum
 and maximum witness on the three coordinate axes and on x+y+z.
+For the box spanned by the first two points, all eight scaled corners
+give independent extrema for x−2y+4z plus the third point's z coordinate.
+Both policies must certify those extrema, their relation and source replay.
 Even-odd location, reversal and report replay require certified decisions
 at a ring vertex and at the XY coordinates of the first spatial point.
 Replay checks both direct and indexed traversal. The lifted coplanar
-triangles must produce an exact contact or left collinearity report
-that replays against its indexed sources. Other laws
+triangles must produce an exact relation that replays against the
+indexed sources, including cases with collinear vertices. Other laws
 and report checks are conditional on a decided result, and most assertions
 compare values without certainty receipts.
 

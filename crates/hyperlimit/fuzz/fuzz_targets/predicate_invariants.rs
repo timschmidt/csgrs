@@ -8,6 +8,8 @@
 //! vertex and at the planar coordinates of the first spatial point.
 //! The four spatial supports must certify containment of all five points and
 //! retain the first extremizers found by an independent integer projection.
+//! Both policies must certify plane/box extrema against all eight scaled
+//! corners and recover the shared point for a collapsed box.
 //! Most comparisons consume values only. Several laws and report checks run only
 //! when a result decides, so matching uncertainty or a skipped branch is not a
 //! completion witness. Sequential/parallel orientation and point-line batches also
@@ -164,15 +166,17 @@ fuzz_target!(|input: Input| {
 /// certified results for an existing vertex and a separate rational query.
 /// Both direct and indexed replay use the original traversal. Repeated circle/sphere
 /// sites must certify zero; lifted coefficient metadata must be
-/// rational with known zero statuses. Both the uniform and mixed sign cases require certified rational endpoint decisions.
+/// rational with known zero statuses. Both uniform and mixed signs
+/// require certified rational endpoint decisions.
 ///
-/// Spatial checks recover coordinate-plane intersections, exchange/reverse segment
+/// Spatial checks enumerate the values of x−2y+4z+r.z over the box
+/// spanned by p and q. They recover coordinate-plane intersections, reverse segment
 /// inputs, and verify endpoint zero distances and point-sized sphere/AABB contacts.
 /// Segment/ray triangle fixtures share the origin with a triangle vertex: their
 /// incidence assertion is not a general segment-versus-ray equivalence. Reports
 /// are compared/replayed when available. Degeneracy must decide; segment/plane and
 /// coplanar records must validate, with crossing candidates checked where applicable.
-/// The projected report must decide contact or left collinearity exactly.
+/// The projected relation must decide exactly, including degenerate triples.
 /// Lifted triangle pairs lie in z=0, and swapped relations are compared if decided.
 ///
 /// Fixed fixtures check half parameters, zero-radius circle contacts, square/cube
@@ -435,10 +439,19 @@ fn predicate_invariants(input: Input) {
         Some(core::cmp::Ordering::Equal),
         "zero-volume AABB and zero-radius sphere touch exactly at their shared point"
     );
-    if let Some(report) = classify_plane_aabb3_report(&z_plane, &p, &p, APPROX).value() {
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        let report = certified(classify_plane_aabb3_report(&z_plane, &p, &p, policy));
         assert_eq!(
-            report.validate_against_sources(&z_plane, &p, &p, APPROX,),
-            Ok(()),
+            report.support_points.as_ref(),
+            Some(&[p.clone(), p.clone()])
+        );
+        assert_eq!(
+            report.validate_against_sources(&z_plane, &p, &p, policy),
+            PredicateOutcome::decided(
+                Ok(()),
+                hyperlimit::Certainty::Exact,
+                hyperlimit::Escalation::Exact
+            ),
             "point-sized AABB plane report must replay exact support extrema"
         );
         assert_eq!(
@@ -711,6 +724,30 @@ fn predicate_invariants(input: Input) {
     }
     let projections =
         [input.p, input.q, input.r, input.s, input.t].map(RawPoint3::scaled_projections);
+    // Each scaled value has magnitude at most 8 × 32768 × 720720.
+    let values = (0_usize..8).map(|mask| {
+        projections[mask & 1][0] - 2 * projections[(mask >> 1) & 1][1]
+            + 4 * projections[(mask >> 2) & 1][2]
+            + projections[2][2]
+    });
+    let lo = values.clone().min().unwrap();
+    let hi = values.max().unwrap();
+    let plane = Plane3::new(Point3::new(1.into(), (-2).into(), 4.into()), r.z.clone());
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        let report = certified(classify_plane_aabb3_report(&plane, &p, &q, policy));
+        assert_eq!(report.lower_value, Rational::fraction(lo, 720_720).unwrap());
+        assert_eq!(report.upper_value, Rational::fraction(hi, 720_720).unwrap());
+        let expected = if hi < 0 {
+            hyperlimit::PlaneAabbRelation::Below
+        } else if lo > 0 {
+            hyperlimit::PlaneAabbRelation::Above
+        } else {
+            hyperlimit::PlaneAabbRelation::Intersecting
+        };
+        assert_eq!(report.relation, expected);
+        assert!(report.support_points.is_some());
+        certified(report.validate_against_sources(&plane, &p, &q, policy)).unwrap();
+    }
     for (axis, slab) in dop.slabs().iter().enumerate() {
         assert_eq!(slab.axis, dop_axes[axis]);
         let min = (0..projections.len())
@@ -825,21 +862,18 @@ fn rational(numerator: i16, denominator_byte: u8) -> Real {
 /// in reduced form and exercising shared rational scale in spatial orientation.
 fn common_scale_point3(x: i16, y: i16, z: i16) -> Point3 {
     /// Map any i16 to 1..=16 using Euclidean remainder modulo 16, then adding one.
-    ///
-    /// Despite the name, this is not remainder modulo 17; it selects a nonzero
-    /// residue for the separately fixed denominator 17.
-    fn nonzero_mod17(value: i16) -> i64 {
+    fn positive_numerator(value: i16) -> i64 {
         i64::from(value).rem_euclid(16) + 1
     }
 
     Point3::new(
-        Rational::fraction(nonzero_mod17(x), 17)
+        Rational::fraction(positive_numerator(x), 17)
             .expect("prime denominator")
             .into(),
-        Rational::fraction(nonzero_mod17(y), 17)
+        Rational::fraction(positive_numerator(y), 17)
             .expect("prime denominator")
             .into(),
-        Rational::fraction(nonzero_mod17(z), 17)
+        Rational::fraction(positive_numerator(z), 17)
             .expect("prime denominator")
             .into(),
     )

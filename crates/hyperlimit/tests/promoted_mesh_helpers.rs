@@ -109,8 +109,14 @@ fn triangle_plane_classifier_retains_sides_and_replays_sources() {
         [&points[3], &points[4], &points[5]],
         APPROX,
     );
-    assert_eq!(above_query.relation, TrianglePlaneRelation::StrictlyBelow);
-    assert_eq!(above_query.vertex_sides, [Some(PlaneSide::Below); 3]);
+    assert_eq!(
+        certified(above_query.relation),
+        TrianglePlaneRelation::StrictlyBelow
+    );
+    assert_eq!(
+        above_query.vertex_sides.map(certified),
+        [PlaneSide::Below; 3]
+    );
     above_query.validate().unwrap();
     above_query
         .validate_against_sources(&points, [0, 1, 2], [3, 4, 5], APPROX)
@@ -121,14 +127,13 @@ fn triangle_plane_classifier_retains_sides_and_replays_sources() {
         [&points[0], &points[3], &points[6]],
         APPROX,
     );
-    assert_eq!(straddling.relation, TrianglePlaneRelation::Straddling);
     assert_eq!(
-        straddling.vertex_sides,
-        [
-            Some(PlaneSide::On),
-            Some(PlaneSide::Below),
-            Some(PlaneSide::Above)
-        ]
+        certified(straddling.relation),
+        TrianglePlaneRelation::Straddling
+    );
+    assert_eq!(
+        straddling.vertex_sides.map(certified),
+        [PlaneSide::On, PlaneSide::Below, PlaneSide::Above]
     );
     straddling.validate().unwrap();
 }

@@ -281,6 +281,18 @@ and bounds separately. The line parameter and point use the projected
 intersection of two supporting lines. The point lies on the first spatial
 support and may lie outside its segment or off the second spatial line.
 
+Prepare a fixed plane with `let evidence = plane3_evidence(&plane)` and
+query it with `classify_point_plane_with_evidence(&point, &evidence, policy)`.
+The evidence borrows that plane. Prepare it again after an edit.
+
+A plane/box report gives exact minimum and maximum expressions.
+`support_points` contains the two corners only when all three product
+orders were proved. Keep the classification receipt even when the
+extrema are exact. Validation and replay return their own predicate
+outcomes. For a triangle against an oriented plane, inspect the
+`relation` outcome and each entry of `vertex_sides` for certainty
+or refinement needs.
+
 Reports expose `validate` and `validate_against_sources`/`*_triangles` methods
 so retained decisions can be checked against their source geometry.
 

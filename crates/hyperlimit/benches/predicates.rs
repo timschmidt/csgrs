@@ -1094,7 +1094,10 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
                 ],
                 APPROX,
             );
-            assert_eq!(report.relation, hyperlimit::TrianglePlaneRelation::Coplanar);
+            assert_eq!(
+                report.relation.value(),
+                Some(hyperlimit::TrianglePlaneRelation::Coplanar)
+            );
             report
                 .validate_against_sources(
                     &points,
@@ -1948,7 +1951,17 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
                         APPROX,
                     )
                     .value()
-                    .is_some_and(|report| report.validate(APPROX).is_ok()),
+                    .is_some_and(|report| {
+                        matches!(
+                            report.validate(APPROX),
+                            PredicateOutcome::Decided {
+                                value: Ok(()),
+                                certainty: hyperlimit::Certainty::Exact
+                                    | hyperlimit::Certainty::Filtered,
+                                ..
+                            }
+                        )
+                    }),
                 );
             }
             black_box(score)
@@ -2669,7 +2682,7 @@ fn bench_explicit_plane(c: &mut Criterion, label: &'static str, real: fn(f64) ->
                 &cases,
                 |(point, _)| {
                     black_box(plane_score(classify_point_plane_with_evidence(
-                        point, plane, &evidence, APPROX,
+                        point, &evidence, APPROX,
                     )));
                 },
             );
@@ -2682,7 +2695,6 @@ fn bench_explicit_plane(c: &mut Criterion, label: &'static str, real: fn(f64) ->
                         for (point, _) in cases {
                             score += plane_score(black_box(classify_point_plane_with_evidence(
                                 black_box(point),
-                                plane,
                                 &evidence,
                                 APPROX,
                             )));

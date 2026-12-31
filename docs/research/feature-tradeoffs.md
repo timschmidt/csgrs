@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Plane evidence and support extrema (31 December 2026)
+
+Keep the [plane corrections](rustdoc-audit.part-6.md#plane-evidence-and-support-extrema-31-december-2026).
+A prepared filter must refer to its own source. Triangle reports need
+each vertex decision and the aggregate. A box must enclose every corner
+even when axis order is unresolved at the approximate terminal.
+
+The Linux x86-64 debug probe in `2026-12-31-plane/cost.log` prepared a
+plane, classified a point, classified and replayed a box and a triangle,
+and dropped all outputs. Relative to `9c7009a9a`, plane evidence grew
+from 304 to 312 bytes and the triangle report from 4 to 12. The box
+report remained 392 bytes. The integer workload under both policies
+still used no measured heap allocations and an estimated 12 KiB stack.
+The development executable's text grew from 3,512,188 to 3,531,536 bytes.
+
+The separate three-axis terminal case needs exact absolute values
+and retains their expressions. Peak requested heap bytes on the first
+call and retry were 27,278 and 20,854, with an estimated 80 KiB stack.
+The parent used 15,647 and 10,807 bytes and 76 KiB but could invert the
+range. These measurements include cache effects. They establish no
+deployment bound or performance equivalence. Revisit repeated term
+corrections and retained report costs at phase close.
+
 ### Witnessed directional bounds (31 December 2026)
 
 Keep the [enclosure repair](rustdoc-audit.part-6.md#witnessed-directional-bounds-31-december-2026).

@@ -2,6 +2,12 @@
 
 ## [0.5.0] - Unreleased
 
+- Explicit plane evidence borrows its source. Triangle reports preserve
+  each vertex outcome and the certainty or refusal of the relation.
+- Plane/box reports preserve exact extrema across approximate choices.
+  Corner witnesses are optional. Validation and replay retain their
+  decision receipts and distinguish refusals from mismatches.
+
 - `WitnessedSupportSlab3::expanded_bounds` checks one margin for both
   projection bounds. An unresolved sign leaves both bounds unpublished.
 - `classify_interval_sign` and `classify_ball_sign` distinguish mixed

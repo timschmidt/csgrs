@@ -532,11 +532,9 @@ HyperBrep and HyperGraphics consumer gates are recorded in those crates.
 
 ### Normalize triangle/plane reports
 
-The replayable triangle/plane result now follows the same public vocabulary as
-`PlaneAabbReport`: `TrianglePlaneReport` retains the coarse relation and three
-vertex sides, while `TrianglePlaneReportValidationError` describes structural
-or source-replay mismatches. Obsolete README claims for removed versioned
-prepared/session types were deleted.
+The type rename introduced `TrianglePlaneReport` and
+`TrianglePlaneReportValidationError`. The measurements below predate
+the change to retain vertex and relation receipts.
 
 The dedicated `hypermesh_port_helpers/triangle_plane/report_replay` sentinel
 measured 899.03 ns before and 898.88 ns after the type-only normalization.
@@ -655,7 +653,7 @@ introduced.
 
 | Reference | Relevant idea | Result in `hyperlimit` |
 | --- | --- | --- |
-| Arvo, *Transforming Axis-Aligned Bounding Boxes* | Select min/max affine contributions rather than transform every corner. | `classify_plane_aabb3_report` already performs the corresponding exact term-interval reduction and retains selected-corner evidence. A general affine box-transform carrier is outside this crate's present API. |
+| Arvo, *Transforming Axis-Aligned Bounding Boxes* | Select min/max affine contributions rather than transform every corner. | `classify_plane_aabb3_report` preserves exact extrema and retains corners when all axis orders are certified. A general affine box-transform carrier is outside this crate's present API. |
 | Bareiss, integer-preserving elimination | Fraction-free cubic determinant evaluation with controlled intermediate growth. | Already used by the exact-rational `orient_d` and `insphere_d` paths. |
 | Bentley--Ottmann, geometric intersections | Event queue plus ordered sweep status gives output-sensitive batch segment intersection. | This crate supplies the exact segment predicates needed by a sweep. Arrangement/event ownership belongs in `hypercurve` or `hypertri`, not a per-pair predicate API. |
 | de Berg et al., *Computational Geometry* | Robust plane sweep, randomized low-dimensional LP, convex hull, point location, and ownership-aware planar subdivisions. | Confirms the separation between exact primitive decisions here and topology/data structures in higher crates. The randomized LP alternative is covered below. |

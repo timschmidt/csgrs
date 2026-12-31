@@ -439,10 +439,10 @@ pub use plane::OrientedPlane3Evidence;
 /// Defines a signed linear expression with a possibly unnormalized normal.
 ///
 pub use plane::Plane3;
-/// Caches filters and facts for one unchanged set of plane coefficients.
+/// Borrows an explicit plane for the lifetime of its filters and facts.
 ///
 pub use plane::Plane3Evidence;
-/// Records support corners and extremal evaluations behind a box classification.
+/// Records exact extrema and any proved support corners for a box classification.
 ///
 pub use plane::PlaneAabbReport;
 /// Identifies inconsistencies in the retained extrema or their replay.
@@ -451,7 +451,7 @@ pub use plane::PlaneAabbReportValidationError;
 /// Combines triangle vertex sides, treating one-sided contact as straddling.
 ///
 pub use plane::TrianglePlaneRelation;
-/// Stores optional vertex sides and a relation without per-vertex certainty.
+/// Stores three vertex outcomes and their policy-qualified aggregate.
 ///
 pub use plane::TrianglePlaneReport;
 /// Identifies a side reduction or source replay mismatch.
@@ -460,7 +460,7 @@ pub use plane::TrianglePlaneReportValidationError;
 /// Classifies a closed box from the range of a plane expression.
 ///
 pub use plane::classify_plane_aabb3;
-/// Retains the corner selection and evaluations used to test box separation.
+/// Retains the exact range even if no pair of support corners was proved.
 ///
 pub use plane::classify_plane_aabb3_report;
 /// Tests endpoint sides to distinguish crossing from contact and coplanarity.
@@ -478,10 +478,10 @@ pub use plane::classify_point_oriented_plane_with_evidence;
 /// Signs the explicit normal dot product plus offset under the given policy.
 ///
 pub use plane::classify_point_plane;
-/// Uses retained filters whose source coefficients must still match the plane.
+/// Queries the plane borrowed by the prepared evidence.
 ///
 pub use plane::classify_point_plane_with_evidence;
-/// Summarizes three orientation queries, discarding individual certainty receipts.
+/// Retains all three orientation receipts alongside the coarse decision.
 ///
 pub use plane::classify_triangle_against_oriented_plane;
 /// Constructs the plane with the negated edge cross product to match spatial orientation.
@@ -490,7 +490,7 @@ pub use plane::oriented_plane3_evidence;
 /// Prepares filters and structural data without checking that the normal is nonzero.
 ///
 pub use plane::plane3_evidence;
-/// Combines the three side labels, returning unknown if any side is missing.
+/// Combines three side outcomes, propagating the first refinement request.
 ///
 pub use plane::triangle_plane_relation_from_sides;
 /// Distinguishes exact and certified filter decisions from approximate terminals.

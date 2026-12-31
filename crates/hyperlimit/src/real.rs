@@ -101,6 +101,13 @@ pub(crate) fn mul_ref(left: &Real, right: &Real) -> Real {
     left * right
 }
 
+/// Compute max(a-b, 0) as (d + |d|)/2 for d = a-b. An unresolved sign
+/// leaves an exact square-root expression in the scalar graph.
+pub(crate) fn positive_difference(a: &Real, b: &Real) -> Real {
+    let difference = sub_ref(a, b);
+    Real::average_pair(&difference, &difference.abs())
+}
+
 #[cfg(test)]
 /// Witnesses for scalar-to-predicate sign and zero-knowledge conversion.
 mod tests {
