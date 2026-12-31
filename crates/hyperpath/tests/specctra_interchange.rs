@@ -5,7 +5,7 @@ use hyperpath::{
     ArcDirection, ClearanceStatus, ExplicitCircularArc, NetId, SpecctraArcWireRecord,
     SpecctraGridRouteRecords, SpecctraImportError, SpecctraLayerAlias, SpecctraNetAlias,
     SpecctraParseError, SpecctraRoute, SpecctraRouteRuleRecord,
-    SpecctraRouteRuleTraceClearanceStatus, SpecctraTraceRecord, TraceLayer,
+    SpecctraRouteRuleTraceClearanceStatus, SpecctraRuleField, SpecctraTraceRecord, TraceLayer,
     audit_specctra_trace_rule_clearances, import_specctra_arc_wire_record,
     parse_specctra_grid_route_records, serialize_specctra_grid_route_records,
 };
@@ -113,6 +113,19 @@ fn arc_import_requires_a_certified_width_sign() {
                 policy,
             );
             if let Some(error) = error {
+                let SpecctraImportError::Width(cause) = error else {
+                    panic!("expected a diameter error")
+                };
+                let mut valid = record.clone();
+                valid.width = Real::one();
+                assert_eq!(
+                    hyperpath::audit_specctra_route_rule_widths(&[], &[valid, record], &[], policy),
+                    Err(hyperpath::SpecctraRouteRuleAuditError::RouteWidth {
+                        item_kind: hyperpath::SpecctraRouteRuleItemKind::Arc,
+                        item_index: 1,
+                        error: cause
+                    })
+                );
                 assert_eq!(direct.unwrap_err(), error);
                 assert_eq!(batch.unwrap_err(), error);
             } else {
@@ -465,7 +478,17 @@ fn dominated_rule_ties_do_not_hide_a_certified_maximum() {
             assert_eq!(
                 audit_specctra_route_rule_widths(&traces, &[], &candidates[..2], policy)
                     .unwrap_err(),
-                SpecctraRouteRuleAuditError::UnknownRuleOrdering
+                SpecctraRouteRuleAuditError::RuleOrderUnresolved {
+                    field: if by_width {
+                        SpecctraRuleField::Width
+                    } else {
+                        SpecctraRuleField::Clearance
+                    },
+                    leader: 0,
+                    candidate: 1,
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided
+                }
             );
             for order in [
                 [0, 1, 2],
@@ -661,5 +684,138 @@ fn repeated_sweeps_reuse_the_width_proof() {
             counts.operation_count("hyperlimit", "approximate_real_sign"),
             0
         );
+    }
+}
+
+/// A negative minimum disproves admissibility even after an undecided sign.
+/// Check original indices on unmatched rules and on the empty route.
+#[test]
+fn rule_sign_location() {
+    use hyperpath::{SpecctraRouteRuleAuditError, audit_specctra_route_rule_widths};
+    let rule = |width, clearance| SpecctraRouteRuleRecord {
+        net: Some(NetId(3)),
+        layer: None,
+        width,
+        clearance,
+    };
+    for policy in POLICIES {
+        for field in [SpecctraRuleField::Width, SpecctraRuleField::Clearance] {
+            let mut rules = vec![
+                rule(Real::zero(), Real::zero()),
+                match field {
+                    SpecctraRuleField::Width => rule(hidden_positive(), Real::one()),
+                    SpecctraRuleField::Clearance => rule(Real::one(), hidden_positive()),
+                },
+            ];
+            assert_eq!(
+                audit_specctra_route_rule_widths(&[], &[], &rules, policy),
+                Err(SpecctraRouteRuleAuditError::RuleSignUnresolved {
+                    rule_index: 1,
+                    field,
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided,
+                })
+            );
+            rules.push(rule(hidden_positive(), -Real::one()));
+            assert_eq!(
+                audit_specctra_trace_rule_clearances(&[], &rules, policy),
+                Err(SpecctraRouteRuleAuditError::NegativeRuleValue {
+                    rule_index: 2,
+                    field: SpecctraRuleField::Clearance,
+                })
+            );
+        }
+    }
+}
+
+/// Width admission must locate the original wire. Endpoint order is a
+/// separate requirement of spacing, even for an unruled pair.
+#[test]
+fn route_width_location() {
+    use hyperpath::{
+        DiameterError, SpecctraRouteRuleAuditError, SpecctraRouteRuleItemKind,
+        audit_specctra_route_rule_widths,
+    };
+    for policy in POLICIES {
+        for index in 0..2 {
+            let mut traces = [0, 1].map(|y| SpecctraTraceRecord {
+                net: NetId(1),
+                layer: TraceLayer(0),
+                start: point(0, y),
+                end: point(1, y),
+                width: Real::one(),
+            });
+            for (value, error) in [
+                (-Real::one(), DiameterError::Negative),
+                (
+                    hidden_positive(),
+                    DiameterError::Unresolved {
+                        needed: hyperlimit::RefinementNeed::RealRefinement,
+                        stage: hyperlimit::Escalation::Undecided,
+                    },
+                ),
+            ] {
+                traces[index].width = value;
+                assert_eq!(
+                    audit_specctra_route_rule_widths(&traces, &[], &[], policy),
+                    Err(SpecctraRouteRuleAuditError::RouteWidth {
+                        item_kind: SpecctraRouteRuleItemKind::Trace,
+                        item_index: index,
+                        error
+                    })
+                );
+            }
+            traces[index].width = Real::one();
+            traces[index].end.x = hidden_positive();
+            assert!(
+                audit_specctra_route_rule_widths(&traces, &[], &[], policy)
+                    .unwrap()
+                    .has_unruled_item()
+            );
+            assert_eq!(
+                audit_specctra_trace_rule_clearances(&traces, &[], policy),
+                Err(SpecctraRouteRuleAuditError::InvalidTrace {
+                    index,
+                    error: SpecctraImportError::PredicateUnresolved
+                })
+            );
+        }
+    }
+}
+
+/// The two sources of an unresolved maximum need not be consecutive.
+/// Include a larger bound at lower specificity and replace the first leader.
+#[test]
+fn rule_order_location() {
+    use hyperpath::{SpecctraRouteRuleAuditError, audit_specctra_route_rule_widths};
+    let trace = SpecctraTraceRecord {
+        net: NetId(1),
+        layer: TraceLayer(0),
+        start: point(0, 0),
+        end: point(1, 0),
+        width: Real::one(),
+    };
+    for policy in POLICIES {
+        for candidate in [2, 3] {
+            let mut rules = [0, 1, 0, 0].map(|value| SpecctraRouteRuleRecord {
+                net: Some(NetId(1)),
+                layer: None,
+                width: Real::from(value),
+                clearance: Real::one(),
+            });
+            rules[candidate].width = Real::one() + hidden_positive();
+            rules[5 - candidate].net = None;
+            rules[5 - candidate].width = Real::from(5);
+            assert_eq!(
+                audit_specctra_route_rule_widths(std::slice::from_ref(&trace), &[], &rules, policy),
+                Err(SpecctraRouteRuleAuditError::RuleOrderUnresolved {
+                    field: SpecctraRuleField::Width,
+                    leader: 1,
+                    candidate,
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided,
+                })
+            );
+        }
     }
 }

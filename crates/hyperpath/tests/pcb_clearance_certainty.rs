@@ -412,7 +412,12 @@ fn specctra_audit_requires_proof_before_selecting_a_pair_rule() {
     for policy in POLICIES {
         assert_eq!(
             audit_specctra_trace_rule_clearances(&traces, &rules, policy).unwrap_err(),
-            SpecctraRouteRuleAuditError::UnknownRuleOrdering
+            SpecctraRouteRuleAuditError::PairOrderUnresolved {
+                first_index: 0,
+                second_index: 1,
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided
+            }
         );
     }
 }
@@ -450,17 +455,28 @@ fn specctra_width_distinguishes_uncertainty_from_an_invalid_rule() {
         let report = audit(&rule).unwrap();
         assert_eq!(
             report.items[0].width_status,
-            SpecctraRouteRuleWidthStatus::Unknown
+            SpecctraRouteRuleWidthStatus::Unknown {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided
+            }
         );
         assert!(!report.all_widths_certified());
         for (clearance, err) in [
             (
                 -tiny.clone(),
-                SpecctraRouteRuleAuditError::UnknownRuleOrdering,
+                SpecctraRouteRuleAuditError::RuleSignUnresolved {
+                    rule_index: 0,
+                    field: hyperpath::SpecctraRuleField::Clearance,
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided,
+                },
             ),
             (
                 Real::from(-1),
-                SpecctraRouteRuleAuditError::NegativeRuleValue,
+                SpecctraRouteRuleAuditError::NegativeRuleValue {
+                    rule_index: 0,
+                    field: hyperpath::SpecctraRuleField::Clearance,
+                },
             ),
         ] {
             assert_eq!(

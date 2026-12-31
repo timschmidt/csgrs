@@ -12103,7 +12103,10 @@ fn specctra_route_rule_audit_reports_width_violations_unruled_items_and_bad_inpu
     assert_eq!(
         audit_specctra_route_rule_widths(&[trace], &[], &[bad_rule], PredicatePolicy::STRICT)
             .unwrap_err(),
-        SpecctraRouteRuleAuditError::NegativeRuleValue
+        SpecctraRouteRuleAuditError::NegativeRuleValue {
+            rule_index: 0,
+            field: hyperpath::SpecctraRuleField::Width
+        }
     );
 }
 
@@ -12304,7 +12307,11 @@ fn specctra_trace_rule_clearance_audit_reports_unruled_same_net_and_bad_inputs()
             PredicatePolicy::STRICT
         )
         .unwrap_err(),
-        SpecctraRouteRuleAuditError::NegativeRouteWidth
+        SpecctraRouteRuleAuditError::RouteWidth {
+            item_kind: SpecctraRouteRuleItemKind::Trace,
+            item_index: 0,
+            error: hyperpath::DiameterError::Negative
+        }
     );
 }
 
@@ -12593,14 +12600,14 @@ fn specctra_grid_route_text_rejects_malformed_and_invalid_routes() {
             "(routes (rule (net 1) (clearance -1) (width 1) (grid 1)))"
         )
         .unwrap_err(),
-        SpecctraParseError::NegativeRuleValue
+        SpecctraParseError::NegativeRuleValue(hyperpath::SpecctraRuleField::Clearance)
     );
     assert_eq!(
         parse_specctra_grid_route_records(
             "(routes (rule (net 1) (clearance 1) (width -1) (grid 1)))"
         )
         .unwrap_err(),
-        SpecctraParseError::NegativeRuleValue
+        SpecctraParseError::NegativeRuleValue(hyperpath::SpecctraRuleField::Width)
     );
     assert_eq!(
         parse_specctra_grid_route_records("(routes (rule (clearance 1) (width 1) (grid 0)))")

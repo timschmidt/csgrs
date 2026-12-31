@@ -319,6 +319,15 @@ then call `audit_specctra_trace_rule_clearances`. The first and fifth
 wires give `ClearanceViolation`. The circular keepout lies on the first
 wire and needs its own check.
 
+Read `item_audits` for width findings even when every pair passes.
+The audit selects the most specific matching scope for each wire.
+Net and layer together take priority, followed by net, layer and
+global rules. Width and clearance can come from different rules at
+that scope. Both maxima require proof. An unresolved maximum stops
+the audit and identifies the competing sources. An unresolved width
+comparison against a known minimum appears in the report with its
+refinement need and stage. Neither check accepts a terminal estimate.
+
 ## Guarantees and boundaries
 
 - Exact path geometry uses `hyperreal::Real`. Fixed-grid records store

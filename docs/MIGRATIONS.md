@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Specctra rule diagnostics (2026-12-31)
+
+For fixed-grid import and text parsing, match
+`NegativeRuleValue(SpecctraRuleField)`. Both check clearance before width.
+The parser first requires a nonzero grid. The direct record converter
+checks dimensions before the grid.
+
+In `SpecctraRouteRuleAuditError`, use the following zero-based indices.
+
+- `NegativeRuleValue` and `RuleSignUnresolved` identify the rule and
+  field. The audit checks width before clearance in each rule, including
+  unmatched rules. A proved negative minimum takes precedence over an
+  unresolved sign.
+- `RouteWidth` identifies the trace or arc slice, position within it
+  and `DiameterError`. This replaces `NegativeRouteWidth` and covers
+  unresolved wire signs. `InvalidTrace` now includes the trace index and
+  the import error.
+- `RuleOrderUnresolved` identifies the field and two source rule indices.
+  `PairOrderUnresolved` identifies the two traces whose effective
+  clearances still need comparison. These and the sign failures replace
+  `UnknownRuleOrdering`.
+
+Preserve `needed` and `stage` on unresolved predicates. When an effective
+minimum exists but comparison with the wire is undecided, the audit
+succeeds with `SpecctraRouteRuleWidthStatus::Unknown { needed, stage }`.
+Inspect width findings separately from pair clearance.
+
 ## Wire widths and routing identity (2026-12-31)
 
 Construct the `width` of a Hyperpath `SpecctraRouteArc` or

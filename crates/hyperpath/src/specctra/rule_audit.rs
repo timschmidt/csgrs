@@ -1,25 +1,22 @@
-//! Exact retained route-rule auditing for Specctra route objects.
-//!
-//! Specctra DSN/SES rule declarations are source constraints, not edits to
-//! route geometry. This module keeps that boundary explicit: it selects the
-//! applicable retained rule scope for each trace/arc, computes the strongest
-//! exact width and clearance values within that scope, certifies route width,
-//! and replays straight-trace pairwise clearance from the retained rule
-//! evidence. Exact source objects, predicates, and predicate reports remain
-//! separate. The design also mirrors
-//! Lee/Hightower-style autorouting, where graph/path proposals and rule
-//! acceptance are distinct phases.
+//! Select retained Specctra minima without modifying the input route.
+//! Width checks use trace and arc metadata. Pairwise spacing additionally
+//! requires exact straight segments and two effective clearance bounds.
+//! Neither audit consumes a terminal approximation.
 
 use std::cmp::Ordering;
 
-use hyperlimit::{PredicatePolicy, Sign, classify_real_sign, compare_reals};
+use hyperlimit::{
+    Escalation, PredicateOutcome, PredicatePolicy, RefinementNeed, Sign, classify_real_sign,
+    compare_reals,
+};
 use hyperreal::Real;
 
 use crate::pcb::{ClearanceStatus, NetId, TraceClearanceReport, TraceLayer, check_trace_clearance};
 use crate::specctra::{
-    SpecctraArcWireRecord, SpecctraImportError, SpecctraRouteRuleRecord, SpecctraTraceRecord,
-    import_specctra_trace_record,
+    SpecctraArcWireRecord, SpecctraImportError, SpecctraRouteRuleRecord, SpecctraRuleField,
+    SpecctraTraceRecord, import_specctra_trace_record,
 };
+use crate::swept::{DiameterError, diameter_is_zero};
 
 /// Kind of route item audited against retained Specctra route rules.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -64,8 +61,13 @@ pub enum SpecctraRouteRuleWidthStatus {
     Certified,
     /// The route width was certified below the selected minimum width.
     Violation,
-    /// Exact comparison could not decide the route-width predicate.
-    Unknown,
+    /// The effective minimum is known, but the wire may be narrower.
+    Unknown {
+        /// Proof needed to compare the admitted diameter with the minimum.
+        needed: RefinementNeed,
+        /// Last stage reached by that comparison.
+        stage: Escalation,
+    },
 }
 
 /// Exact pairwise clearance audit status for straight trace records.
@@ -155,7 +157,8 @@ pub struct SpecctraRouteRuleTraceClearanceAudit {
 }
 
 impl SpecctraRouteRuleTraceClearanceAudit {
-    /// Return true when every pair passed or was exempt. A missing rule yields false.
+    /// Check only pair spacing. A missing rule on a pair yields false.
+    /// With fewer than two traces this is true even for an unruled wire.
     pub fn all_clearances_certified(&self) -> bool {
         self.pairs.iter().all(|pair| {
             matches!(
@@ -186,7 +189,8 @@ impl SpecctraRouteRuleTraceClearanceAudit {
 }
 
 impl SpecctraRouteRuleAudit {
-    /// Return true when every audited route item has a certified width.
+    /// Check all width thresholds. An empty report passes vacuously.
+    /// This does not check spacing or centerline validity.
     pub fn all_widths_certified(&self) -> bool {
         self.items
             .iter()
@@ -208,20 +212,69 @@ impl SpecctraRouteRuleAudit {
     }
 }
 
-/// Errors while auditing retained route rules.
+/// A failed precondition or missing selection proof prevents publication
+/// of the audit. All indices refer to the original zero-based input slices.
+/// A width below a known minimum is a finding in the report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SpecctraRouteRuleAuditError {
-    /// A route item width was certified negative.
-    NegativeRouteWidth,
-    /// A rule width or clearance was certified negative.
-    NegativeRuleValue,
-    /// A required input sign or ordering between candidate rule values was undecided.
-    UnknownRuleOrdering,
-    /// A trace record could not be lowered into exact PCB trace geometry.
-    InvalidTrace(
-        /// Lowering failure for the retained segment endpoints or width.
-        SpecctraImportError,
-    ),
+    /// The wire diameter could not be admitted, even in the absence of rules.
+    RouteWidth {
+        /// Selects the trace or arc slice.
+        item_kind: SpecctraRouteRuleItemKind,
+        /// Position within the selected slice.
+        item_index: usize,
+        /// Negative diameter or outstanding sign proof.
+        error: DiameterError,
+    },
+    /// A negative minimum invalidates the rule set even if the rule matches no wire.
+    NegativeRuleValue {
+        /// First rule with a proved negative minimum.
+        rule_index: usize,
+        /// Rejected minimum, checking width before clearance.
+        field: SpecctraRuleField,
+    },
+    /// A minimum still needs a sign proof and no minimum was proved negative.
+    RuleSignUnresolved {
+        /// First rule with an unresolved sign.
+        rule_index: usize,
+        /// First unresolved minimum within the rule.
+        field: SpecctraRuleField,
+        /// Capability required to establish nonnegativity.
+        needed: RefinementNeed,
+        /// Last stage reached by the sign predicate.
+        stage: Escalation,
+    },
+    /// No proof that one selected rule covers another at the same scope.
+    RuleOrderUnresolved {
+        /// Dimension for which the maximum remains open.
+        field: SpecctraRuleField,
+        /// Source of the strongest bound proved so far.
+        leader: usize,
+        /// Source still requiring comparison with the leader.
+        candidate: usize,
+        /// Capability required to compare these bounds.
+        needed: RefinementNeed,
+        /// Last stage reached comparing the selected rules.
+        stage: Escalation,
+    },
+    /// Both traces have effective minima, but their maximum is undecided.
+    PairOrderUnresolved {
+        /// First trace supplying a clearance.
+        first_index: usize,
+        /// Second trace supplying a clearance.
+        second_index: usize,
+        /// Capability required to select the pair clearance.
+        needed: RefinementNeed,
+        /// Last stage reached comparing the two clearances.
+        stage: Escalation,
+    },
+    /// A trace record could not be lowered to a straight PCB trace.
+    InvalidTrace {
+        /// Position in the trace slice before pairing.
+        index: usize,
+        /// Failure to admit the endpoints or width.
+        error: SpecctraImportError,
+    },
 }
 
 /// Audit exact route widths against retained Specctra route-rule records.
@@ -234,8 +287,14 @@ pub enum SpecctraRouteRuleAuditError {
 /// effective width and clearance are the exact maxima of those selected
 /// values. An undecided comparison between two weaker rules is harmless
 /// when a later bound provably dominates both. An unproved maximum yields
-/// [`SpecctraRouteRuleAuditError::UnknownRuleOrdering`]. The report retains
-/// the effective clearance for subsequent pairwise checks.
+/// [`SpecctraRouteRuleAuditError::RuleOrderUnresolved`]. An undecided
+/// comparison with a known minimum stays in [`SpecctraRouteRuleWidthStatus::Unknown`].
+///
+/// Validate every rule before inspecting any wire. A negative minimum
+/// disproves validity even if another sign is unresolved. Then check
+/// traces followed by arcs, without constructing segments or testing
+/// connectivity. Selection scans the rules per item and retains all
+/// matching indices at the winning scope.
 pub fn audit_specctra_route_rule_widths(
     traces: &[SpecctraTraceRecord],
     arcs: &[SpecctraArcWireRecord],
@@ -272,14 +331,13 @@ pub fn audit_specctra_route_rule_widths(
 
 /// Audit pairwise straight-trace clearance using retained Specctra route rules.
 ///
-/// The effective clearance for a pair is the exact maximum of the two selected
-/// item clearances. This mirrors common DRC behavior while preserving the
-/// exact-computation boundary advocated by Yap, "Towards Exact Geometric
-/// Computation," *Computational Geometry* 7.1-2 (1997): rule selection is
-/// retained as source evidence, trace lowering is exact, and the PCB swept-line
-/// predicate certifies the pair. Arcs are intentionally not accepted here;
-/// curved route clearance needs its own exact swept-arc predicate instead of
-/// being flattened into chords.
+/// Audit widths first, then lower every trace, including a singleton.
+/// For each pair require both effective minima before testing exemptions.
+/// A missing rule gives [`SpecctraRouteRuleTraceClearanceStatus::NoApplicableRule`].
+/// Otherwise certify the larger clearance, even for same-net or different-layer
+/// pairs, and retain the geometric report from [`check_trace_clearance`].
+/// Width findings do not suppress spacing checks. A successful report
+/// stores one entry per unordered pair, quadratic in the trace count.
 pub fn audit_specctra_trace_rule_clearances(
     traces: &[SpecctraTraceRecord],
     rules: &[SpecctraRouteRuleRecord],
@@ -289,35 +347,53 @@ pub fn audit_specctra_trace_rule_clearances(
     let item_report = audit_specctra_route_rule_widths(traces, &[], rules, policy)?;
     let lowered_traces = traces
         .iter()
-        .map(|record| import_specctra_trace_record(record, policy))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(SpecctraRouteRuleAuditError::InvalidTrace)?;
+        .enumerate()
+        .map(|(index, record)| {
+            import_specctra_trace_record(record, policy)
+                .map_err(|error| SpecctraRouteRuleAuditError::InvalidTrace { index, error })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
     let mut pairs = Vec::new();
     for first_index in 0..traces.len() {
         for second_index in (first_index + 1)..traces.len() {
             let first = &item_report.items[first_index];
             let second = &item_report.items[second_index];
-            let Some(first_clearance) = first.effective_clearance.clone() else {
+            let Some(first_clearance) = first.effective_clearance.as_ref() else {
                 pairs.push(unruled_pair(first_index, second_index));
                 continue;
             };
-            let Some(second_clearance) = second.effective_clearance.clone() else {
+            let Some(second_clearance) = second.effective_clearance.as_ref() else {
                 pairs.push(unruled_pair(first_index, second_index));
                 continue;
             };
-            let required_clearance = pair_maximum(first_clearance, second_clearance, policy)?;
+            let required_clearance = match compare_reals(first_clearance, second_clearance, policy)
+            {
+                PredicateOutcome::Decided {
+                    value: Ordering::Less,
+                    ..
+                } => second_clearance,
+                PredicateOutcome::Decided { .. } => first_clearance,
+                PredicateOutcome::Unknown { needed, stage } => {
+                    return Err(SpecctraRouteRuleAuditError::PairOrderUnresolved {
+                        first_index,
+                        second_index,
+                        needed,
+                        stage,
+                    });
+                }
+            };
             let clearance_report = check_trace_clearance(
                 &lowered_traces[first_index],
                 &lowered_traces[second_index],
-                &required_clearance,
+                required_clearance,
                 policy,
             );
             let status = clearance_report.status.clone().into();
             pairs.push(SpecctraRouteRuleTraceClearancePairAudit {
                 first_index,
                 second_index,
-                required_clearance: Some(required_clearance),
+                required_clearance: Some(required_clearance.clone()),
                 clearance_report: Some(clearance_report),
                 status,
             });
@@ -335,18 +411,42 @@ fn validate_rules(
     rules: &[SpecctraRouteRuleRecord],
     policy: PredicatePolicy,
 ) -> Result<(), SpecctraRouteRuleAuditError> {
-    for rule in rules {
-        for value in [&rule.width, &rule.clearance] {
-            match classify_real_sign(value, policy).value() {
-                Some(Sign::Negative) => {
-                    return Err(SpecctraRouteRuleAuditError::NegativeRuleValue);
+    let mut pending = None;
+    for (rule_index, rule) in rules.iter().enumerate() {
+        for field in [SpecctraRuleField::Width, SpecctraRuleField::Clearance] {
+            match classify_real_sign(field.value(rule), policy) {
+                PredicateOutcome::Decided {
+                    value: Sign::Negative,
+                    ..
+                } => {
+                    return Err(SpecctraRouteRuleAuditError::NegativeRuleValue {
+                        rule_index,
+                        field,
+                    });
                 }
-                Some(Sign::Zero | Sign::Positive) => {}
-                None => return Err(SpecctraRouteRuleAuditError::UnknownRuleOrdering),
+                PredicateOutcome::Decided { .. } => {}
+                PredicateOutcome::Unknown { needed, stage } => {
+                    pending.get_or_insert(SpecctraRouteRuleAuditError::RuleSignUnresolved {
+                        rule_index,
+                        field,
+                        needed,
+                        stage,
+                    });
+                }
             }
         }
     }
-    Ok(())
+    pending.map_or(Ok(()), Err)
+}
+
+impl SpecctraRuleField {
+    /// Borrow the exact bound for the same dimension across all selected rules.
+    fn value(self, rule: &SpecctraRouteRuleRecord) -> &Real {
+        match self {
+            Self::Width => &rule.width,
+            Self::Clearance => &rule.clearance,
+        }
+    }
 }
 
 /// Validate the width, retain every rule index of highest specificity, then check the strongest minimum.
@@ -359,11 +459,11 @@ fn audit_item(
     rules: &[SpecctraRouteRuleRecord],
     policy: PredicatePolicy,
 ) -> Result<SpecctraRouteRuleItemAudit, SpecctraRouteRuleAuditError> {
-    match classify_real_sign(&width, policy).value() {
-        Some(Sign::Negative) => return Err(SpecctraRouteRuleAuditError::NegativeRouteWidth),
-        Some(Sign::Zero | Sign::Positive) => {}
-        None => return Err(SpecctraRouteRuleAuditError::UnknownRuleOrdering),
-    }
+    diameter_is_zero(&width, policy).map_err(|error| SpecctraRouteRuleAuditError::RouteWidth {
+        item_kind,
+        item_index,
+        error,
+    })?;
     let Some(selected_scope) = rules
         .iter()
         .filter_map(|rule| matching_scope(rule, net, layer))
@@ -387,23 +487,28 @@ fn audit_item(
         .iter()
         .enumerate()
         .filter(|(_, rule)| matching_scope(rule, net, layer) == Some(selected_scope));
-    let (index, first) = selected
+    let (index, _) = selected
         .next()
         .expect("selected scope implies at least one rule");
     let mut selected_rule_indices = vec![index];
-    let mut clearance = RuleMaximum::new(&first.clearance);
-    let mut minimum_width = RuleMaximum::new(&first.width);
-    for (rule_index, rule) in selected {
+    let mut clearance = RuleMaximum::new(rules, SpecctraRuleField::Clearance, index);
+    let mut minimum_width = RuleMaximum::new(rules, SpecctraRuleField::Width, index);
+    for (rule_index, _) in selected {
         selected_rule_indices.push(rule_index);
-        clearance.include(&rule.clearance, policy);
-        minimum_width.include(&rule.width, policy);
+        clearance.include(rule_index, policy);
+        minimum_width.include(rule_index, policy);
     }
     let effective_clearance = Some(clearance.finish(policy)?);
     let effective_width = minimum_width.finish(policy)?;
-    let width_status = match compare_reals(&width, &effective_width, policy).value() {
-        Some(Ordering::Less) => SpecctraRouteRuleWidthStatus::Violation,
-        Some(Ordering::Equal | Ordering::Greater) => SpecctraRouteRuleWidthStatus::Certified,
-        None => SpecctraRouteRuleWidthStatus::Unknown,
+    let width_status = match compare_reals(&width, &effective_width, policy) {
+        PredicateOutcome::Decided {
+            value: Ordering::Less,
+            ..
+        } => SpecctraRouteRuleWidthStatus::Violation,
+        PredicateOutcome::Decided { .. } => SpecctraRouteRuleWidthStatus::Certified,
+        PredicateOutcome::Unknown { needed, stage } => {
+            SpecctraRouteRuleWidthStatus::Unknown { needed, stage }
+        }
     };
 
     Ok(SpecctraRouteRuleItemAudit {
@@ -442,58 +547,72 @@ fn matching_scope(
 /// A tentative lower bound dominates all processed rules except those
 /// explicitly deferred. Replacing it with a greater value preserves that invariant.
 struct RuleMaximum<'a> {
-    /// First strongest bound among the comparable candidates.
-    leader: &'a Real,
-    /// Bounds still requiring a proof against the final leader.
-    deferred: Vec<&'a Real>,
+    /// Unfiltered source slice so failures refer to caller indices.
+    rules: &'a [SpecctraRouteRuleRecord],
+    /// One of the two independent minima.
+    field: SpecctraRuleField,
+    /// Index of the current maximum among the comparable candidates.
+    leader: usize,
+    /// Rule indices still requiring a proof against the final leader.
+    deferred: Vec<usize>,
 }
 
 impl<'a> RuleMaximum<'a> {
-    /// The first matching source needs no comparison or scratch allocation.
-    fn new(leader: &'a Real) -> Self {
+    /// The first selected rule needs no comparison or scratch allocation.
+    fn new(rules: &'a [SpecctraRouteRuleRecord], field: SpecctraRuleField, leader: usize) -> Self {
         Self {
+            rules,
+            field,
             leader,
             deferred: Vec::new(),
         }
     }
 
-    /// Preserve source order on equality. Defer only unordered comparisons
-    /// so a stronger rule can settle the maximum without ordering weaker ones.
-    fn include(&mut self, value: &'a Real, policy: PredicatePolicy) {
-        match compare_reals(self.leader, value, policy).value() {
-            Some(Ordering::Less) => self.leader = value,
-            Some(Ordering::Greater | Ordering::Equal) => {}
-            None => self.deferred.push(value),
+    /// Compare bounds in leader-first order, retaining a refusal on the last pass.
+    fn compare(&self, candidate: usize, policy: PredicatePolicy) -> PredicateOutcome<Ordering> {
+        compare_reals(
+            self.field.value(&self.rules[self.leader]),
+            self.field.value(&self.rules[candidate]),
+            policy,
+        )
+    }
+
+    /// Preserve source order on equality. A stronger rule can settle the
+    /// maximum without ordering two weaker ones.
+    fn include(&mut self, candidate: usize, policy: PredicatePolicy) {
+        match self.compare(candidate, policy) {
+            PredicateOutcome::Decided {
+                value: Ordering::Less,
+                ..
+            } => self.leader = candidate,
+            PredicateOutcome::Decided { .. } => {}
+            PredicateOutcome::Unknown { .. } => self.deferred.push(candidate),
         }
     }
 
-    /// Publish the bound only after proving it covers every deferred value.
-    /// Each source needs at most two comparisons per dimension.
-    fn finish(self, policy: PredicatePolicy) -> Result<Real, SpecctraRouteRuleAuditError> {
-        for value in self.deferred {
-            if !matches!(
-                compare_reals(self.leader, value, policy).value(),
-                Some(Ordering::Greater | Ordering::Equal)
-            ) {
-                return Err(SpecctraRouteRuleAuditError::UnknownRuleOrdering);
+    /// Publish only after covering all deferred bounds. Each candidate
+    /// needs at most two comparisons per dimension. A retry that proves
+    /// the candidate larger also proves it covers the old leader's bounds.
+    fn finish(mut self, policy: PredicatePolicy) -> Result<Real, SpecctraRouteRuleAuditError> {
+        for &candidate in &self.deferred {
+            match self.compare(candidate, policy) {
+                PredicateOutcome::Decided {
+                    value: Ordering::Less,
+                    ..
+                } => self.leader = candidate,
+                PredicateOutcome::Decided { .. } => {}
+                PredicateOutcome::Unknown { needed, stage } => {
+                    return Err(SpecctraRouteRuleAuditError::RuleOrderUnresolved {
+                        field: self.field,
+                        leader: self.leader,
+                        candidate,
+                        needed,
+                        stage,
+                    });
+                }
             }
         }
-        Ok(self.leader.clone())
-    }
-}
-
-/// A pair has no further candidates to resolve a tie, so require a certified order immediately.
-fn pair_maximum(
-    current: Real,
-    candidate: Real,
-    policy: PredicatePolicy,
-) -> Result<Real, SpecctraRouteRuleAuditError> {
-    match compare_reals(&current, &candidate, policy)
-        .value()
-        .ok_or(SpecctraRouteRuleAuditError::UnknownRuleOrdering)?
-    {
-        Ordering::Less => Ok(candidate),
-        Ordering::Equal | Ordering::Greater => Ok(current),
+        Ok(self.field.value(&self.rules[self.leader]).clone())
     }
 }
 

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,555 Rust files match explicit versions and 2,123
+At this checkpoint 1,562 Rust files match explicit versions and 2,116
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66849,9 +66849,11 @@ continue Hypertri shape and certainty handling through location, flips
 and edits. Trace the proofs supplied to the collinearity index from
 surface arrangement. Check closest-point constructions, SDF cell
 composition and how predicate-only reports project scalar failures.
-After [wire widths and routing identity](rustdoc-audit.part-6.md#wire-widths-and-routing-identity-31-december-2026),
-check rule validation and diagnostics for undecided signs and unproved
-maxima. Check whether board line and arc clearance can prove a violation
+After [Specctra rule diagnostics](rustdoc-audit.part-6.md#specctra-rule-diagnostics-31-december-2026),
+check whether an unresolved first obstacle, endpoint or coordinate
+hides a proved meander conflict or separation. Trace segment bound
+refusals and the evidence available for unknown PCB spacing.
+Check whether board line and arc clearance can prove a violation
 without ordering all distances. Check inset contact semantics, terminal
 MST ordering failures and keepout simplicity at the routing boundary.
 Review the remaining width classification in PcbTrace against its

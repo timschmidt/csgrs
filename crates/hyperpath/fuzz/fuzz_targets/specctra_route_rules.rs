@@ -1,12 +1,13 @@
 //! Use six bytes to vary rule scope, signed dimensions and grid denominator.
-//! Check exact record replay for valid rules and rejection of invalid values.
+//! Check exact record replay and the first rejected field at each boundary.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperpath::{
-    NetId, SpecctraGridRouteRuleRecord, TraceLayer, parse_specctra_grid_route_records,
-    serialize_specctra_grid_route_rule_records, specctra_grid_route_rule_record,
+    NetId, SpecctraGridRouteRuleRecord, SpecctraImportError, SpecctraParseError, SpecctraRuleField,
+    TraceLayer, parse_specctra_grid_route_records, serialize_specctra_grid_route_rule_records,
+    specctra_grid_route_rule_record,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -43,9 +44,27 @@ fuzz_target!(|data: &[u8]| {
     let text = serialize_specctra_grid_route_rule_records(&[rule]);
     let parsed = parse_specctra_grid_route_records(&text);
     let exact = specctra_grid_route_rule_record(rule);
-    if rule.grid_denominator == 0 || rule.clearance < 0 || rule.width < 0 {
-        assert!(parsed.is_err());
-        assert!(exact.is_err());
+    let field = if rule.clearance < 0 {
+        Some(SpecctraRuleField::Clearance)
+    } else if rule.width < 0 {
+        Some(SpecctraRuleField::Width)
+    } else {
+        None
+    };
+    if let Some(field) = field {
+        assert_eq!(exact, Err(SpecctraImportError::NegativeRuleValue(field)));
+        // Text validates the denominator before lowering the signed dimensions.
+        assert_eq!(
+            parsed,
+            Err(if rule.grid_denominator == 0 {
+                SpecctraParseError::InvalidGrid
+            } else {
+                SpecctraParseError::NegativeRuleValue(field)
+            })
+        );
+    } else if rule.grid_denominator == 0 {
+        assert_eq!(exact, Err(SpecctraImportError::InvalidGrid));
+        assert_eq!(parsed, Err(SpecctraParseError::InvalidGrid));
     } else {
         assert_eq!(parsed.unwrap().rules, vec![rule]);
         assert_eq!(exact.unwrap().net, rule.net);

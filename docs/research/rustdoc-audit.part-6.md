@@ -23339,3 +23339,88 @@ digest `07888f8164c6e59f791fb7868dc42d162863ff85c5eab323bbffdfa866d363d1`).
 - Whole-file SHA-256 `crates/hypercircuit/tests/routing_corpus.rs` `e819880e2057ec15a0564dba4f4868ab1ac2c1d889345915df11b7edcdc9a3fb`
 - Whole-file SHA-256 `crates/hypercircuit/tests/support/routing_corpus.rs` `5800690cdd93d56492d588e09e17b6a3bfacb8d124ae8d680acf8ea58a312585`
 - Whole-file SHA-256 `crates/hypercircuit/benches/routing.rs` `986cbfe648dfeef7001df0fdf2c343e09c57aa8bfa6e88cb5a68b1629b66b2c2`
+
+## Specctra rule diagnostics (31 December 2026)
+
+Reviewed rule selection and the affected sections of previously recorded
+Specctra, crate root, interchange, spacing and rule fuzz sources against
+`ea127ea79b2312b27c9f5205cef4deb2205f7723`. Followed the keepout
+validation call into the orthogonal polygon module and checked the
+routing benchmark, replay, supporting fixtures and two fuzz entry points.
+Only affected callers in `path_primitives.rs` and the meander implementation
+were examined. Hyperlimit owns sign and order proofs. Hyperpath owns
+rule precedence, width admission and source attribution (P4, P6, P8–P11,
+P30, P35–P37).
+
+The parent passed 34 focused tests. Four new tests failed on that
+revision. The errors lost the rejected wire index, the negative grid
+field, the unresolved sign's input and the competing rule indices.
+Hyperlimit supplied the outstanding proof requests but the audit
+discarded them. A fifth parent test reported an unresolved order
+despite a negative clearance in a later rule on an empty route.
+
+- [Fixed-grid and audit errors](../MIGRATIONS.md#specctra-rule-diagnostics-2026-12-31)
+  identify width or clearance. Rule validation preserves the first open
+  sign in width then clearance order unless a proved negative minimum
+  invalidates the set. Every rule matters, including unmatched ones.
+  Wire failures carry the trace or arc index and diameter cause.
+  Lowering failures now locate the trace. Segment endpoint order still
+  reports only `PredicateUnresolved` at the import boundary.
+- Select the most specific matching scope before taking independent
+  maxima. The leader covers all processed bounds except deferred ones.
+  If a comparison proves a larger value, transitivity transfers those
+  proofs. A second pass checks deferred values before publication.
+  Each selected rule costs at most two comparisons per dimension and
+  each deferred entry stores one original index. The diagnostics name
+  both source rules or both traces for the pair clearance. Unknown
+  final width comparisons preserve the refinement need and stage in
+  the report. Width findings and spacing verdicts remain independent.
+- An isolated rational wire, via, fabrication and rule probe matched
+  every parent dispatch row under both policies, including ten exact
+  comparisons and eleven structural signs. This excludes the added
+  work after an undecided sign and the new failure paths.
+
+An external caller enumerated 1,944 grid inputs per policy. Both runs
+rejected 594 invalid records and round-tripped the other 1,350 through
+text. Integer comparisons predicted 495 narrow and 855 compliant wires,
+450 touching or overlapping pairs, 315 spacing violations and 585 clear
+pairs. All matched. Three complete debug runs took 552–557 ms with
+5,064–5,084 KiB peak RSS on this host. No speed comparison.
+
+Passed 761 all-feature Hyperpath tests including doctests, 59 focused
+default tests, 50 selected tests each on Rust 1.95 and WASI, nine
+Hypercircuit routing and 42 HyperDRC cases. Passed formatting, all-target
+Hyperpath Clippy, private docs, the quick start, 196 benchmark smoke
+cases and seven fuzz drivers with Clippy and 260 fixed inputs each.
+Full workflows were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived probes. No new upstream run or finding.
+
+Nightly checked 1,377 private and 602 public Hyperpath pages, 1,294
+fields and 1,269 private and 1,095 public derived methods. Verified
+expanded docs for 24 unit, 18 interchange, 449 primitive, 29 spacing
+and three routing tests, the path benchmark and 22 fuzz binaries.
+Hidden unit pages lack direct prose for 67 local Eq checks. Verified
+their separate notes. Of 106,893 parsed declarations 104,887 had
+literal docs, 2,003 resolved to inner modules and three to included
+READMEs. All 1,303 block-local declarations and 115 integration digests
+passed. Whole-file records cover 65 of 118 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-rules-20261231` at
+`e7e1e779113cb93ab7e01141f29f5ddb7f18d0f6` retains
+`docs/evidence/2026-12-31-rules` (101 files, 441,182 bytes,
+digest `7a37da4fb6363983c919b754e17b25d51b42631cdb9de64fc7de9935d054d752`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/specctra.rs` `a51bd41ee0730aa55b356cb7a987bdc56efc878feae504d2848c2ce42c9ecd5a`
+- Whole-file SHA-256 `crates/hyperpath/src/specctra/rule_audit.rs` `02c83894c85cb639268e1551164405ba6cf1d7e2711d27c84a82f89840da5d35`
+- Whole-file SHA-256 `crates/hyperpath/src/lib.rs` `9183bba7bd92c2493b5796051685e6892f86ca4672b088fc7eec61034ff1e924`
+- Whole-file SHA-256 `crates/hyperpath/tests/specctra_interchange.rs` `33bfe989b849e78bdb2c43abe3ffd03836794890d01eb759b0cccc604223ed0e`
+- Whole-file SHA-256 `crates/hyperpath/tests/pcb_clearance_certainty.rs` `c48e3dd741084f7014115db182fc392c100ae4f59af7aa9cb778806710d52c92`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_route_rules.rs` `5f14740d4b8ce3f66d1706079e050f0dfe3b0ec5cdb5f50d0cbdcbec5e5bd211`
+- Whole-file SHA-256 `crates/hyperpath/src/routing/orthogonal_keepout.rs` `439d1ed9a8568e88899cc0093d850a8a17a97bef4e13a55d16fa7e1b4911d747`
+- Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/routing.rs` `ff1a245446492e31c662d219fe7a7111fbd0771f74f5aebb9a93f7c7ac3130eb`
+- Whole-file SHA-256 `crates/hyperpath/tests/routing_replay.rs` `c75208609254bd5fffcd03e70b0008b90678814bb0ab567dcec877741414e388`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/routing_keepout.rs` `be763142b58b063bbbc75a98e618eb7d2e3a6a599a225c938ac41c293491a68b`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/routing_inputs.rs` `c52157b7f8cc118f33e5b0a662eabfdd7dfa7921be4e57f616258d456327b708`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/routing_feed.rs` `c3d7554ea3233362c771abfd85881fddbab01c3f3256432ece50c5cf69240330`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/routing_keepout.rs` `147467043b69f13febf0d1d1ca10d682ae8cda13918639acc03b507be5a9356d`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/routing_feed.rs` `6d0dec75ac02912a7cfde6191c5787ca33f483612374ecdee42ccf714a6fafa3`

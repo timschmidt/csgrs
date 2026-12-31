@@ -462,6 +462,16 @@ impl SpecctraRoute {
     }
 }
 
+/// Minimum imposed by a retained routing rule. Both quantities use
+/// model units after division by the source grid denominator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SpecctraRuleField {
+    /// Minimum full wire diameter.
+    Width,
+    /// Minimum gap between copper boundaries.
+    Clearance,
+}
+
 /// Errors while lowering external route records into exact trace geometry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SpecctraImportError {
@@ -486,7 +496,10 @@ pub enum SpecctraImportError {
     /// Circular arc route geometry failed exact construction.
     InvalidArcGeometry,
     /// Route rule clearance or width was exactly negative.
-    NegativeRuleValue,
+    NegativeRuleValue(
+        /// Offending grid dimension, with clearance checked first.
+        SpecctraRuleField,
+    ),
     /// Endpoint ordering or keepout validation needed an unresolved predicate.
     PredicateUnresolved,
 }
@@ -525,7 +538,10 @@ pub enum SpecctraParseError {
     /// Via drill intent was not one of the canonical supported atoms.
     InvalidDrillIntent,
     /// Route rule clearance or width was exactly negative after exact lowering.
-    NegativeRuleValue,
+    NegativeRuleValue(
+        /// Offending grid dimension, with clearance checked first.
+        SpecctraRuleField,
+    ),
     /// Endpoint ordering or keepout validation needed an unresolved predicate.
     PredicateUnresolved,
 }
@@ -541,7 +557,7 @@ impl From<SpecctraImportError> for SpecctraParseError {
             SpecctraImportError::InvalidKeepoutBounds => Self::InvalidKeepoutBounds,
             SpecctraImportError::InvalidKeepoutPolygon => Self::InvalidKeepoutPolygon,
             SpecctraImportError::InvalidArcGeometry => Self::InvalidArcGeometry,
-            SpecctraImportError::NegativeRuleValue => Self::NegativeRuleValue,
+            SpecctraImportError::NegativeRuleValue(field) => Self::NegativeRuleValue(field),
             SpecctraImportError::PredicateUnresolved => Self::PredicateUnresolved,
         }
     }
@@ -715,8 +731,15 @@ pub fn specctra_grid_keepout_record(
 pub fn specctra_grid_route_rule_record(
     record: SpecctraGridRouteRuleRecord,
 ) -> Result<SpecctraRouteRuleRecord, SpecctraImportError> {
-    if record.clearance < 0 || record.width < 0 {
-        return Err(SpecctraImportError::NegativeRuleValue);
+    if record.clearance < 0 {
+        return Err(SpecctraImportError::NegativeRuleValue(
+            SpecctraRuleField::Clearance,
+        ));
+    }
+    if record.width < 0 {
+        return Err(SpecctraImportError::NegativeRuleValue(
+            SpecctraRuleField::Width,
+        ));
     }
     validate_grid(record.grid_denominator)?;
     Ok(SpecctraRouteRuleRecord {
