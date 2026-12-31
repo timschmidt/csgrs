@@ -1,6 +1,7 @@
 //! Merge time groups and shared nodes without losing incidence or transitions.
 
 use super::*;
+use std::collections::BTreeMap;
 
 /// Opposite ends of a six-by-two rectangle collapse at time one. A second
 /// candidate with an undecided time, a different time, or a stale cycle
@@ -86,9 +87,27 @@ fn rectangle_edge_collapse_group_preserves_time_and_topology_evidence() {
 /// removed support. Missing incidence and conflicting nodes have distinct blockers.
 #[test]
 fn surviving_pair_requires_a_complete_collapse_chain() {
-    let cycle = [2, 3, 4, 5];
-    let starts = BTreeMap::from([((2, 3), 8)]);
-    let propagate = |pair, collapses| propagated_pair_start_node(&cycle, pair, &starts, &collapses);
+    let cycle = ActiveShapePreservingCycle2 {
+        supports: vec![2, 3, 4, 5],
+        junctions: Vec::from([7, 8, 9, 10].map(Junction::at)),
+    };
+    let propagate = |(left, right), collapses: BTreeMap<usize, usize>| {
+        let events = cycle
+            .supports
+            .iter()
+            .map(|id| collapses.get(id).copied())
+            .collect::<Vec<_>>();
+        let position = |id| {
+            cycle
+                .supports
+                .iter()
+                .position(|s| *s == id)
+                .unwrap_or(usize::MAX)
+        };
+        cycle
+            .bridge(position(left), position(right), &events)
+            .map(|j| j.start)
+    };
     assert_eq!(propagate((2, 3), BTreeMap::new()), Ok(8));
     assert_eq!(propagate((4, 3), BTreeMap::from([(5, 9), (2, 9)])), Ok(9));
     assert_eq!(
@@ -104,7 +123,7 @@ fn surviving_pair_requires_a_complete_collapse_chain() {
     assert_eq!(
         propagate(
             (4, 7),
-            cycle.into_iter().map(|support| (support, 9)).collect()
+            cycle.supports.iter().map(|&support| (support, 9)).collect()
         ),
         Err(StraightSkeletonBlocker2::InvalidSplitTopology)
     );
@@ -208,14 +227,7 @@ fn coincident_independent_splice_and_edge_collapse_share_one_graph_node() {
     ];
     let cycle = ActiveShapePreservingCycle2 {
         supports: vec![0, 1, 2, 3, 4],
-        pair_start: BTreeMap::from([
-            ((4, 0), 5),
-            ((0, 1), 1),
-            ((1, 2), 2),
-            ((2, 3), 3),
-            ((3, 4), 4),
-        ]),
-        pair_branch: BTreeMap::new(),
+        junctions: Vec::from([5, 1, 2, 3, 4].map(Junction::at)),
     };
     let topology = vec![RecordedTopologyEvent2::Splice(RecordedSpliceEvent2 {
         left_support: 0,
@@ -228,6 +240,30 @@ fn coincident_independent_splice_and_edge_collapse_share_one_graph_node() {
         time: r(7),
         point: Point2::new(r(6), r(0)),
     }];
+    // The splice must not survive as a partial success when the tied
+    // collapse cannot be saved, assigned to a child or queued there.
+    let run = || {
+        apply_independent_shape_preserving_events(
+            &mut nodes.clone(),
+            &mut Vec::new(),
+            &mut records.clone(),
+            cycle.trial_copy().unwrap(),
+            &topology,
+            &collapsing,
+            RealSign::Positive,
+            &CurveContext::STRICT,
+        )
+    };
+    for attempt in [
+        storage::refuse_workspace_for::<StableShapePreservingEdgeEvent2, _>(1, run),
+        storage::refuse_workspace_for::<Vec<EdgeEventCandidate2>, _>(1, run),
+        storage::interrupt_growth::<EdgeEventCandidate2, _>(0, None, run),
+    ] {
+        assert!(matches!(
+            attempt,
+            Err(crate::CurveError::StorageUnavailable)
+        ));
+    }
     let mut arcs = Vec::new();
     let cycles = apply_independent_shape_preserving_events(
         &mut nodes,
@@ -344,8 +380,7 @@ fn distinct_same_time_splices_can_share_a_surviving_support() {
     ];
     let cycle = ActiveShapePreservingCycle2 {
         supports: vec![0, 1, 2],
-        pair_start: BTreeMap::from([((2, 0), 4), ((0, 1), 2), ((1, 2), 3)]),
-        pair_branch: BTreeMap::new(),
+        junctions: Vec::from([4, 2, 3].map(Junction::at)),
     };
     let topology = vec![
         RecordedTopologyEvent2::Splice(RecordedSpliceEvent2 {
@@ -438,11 +473,7 @@ fn recorded_support_scheduler_groups_the_exact_next_event() {
     })
     .collect::<Vec<_>>();
     let mut arcs = Vec::new();
-    let mut active = ActiveShapePreservingCycle2 {
-        supports: vec![0, 1, 2, 3],
-        pair_start: BTreeMap::from([((3, 0), 0), ((0, 1), 1), ((1, 2), 2), ((2, 3), 3)]),
-        pair_branch: BTreeMap::new(),
-    };
+    let mut active = source_cycle(4).unwrap();
     let half = (r(1) / r(2)).unwrap();
     let endpoints = active_shape_preserving_edge_endpoints_at_time(
         &active,
@@ -501,7 +532,7 @@ fn recorded_support_scheduler_groups_the_exact_next_event() {
     assert_eq!(advance.collapsed_supports, vec![0, 1, 2, 3]);
     assert_eq!(advance.event_nodes.len(), 1);
     assert!(active.supports.is_empty());
-    assert!(active.pair_start.is_empty());
+    assert!(active.junctions.is_empty());
     assert_eq!(
         nodes[advance.event_nodes[0]].point(),
         &Point2::new(r(1), r(1))
@@ -627,8 +658,7 @@ fn terminal_line_child_requires_live_ridge_incidence() {
         .collect();
         let cycle = ActiveShapePreservingCycle2 {
             supports: vec![0, 1],
-            pair_start: BTreeMap::from([((0, 1), 0), ((1, 0), 1)]),
-            pair_branch: BTreeMap::new(),
+            junctions: Vec::from([1, 0].map(Junction::at)),
         };
         let mut arcs = Vec::new();
         let result = complete_shape_preserving_edge_cycles(

@@ -78,16 +78,16 @@ pub(super) fn certify_terminal_circle_arcs(
         _ => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
     };
     for pair in [(first, second), (second, first)] {
-        let side = if let Some(hint) = cycle.pair_branch.get(&pair) {
-            *hint
+        let Some(junction) = cycle.junction(pair) else {
+            return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
+        };
+        let side = if let Some(hint) = junction.branch {
+            hint
         } else {
-            let Some(index) = cycle.pair_start.get(&pair) else {
-                return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-            };
             let measure = support_pair_branch_measure(
                 &records[pair.0].geometry,
                 &records[pair.1].geometry,
-                &nodes[*index].point,
+                &nodes[junction.start].point,
             )
             .expect("a circle pair has an oriented line of centers");
             let Some(sign) = real_sign(&measure, policy) else {

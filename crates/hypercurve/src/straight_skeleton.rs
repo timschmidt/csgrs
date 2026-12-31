@@ -15,6 +15,9 @@
 //! Aurenhammer. Adjacent supports are eliminated into exact implicit linear,
 //! elliptic, hyperbolic, or parabolic vertex paths before event scheduling.
 
+mod junctions;
+use junctions::Junction;
+
 mod initial;
 use initial::{source_cycle, source_nodes, source_records, support_triple};
 
@@ -49,7 +52,6 @@ mod support_events;
 use support_events::three_support_events;
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
 
 use hyperreal::{Real, RealSign};
 
@@ -1083,14 +1085,13 @@ fn live_circle_clockwise(
 
 /// A live cyclic sequence of moving supports and evidence for the tracked intersections
 /// at its vertices.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct ActiveShapePreservingCycle2 {
     /// Registry indices in current cyclic boundary order.
     supports: Vec<usize>,
-    /// Starting node of the vertex joining an ordered pair of adjacent supports.
-    pair_start: BTreeMap<(usize, usize), usize>,
-    /// Selected intersection branch sign for an adjacent pair when retained.
-    pair_branch: BTreeMap<(usize, usize), RealSign>,
+    /// Incoming junction at each support, in the same order. Fewer
+    /// than two remaining supports have no live vertex.
+    junctions: Vec<Junction>,
 }
 
 /// Result of applying one group of edge collapses to a shape-preserving wavefront.
@@ -1195,19 +1196,18 @@ impl RecordedTopologyEvent2 {
         }
     }
 
-    /// Collect distinct support indices touched by this transition.
-    fn support_set(&self) -> BTreeSet<usize> {
-        match self {
-            Self::Split(event) => [event.left_support, event.right_support, event.hit_support]
-                .into_iter()
-                .collect(),
-            Self::Squeeze(event) => [event.first_support, event.second_support]
-                .into_iter()
-                .collect(),
-            Self::Splice(event) => [event.left_support, event.right_support]
-                .into_iter()
-                .collect(),
-        }
+    /// Visit the incident supports for overlap tests. Only a split
+    /// involves a third carrier, the edge hit by the moving vertex.
+    fn incident_supports(&self) -> impl Iterator<Item = usize> {
+        let (pair, target) = match self {
+            Self::Split(event) => (
+                [event.left_support, event.right_support],
+                Some(event.hit_support),
+            ),
+            Self::Squeeze(event) => ([event.first_support, event.second_support], None),
+            Self::Splice(event) => ([event.left_support, event.right_support], None),
+        };
+        pair.into_iter().chain(target)
     }
 
     /// Order simultaneous candidates deterministically by event class and support indices.
@@ -1265,21 +1265,11 @@ fn apply_recorded_splice_topology_transition(
     event_node: usize,
     orientation: RealSign,
 ) -> CurveResult<Result<usize, StraightSkeletonBlocker2>> {
-    let Some(right_position) = active
-        .supports
-        .iter()
-        .position(|support| *support == event.right_support)
+    let Some(right_position) =
+        cyclic_pair_position(active, event.left_support, event.right_support)
     else {
         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
     };
-    let left_position = (right_position + active.supports.len() - 1) % active.supports.len();
-    if active.supports[left_position] != event.left_support
-        || !active
-            .pair_start
-            .contains_key(&(event.left_support, event.right_support))
-    {
-        return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-    }
     let orientation = match orientation {
         RealSign::Positive => Real::one(),
         RealSign::Negative => -Real::one(),
@@ -1293,18 +1283,9 @@ fn apply_recorded_splice_topology_transition(
         },
         provenance: splice_support_provenance(support_records, event, event_node)?,
     });
-    active
-        .pair_start
-        .remove(&(event.left_support, event.right_support));
-    active
-        .pair_branch
-        .remove(&(event.left_support, event.right_support));
-    active
-        .pair_start
-        .insert((event.left_support, generated_support), event_node);
-    active
-        .pair_start
-        .insert((generated_support, event.right_support), event_node);
+    let junction = Junction::at(event_node);
+    active.junctions[right_position] = junction;
+    active.junctions.insert(right_position, junction);
     active.supports.insert(right_position, generated_support);
     Ok(Ok(generated_support))
 }
@@ -2881,18 +2862,17 @@ fn certified_single_bubble_reduction(
     reflex_vertices: &[usize],
     policy: &CurveContext,
 ) -> CurveResult<Result<Option<CertifiedBubbleReduction2>, StraightSkeletonBlocker2>> {
-    let arc_indices = contour
+    let mut arcs = contour
         .segments()
         .iter()
         .enumerate()
-        .filter_map(|(index, segment)| matches!(segment, Segment2::Arc(_)).then_some(index))
-        .collect::<Vec<_>>();
-    let [arc_index] = arc_indices.as_slice() else {
+        .filter_map(|(i, segment)| matches!(segment, Segment2::Arc(_)).then_some(i));
+    let (Some(arc_index), None) = (arcs.next(), arcs.next()) else {
         return Ok(Ok(None));
     };
-    let arc_end_vertex = (*arc_index + 1) % contour.segments().len();
+    let arc_end_vertex = (arc_index + 1) % contour.segments().len();
     if reflex_vertices.len() != 2
-        || !reflex_vertices.contains(arc_index)
+        || !reflex_vertices.contains(&arc_index)
         || !reflex_vertices.contains(&arc_end_vertex)
     {
         return Ok(Ok(None));
@@ -2909,14 +2889,14 @@ fn certified_single_bubble_reduction(
     let [bubble] = local_events.as_slice() else {
         return Ok(Ok(None));
     };
-    if bubble.source_edge != *arc_index || bubble.kind != StraightSkeletonLocalArcEventKind2::Bubble
+    if bubble.source_edge != arc_index || bubble.kind != StraightSkeletonLocalArcEventKind2::Bubble
     {
         return Ok(Ok(None));
     }
 
-    let residual = (0..supports.len())
-        .filter(|index| *index != *arc_index)
-        .collect::<Vec<_>>();
+    let mut residual = require_slots(workspace(supports.len().saturating_sub(1)))?;
+    check_curve_work()?;
+    residual.extend((0..supports.len()).filter(|index| *index != arc_index));
     if residual.len() < 3
         || residual
             .iter()
@@ -2978,14 +2958,14 @@ fn certified_single_bubble_reduction(
             }),
     );
     let active = source_cycle(supports.len())?;
-    let previous_arc = (*arc_index + supports.len() - 1) % supports.len();
-    let next_arc = (*arc_index + 1) % supports.len();
+    let previous_arc = (arc_index + supports.len() - 1) % supports.len();
+    let next_arc = (arc_index + 1) % supports.len();
     for target in 0..supports.len() {
-        if target == *arc_index || target == previous_arc || target == next_arc {
+        if target == arc_index || target == previous_arc || target == next_arc {
             continue;
         }
         let tangencies = match support_pair_future_tangencies(
-            &support_records[*arc_index],
+            &support_records[arc_index],
             &support_records[target],
             orientation,
             &zero,
@@ -3001,7 +2981,7 @@ fn certified_single_bubble_reduction(
                 None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
             }
             let mut both_strict = true;
-            for active_index in [*arc_index, target] {
+            for active_index in [arc_index, target] {
                 match active_shape_preserving_edge_strictly_contains_point_at_time(
                     &active,
                     &support_records,
@@ -3097,7 +3077,7 @@ fn certified_single_bubble_reduction(
         }
     }
 
-    let ShapePreservingSupport2::Circle { signed_radius, .. } = &supports[*arc_index] else {
+    let ShapePreservingSupport2::Circle { signed_radius, .. } = &supports[arc_index] else {
         unreachable!();
     };
     let orientation = match orientation {
@@ -3106,7 +3086,7 @@ fn certified_single_bubble_reduction(
         RealSign::Zero => unreachable!(),
     };
     Ok(Ok(Some(CertifiedBubbleReduction2 {
-        source_edge: *arc_index,
+        source_edge: arc_index,
         time: bubble.time.clone(),
         point: bubble.point.clone(),
         collapse_time: (signed_radius / orientation)?,
@@ -3150,30 +3130,19 @@ fn build_convex_shape_preserving_straight_skeleton(
     let source_edge_count = supports.len();
     let mut nodes = source_nodes(source_points.iter())?;
     let mut arcs = Vec::new();
-    let mut active = (0..source_edge_count).collect::<Vec<_>>();
-    let mut pair_start = BTreeMap::new();
-    for index in 0..source_edge_count {
-        pair_start.insert(
-            (
-                active[(index + source_edge_count - 1) % source_edge_count],
-                active[index],
-            ),
-            index,
-        );
-    }
+    let mut cycle = source_cycle(source_edge_count)?;
     let mut current_time = Real::zero();
     let mut event_count = 0usize;
     let mut simultaneous_event_count = 0usize;
-    while active.len() >= 3 {
-        let mut candidates = Vec::new();
+    while cycle.supports.len() >= 3 {
+        let active = &cycle.supports;
+        let mut candidates = require_slots(workspace(active.len()))?;
+        check_curve_work()?;
         if active.len() == 3 {
-            let triple = active
-                .iter()
-                .map(|index| supports[*index].clone())
-                .collect::<Vec<_>>();
-            let first_start = pair_start[&(active[0], active[1])];
-            let second_start = pair_start[&(active[1], active[2])];
-            let third_start = pair_start[&(active[2], active[0])];
+            let triple = support_triple(supports, [active[0], active[1], active[2]])?;
+            let first_start = cycle.junctions[1].start;
+            let second_start = cycle.junctions[2].start;
+            let third_start = cycle.junctions[0].start;
             let pair_starts = [
                 (&nodes[first_start].point, &nodes[first_start].time),
                 (&nodes[second_start].point, &nodes[second_start].time),
@@ -3213,12 +3182,13 @@ fn build_convex_shape_preserving_straight_skeleton(
             }
         } else {
             for active_index in 0..active.len() {
+                check_curve_work()?;
                 let previous = active[(active_index + active.len() - 1) % active.len()];
                 let current = active[active_index];
                 let next = active[(active_index + 1) % active.len()];
                 let triple = support_triple(supports, [previous, current, next])?;
-                let left_start = pair_start[&(previous, current)];
-                let right_start = pair_start[&(current, next)];
+                let left_start = cycle.junctions[active_index].start;
+                let right_start = cycle.junctions[(active_index + 1) % active.len()].start;
                 let pair_starts = [
                     (&nodes[left_start].point, &nodes[left_start].time),
                     (&nodes[right_start].point, &nodes[right_start].time),
@@ -3300,7 +3270,7 @@ fn build_convex_shape_preserving_straight_skeleton(
         let mut collapsing = Vec::new();
         for candidate in candidates {
             match compare_reals(&candidate.time, &minimum_time, policy) {
-                Some(Ordering::Equal) => collapsing.push(candidate),
+                Some(Ordering::Equal) => require_slots(storage::push(&mut collapsing, candidate))?,
                 Some(Ordering::Less | Ordering::Greater) => {}
                 None => {
                     return Ok(Err((
@@ -3316,16 +3286,14 @@ fn build_convex_shape_preserving_straight_skeleton(
             simultaneous_event_count += 1;
         }
         event_count += 1;
-        let old_pair_start = pair_start.clone();
-        let mut removed = BTreeSet::new();
+        let mut events = require_slots(storage::defaults(active.len()))?;
+        check_curve_work()?;
         let mut event_nodes = Vec::new();
-        let mut event_node_by_support = BTreeMap::new();
         for candidate in &collapsing {
             let index = candidate.active_index;
             let previous = active[(index + active.len() - 1) % active.len()];
             let collapsed = active[index];
             let next = active[(index + 1) % active.len()];
-            removed.insert(collapsed);
             let node = match event_node(
                 &mut nodes,
                 &mut event_nodes,
@@ -3344,11 +3312,12 @@ fn build_convex_shape_preserving_straight_skeleton(
                     )));
                 }
             };
-            event_node_by_support.insert(collapsed, node);
-            for pair in [(previous, collapsed), (collapsed, next)] {
-                let Some(start_node) = old_pair_start.get(&pair).copied() else {
-                    continue;
-                };
+            events[index] = Some(node);
+            for (pair, right) in [
+                ((previous, collapsed), index),
+                ((collapsed, next), (index + 1) % active.len()),
+            ] {
+                let start_node = cycle.junctions[right].start;
                 if let Err(blocker) = add_shape_preserving_arc(
                     &mut arcs,
                     &nodes,
@@ -3368,34 +3337,23 @@ fn build_convex_shape_preserving_straight_skeleton(
                 }
             }
         }
-        let next_active = active
-            .iter()
-            .copied()
-            .filter(|support| !removed.contains(support))
-            .collect::<Vec<_>>();
         current_time = minimum_time;
-        if next_active.len() <= 1 {
-            active = next_active;
+        let mut live = (0..active.len()).filter(|&i| events[i].is_none());
+        let (Some(a), Some(b)) = (live.next(), live.next()) else {
             break;
-        }
-        if next_active.len() == 2 {
-            let first = next_active[0];
-            let second = next_active[1];
+        };
+        if live.next().is_none() {
+            let first = active[a];
+            let second = active[b];
             if let Some(lines) = supports[first]
                 .line_equation()
                 .zip(supports[second].line_equation())
             {
                 let ridge = (|| {
                     let mut endpoints = [0; 2];
-                    for (node, pair) in endpoints.iter_mut().zip([(first, second), (second, first)])
-                    {
-                        *node = match propagated_pair_start_node(
-                            &active,
-                            pair,
-                            &old_pair_start,
-                            &event_node_by_support,
-                        ) {
-                            Ok(index) => index,
+                    for (node, (left, right)) in endpoints.iter_mut().zip([(a, b), (b, a)]) {
+                        *node = match cycle.bridge(left, right, &events) {
+                            Ok(junction) => junction.start,
                             Err(blocker) => return Ok(Err(blocker)),
                         };
                     }
@@ -3410,7 +3368,6 @@ fn build_convex_shape_preserving_straight_skeleton(
                         simultaneous_event_count,
                     )));
                 }
-                active = next_active;
                 break;
             }
             let terminal = match shape_preserving_pair_terminal_event(
@@ -3454,14 +3411,10 @@ fn build_convex_shape_preserving_straight_skeleton(
                     },
                 },
             ))?;
-            for pair in [(first, second), (second, first)] {
-                let start_node = match propagated_pair_start_node(
-                    &active,
-                    pair,
-                    &old_pair_start,
-                    &event_node_by_support,
-                ) {
-                    Ok(node) => node,
+            for (left, right) in [(a, b), (b, a)] {
+                let pair = (active[left], active[right]);
+                let start_node = match cycle.bridge(left, right, &events) {
+                    Ok(junction) => junction.start,
                     Err(blocker) => {
                         return Ok(Err((
                             StraightSkeletonStage2::EventScheduling,
@@ -3492,41 +3445,17 @@ fn build_convex_shape_preserving_straight_skeleton(
             current_time = terminal.0;
             event_count += 1;
             simultaneous_event_count += 1;
-            active = Vec::new();
             break;
         }
-        let mut next_pair_start = BTreeMap::new();
-        for index in 0..next_active.len() {
-            let pair = (
-                next_active[(index + next_active.len() - 1) % next_active.len()],
-                next_active[index],
-            );
-            if let Some(node) = old_pair_start.get(&pair).copied() {
-                next_pair_start.insert(pair, node);
-                continue;
-            }
-            let node = match propagated_pair_start_node(
-                &active,
-                pair,
-                &old_pair_start,
-                &event_node_by_support,
-            ) {
-                Ok(node) => node,
-                Err(blocker) => {
-                    return Ok(Err((
-                        StraightSkeletonStage2::EventScheduling,
-                        blocker,
-                        event_count,
-                        simultaneous_event_count,
-                    )));
-                }
-            };
-            next_pair_start.insert(pair, node);
+        if let Err(blocker) = cycle.compact(&events) {
+            return Ok(Err((
+                StraightSkeletonStage2::EventScheduling,
+                blocker,
+                event_count,
+                simultaneous_event_count,
+            )));
         }
-        active = next_active;
-        pair_start = next_pair_start;
     }
-    let _ = active;
     Ok(Ok((
         StraightSkeleton2 {
             nodes,
@@ -3537,41 +3466,6 @@ fn build_convex_shape_preserving_straight_skeleton(
         event_count,
         simultaneous_event_count,
     )))
-}
-
-/// Reuse the old start node for a surviving pair. A newly adjacent pair inherits the common
-/// event node of every intervening removed support. Missing cycle incidence
-/// blocks reconstruction. Distinct event nodes cannot start one junction.
-fn propagated_pair_start_node(
-    active: &[usize],
-    pair: (usize, usize),
-    old_pair_start: &BTreeMap<(usize, usize), usize>,
-    event_node_by_support: &BTreeMap<usize, usize>,
-) -> Result<usize, StraightSkeletonBlocker2> {
-    if let Some(node) = old_pair_start.get(&pair).copied() {
-        return Ok(node);
-    }
-    let previous_position = active
-        .iter()
-        .position(|support| *support == pair.0)
-        .ok_or(StraightSkeletonBlocker2::InvalidSplitTopology)?;
-    let (before, after) = active.split_at(previous_position + 1);
-    let mut bridge_node = None;
-    for support in after.iter().chain(before) {
-        if *support == pair.1 {
-            return bridge_node.ok_or(StraightSkeletonBlocker2::InvalidSplitTopology);
-        }
-        let node = *event_node_by_support
-            .get(support)
-            .ok_or(StraightSkeletonBlocker2::InvalidSplitTopology)?;
-        if bridge_node
-            .replace(node)
-            .is_some_and(|previous| previous != node)
-        {
-            return Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents);
-        }
-    }
-    Err(StraightSkeletonBlocker2::InvalidSplitTopology)
 }
 
 /// Connect distinct nodes along the original support pair’s trajectory. Duplicate endpoint
@@ -3716,7 +3610,10 @@ fn materialize_recorded_splice_topology_transition_with_kind(
     policy: &CurveContext,
 ) -> CurveResult<Result<(usize, usize), StraightSkeletonBlocker2>> {
     let pair = (event.left_support, event.right_support);
-    let Some(start_node) = active.pair_start.get(&pair).copied() else {
+    let Some(Junction {
+        start: start_node, ..
+    }) = active.junction(pair)
+    else {
         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
     };
     // One splice can add at most one node and one support. Reserve
@@ -3724,6 +3621,7 @@ fn materialize_recorded_splice_topology_transition_with_kind(
     require_slots(storage::reserve_for_append(nodes, 1))?;
     require_slots(storage::reserve_for_append(support_records, 1))?;
     require_slots(storage::reserve_for_append(&mut active.supports, 1))?;
+    require_slots(storage::reserve_for_append(&mut active.junctions, 1))?;
     check_curve_work()?;
     let event_node = match recorded_shape_preserving_event_node(
         nodes,
@@ -3787,11 +3685,9 @@ fn materialize_recorded_splice_topology_transition(
                 source_edge: right_source_edge,
             },
         ) if active
-            .pair_start
-            .get(&(event.left_support, event.right_support))
-            .is_some_and(|start_node| {
-                matches!(
-                    nodes[*start_node].kind,
+            .junction((event.left_support, event.right_support))
+            .is_some_and(|junction| {
+                matches!(nodes[junction.start].kind,
                     StraightSkeletonNodeKind2::SourceVertex { source_vertex }
                         if source_vertex == *right_source_edge
                 )
@@ -3848,62 +3744,6 @@ fn materialize_splice_topology_transition(
         orientation,
         policy,
     )
-}
-
-/// Copy supports from start through end inclusive, wrapping across the seam. Both arguments
-/// must index the same nonempty cycle.
-fn cyclic_support_range(supports: &[usize], start: usize, end: usize) -> Vec<usize> {
-    let mut range = vec![supports[start]];
-    let mut cursor = start;
-    while cursor != end {
-        cursor = (cursor + 1) % supports.len();
-        range.push(supports[cursor]);
-    }
-    range
-}
-
-/// Seed the new adjacency at the contact node and copy the surviving pair starts and branch
-/// selectors into a child cycle. Missing inherited incidence blocks reconstruction.
-fn shape_preserving_cycle_after_global_contact(
-    supports: Vec<usize>,
-    old_pair_start: &BTreeMap<(usize, usize), usize>,
-    old_pair_branch: &BTreeMap<(usize, usize), RealSign>,
-    new_pair: (usize, usize),
-    event_node: usize,
-    new_pair_branch: Option<RealSign>,
-) -> Result<ActiveShapePreservingCycle2, StraightSkeletonBlocker2> {
-    if supports.len() < 2 {
-        return Err(StraightSkeletonBlocker2::InvalidSplitTopology);
-    }
-    let mut pair_start = BTreeMap::new();
-    let mut pair_branch = BTreeMap::new();
-    for index in 0..supports.len() {
-        let pair = (
-            supports[(index + supports.len() - 1) % supports.len()],
-            supports[index],
-        );
-        let start = if pair == new_pair {
-            event_node
-        } else {
-            old_pair_start
-                .get(&pair)
-                .copied()
-                .ok_or(StraightSkeletonBlocker2::InvalidSplitTopology)?
-        };
-        pair_start.insert(pair, start);
-        if pair == new_pair {
-            if let Some(branch) = new_pair_branch {
-                pair_branch.insert(pair, branch);
-            }
-        } else if let Some(branch) = old_pair_branch.get(&pair).copied() {
-            pair_branch.insert(pair, branch);
-        }
-    }
-    Ok(ActiveShapePreservingCycle2 {
-        supports,
-        pair_start,
-        pair_branch,
-    })
 }
 
 /// Translate an initial split prediction from source-edge identities to active support
@@ -3990,10 +3830,9 @@ fn materialize_recorded_shape_preserving_split_transition(
     {
         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
     }
-    let Some(start_node) = active
-        .pair_start
-        .get(&(event.left_support, event.right_support))
-        .copied()
+    let Some(&Junction {
+        start: start_node, ..
+    }) = active.junctions.get(right_position)
     else {
         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
     };
@@ -4045,30 +3884,15 @@ fn materialize_recorded_shape_preserving_split_transition(
     )? {
         return Ok(Err(blocker));
     }
-    let first_supports = cyclic_support_range(&active.supports, right_position, hit_position);
-    let second_supports = cyclic_support_range(&active.supports, hit_position, left_position);
-    let first = match shape_preserving_cycle_after_global_contact(
-        first_supports,
-        &active.pair_start,
-        &active.pair_branch,
-        (event.hit_support, event.right_support),
-        event_node,
-        None,
-    ) {
+    let first = match active.child(right_position, hit_position, Junction::at(event_node))? {
         Ok(cycle) => cycle,
         Err(blocker) => return Ok(Err(blocker)),
     };
-    let second = match shape_preserving_cycle_after_global_contact(
-        second_supports,
-        &active.pair_start,
-        &active.pair_branch,
-        (event.left_support, event.hit_support),
-        event_node,
-        None,
-    ) {
+    let second = match active.child(hit_position, left_position, Junction::at(event_node))? {
         Ok(cycle) => cycle,
         Err(blocker) => return Ok(Err(blocker)),
     };
+
     Ok(Ok((event_node, [first, second])))
 }
 
@@ -4130,7 +3954,11 @@ fn recorded_squeeze_child_branch_hint(
     orientation: RealSign,
     policy: &CurveContext,
 ) -> CurveResult<Result<RealSign, StraightSkeletonBlocker2>> {
-    let Some(start_node) = active.pair_start.get(&witness_pair).copied() else {
+    let Some(Junction {
+        start: start_node,
+        branch,
+    }) = active.junction(witness_pair)
+    else {
         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
     };
     let witness = match tracked_support_pair_point_at_time(
@@ -4140,7 +3968,7 @@ fn recorded_squeeze_child_branch_hint(
         &nodes[start_node].time,
         &event.time,
         orientation,
-        active.pair_branch.get(&witness_pair).copied(),
+        branch,
         policy,
     )? {
         Ok(Some(point)) => point,
@@ -4238,30 +4066,29 @@ fn materialize_recorded_shape_preserving_squeeze_transition(
         Ok(node) => node,
         Err(blocker) => return Ok(Err(blocker)),
     };
-    let first_supports = cyclic_support_range(&active.supports, first_position, second_position);
-    let second_supports = cyclic_support_range(&active.supports, second_position, first_position);
-    let first = match shape_preserving_cycle_after_global_contact(
-        first_supports,
-        &active.pair_start,
-        &active.pair_branch,
-        (event.second_support, event.first_support),
-        event_node,
-        Some(first_branch),
-    ) {
+    let first = match active.child(
+        first_position,
+        second_position,
+        Junction {
+            start: event_node,
+            branch: Some(first_branch),
+        },
+    )? {
         Ok(cycle) => cycle,
         Err(blocker) => return Ok(Err(blocker)),
     };
-    let second = match shape_preserving_cycle_after_global_contact(
-        second_supports,
-        &active.pair_start,
-        &active.pair_branch,
-        (event.first_support, event.second_support),
-        event_node,
-        Some(second_branch),
-    ) {
+    let second = match active.child(
+        second_position,
+        first_position,
+        Junction {
+            start: event_node,
+            branch: Some(second_branch),
+        },
+    )? {
         Ok(cycle) => cycle,
         Err(blocker) => return Ok(Err(blocker)),
     };
+
     Ok(Ok((event_node, [first, second])))
 }
 
@@ -4302,10 +4129,7 @@ fn tracked_recorded_three_support_event(
     policy: &CurveContext,
 ) -> CurveResult<Result<Option<(Real, Point2)>, StraightSkeletonBlocker2>> {
     debug_assert!(matches!(pair_starts.len(), 2 | 3));
-    let geometries = supports
-        .iter()
-        .map(|support| support.geometry.clone())
-        .collect::<Vec<_>>();
+    let geometries = supports.map(|support| support.geometry.clone());
     let candidates = match three_support_events(&geometries, orientation, current_time, policy)? {
         Ok(candidates) => candidates,
         Err(blocker) => return Ok(Err(blocker)),
@@ -4375,22 +4199,24 @@ fn shape_preserving_edge_event_candidate(
     let previous = active.supports[(active_index + count - 1) % count];
     let current = active.supports[active_index];
     let next = active.supports[(active_index + 1) % count];
-    let Some(left_start) = active.pair_start.get(&(previous, current)).copied() else {
-        return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-    };
-    let Some(right_start) = active.pair_start.get(&(current, next)).copied() else {
-        return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-    };
-    let pair_starts = vec![
+    let Junction {
+        start: left_start,
+        branch: left_branch,
+    } = active.junctions[active_index];
+    let Junction {
+        start: right_start,
+        branch: right_branch,
+    } = active.junctions[(active_index + 1) % count];
+    let pair_starts = [
         (
             &nodes[left_start].point,
             &nodes[left_start].time,
-            active.pair_branch.get(&(previous, current)).copied(),
+            left_branch,
         ),
         (
             &nodes[right_start].point,
             &nodes[right_start].time,
-            active.pair_branch.get(&(current, next)).copied(),
+            right_branch,
         ),
     ];
     let event = match tracked_recorded_three_support_event(
@@ -4436,9 +4262,9 @@ fn shape_preserving_edge_event_candidate(
         Some(Ordering::Equal | Ordering::Less) => return Ok(Ok(scheduled)),
         None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
     }
-    for (first, second, start_node) in [
-        (previous, current, left_start),
-        (current, next, right_start),
+    for (first, second, start_node, branch) in [
+        (previous, current, left_start, left_branch),
+        (current, next, right_start, right_branch),
     ] {
         let endpoint = match tracked_support_pair_point_at_time(
             &support_records[first].geometry,
@@ -4447,7 +4273,7 @@ fn shape_preserving_edge_event_candidate(
             &nodes[start_node].time,
             &collapse_time,
             orientation,
-            active.pair_branch.get(&(first, second)).copied(),
+            branch,
             policy,
         )? {
             Ok(Some(point)) => point,
@@ -4491,16 +4317,8 @@ fn shape_preserving_three_edge_terminal_candidates(
     if active.supports.len() != 3 {
         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
     }
-    let geometries = active
-        .supports
-        .iter()
-        .map(|support| support_records[*support].geometry.clone())
-        .collect::<Vec<_>>();
-    let records = active
-        .supports
-        .iter()
-        .map(|support| &support_records[*support])
-        .collect::<Vec<_>>();
+    let records: [_; 3] = std::array::from_fn(|i| &support_records[active.supports[i]]);
+    let geometries = records.map(|record| record.geometry.clone());
     let events = match three_support_events(&geometries, orientation, current_time, policy)? {
         Ok(events) => events,
         Err(blocker) => return Ok(Err(blocker)),
@@ -4521,9 +4339,10 @@ fn shape_preserving_three_edge_terminal_candidates(
         for (pair_index, pair_matches) in pair_matches.iter_mut().enumerate() {
             let first = active.supports[pair_index];
             let second = active.supports[(pair_index + 1) % 3];
-            let Some(start_node) = active.pair_start.get(&(first, second)).copied() else {
-                return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-            };
+            let Junction {
+                start: start_node,
+                branch,
+            } = active.junctions[(pair_index + 1) % 3];
             *pair_matches = match tracked_support_pair_branch_matches(
                 &support_records[first].geometry,
                 &support_records[second].geometry,
@@ -4532,23 +4351,24 @@ fn shape_preserving_three_edge_terminal_candidates(
                 &point,
                 &time,
                 orientation,
-                active.pair_branch.get(&(first, second)).copied(),
+                branch,
                 policy,
             )? {
                 Ok(matches) => matches,
                 Err(blocker) => return Ok(Err(blocker)),
             };
         }
-        let collapsing = (0..3)
-            .filter(|active_index| {
-                pair_matches[(*active_index + 2) % 3] && pair_matches[*active_index]
-            })
-            .map(|active_index| EdgeEventCandidate2 {
-                active_index,
-                time: time.clone(),
-                point: point.clone(),
-            })
-            .collect::<Vec<_>>();
+        let mut collapsing = require_slots(workspace(3))?;
+        check_curve_work()?;
+        for active_index in 0..3 {
+            if pair_matches[(active_index + 2) % 3] && pair_matches[active_index] {
+                collapsing.push(EdgeEventCandidate2 {
+                    active_index,
+                    time: time.clone(),
+                    point: point.clone(),
+                });
+            }
+        }
         if !collapsing.is_empty() {
             return Ok(Ok(collapsing));
         }
@@ -4608,9 +4428,10 @@ fn apply_shape_preserving_edge_collapses(
         return Ok(Err(StraightSkeletonBlocker2::MissingFutureEvent));
     };
     let old_active = &*active;
-    let mut removed = BTreeSet::new();
+    let mut events = require_slots(storage::defaults(old_active.supports.len()))?;
+    let mut collapsed_supports = require_slots(workspace(collapsing.len()))?;
+    check_curve_work()?;
     let mut event_nodes = Vec::new();
-    let mut event_node_by_support = BTreeMap::new();
     for candidate in collapsing {
         match compare_reals(&candidate.time, &first.time, policy) {
             Some(Ordering::Equal) => {}
@@ -4626,7 +4447,7 @@ fn apply_shape_preserving_edge_collapses(
         let previous = old_active.supports[(candidate.active_index + count - 1) % count];
         let collapsed = old_active.supports[candidate.active_index];
         let next = old_active.supports[(candidate.active_index + 1) % count];
-        removed.insert(collapsed);
+        collapsed_supports.push(collapsed);
         let node = match recorded_support_event_node(
             nodes,
             &mut event_nodes,
@@ -4639,11 +4460,13 @@ fn apply_shape_preserving_edge_collapses(
             Ok(node) => node,
             Err(blocker) => return Ok(Err(blocker)),
         };
-        event_node_by_support.insert(collapsed, node);
-        for pair in [(previous, collapsed), (collapsed, next)] {
-            let Some(start_node) = old_active.pair_start.get(&pair).copied() else {
-                return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-            };
+        let index = candidate.active_index;
+        events[index] = Some(node);
+        for (pair, right) in [
+            ((previous, collapsed), index),
+            ((collapsed, next), (index + 1) % count),
+        ] {
+            let start_node = old_active.junctions[right].start;
             if let Err(blocker) = add_recorded_shape_preserving_arc(
                 arcs,
                 nodes,
@@ -4658,42 +4481,9 @@ fn apply_shape_preserving_edge_collapses(
             }
         }
     }
-    let mut next_supports = require_slots(workspace(old_active.supports.len() - removed.len()))?;
-    for &support in &old_active.supports {
-        if !removed.contains(&support) {
-            next_supports.push(support);
-        }
+    if let Err(blocker) = active.compact(&events) {
+        return Ok(Err(blocker));
     }
-    let mut next_pair_start = BTreeMap::new();
-    let mut next_pair_branch = BTreeMap::new();
-    if next_supports.len() >= 2 {
-        for index in 0..next_supports.len() {
-            let pair = (
-                next_supports[(index + next_supports.len() - 1) % next_supports.len()],
-                next_supports[index],
-            );
-            let start_node = if let Some(node) = old_active.pair_start.get(&pair).copied() {
-                node
-            } else {
-                match propagated_pair_start_node(
-                    &old_active.supports,
-                    pair,
-                    &old_active.pair_start,
-                    &event_node_by_support,
-                ) {
-                    Ok(node) => node,
-                    Err(blocker) => return Ok(Err(blocker)),
-                }
-            };
-            next_pair_start.insert(pair, start_node);
-            if let Some(branch) = old_active.pair_branch.get(&pair).copied() {
-                next_pair_branch.insert(pair, branch);
-            }
-        }
-    }
-    active.supports = next_supports;
-    active.pair_start = next_pair_start;
-    active.pair_branch = next_pair_branch;
     let trimmed = match trim_shape_preserving_coincident_line_overlaps(
         nodes,
         arcs,
@@ -4706,14 +4496,18 @@ fn apply_shape_preserving_edge_collapses(
         Ok(trimmed) => trimmed,
         Err(blocker) => return Ok(Err(blocker)),
     };
+    require_slots(storage::reserve_for_append(
+        &mut collapsed_supports,
+        trimmed.len(),
+    ))?;
     for (support, node) in trimmed {
-        removed.insert(support);
+        collapsed_supports.push(support);
         if !event_nodes.contains(&node) {
             require_slots(storage::push(&mut event_nodes, node))?;
         }
     }
-    let mut collapsed_supports = require_slots(workspace(removed.len()))?;
-    collapsed_supports.extend(removed);
+    collapsed_supports.sort_unstable();
+    collapsed_supports.dedup();
     Ok(Ok(ShapePreservingEdgeAdvance2 {
         time: first.time.clone(),
         collapsed_supports,
@@ -4785,8 +4579,10 @@ fn next_shape_preserving_edge_collapses(
             Err(blocker) => return Ok(Err(blocker)),
         }
     } else {
-        let mut candidates = Vec::new();
+        let mut candidates = require_slots(workspace(active.supports.len()))?;
+        check_curve_work()?;
         for active_index in 0..active.supports.len() {
+            check_curve_work()?;
             match shape_preserving_edge_event_candidate(
                 active,
                 support_records,
@@ -4843,7 +4639,7 @@ fn next_shape_preserving_edge_collapses(
     let mut collapsing = Vec::new();
     for candidate in candidates {
         match compare_reals(&candidate.time, &minimum_time, policy) {
-            Some(Ordering::Equal) => collapsing.push(candidate),
+            Some(Ordering::Equal) => require_slots(storage::push(&mut collapsing, candidate))?,
             Some(Ordering::Less | Ordering::Greater) => {}
             None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
         }
@@ -4948,6 +4744,7 @@ fn apply_independent_shape_preserving_events(
     policy: &CurveContext,
 ) -> CurveResult<Result<Vec<ActiveShapePreservingCycle2>, StraightSkeletonBlocker2>> {
     let mut stable_edges = require_slots(workspace(collapsing.len()))?;
+    check_curve_work()?;
     for candidate in collapsing {
         let count = cycle.supports.len();
         if candidate.active_index >= count {
@@ -4962,16 +4759,13 @@ fn apply_independent_shape_preserving_events(
         });
     }
 
-    let topology_supports = topology
-        .iter()
-        .map(RecordedTopologyEvent2::support_set)
-        .collect::<Vec<_>>();
-    for first in 0..topology.len() {
+    for (first, event) in topology.iter().enumerate() {
+        check_curve_work()?;
+        let touches = |support| event.incident_supports().any(|s| s == support);
         let shared_topology = topology[first + 1..]
             .iter()
-            .zip(&topology_supports[first + 1..])
-            .filter(|(_, supports)| !topology_supports[first].is_disjoint(supports))
-            .map(|(event, _)| event.point());
+            .filter(|other| other.incident_supports().any(touches))
+            .map(RecordedTopologyEvent2::point);
         let shared_edges = stable_edges
             .iter()
             .filter(|edge| {
@@ -4980,26 +4774,26 @@ fn apply_independent_shape_preserving_events(
                     edge.collapsed_support,
                     edge.next_support,
                 ]
-                .iter()
-                .any(|support| topology_supports[first].contains(support))
+                .into_iter()
+                .any(touches)
             })
             .map(|edge| &edge.point);
-        match contains_event_point(
-            shared_topology.chain(shared_edges),
-            topology[first].point(),
-            policy,
-        ) {
+        match contains_event_point(shared_topology.chain(shared_edges), event.point(), policy) {
             Ok(false) => {}
             Ok(true) => return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents)),
             Err(blocker) => return Ok(Err(blocker)),
         }
     }
 
-    let mut ordered_topology = require_slots(storage::copy(topology))?;
-    ordered_topology.sort_by_key(RecordedTopologyEvent2::stable_key);
+    // Include the input position so even equal keys keep their order
+    // without a second allocation for stable sorting.
+    let mut order = require_slots(workspace(topology.len()))?;
+    order.extend(0..topology.len());
+    order.sort_unstable_by_key(|&i| (topology[i].stable_key(), i));
     let mut active_cycles = require_slots(storage::singleton(cycle))?;
-    for event in ordered_topology {
-        match event {
+    for index in order {
+        check_curve_work()?;
+        match &topology[index] {
             RecordedTopologyEvent2::Split(split) => {
                 let cycle_index = unique_shape_preserving_cycle(&active_cycles, |cycle| {
                     cyclic_pair_position(cycle, split.left_support, split.right_support).is_some()
@@ -5014,7 +4808,7 @@ fn apply_independent_shape_preserving_events(
                     arcs,
                     support_records,
                     &source,
-                    &split,
+                    split,
                     orientation,
                     policy,
                 )? {
@@ -5054,7 +4848,7 @@ fn apply_independent_shape_preserving_events(
                     nodes,
                     support_records,
                     &source,
-                    &squeeze,
+                    squeeze,
                     orientation,
                     policy,
                 )? {
@@ -5078,7 +4872,7 @@ fn apply_independent_shape_preserving_events(
                     arcs,
                     support_records,
                     &mut active_cycles[cycle_index],
-                    &splice,
+                    splice,
                     orientation,
                     policy,
                 )? {
@@ -5088,10 +4882,17 @@ fn apply_independent_shape_preserving_events(
         }
     }
 
-    let mut relocated = BTreeMap::<usize, Vec<EdgeEventCandidate2>>::new();
+    if stable_edges.is_empty() {
+        return Ok(Ok(active_cycles));
+    }
+    // Group by child index, preserving candidate order within each child.
+    let mut relocated: Vec<Vec<EdgeEventCandidate2>> =
+        require_slots(storage::defaults(active_cycles.len()))?;
     for edge in stable_edges {
+        check_curve_work()?;
         let mut found = None;
         for (cycle_index, active) in active_cycles.iter().enumerate() {
+            check_curve_work()?;
             let Some(active_index) = active
                 .supports
                 .iter()
@@ -5113,16 +4914,20 @@ fn apply_independent_shape_preserving_events(
         let Some((cycle_index, active_index)) = found else {
             return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
         };
-        relocated
-            .entry(cycle_index)
-            .or_default()
-            .push(EdgeEventCandidate2 {
+        require_slots(storage::push(
+            &mut relocated[cycle_index],
+            EdgeEventCandidate2 {
                 active_index,
                 time: edge.time,
                 point: edge.point,
-            });
+            },
+        ))?;
     }
-    for (cycle_index, candidates) in relocated {
+    for (cycle_index, candidates) in relocated.into_iter().enumerate() {
+        if candidates.is_empty() {
+            continue;
+        }
+        check_curve_work()?;
         if let Err(blocker) = apply_shape_preserving_edge_collapses(
             nodes,
             arcs,
@@ -5169,11 +4974,7 @@ fn complete_shape_preserving_edge_cycles(
             let mut next_arcs = require_slots(storage::collect_exact(
                 arcs.iter().map(StraightSkeletonArc2::trial_copy),
             )?)?;
-            let mut next_cycle = ActiveShapePreservingCycle2 {
-                supports: require_slots(storage::copy(&cycle.supports))?,
-                pair_start: cycle.pair_start.clone(),
-                pair_branch: cycle.pair_branch.clone(),
-            };
+            let mut next_cycle = cycle.trial_copy()?;
             let advance = advance_shape_preserving_cycle_to_next_edge_event(
                 &mut next_nodes,
                 &mut next_arcs,
@@ -5249,12 +5050,12 @@ fn complete_shape_preserving_edge_cycles(
                     return Ok(Err(blocker));
                 }
             };
-            let mut topology = split
-                .into_iter()
-                .map(RecordedTopologyEvent2::Split)
-                .chain(squeeze.into_iter().map(RecordedTopologyEvent2::Squeeze))
-                .chain(splice.into_iter().map(RecordedTopologyEvent2::Splice))
-                .collect::<Vec<_>>();
+            let mut topology =
+                require_slots(workspace(split.len() + squeeze.len() + splice.len()))?;
+            check_curve_work()?;
+            topology.extend(split.into_iter().map(RecordedTopologyEvent2::Split));
+            topology.extend(squeeze.into_iter().map(RecordedTopologyEvent2::Squeeze));
+            topology.extend(splice.into_iter().map(RecordedTopologyEvent2::Splice));
             if !topology.is_empty() {
                 let mut minimum_time = topology[0].time().clone();
                 for candidate in topology.iter().skip(1) {
@@ -5267,7 +5068,9 @@ fn complete_shape_preserving_edge_cycles(
                 let mut earliest = Vec::new();
                 for candidate in topology.drain(..) {
                     match compare_reals(candidate.time(), &minimum_time, policy) {
-                        Some(Ordering::Equal) => earliest.push(candidate),
+                        Some(Ordering::Equal) => {
+                            require_slots(storage::push(&mut earliest, candidate))?
+                        }
                         Some(Ordering::Less | Ordering::Greater) => {}
                         None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
                     }
@@ -5342,10 +5145,11 @@ fn complete_shape_preserving_edge_cycles(
                     .line_equation()
                     .zip(support_records[second].geometry.line_equation())
                 {
-                    let Some(first_start) = cycle.pair_start.get(&(first, second)).copied() else {
+                    let Some(first_start) = cycle.junction((first, second)).map(|j| j.start) else {
                         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
                     };
-                    let Some(second_start) = cycle.pair_start.get(&(second, first)).copied() else {
+                    let Some(second_start) = cycle.junction((second, first)).map(|j| j.start)
+                    else {
                         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
                     };
                     if let Err(blocker) = add_terminal_ridge(
@@ -5413,7 +5217,7 @@ fn complete_shape_preserving_edge_cycles(
                         return Ok(Err(blocker));
                     }
                     for pair in [(first, second), (second, first)] {
-                        let Some(start_node) = cycle.pair_start.get(&pair).copied() else {
+                        let Some(start_node) = cycle.junction(pair).map(|j| j.start) else {
                             return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
                         };
                         if let Err(blocker) = add_recorded_shape_preserving_arc(
@@ -5432,7 +5236,7 @@ fn complete_shape_preserving_edge_cycles(
                     cycle_time = terminal.0.clone();
                     require_slots(storage::push(&mut events, (terminal.0, 2)))?;
                     cycle.supports.clear();
-                    cycle.pair_start.clear();
+                    cycle.junctions.clear();
                 }
             }
             _ => unreachable!(),
@@ -5649,12 +5453,14 @@ fn active_shape_preserving_edge_endpoints_at_time(
     let previous = active.supports[(active_index + count - 1) % count];
     let current = active.supports[active_index];
     let next = active.supports[(active_index + 1) % count];
-    let Some(start_node) = active.pair_start.get(&(previous, current)).copied() else {
-        return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-    };
-    let Some(end_node) = active.pair_start.get(&(current, next)).copied() else {
-        return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-    };
+    let Junction {
+        start: start_node,
+        branch: left_branch,
+    } = active.junctions[active_index];
+    let Junction {
+        start: end_node,
+        branch: right_branch,
+    } = active.junctions[(active_index + 1) % count];
     let start = match tracked_support_pair_point_at_time(
         &support_records[previous].geometry,
         &support_records[current].geometry,
@@ -5662,7 +5468,7 @@ fn active_shape_preserving_edge_endpoints_at_time(
         &nodes[start_node].time,
         time,
         orientation,
-        active.pair_branch.get(&(previous, current)).copied(),
+        left_branch,
         policy,
     )? {
         Ok(Some(point)) => point,
@@ -5676,7 +5482,7 @@ fn active_shape_preserving_edge_endpoints_at_time(
         &nodes[end_node].time,
         time,
         orientation,
-        active.pair_branch.get(&(current, next)).copied(),
+        right_branch,
         policy,
     )? {
         Ok(Some(point)) => point,
@@ -5942,9 +5748,10 @@ fn active_shape_preserving_vertex_is_reflex(
     let count = active.supports.len();
     let left = active.supports[(right_position + count - 1) % count];
     let right = active.supports[right_position];
-    let Some(start_node) = active.pair_start.get(&(left, right)).copied() else {
-        return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-    };
+    let Junction {
+        start: start_node,
+        branch,
+    } = active.junctions[right_position];
     if compare_reals(current_time, &nodes[start_node].time, policy) == Some(Ordering::Equal)
         && (node_kind_contains_squeeze(&nodes[start_node].kind)
             || [&support_records[left], &support_records[right]]
@@ -5974,7 +5781,7 @@ fn active_shape_preserving_vertex_is_reflex(
                 &nodes[start_node].time,
                 current_time,
                 orientation,
-                active.pair_branch.get(&(left, right)).copied(),
+                branch,
                 policy,
             )? {
                 Ok(Some(point)) => point,
@@ -6028,6 +5835,7 @@ fn next_shape_preserving_cycle_split_before_or_at(
     let count = active.supports.len();
     let mut earliest = Vec::new();
     for right_position in 0..count {
+        check_curve_work()?;
         match active_shape_preserving_vertex_is_reflex(
             active,
             support_records,
@@ -6044,10 +5852,12 @@ fn next_shape_preserving_cycle_split_before_or_at(
         let left_position = (right_position + count - 1) % count;
         let left = active.supports[left_position];
         let right = active.supports[right_position];
-        let Some(start_node) = active.pair_start.get(&(left, right)).copied() else {
-            return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-        };
+        let Junction {
+            start: start_node,
+            branch,
+        } = active.junctions[right_position];
         for target_position in 0..count {
+            check_curve_work()?;
             if target_position == left_position || target_position == right_position {
                 continue;
             }
@@ -6062,7 +5872,7 @@ fn next_shape_preserving_cycle_split_before_or_at(
                 &nodes[start_node].time,
                 orientation,
                 current_time,
-                active.pair_branch.get(&(left, right)).copied(),
+                branch,
                 policy,
             )? {
                 Ok(candidates) => candidates,
@@ -6098,12 +5908,12 @@ fn next_shape_preserving_cycle_split_before_or_at(
                     point,
                 };
                 match earliest.first() {
-                    None => earliest.push(candidate),
+                    None => require_slots(storage::push(&mut earliest, candidate))?,
                     Some(existing) => {
                         match compare_reals(&candidate.time, &existing.time, policy) {
                             Some(Ordering::Less) => {
                                 earliest.clear();
-                                earliest.push(candidate);
+                                require_slots(storage::push(&mut earliest, candidate))?;
                             }
                             Some(Ordering::Equal) => {
                                 let same_supports = earliest
@@ -6116,7 +5926,9 @@ fn next_shape_preserving_cycle_split_before_or_at(
                                     .map(|existing| &existing.point);
                                 match contains_event_point(same_supports, &candidate.point, policy)
                                 {
-                                    Ok(false) => earliest.push(candidate),
+                                    Ok(false) => {
+                                        require_slots(storage::push(&mut earliest, candidate))?
+                                    }
                                     Ok(true) => {}
                                     Err(blocker) => return Ok(Err(blocker)),
                                 }
@@ -6149,6 +5961,7 @@ fn next_shape_preserving_cycle_splice_before_or_at(
     let count = active.supports.len();
     let mut earliest = Vec::new();
     for right_position in 0..count {
+        check_curve_work()?;
         let left = active.supports[(right_position + count - 1) % count];
         let right = active.supports[right_position];
         match active_shape_preserving_vertex_is_reflex(
@@ -6164,9 +5977,10 @@ fn next_shape_preserving_cycle_splice_before_or_at(
             Ok(false) => continue,
             Err(blocker) => return Ok(Err(blocker)),
         }
-        let Some(start_node) = active.pair_start.get(&(left, right)).copied() else {
-            return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-        };
+        let Junction {
+            start: start_node,
+            branch,
+        } = active.junctions[right_position];
         let tangencies = match support_pair_future_tangencies(
             &support_records[left],
             &support_records[right],
@@ -6191,7 +6005,7 @@ fn next_shape_preserving_cycle_splice_before_or_at(
                 &point,
                 &time,
                 orientation,
-                active.pair_branch.get(&(left, right)).copied(),
+                branch,
                 policy,
             )? {
                 Ok(true) => {}
@@ -6205,11 +6019,11 @@ fn next_shape_preserving_cycle_splice_before_or_at(
                 point,
             };
             match earliest.first() {
-                None => earliest.push(candidate),
+                None => require_slots(storage::push(&mut earliest, candidate))?,
                 Some(existing) => match compare_reals(&candidate.time, &existing.time, policy) {
                     Some(Ordering::Less) => {
                         earliest.clear();
-                        earliest.push(candidate);
+                        require_slots(storage::push(&mut earliest, candidate))?;
                     }
                     Some(Ordering::Equal) => {
                         let same_supports = earliest
@@ -6220,7 +6034,7 @@ fn next_shape_preserving_cycle_splice_before_or_at(
                             })
                             .map(|existing| &existing.point);
                         match contains_event_point(same_supports, &candidate.point, policy) {
-                            Ok(false) => earliest.push(candidate),
+                            Ok(false) => require_slots(storage::push(&mut earliest, candidate))?,
                             Ok(true) => {}
                             Err(blocker) => return Ok(Err(blocker)),
                         }
@@ -6249,6 +6063,7 @@ fn next_shape_preserving_cycle_squeeze_before_or_at(
     let mut earliest = Vec::new();
     for first_position in 0..count {
         for second_position in (first_position + 1)..count {
+            check_curve_work()?;
             if second_position == first_position + 1
                 || (first_position == 0 && second_position + 1 == count)
             {
@@ -6300,12 +6115,12 @@ fn next_shape_preserving_cycle_squeeze_before_or_at(
                         point,
                     };
                     match earliest.first() {
-                        None => earliest.push(candidate),
+                        None => require_slots(storage::push(&mut earliest, candidate))?,
                         Some(existing) => {
                             match compare_reals(&candidate.time, &existing.time, policy) {
                                 Some(Ordering::Less) => {
                                     earliest.clear();
-                                    earliest.push(candidate);
+                                    require_slots(storage::push(&mut earliest, candidate))?;
                                 }
                                 Some(Ordering::Equal) => {
                                     let same_supports = earliest
@@ -6321,7 +6136,9 @@ fn next_shape_preserving_cycle_squeeze_before_or_at(
                                         &candidate.point,
                                         policy,
                                     ) {
-                                        Ok(false) => earliest.push(candidate),
+                                        Ok(false) => {
+                                            require_slots(storage::push(&mut earliest, candidate))?
+                                        }
                                         Ok(true) => {}
                                         Err(blocker) => return Ok(Err(blocker)),
                                     }
@@ -6378,7 +6195,7 @@ fn tracked_vertex_target_events(
             branch_hint,
             policy,
         )? {
-            Ok(true) => events.push((time, point)),
+            Ok(true) => require_slots(storage::push(&mut events, (time, point)))?,
             Ok(false) => {}
             Err(blocker) => return Ok(Err(blocker)),
         }

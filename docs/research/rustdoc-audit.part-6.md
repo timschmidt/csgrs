@@ -16737,3 +16737,167 @@ digest `e7d2e3a06bb39ff32807b6ef36f2379fac7d7d41a1ef0d5a49681d0207a2727f`).
 - Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/workspaces.rs` `d55cf8cc6771bd533700ef2844b5728e4da06ea6fbd4abe7a10255b33f5fa08c`
 - Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/line_builders/collapse/tests.rs` `d5603127152e6607204febef77111e8b053edd134c5334eeecc9783760d02aa0`
 - Whole-file SHA-256 `crates/hypercurve/tests/cancellation_release.rs` `b1236b3284435583514ff6a89ccc662e0529211281ca68c3fc50c226b0c88ab1`
+
+## Mixed wavefront junctions (31 December 2026)
+
+### Scope and failures
+
+At `0afb6b59f8689a86d05f6396c92d652919600fa8`, reviewed Hypercurve
+straight skeletons of closed line and circular arc contours under
+P4, P6, P8–P11, P17–P20 and P35–P37. Reviewed the changed paths in
+the ten previously recorded files against those versions, both new
+files, the expanded junction derives and the corresponding test
+registrations. The public result and its provenance types are unchanged.
+
+The parent passed all 104 skeleton units. In separate host processes,
+refusing the first 280-byte adjacency tree allocation aborted source
+construction and refusing the same layout during a speculative copy
+aborted that copy. Denying the first eight bytes of the wrapping child
+also aborted. The first branch probe missed the layout at 208 bytes.
+The corrected 200-byte refusal aborted while retaining the new hint.
+These sizes describe this compiler and host. Permanent tests select
+the actual row types and lengths.
+
+### Which vertex starts where
+
+- Each slot holds the node and optional side of the intersection
+  immediately before its support. A pristine source uses the outgoing
+  edge index as its start and has no hint. The trial copies both
+  ordered rows through checked storage. An event expressed in registry
+  indices still has to name consecutive supports in the current cycle.
+- A splice reserves room for the new support and junction before
+  editing either row. Both new pairs start at the splice node. A split
+  or squeeze copies an inclusive cyclic interval, preserving every
+  interior junction. Only the closing pair starts at the contact.
+  The squeeze uses the exact side of its departing witness. Trimming
+  coincident lines drops the same positions in both rows and rechecks
+  the retained pair before assigning its new branch.
+- Convex and general collapse schedules use one optional graph node
+  per old position. Compaction reads the last survivor first so a
+  removed suffix and prefix form one run. Each new junction requires
+  the same node throughout that run. A missing position blocks
+  topology, conflicting nodes block simultaneous events. Unbroken
+  junctions retain the original hint. The active prefix never
+  overwrites an unread slot. A sole survivor has no junction.
+- Candidate selection keeps the original predicate order. Three
+  carriers and two endpoint records fit fixed arrays. Variable rows
+  reserve fallibly. Simultaneous topology events compare incident
+  supports directly and sort positions by event key and original
+  index. Relocation checks both neighbors before appending to a
+  child's queue. Child order and insertion order within each child
+  preserve the graph traversal. A failed private trial is discarded.
+  The search polls shared work at candidate and relocation boundaries.
+  This leaves scalar allocation and the longest individual scans
+  outside any demonstrated total memory or latency bound.
+
+### Regression evidence
+
+The new subset oracle checks 504 masks over three through eight
+positions. Its first version labelled a wrapping suffix with zero
+even when zero collapsed. The scheduler rejected the conflicting
+nodes. The corrected oracle looks up the first survivor after the
+seam. A separate negative case retains the conflict. Other tests
+refuse both child rows and the source and trial junctions, check copied
+hints, stale and incomplete incidence, and deny the stable edge,
+relocation buckets and per-child queue of a coincident splice and
+collapse. Both policies check interruption and retry on the sector,
+splice and notch fixtures. The notch check covers both four-edge
+children. The sector and full notch pin the decision and scalar
+constructor counts from the parent.
+
+### Example review
+
+Read the integer quadratic and square example, the directed square
+arrangement and the README tests. Checked the degree fact against
+the structural control count, the closed nonzero contour and native
+material admission, and both center classifications. The arrangement
+example uses a single walk. Its nonzero rule does not demonstrate
+nesting across multiple walks. The README also checks the version,
+section names, package selectors and feature table.
+
+The guide promises byte equality. Appending one newline to a scratch
+copy of `examples/basic.rs` passed the old comparison because it
+trimmed both inputs. The test now requires a separate closing fence
+and compares the complete example including the final newline.
+The same mutation failed while both unmodified examples ran on
+stable with and without default features and on nightly.
+
+### Measurements
+
+After eight warmups, all 48 release comparisons under `STRICT` and
+`APPROXIMATE_512` matched complete debug results and dispatch traces,
+including repeated triangle probes. Both policies certified the calls.
+All retained byte counts matched and every measured drop returned to
+zero net growth. Each row below changed by the same amount on both
+policies. Counts include reallocations at full replacement size.
+
+| Operation | Requests before → after | Requested bytes | Peak live growth |
+| --- | ---: | ---: | ---: |
+| Reflex splice | 19 → 19 | 10,584 → 10,448 | 7,536 → 7,448 |
+| Notch contacts | 833 → 826 | 86,424 → 83,504 | 7,160 → 6,544 |
+| Sector graph | 93 → 91 | 13,072 → 12,248 | 4,032 → 3,880 |
+| Bubble splice | 254 → 254 | 33,656 → 33,288 | 13,288 → 13,136 |
+| Bubble graph | 3,586 → 3,578 | 361,552 → 359,200 | 21,712 → 21,688 |
+| Notch graph | 2,739 → 2,705 | 279,080 → 268,312 | 16,864 → 15,424 |
+
+The quiet repeat used 16 alternating pairs per CPU and policy on
+CPUs 8 and 9. Median after/before ratios ranged from 0.980 to 0.987
+for the notch graph, 0.993 to 0.999 for the bubble graph and 1.002
+to 1.005 for the sector graph. The first round overlapped builds.
+Its sector range was 0.998–1.010. Triangle local and splice queries
+were 0.943–0.951 and 0.936–0.956 in the repeat. Triangle trajectories
+were 1.006–1.032 and cap local events were 1.006–1.011. The same
+triangle graph across the two development probes ranged from 0.991
+to 1.016. Smooth circle events moved from 0.999–1.022 during builds
+to 0.913–0.930 afterward. These differences do not establish a general
+speed improvement. GNU size totals fell by 81,900 bytes for the view
+probe, 86,012 for contacts including the notch, and 81,928 for lines.
+Shipped sizes remain unmeasured.
+
+### Checks and retained evidence
+
+- Stable all features passed 129 focused units, 53 integrations and
+  22 doctests. No default features passed 108 units and 22 integrations.
+  Release passed 129 units and 27 integrations, the benchmark and its
+  shell checks. Nightly passed 182 tests and ran the benchmark.
+  The four guide checks also passed on both stable configurations
+  and nightly. Formatting and targeted Clippy with denied warnings
+  passed.
+- WASI passed 52 tests including the guest cancellation fixture.
+  The host-only concurrent test was excluded. Node warned about its
+  experimental WASI API. The skeleton target replayed 24 fixed inputs.
+  The replay covered only those seeds.
+- Nightly inventoried 3,951 documented unit tests, the selected
+  integration suites, guide examples and benchmark. Checked 3,453
+  library fields and 3,476 test fields, 671 public and 2,319 private
+  derived methods, and links across 603 public and 4,204 private pages.
+  The compiler's junction copy keeps both fields, equality compares
+  both, and debug formatting exposes them. The cycle has no derived
+  clone. Its trial copy is fallible.
+- Source scans found literal documentation on 1,301 of 1,301 block
+  items and 104,213 of 106,166 parsed declarations. The other 1,953
+  resolve to 1,950 inner module comments and three README inclusions.
+  The 115 integration hashes matched. The CORE report matched the
+  archived 40 failures, four controls and five R9 comparisons.
+  No new CORE run or upstream issue. Full workflows remain waived.
+
+Local evidence branch `rustdoc-junctions-20261231` at
+`08fada3b7ac9a0f91eb343bdb4ff5b914f8a8d2c` retains
+`docs/evidence/2026-12-31-junctions` (120 files, 596,289 bytes,
+digest `ee4af0789742215de0a6e5aa67685e432652ef7a621914878d31f5577824a860`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton.rs` `8c435ba7e3a4db387940dca6684f8ba0d2a46663d5f58ea34b9bb55160d67de7`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/junctions.rs` `0c90fa9db5b4a1d27a0a703b965f0d6bca95ac8530e42b6058169c15e5eb7c1a`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/junctions/tests.rs` `bc8576e92221d3180f209ae36ec892ccb3cb69245a1255b98aadf58cbab2a5e8`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/initial.rs` `5aa9f57a0f7de1e811ea0516022acbf48baca5bf4af064474d2cc1cf2ea4c8a0`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/ridge.rs` `7dc9870d37d96fce7c04860b5737a745a0f09bb98a51445f2803ec1f168261bb`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests.rs` `9914b51ce27646900002f4bc70df35f861f2076e3897d8a455df308f8026f199`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/simultaneous.rs` `859b69205319ff4efc17a347d9bfa06452145bd4e711714def49ef6c7a2e4036`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/splices.rs` `bf4f344045f11581c3f96ece23ecb71ce87e5749de29f37085e7fceaaa812ce4`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/circular_edges.rs` `eb1a88e4f2f1635d6f04bde81532dc2715887b4f9719c7d21751d17804375a11`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/workspaces.rs` `8070e4569fbf86ff434677b6404fc2a0bac9317bd2457e9605f11547c9a6bebf`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tangency.rs` `f1b214ccce675d13cdced6bdb14d059ec5775529998c8286bf7a4189dfe71c8d`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/contacts.rs` `ee57c29eb9b3d71f8227585169b96c32c607be7757d66e501be2a5196179129e`
+- Whole-file SHA-256 `crates/hypercurve/tests/readme.rs` `9fd72e37a72a120d4688c0981fecd5ce645a02a08d3fd79a94ff69f5afdae853`
+- Whole-file SHA-256 `crates/hypercurve/examples/basic.rs` `f67c3751ed362246b4ca93f5781cf1f5cef85cd3f14bcd598be6f63569cd9bc5`
+- Whole-file SHA-256 `crates/hypercurve/examples/arrangement.rs` `818d676f9aff4937f34e7666ba7da61bf1476ad0a98a65b4150c4160412f82ba`

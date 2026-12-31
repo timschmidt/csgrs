@@ -482,11 +482,7 @@ fn active_circular_edge_validation_uses_its_finite_evolved_sweep() {
             kind: StraightSkeletonNodeKind2::SourceVertex { source_vertex },
         })
         .collect::<Vec<_>>();
-    let active = ActiveShapePreservingCycle2 {
-        supports: vec![0, 1, 2],
-        pair_start: BTreeMap::from([((2, 0), 0), ((0, 1), 1), ((1, 2), 2)]),
-        pair_branch: BTreeMap::new(),
-    };
+    let active = source_cycle(3).unwrap();
     let time = (r(1) / r(4)).unwrap();
     let radial = ((r(3) * r(2).sqrt().unwrap()) / r(8)).unwrap();
     let inside = Point2::new(radial.clone(), radial);

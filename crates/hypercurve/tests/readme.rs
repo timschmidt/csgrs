@@ -8,11 +8,12 @@ const README: &str = include_str!("../README.md");
 /// Complete example source, including the documentation shown in the guide.
 const QUICKSTART: &str = include_str!("../examples/basic.rs");
 
-/// Compare the Rust between the quick-start markers with the runnable example.
+/// Compare the entire fenced example with the runnable source, including
+/// its final newline. The closing fence begins just after that newline.
 #[test]
 fn readme_quickstart_matches_the_runnable_example() {
     let start = "<!-- quickstart:start -->\n```rust\n";
-    let end = "\n```\n<!-- quickstart:end -->";
+    let end = "```\n<!-- quickstart:end -->";
     let block = README
         .split_once(start)
         .expect("README must contain the quick-start start marker")
@@ -21,7 +22,8 @@ fn readme_quickstart_matches_the_runnable_example() {
         .expect("README must contain the quick-start end marker")
         .0;
 
-    assert_eq!(block.trim(), QUICKSTART.trim());
+    assert!(block.ends_with('\n'), "closing fence must start a new line");
+    assert_eq!(block, QUICKSTART);
 }
 
 /// Require the package version and the sections covering use, limits and attribution.

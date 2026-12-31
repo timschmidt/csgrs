@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Mixed wavefront junctions (31 December 2026)
+
+Keep the [checked incoming junctions](rustdoc-audit.part-6.md#mixed-wavefront-junctions-31-december-2026).
+Four isolated allocation failures previously aborted. All 48 warmed
+comparisons preserved results, dispatch traces and retained bytes.
+The six-edge notch graph used 34 fewer requests, 10,768 fewer requested
+bytes and 1,440 fewer peak live bytes on both policies. The three
+development image totals fell by 81,900, 86,012 and 81,928 bytes.
+
+In the repeat after builds, the notch graph took 1.3–2.0% less
+time and the sector graph took 0.2–0.5% longer. The triangle
+trajectory query took 0.6–3.2% longer. Recheck sector and triangle
+costs at the next scheduler change. The probes cover fixed inputs
+and development binaries.
+
 ### Line event storage and cyclic collapses (31 December 2026)
 
 Keep the [checked event groups and shared line collapse](rustdoc-audit.part-6.md#line-event-storage-and-cyclic-collapses-31-december-2026).

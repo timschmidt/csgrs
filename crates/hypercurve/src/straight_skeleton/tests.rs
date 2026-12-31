@@ -77,13 +77,6 @@ fn initial_shape_preserving_state(
             kind: StraightSkeletonNodeKind2::SourceVertex { source_vertex },
         })
         .collect::<Vec<_>>();
-    let count = records.len();
-    let active = ActiveShapePreservingCycle2 {
-        supports: (0..count).collect(),
-        pair_start: (0..count)
-            .map(|right| (((right + count - 1) % count, right), right))
-            .collect(),
-        pair_branch: BTreeMap::new(),
-    };
+    let active = source_cycle(records.len()).unwrap();
     (records, nodes, active)
 }

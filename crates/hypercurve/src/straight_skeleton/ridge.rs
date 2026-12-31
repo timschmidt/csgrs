@@ -158,18 +158,12 @@ pub(super) fn trim_shape_preserving_coincident_line_overlaps(
             }
             let previous = active.supports[(left_position + count - 1) % count];
             let next = active.supports[(right_position + 1) % count];
-            let Some(shared_node) = active.pair_start.get(&(left, right)).copied() else {
-                return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-            };
+            let shared_node = active.junctions[right_position].start;
             if let Err(blocker) = left_line.check_ridge_node(nodes, shared_node, time, policy) {
                 return Ok(Err(blocker));
             }
-            let Some(left_start) = active.pair_start.get(&(previous, left)).copied() else {
-                return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-            };
-            let Some(right_start) = active.pair_start.get(&(right, next)).copied() else {
-                return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-            };
+            let left_start = active.junctions[left_position].start;
+            let right_start = active.junctions[(right_position + 1) % count].start;
             let left_other = match tracked_support_pair_point_at_time(
                 &support_records[previous].geometry,
                 &support_records[left].geometry,
@@ -177,7 +171,7 @@ pub(super) fn trim_shape_preserving_coincident_line_overlaps(
                 &nodes[left_start].time,
                 time,
                 orientation,
-                active.pair_branch.get(&(previous, left)).copied(),
+                active.junctions[left_position].branch,
                 policy,
             )? {
                 Ok(Some(point)) => point,
@@ -191,7 +185,7 @@ pub(super) fn trim_shape_preserving_coincident_line_overlaps(
                 &nodes[right_start].time,
                 time,
                 orientation,
-                active.pair_branch.get(&(right, next)).copied(),
+                active.junctions[(right_position + 1) % count].branch,
                 policy,
             )? {
                 Ok(Some(point)) => point,
@@ -240,31 +234,17 @@ pub(super) fn trim_shape_preserving_coincident_line_overlaps(
         else {
             break;
         };
-        // Each overlap consumes a contiguous part of these two rows.
+        // Each overlap consumes one or both incident supports.
         let incident = [left, right];
-        let pairs = [(previous, left), (left, right), (right, next)];
-        let (point, removed_supports, retained_pair, branch_witness, removed_pairs) = match order {
-            Ordering::Greater => (
-                right_other,
-                &incident[1..],
-                (left, next),
-                Some(left_other),
-                &pairs[1..],
-            ),
+        let (point, removed_supports, retained_pair, branch_witness) = match order {
+            Ordering::Greater => (right_other, &incident[1..], (left, next), Some(left_other)),
             Ordering::Less => (
                 left_other,
                 &incident[..1],
                 (previous, right),
                 Some(right_other),
-                &pairs[..2],
             ),
-            Ordering::Equal => (
-                left_other,
-                &incident[..],
-                (previous, next),
-                None,
-                &pairs[..],
-            ),
+            Ordering::Equal => (left_other, &incident[..], (previous, next), None),
         };
         let mut transition_node = None;
         for support in removed_supports {
@@ -324,30 +304,35 @@ pub(super) fn trim_shape_preserving_coincident_line_overlaps(
             transition_node,
             StraightSkeletonArcKind2::TerminalRidge,
         )?;
-        for &pair in removed_pairs {
-            active.pair_start.remove(&pair);
-            active.pair_branch.remove(&pair);
+        for index in (0..active.supports.len()).rev() {
+            if removed_supports.contains(&active.supports[index]) {
+                active.supports.remove(index);
+                active.junctions.remove(index);
+            }
         }
-        active
-            .supports
-            .retain(|support| !removed_supports.contains(support));
-        if active.supports.len() >= 2 {
-            active.pair_start.insert(retained_pair, transition_node);
-            if let Some(witness) = branch_witness
-                && let Some(measure) = support_pair_branch_measure(
-                    &support_records[retained_pair.0].geometry,
-                    &support_records[retained_pair.1].geometry,
-                    &witness,
-                )
-            {
-                match real_sign(&measure, policy) {
-                    Some(sign @ (RealSign::Positive | RealSign::Negative)) => {
-                        active.pair_branch.insert(retained_pair, sign);
-                    }
-                    Some(RealSign::Zero) => {}
-                    None => {
-                        return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
-                    }
+        if active.supports.len() < 2 {
+            active.junctions.clear();
+            break;
+        }
+        let Some(position) = cyclic_pair_position(active, retained_pair.0, retained_pair.1) else {
+            return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
+        };
+        let junction = &mut active.junctions[position];
+        *junction = Junction::at(transition_node);
+        if let Some(witness) = branch_witness
+            && let Some(measure) = support_pair_branch_measure(
+                &support_records[retained_pair.0].geometry,
+                &support_records[retained_pair.1].geometry,
+                &witness,
+            )
+        {
+            match real_sign(&measure, policy) {
+                Some(sign @ (RealSign::Positive | RealSign::Negative)) => {
+                    junction.branch = Some(sign);
+                }
+                Some(RealSign::Zero) => {}
+                None => {
+                    return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
                 }
             }
         }

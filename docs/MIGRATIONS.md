@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Retry a mixed skeleton after storage refusal (2026-12-31)
+
+A line and arc contour can now report `StorageUnavailable` during
+`StraightSkeleton` when reserving active vertices, copying a trial,
+splitting a cycle or retaining tied candidates. Discard the failed
+attempt and retry the original contour when storage is available.
+Cancellation still reports exhausted work. Neither outcome establishes
+a geometric blocker or a partial graph. Public signatures are unchanged.
+
 ## Handle storage refusal during skeleton admission (2026-12-31)
 
 A refused self-contact bound now returns a `StorageUnavailable`

@@ -86,8 +86,8 @@ fn mixed_arc_polygon_split_is_validated_on_the_finite_evolved_edge() {
     assert_eq!(event_node, 9);
     assert_eq!(cycles[0].supports, vec![4, 5, 6, 7, 8, 0]);
     assert_eq!(cycles[1].supports, vec![0, 1, 2, 3]);
-    assert_eq!(cycles[0].pair_start[&(0, 4)], event_node);
-    assert_eq!(cycles[1].pair_start[&(3, 0)], event_node);
+    assert_eq!(cycles[0].junction((0, 4)).unwrap().start, event_node);
+    assert_eq!(cycles[1].junction((3, 0)).unwrap().start, event_node);
     assert_eq!(arcs.len(), 1);
     assert_eq!(arcs[0].start_node(), 4);
     assert_eq!(arcs[0].end_node(), event_node);
@@ -129,8 +129,7 @@ fn mixed_arc_polygon_split_is_validated_on_the_finite_evolved_edge() {
     assert_eq!(cycles.len(), 2);
     for (from_start, from_split) in scheduled_cycles.iter().zip(&cycles) {
         assert_eq!(from_start.supports, from_split.supports);
-        assert_eq!(from_start.pair_start, from_split.pair_start);
-        assert_eq!(from_start.pair_branch, from_split.pair_branch);
+        assert_eq!(from_start.junctions, from_split.junctions);
     }
     assert_eq!(scheduled_nodes, nodes);
     assert_eq!(scheduled_arcs, arcs);
@@ -219,10 +218,10 @@ fn nonadjacent_line_and_arc_interiors_schedule_an_exact_squeeze() {
     assert_eq!(event_node, 6);
     assert_eq!(cycles[0].supports, vec![0, 1, 2, 3]);
     assert_eq!(cycles[1].supports, vec![3, 4, 5, 0]);
-    assert_eq!(cycles[0].pair_start[&(3, 0)], event_node);
-    assert_eq!(cycles[1].pair_start[&(0, 3)], event_node);
-    let forward_branch = cycles[0].pair_branch[&(3, 0)];
-    let reverse_branch = cycles[1].pair_branch[&(0, 3)];
+    assert_eq!(cycles[0].junction((3, 0)).unwrap().start, event_node);
+    assert_eq!(cycles[1].junction((0, 3)).unwrap().start, event_node);
+    let forward_branch = cycles[0].junction((3, 0)).unwrap().branch.unwrap();
+    let reverse_branch = cycles[1].junction((0, 3)).unwrap().branch.unwrap();
     assert_ne!(forward_branch, RealSign::Zero);
     assert_ne!(reverse_branch, RealSign::Zero);
     assert_ne!(forward_branch, reverse_branch);
@@ -324,7 +323,7 @@ fn opposite_splice_caps_schedule_a_squeeze_from_their_birth() {
                     left_source_edge: i - 1,
                     right_source_edge: i + 1,
                 };
-                cycle.pair_start.insert((i, i + 1), i);
+                cycle.junctions[i + 1] = Junction::at(i);
             }
         }
         let (x, y) = at_birth[i];
@@ -371,7 +370,7 @@ fn opposite_splice_caps_schedule_a_squeeze_from_their_birth() {
                 // At time six both radii are five. The two branches reach
                 // the 3–4–5 intersections on opposite sides of the center line.
                 for (child, pair, y) in [(&children[0], (9, 3), 4), (&children[1], (3, 9), -4)] {
-                    assert_eq!(child.pair_start[&pair], node);
+                    assert_eq!(child.junction(pair).unwrap().start, node);
                     let point = tracked_support_pair_point_at_time(
                         &records[pair.0].geometry,
                         &records[pair.1].geometry,
@@ -379,7 +378,7 @@ fn opposite_splice_caps_schedule_a_squeeze_from_their_birth() {
                         &graph[node].time,
                         &r(6),
                         RealSign::Positive,
-                        child.pair_branch.get(&pair).copied(),
+                        child.junction(pair).unwrap().branch,
                         &policy,
                     )
                     .unwrap()
@@ -447,7 +446,7 @@ fn split_candidates_use_the_generated_circles_birth_time() {
     for right in 0..nodes.len() {
         let left = (right + nodes.len() - 1) % nodes.len();
         if right == 6 || left == 6 {
-            active.pair_start.insert((left, right), splice_node);
+            active.junctions[right] = Junction::at(splice_node);
         } else {
             let intersections = support_pair_points_at_time(
                 &records[left].geometry,

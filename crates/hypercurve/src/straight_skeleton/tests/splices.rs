@@ -159,11 +159,7 @@ fn splice_topology_inserts_an_exact_expanding_semicircle_support() {
                 provenance: StraightSkeletonSupportProvenance2::SourceEdge { source_edge },
             })
             .collect::<Vec<_>>();
-        let mut active = ActiveShapePreservingCycle2 {
-            supports: vec![0, 1, 2, 3],
-            pair_start: BTreeMap::from([((3, 0), 0), ((0, 1), 1), ((1, 2), 2), ((2, 3), 3)]),
-            pair_branch: BTreeMap::new(),
-        };
+        let mut active = source_cycle(4).unwrap();
         let mut nodes = [
             Point2::new(r(0), r(0)),
             Point2::new(r(2), r(0)),
@@ -200,9 +196,9 @@ fn splice_topology_inserts_an_exact_expanding_semicircle_support() {
         assert_eq!(splice_node, 4);
         assert_eq!(generated, 4);
         assert_eq!(active.supports, vec![4, 0, 1, 2, 3]);
-        assert!(!active.pair_start.contains_key(&(3, 0)));
-        assert_eq!(active.pair_start[&(3, 4)], 4);
-        assert_eq!(active.pair_start[&(4, 0)], 4);
+        assert!(active.junction((3, 0)).is_none());
+        assert_eq!(active.junction((3, 4)).unwrap().start, 4);
+        assert_eq!(active.junction((4, 0)).unwrap().start, 4);
         assert_eq!(
             records[generated].provenance,
             StraightSkeletonSupportProvenance2::SpliceArc {
@@ -344,15 +340,14 @@ fn generated_support_can_schedule_and_materialize_a_later_splice() {
     ];
     let mut active = ActiveShapePreservingCycle2 {
         supports: vec![0, 1],
-        pair_start: BTreeMap::from([((0, 1), 1), ((1, 0), 2)]),
-        pair_branch: BTreeMap::new(),
+        junctions: Vec::from([2, 1].map(Junction::at)),
     };
     // The upper branch of (0,1) here is reflex. Reversing both branch
     // selections on the same carriers gives a crescent whose two arcs vanish.
     for vanishing in [false, true] {
-        let mut cycle = active.clone();
+        let mut cycle = active.trial_copy().unwrap();
         if vanishing {
-            cycle.pair_start = BTreeMap::from([((0, 1), 2), ((1, 0), 1)]);
+            cycle.junctions.swap(0, 1);
         }
         let mut result_nodes = nodes.clone();
         let mut result_arcs = Vec::new();
@@ -489,11 +484,7 @@ fn generated_support_global_topology_retains_exact_provenance() {
             provenance: StraightSkeletonSupportProvenance2::SourceEdge { source_edge },
         })
         .collect::<Vec<_>>();
-    let mut active = ActiveShapePreservingCycle2 {
-        supports: vec![0, 1, 2, 3],
-        pair_start: BTreeMap::from([((3, 0), 0), ((0, 1), 1), ((1, 2), 2), ((2, 3), 3)]),
-        pair_branch: BTreeMap::new(),
-    };
+    let mut active = source_cycle(4).unwrap();
     let mut nodes = [
         Point2::new(r(0), r(0)),
         Point2::new(r(2), r(0)),
@@ -618,11 +609,7 @@ fn generated_splice_support_survives_and_materializes_a_later_edge_collapse() {
         })
         .collect::<Vec<_>>();
     let mut arcs = Vec::new();
-    let mut active = ActiveShapePreservingCycle2 {
-        supports: vec![0, 1, 2, 3],
-        pair_start: BTreeMap::from([((3, 0), 0), ((0, 1), 1), ((1, 2), 2), ((2, 3), 3)]),
-        pair_branch: BTreeMap::new(),
-    };
+    let mut active = source_cycle(4).unwrap();
     let splice = StraightSkeletonSpliceEvent2 {
         source_vertex: 0,
         left_source_edge: 3,
@@ -683,7 +670,7 @@ fn generated_splice_support_survives_and_materializes_a_later_edge_collapse() {
         }
     );
     assert_eq!(active.supports, vec![generated, 1, 2, 3]);
-    assert_eq!(active.pair_start[&(generated, 1)], event_node);
+    assert_eq!(active.junction((generated, 1)).unwrap().start, event_node);
     assert_eq!(arcs.len(), 3);
     assert!(arcs.iter().any(|arc| {
         arc.start_node() == splice_node

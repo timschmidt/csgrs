@@ -170,6 +170,13 @@ pub(super) fn sector(source: &Contour2) {
     );
     checked_row::<ShapePreservingSupport2, _>(3, 1, run);
     growing::<StraightSkeletonLocalArcEvent2, _>(run);
+    let graph = || source.straight_skeleton();
+    checked_row::<Junction, _>(3, 0, graph);
+    checked_row::<EdgeEventCandidate2, _>(3, 0, graph);
+    checked_row::<Option<usize>, _>(3, 0, graph);
+    growing::<EdgeEventCandidate2, _>(graph);
+    #[cfg(feature = "dispatch-trace")]
+    count_dispatch(36, 90, graph);
 }
 
 /// A smooth pair emits two independent vanish receipts at one common
@@ -292,6 +299,8 @@ pub(super) fn splice(source: &Contour2) {
     growing::<ShapePreservingSupportRecord2, _>(run);
     growing::<usize, _>(run);
     growing::<StraightSkeletonArc2, _>(run);
+    checked_row::<Junction, _>(count, 0, run);
+    growing::<Junction, _>(run);
     growing::<StraightSkeletonSpliceEvent2, _>(run);
     #[cfg(feature = "dispatch-trace")]
     count_dispatch(8, 37, run);
@@ -309,6 +318,17 @@ pub(super) fn squeeze(source: &Contour2) {
     growing::<StraightSkeletonGlobalContactEvent2, _>(run);
     #[cfg(feature = "dispatch-trace")]
     count_dispatch(96, 127, run);
+    // The six-edge notch splits into two four-edge children. Interrupt
+    // source, trial, contact selection and both children separately.
+    let graph = || source.straight_skeleton();
+    for skip in 0..2 {
+        checked_row::<Junction, _>(count, skip, graph);
+        checked_row::<Junction, _>(4, skip, graph);
+    }
+    checked_row::<RecordedTopologyEvent2, _>(1, 0, graph);
+    growing::<RecordedSqueezeEvent2, _>(graph);
+    #[cfg(feature = "dispatch-trace")]
+    count_dispatch(268, 290, graph);
 }
 
 /// At time one the two moving axes meet at (1,1). Refusing the only

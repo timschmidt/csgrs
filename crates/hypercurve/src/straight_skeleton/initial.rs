@@ -1,5 +1,5 @@
 //! Prepare an initial wavefront in source order. All rows are private to
-//! the attempt until complete. The adjacency maps still use BTreeMap.
+//! the attempt until complete.
 
 use super::*;
 use crate::policy::check_curve_work;
@@ -56,18 +56,16 @@ pub(super) fn source_nodes<'a>(
 
 /// Join each support to its predecessor in a nonempty source cycle.
 /// The junction starts at the node of the outgoing edge. No branch
-/// selector has yet been generated. Only the index row is fallible here.
+/// selector has yet been generated. Both rows must fit before publication.
 pub(super) fn source_cycle(count: usize) -> CurveResult<ActiveShapePreservingCycle2> {
     let mut supports = require_slots(workspace(count))?;
+    let mut junctions = require_slots(workspace(count))?;
     check_curve_work()?;
     supports.extend(0..count);
-    let pair_start = (0..count)
-        .map(|right| (((right + count - 1) % count, right), right))
-        .collect();
+    junctions.extend((0..count).map(Junction::at));
     Ok(ActiveShapePreservingCycle2 {
         supports,
-        pair_start,
-        pair_branch: BTreeMap::new(),
+        junctions,
     })
 }
 
