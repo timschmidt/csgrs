@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperlattice product status queries (2026-12-31)
+
+All `ProductSum2Facts<N>` queries take `&self`. Method calls borrow
+automatically. Pass a reference in fully qualified calls and update
+function pointer signatures. Store `known_zero_count()`,
+`known_nonzero_count()` and `unknown_zero_count()` in `usize`.
+The counts include all `N` entries, even above `u32::MAX`.
+
+| Previous product query | New name |
+| --- | --- |
+| `known_zero_mask()` | `known_zero_prefix_mask()` |
+| `known_nonzero_mask()` | `known_nonzero_prefix_mask()` |
+| `unknown_zero_mask()` | `unknown_zero_prefix_mask()` |
+
+Bit `i` still represents term `i` for `i < min(N, 64)`. Use
+`all_terms_known_zero()` to check every term, including the unmasked
+tail. The displacement and vector mask names are unchanged.
+
 ## Hyperlattice benchmark measurements (2026-12-31)
 
 Update Criterion filters and stored-result consumers for `mathbench`.

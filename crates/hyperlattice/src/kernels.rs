@@ -147,10 +147,14 @@ pub(crate) trait RealKernelExt: Sized {
 
     /// Delegate to Real::exact_rational_signed_product_sum_known_dyadic without local guards.
     ///
-    /// Every factor must currently be an exact rational with power-of-two denominator.
-    /// The scalar route assumes that contract; this adapter neither verifies it nor
-    /// returns a typed mismatch. Retained evidence must still apply to the actual factors;
-    /// active does not additionally require nonzero values.
+    /// Every factor must expose a rational value with power-of-two denominator.
+    /// A symbolic input can silently contribute only its rational scale. Recheck
+    /// the representation proof after replacing any input. Zero factors are valid.
+    ///
+    /// # Panics
+    ///
+    /// The scalar reducer can panic on an active non-dyadic factor even when the
+    /// final sum would cancel. This route has no typed admission failure.
     fn active_signed_product_sum2_known_dyadic<const TERMS: usize>(
         positive_terms: [bool; TERMS],
         terms: [[&Self; 2]; TERMS],
@@ -365,10 +369,14 @@ impl RealKernelExt for Real {
 
     /// Delegate to Real::exact_rational_signed_product_sum_known_dyadic without local guards.
     ///
-    /// Every factor must currently be an exact rational with power-of-two denominator.
-    /// The scalar route assumes that contract; this adapter neither verifies it nor
-    /// returns a typed mismatch. Retained evidence must still apply to the actual factors;
-    /// active does not additionally require nonzero values.
+    /// Every factor must expose a rational value with power-of-two denominator.
+    /// A symbolic input can silently contribute only its rational scale. Recheck
+    /// the representation proof after replacing any input. Zero factors are valid.
+    ///
+    /// # Panics
+    ///
+    /// The scalar reducer can panic on an active non-dyadic factor even when the
+    /// final sum would cancel. This route has no typed admission failure.
     #[inline]
     fn active_signed_product_sum2_known_dyadic<const TERMS: usize>(
         positive_terms: [bool; TERMS],

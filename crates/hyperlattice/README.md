@@ -202,8 +202,12 @@ policy that turns an orientation expression into a certified classification.
 `ProductSum2Facts::all_terms_known_zero` checks the whole packet, including
 terms beyond the 64-bit support masks. It returns true for an empty packet.
 A false result alone cannot decide whether the sum vanishes. Nonzero terms
-can cancel and some terms may have unknown status. The count accessors
-return only the low 32 bits. For larger counts, iterate over `term_zero`.
+can cancel and some terms may have unknown status. Queries borrow the
+packet. The three counts return `usize` and include every term.
+The `known_zero_prefix_mask`, `known_nonzero_prefix_mask` and
+`unknown_zero_prefix_mask` methods describe only the first 64 terms.
+For example, an unknown at index 64 contributes to `unknown_zero_count`
+even when `unknown_zero_prefix_mask()` is zero.
 
 ### Projective construction
 

@@ -11,8 +11,10 @@ use crate::{IntervalArithmetic, IntervalLatticeError, array_result};
 /// Any empty lane makes the whole product empty. With zero lanes, `new([])` is
 /// the singleton unit product, distinct from `empty()`. Coordinates are private
 /// and immutable; deserialization validates scalar values and canonicalizes.
-/// Replay uses the [source type](crate#replay-needs-the-source-type).
-/// An empty product carries no lane count.
+///
+/// For replay, keep the original scalar type (including any fixed-point scale)
+/// and lane count. In JSON, the empty set encodes as `null` for every lane
+/// count. The zero-lane unit product encodes as `[]`.
 ///
 /// Arithmetic treats operands independently, even when both references identify
 /// the same vector. Correlations lost by an enclosure are not reconstructed by a

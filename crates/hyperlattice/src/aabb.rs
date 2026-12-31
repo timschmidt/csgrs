@@ -19,13 +19,20 @@ pub struct Aabb {
 }
 
 impl Aabb {
-    /// Store the supplied corners unchanged; does not sort coordinates, prove mins<=maxs, or diagnose an inverted box.
+    /// Store the corners in the supplied order, including inverted bounds.
+    ///
+    /// A consumer that requires ordered bounds must establish
+    /// `mins[i] <= maxs[i]` on every axis under its comparison policy.
+    /// Structural equality alone cannot decide the order of distinct expressions.
     #[inline]
     pub const fn new(mins: Point3, maxs: Point3) -> Self {
         Self { mins, maxs }
     }
 
-    /// Construct coincident exact-zero corners, representing the degenerate origin bounds rather than a canonical empty-set sentinel.
+    /// Construct coincident zero corners at the origin.
+    ///
+    /// Use a separate absence state such as `Option<Aabb>` when an empty
+    /// collection has no extrema. A single point can have these bounds.
     #[inline]
     pub fn origin() -> Self {
         let zero = Real::zero();

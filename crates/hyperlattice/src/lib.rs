@@ -163,7 +163,7 @@ pub use hyperreal::DomainStatus;
 /// Distinguishes structurally constant expressions from those of unknown degree.
 ///
 pub use hyperreal::ExpressionDegree;
-/// Describes a known or estimated leading binary position for a nonzero scalar.
+/// Describes a leading binary position. Check `exact_msd` before treating it as exact.
 ///
 pub use hyperreal::MagnitudeBits;
 /// Supplies exact ratios for coordinates and transforms, including decimal fractions.
@@ -235,7 +235,7 @@ pub use algebra2::Displacement2Facts;
 /// Describes determinant support without deciding the orientation of a triangle.
 ///
 pub use algebra2::Orient2Facts;
-/// Keeps individual product zero statuses before any cancellation in the sum.
+/// Stores zero knowledge per product. Counts cover every term and masks cover the first 64.
 ///
 pub use algebra2::ProductSum2Facts;
 /// Infers a product’s zero status from structural facts about its factors.

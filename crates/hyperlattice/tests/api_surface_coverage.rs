@@ -25,19 +25,19 @@ use hyperlattice::{
     squared_distance2, squared_norm2, wedge2,
 };
 
-/// Check the last status independently of prefix masks and fixed-width counts.
-///
-/// The caller provides a nonempty packet of zeros. Only the final term changes.
+/// Change only the final term in a nonempty packet of zeros.
+/// Counts include that term even when prefix masks omit it.
 fn check_final_term<const N: usize>(packet: &mut ProductSum2Facts<N>) {
-    for status in [
-        ZeroKnowledge::Zero,
-        ZeroKnowledge::NonZero,
-        ZeroKnowledge::Unknown,
-    ] {
+    use ZeroKnowledge::{NonZero, Unknown, Zero};
+    for status in [Zero, NonZero, Unknown] {
         packet.term_zero[N - 1] = status;
+        assert_eq!(packet.term_zero(N - 1), status);
+        assert_eq!(packet.known_zero_count(), N - usize::from(status != Zero));
+        assert_eq!(packet.known_nonzero_count(), usize::from(status == NonZero));
+        assert_eq!(packet.unknown_zero_count(), usize::from(status == Unknown));
         assert_eq!(
             packet.all_terms_known_zero(),
-            status == ZeroKnowledge::Zero,
+            status == Zero,
             "{N} terms ending in {status:?}"
         );
     }
@@ -46,36 +46,156 @@ fn check_final_term<const N: usize>(packet: &mut ProductSum2Facts<N>) {
 /// Cover vacuous truth and a term outside the 64-bit support mask on every build.
 #[test]
 fn all_zero_terms_include_the_unmasked_tail() {
-    assert!(product_sum2_facts([]).all_terms_known_zero());
+    let empty = product_sum2_facts([]);
+    assert!(empty.all_terms_known_zero());
+    assert_eq!(empty.known_zero_count(), 0);
+    assert_eq!(empty.known_nonzero_count(), 0);
+    assert_eq!(empty.unknown_zero_count(), 0);
+    assert_eq!(empty.known_zero_prefix_mask(), 0);
+    assert_eq!(empty.known_nonzero_prefix_mask(), 0);
+    assert_eq!(empty.unknown_zero_prefix_mask(), 0);
     let mut packet = ProductSum2Facts::new([ZeroKnowledge::Zero; 65]);
     check_final_term(&mut packet);
-    assert_eq!(packet.known_zero_mask(), u64::MAX);
-    assert_eq!(packet.unknown_zero_mask(), 0);
+    assert_eq!(packet.known_zero_prefix_mask(), u64::MAX);
+    assert_eq!(packet.unknown_zero_prefix_mask(), 0);
     assert_eq!(packet.unknown_zero_count(), 1);
 }
 
-/// Reproduce the first length at which a u32 zero count wraps to zero.
-///
-/// Run on an optimized 64-bit host. Reserve room for two packet-sized
-/// temporaries and 4 MiB of stack overhead in addition to the boxed input.
-/// Even optimized callers can copy the packet for the by-value receiver.
+/// Pass only the box to a worker whose requested stack is smaller
+/// than the array. All queries must borrow the existing allocation.
+#[test]
+fn product_status_queries_borrow_the_packet() {
+    let mut packet = Box::new(ProductSum2Facts {
+        term_zero: [ZeroKnowledge::Zero; 256 << 10],
+    });
+    std::thread::Builder::new()
+        .stack_size(128 << 10)
+        .spawn(move || {
+            check_final_term(std::hint::black_box(&mut *packet));
+            assert_eq!(packet.known_zero_prefix_mask(), u64::MAX);
+            assert_eq!(packet.known_nonzero_prefix_mask(), 0);
+            assert_eq!(packet.unknown_zero_prefix_mask(), 0);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Exercise the first length above u32::MAX. Keep the large stack
+/// reservation for by-value construction only. Run all queries on
+/// the ordinary test thread after joining the builder.
 #[cfg(all(target_pointer_width = "64", not(debug_assertions)))]
 #[test]
-#[ignore = "requires 4 GiB of heap and over 8 GiB of address space for the stack"]
+#[ignore = "requires 4 GiB of heap and over 8 GiB of address space for construction"]
 fn all_zero_terms_beyond_u32_count() {
+    use ZeroKnowledge::{NonZero, Unknown, Zero};
     /// First term count outside the u32 range.
     const TERMS: usize = u32::MAX as usize + 1;
-    std::thread::Builder::new()
+    let mut packet = std::thread::Builder::new()
         .stack_size(2 * size_of::<ProductSum2Facts<TERMS>>() + (4 << 20))
         .spawn(|| {
-            let mut packet = Box::new(ProductSum2Facts {
-                term_zero: [ZeroKnowledge::Zero; TERMS],
-            });
-            check_final_term(std::hint::black_box(&mut *packet));
+            Box::new(ProductSum2Facts {
+                term_zero: [Zero; TERMS],
+            })
         })
         .expect("reserve the wide-packet stack")
         .join()
-        .expect("check the wide packet");
+        .expect("construct the wide packet");
+    check_final_term(std::hint::black_box(&mut *packet));
+    packet.term_zero.fill(NonZero);
+    assert_eq!(std::hint::black_box(&*packet).known_nonzero_count(), TERMS);
+    packet.term_zero.fill(Unknown);
+    assert_eq!(std::hint::black_box(&*packet).unknown_zero_count(), TERMS);
+}
+
+/// Preserve supplied endpoints even when inverted on two axes. Coincident
+/// origin corners are a valid stored pair. No consumer order test runs here.
+#[test]
+fn raw_box_stores_unsorted_and_coincident_corners() {
+    let mins = Point3::new(r(2), r(-1), r(4));
+    let maxs = Point3::new(r(1), r(3), r(-3));
+    let bounds = hyperlattice::Aabb::new(mins.clone(), maxs.clone());
+    assert_eq!(bounds.mins, mins);
+    assert_eq!(bounds.maxs, maxs);
+    assert_eq!(
+        hyperlattice::Aabb::origin(),
+        hyperlattice::Aabb::new(Point3::origin(), Point3::origin())
+    );
+}
+
+/// Cover all 81 four-factor support patterns. The table rows and columns
+/// are zero, nonzero and unresolved in that order. Two nonzero products
+/// leave cancellation open, even for identical displacements.
+#[test]
+fn orientation_support_uses_both_factors_of_each_product() {
+    use ZeroKnowledge::{NonZero, Unknown, Zero};
+    let values = [r(0), r(1), unknown_zero()];
+    let product = [
+        [Zero; 3],
+        [Zero, NonZero, Unknown],
+        [Zero, Unknown, Unknown],
+    ];
+    #[cfg(feature = "hyperreal-dispatch-trace")]
+    let recording = {
+        hyperreal::dispatch_trace::reset();
+        hyperreal::dispatch_trace::recording_scope()
+    };
+
+    for pattern in 0..81 {
+        let [x, y, u, v] = [1, 3, 9, 27].map(|divisor| pattern / divisor % 3);
+        let facts = hyperlattice::Orient2Facts::from_displacements(
+            [&values[x], &values[y]],
+            [&values[u], &values[v]],
+        );
+        let terms = [product[x][v], product[y][u]];
+        let zero = match terms {
+            [Zero, Zero] => Some(true),
+            [NonZero, Zero] | [Zero, NonZero] => Some(false),
+            _ => None,
+        };
+        assert_eq!(facts.determinant_terms.term_zero, terms);
+        assert_eq!(facts.known_zero(), zero);
+        assert_eq!(facts.known_nonzero(), zero.map(|value| !value));
+    }
+
+    #[cfg(feature = "hyperreal-dispatch-trace")]
+    {
+        drop(recording);
+        let counts = hyperreal::dispatch_trace::take_trace();
+        assert_eq!(counts.operation_count("real", "zero_status"), 81 * 8);
+        assert_eq!(
+            counts.path_count("real", "zero_status", "scaled-computable"),
+            27 * 8
+        );
+        assert_eq!(
+            counts.path_count("hyperlattice_algebra2", "helper", "product-term2-facts"),
+            81 * 2
+        );
+        assert_eq!(
+            counts.path_count("hyperlattice_algebra2", "helper", "product-sum2-facts"),
+            81
+        );
+    }
+}
+
+/// Only a fresh snapshot can consume the proof learned after refinement.
+/// The first product changes from unknown to nonzero. A zero factor
+/// decides the second product even before that proof becomes available.
+#[test]
+fn product_status_snapshot_survives_scalar_refinement() {
+    use ZeroKnowledge::{NonZero, Unknown, Zero};
+    let value = unknown_zero();
+    let (one, zero) = (r(1), r(0));
+    let terms = [[&one, &value], [&value, &zero]];
+    let before = product_sum2_facts(terms);
+    assert_eq!(before.term_zero, [Unknown, Zero]);
+    assert_eq!(
+        value.refine_sign_until(-128),
+        Some(hyperlattice::RealSign::Negative)
+    );
+    let after = product_sum2_facts(terms);
+    assert_eq!(after.term_zero, [NonZero, Zero]);
+    assert_eq!(before.term_zero, [Unknown, Zero]);
 }
 
 /// Check product/support fact truth tables, truncated masks, and fixed exact 2D expressions.
@@ -115,9 +235,9 @@ fn algebra_fact_packets_cover_zero_nonzero_unknown_and_large_masks() {
     assert_eq!(product_facts.term_zero(0), ZeroKnowledge::Zero);
     assert_eq!(product_facts.term_zero(1), ZeroKnowledge::NonZero);
     assert_eq!(product_facts.term_zero(2), ZeroKnowledge::Unknown);
-    assert_eq!(product_facts.known_zero_mask(), 0b001);
-    assert_eq!(product_facts.known_nonzero_mask(), 0b010);
-    assert_eq!(product_facts.unknown_zero_mask(), 0b100);
+    assert_eq!(product_facts.known_zero_prefix_mask(), 0b001);
+    assert_eq!(product_facts.known_nonzero_prefix_mask(), 0b010);
+    assert_eq!(product_facts.unknown_zero_prefix_mask(), 0b100);
     assert_eq!(product_facts.known_zero_count(), 1);
     assert_eq!(product_facts.known_nonzero_count(), 1);
     assert_eq!(product_facts.unknown_zero_count(), 1);
@@ -128,9 +248,12 @@ fn algebra_fact_packets_cover_zero_nonzero_unknown_and_large_masks() {
     statuses[63] = ZeroKnowledge::Unknown;
     statuses[64] = ZeroKnowledge::Zero;
     let large = ProductSum2Facts::new(statuses);
-    assert_eq!(large.known_zero_mask(), 1);
-    assert_eq!(large.known_nonzero_mask(), u64::MAX ^ 1 ^ (1_u64 << 63));
-    assert_eq!(large.unknown_zero_mask(), 1_u64 << 63);
+    assert_eq!(large.known_zero_prefix_mask(), 1);
+    assert_eq!(
+        large.known_nonzero_prefix_mask(),
+        u64::MAX ^ 1 ^ (1_u64 << 63)
+    );
+    assert_eq!(large.unknown_zero_prefix_mask(), 1_u64 << 63);
     assert_eq!(large.known_zero_count(), 2);
     assert_eq!(large.known_nonzero_count(), 62);
     assert_eq!(large.unknown_zero_count(), 1);
@@ -166,9 +289,9 @@ fn algebra_fact_packets_cover_zero_nonzero_unknown_and_large_masks() {
     assert_eq!(degenerate.known_nonzero(), Some(false));
     assert_eq!(degenerate.known_axis_pair(), None);
 
-    let undecidable = hyperlattice::Orient2Facts::from_displacements([&one, &one], [&two, &two]);
-    assert_eq!(undecidable.known_zero(), None);
-    assert_eq!(undecidable.known_nonzero(), None);
+    let unresolved = hyperlattice::Orient2Facts::from_displacements([&one, &one], [&two, &two]);
+    assert_eq!(unresolved.known_zero(), None);
+    assert_eq!(unresolved.known_nonzero(), None);
 
     let a = [r(1), r(2)];
     let b = [r(4), r(6)];

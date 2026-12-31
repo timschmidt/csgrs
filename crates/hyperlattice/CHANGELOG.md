@@ -4,6 +4,11 @@
 
 ### Breaking
 
+- `ProductSum2Facts` queries borrow the packet. The three count methods
+  return `usize` to cover all stored terms. Mask methods include `prefix`
+  in their names to identify their 64-term scope. See the
+  [product status migration](../../docs/MIGRATIONS.md#hyperlattice-product-status-queries-2026-12-31).
+
 - Use `BlasResult` for both ordinary and checked arithmetic. Removed
   `CheckedBlasResult`. Ordinary `Matrix4` division by a translated
   diagonal scale now permits scalar refinement for owned operands
@@ -122,7 +127,7 @@
   Both checked normalizations still have to succeed.
 
 - `ProductSum2Facts::all_terms_known_zero` now recognizes all-zero packets
-  longer than `u32::MAX`. The count accessors retain their `u32` return type.
+  longer than `u32::MAX`. Counts no longer wrap at 2³².
 
 - Shared-scale point and vector constructors decline arrays longer than 128
   coordinates. These could panic in checked builds or produce incomplete

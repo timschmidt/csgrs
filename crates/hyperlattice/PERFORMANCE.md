@@ -932,11 +932,15 @@ HYPERLATTICE_SKIP_BENCHMARK_REPORTS=1 cargo test --locked --bench api_dispatch_t
 
 The [API tests](tests/api_surface_coverage.rs) check empty product packets
 and vary the final status of a 65-term packet beyond the prefix mask.
-The full-width test repeats the three cases at 2³² terms on optimized
-64-bit builds. It is opt-in because the packet alone occupies 4 GiB on
-the tested host. The by-value call can also copy the packet to the stack.
-The test reserves a worker stack of two packet sizes plus 4 MiB. Allow
-for both allocations and the rest of the process before running it.
+The ordinary suite also passes a boxed 256 KiB packet to a worker
+with a requested stack of 128 KiB. Its queries borrow the packet.
+
+On optimized 64-bit builds, the opt-in test varies the last of 2³² terms
+and checks each count at 2³². The packet alone occupies 4 GiB on the
+tested host. To accommodate possible temporaries during construction,
+the builder reserves a stack of two packet sizes plus 4 MiB. The test
+joins the builder before querying the packet on the ordinary test thread.
+Allow space for the heap, builder stack and the rest of the process.
 
 ```sh
 cargo test --locked --release --test api_surface_coverage -- --ignored --exact all_zero_terms_beyond_u32_count

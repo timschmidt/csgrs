@@ -19555,3 +19555,84 @@ digest `0582eb9874015ed2b1435635639a16d2276afd3bdcfd1207c8840c44c390b6fa`).
 - Whole-file SHA-256 `crates/hyperlattice/fuzz/fuzz_targets/vector_ops.rs` `88a01a7f326221310b46f859b504e474b92ac73a41f502ddad68dd54ffb4369b`
 - Whole-file SHA-256 `crates/hyperlattice/fuzz/support.rs` `5106f2b13678124d04edcda4423f26be3f06cfe8d1de1bda0ac4d54e4881a7ae`
 - Whole-file SHA-256 `crates/hyperlattice/src/error.rs` `aa93b313c5c55547eb9187613bcb96bffa31518fd289fd76619ef46e85f795e8`
+
+## Hyperlattice product status queries (31 December 2026)
+
+Read six complete Hyperlattice files against parent
+`64e49a00ef776e1be83da521640328d662433df6`. Rechecked the changed
+replay paragraphs and their codecs against the previously reviewed
+Hyperlattice Interval vector and matrix versions. Explicit versions now
+match 60 of 82 Hyperlattice sources, all 71 Hyperlattice Interval sources
+and 1,253 of 3,661 Rust files in the repository.
+
+### Counting and borrowing
+
+- Hyperlattice owns product support (P3–P5, P35). On this 64-bit host
+  each uniform array of 2³² statuses gave three zero counts on the
+  parent. The independent whole-array zero test already distinguished
+  the zero case. An unoptimized caller querying a boxed 256 KiB packet
+  also overflowed a worker stack requested at 128 KiB.
+- Queries now borrow the array. Each count fits in `usize` because a
+  matching subset has at most `TERMS` members. The three renamed prefix
+  masks stop at 64. Updated callers directly. The small-stack probe
+  passed and each corresponding count reached 4,294,967,296 with the
+  other two zero. Inline construction and explicit copies still scale
+  with length. The optimized test allocates 4 GiB on this host and
+  reserves another 8 GiB plus 4 MiB of stack for the builder. It joins
+  the builder before querying and retains the original tail mutations.
+- Checked 81 displacement patterns against an independent factor table,
+  including cancellation left undecided. Reviewed query order and
+  asserted 648 scalar queries, 216 scaled-computable visits, 162 term
+  calls and 81 sums. Refining an opaque difference changes only fresh
+  snapshots. A zero factor decides the other product throughout.
+  The private dyadic reducer requires prior representation evidence.
+  Violations can panic or use only the rational scale of a symbolic
+  input. No new runtime validation was added.
+- Raw boxes retain inverted or coincident corners. Checked the distinct
+  mesh bounds path and downstream empty and undecided outcomes. An
+  origin pair carries no evidence that a consumer has ordered bounds.
+- Both inlined interval pages left literal `crate` destinations in
+  public and private all-feature HTML. Documented scalar scale and
+  missing dimensions directly. Added the failing fragment URL to
+  the link checker tests. Stable sibling builds passed for both crates
+  in both views, with the existing private trait repair restoring 114
+  links. The standalone nightly pages passed without that repair.
+
+### Checks and limits
+
+- Formatting, focused Clippy, 173 default and 185 all-feature results
+  including doctests, 31 interval results and 28 downstream Hyperlimit
+  and csgrs tests passed. Rust 1.95 passed 12 API tests. Direct optimized
+  rustc tests against the release library passed 12 ordinary cases and
+  the opt-in wide case separately. The debug dispatch report matched
+  the parent and checked-in bytes. No throughput claim follows.
+- Nightly checked 168 local fields in each feature configuration.
+  Public derived checks covered 107 and 109 methods, ordinary private
+  checks 232 and 236 including exports. Hidden inventories had 140
+  and 142 raw derived gaps. The rendered checks left 15 hidden
+  `Eq::assert_fields_are_eq` signatures per build without inline prose.
+  Verified their separate generated notes. Checked public and private
+  query signatures, private kernel and tracing contracts, and the API
+  test inventory. All 22 library and 12 integration tests were
+  documented and passed. All 13 integration cases with debug assertions
+  disabled were documented.
+- The scan found literal docs on 104,404 of 106,388 declarations and all
+  1,301 locals. The remaining declarations use 1,981 inner comments and
+  three README inclusions. All 115 integration digests matched. Budget,
+  114 audit and archive tests and scope checks passed. The CORE report
+  agrees with the archived 40 failures, four controls, R9 and T5.
+  No new CORE run or full workflow run.
+
+Local evidence branch `rustdoc-planar-20261231` at
+`37e40f1c9d6efa36c5d3d68fad95f8518d5715eb` retains
+`docs/evidence/2026-12-31-planar` (77 files, 326,603 bytes,
+digest `2a47a902e72991b05e92ba250fc82ddec8a82b9c096d3fc2cfbf8d2f4f7f9399`).
+
+- Whole-file SHA-256 `crates/hyperlattice/src/aabb.rs` `df273ee709f7f82a4351f8b328ab98aafee9a815feefab0305a36962d71e263c`
+- Whole-file SHA-256 `crates/hyperlattice/src/algebra2.rs` `f39857a2bed23974e886f147dcf210bd2bca578b6551945026654be29882ae1a`
+- Whole-file SHA-256 `crates/hyperlattice/src/kernels.rs` `c3a28cfad4b954b691da2b635aae4194e73b8491995425cb10fc79d17c5a10df`
+- Whole-file SHA-256 `crates/hyperlattice/src/trace.rs` `8b3c7c10c70d3c2fb62c5e1416f0dc2c8909e487b72a65c5676a5fcf9d004809`
+- Whole-file SHA-256 `crates/hyperlattice/src/lib.rs` `e8773d1d6131f9d3798fc88448ee1939da220d6d63152e70f4966ae95933d28a`
+- Whole-file SHA-256 `crates/hyperlattice/tests/api_surface_coverage.rs` `1834349cd935159cda761022d15c407c8c2eb4062ead7b279c4c0edd8d2ab4e4`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/vector.rs` `1141ef5fc4eafad02decf845aa6160e2c147aeec0e9cc3133b2f4443e61f6380`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/matrix.rs` `a0792af90fd544777bd9d74b72bb01e04566edfbda1a55bcbdcc3ef74964ee25`

@@ -11,9 +11,9 @@
 //! revalidating consistency. Recompute facts after changing the represented inputs.
 //! Existing scalar cached proofs can strengthen later queries.
 //!
-//! Product-sum masks expose only the first 64 terms. Counts retain the low 32 bits.
-//! The all-zero query checks the statuses directly. Fixed array shapes
-//! do not bound nested scalar work, coefficient growth, or retained memory. Expression
+//! Product-sum masks expose only the first 64 terms. Counts and the all-zero
+//! query cover the whole packet. Fixed array shapes do not bound nested
+//! scalar work, coefficient growth, or retained memory. Expression
 //! construction uses the lattice RealKernelExt path, whose definite-zero pruning is
 //! narrower than the zero_status queries used by the fact producers.
 
@@ -70,10 +70,24 @@ impl ProductTerm2Facts {
 ///
 /// All-zero terms imply a zero sum, but nonzero terms may cancel. Fields and new()
 /// accept caller-provided statuses without binding them to factors or checking proofs.
-/// Masks cover the first 64 terms. Counts scan all terms and truncate above
-/// `u32::MAX`. Use [`Self::all_terms_known_zero`] to test the whole packet, or
-/// iterate over the `term_zero` field for a full-width count.
-/// An empty packet has zero masks/counts and reports all terms known zero.
+/// Queries borrow the packet. Each count covers all `TERMS` entries and fits
+/// in `usize`. Prefix masks cover indices 0 through 63 when present. Use
+/// [`Self::all_terms_known_zero`] or a count for a whole-packet check.
+/// An empty packet has zero masks and counts and passes the all-zero test.
+///
+/// The status array is stored inline. Constructing or copying the packet
+/// by value can still require space proportional to `TERMS`.
+///
+/// ```
+/// use hyperlattice::{ProductSum2Facts, ZeroKnowledge};
+///
+/// let mut statuses = [ZeroKnowledge::Zero; 65];
+/// statuses[64] = ZeroKnowledge::Unknown;
+/// let facts = ProductSum2Facts::new(statuses);
+/// assert_eq!(facts.known_zero_prefix_mask(), u64::MAX);
+/// assert_eq!(facts.unknown_zero_count(), 1);
+/// assert!(!facts.all_terms_known_zero());
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProductSum2Facts<const TERMS: usize> {
     /// One status per product in original order; all TERMS entries are retained even though masks expose at most 64.
@@ -106,62 +120,60 @@ impl<const TERMS: usize> ProductSum2Facts<TERMS> {
         Self { term_zero }
     }
 
-    /// Return the stored status at index.
+    /// Return the recorded status of one term, including terms beyond the mask.
     ///
     /// # Panics
     ///
-    /// Panics when index>=TERMS, including every index for an empty packet.
-    pub const fn term_zero(self, index: usize) -> ZeroKnowledge {
+    /// Panics if `index >= TERMS`, including every index for an empty packet.
+    pub const fn term_zero(&self, index: usize) -> ZeroKnowledge {
         self.term_zero[index]
     }
 
-    /// Return bits for stored Zero statuses, only at term indices 0..min(TERMS,64); later terms are omitted.
-    pub fn known_zero_mask(self) -> u64 {
-        term_mask(self.term_zero, ZeroKnowledge::Zero)
+    /// Set bit `i` for each known zero among the first 64 terms.
+    pub fn known_zero_prefix_mask(&self) -> u64 {
+        term_prefix_mask(&self.term_zero, ZeroKnowledge::Zero)
     }
 
-    /// Return bits for stored NonZero statuses, only at term indices 0..min(TERMS,64); later terms are omitted.
-    pub fn known_nonzero_mask(self) -> u64 {
-        term_mask(self.term_zero, ZeroKnowledge::NonZero)
+    /// Set bit `i` for each known nonzero among the first 64 terms.
+    pub fn known_nonzero_prefix_mask(&self) -> u64 {
+        term_prefix_mask(&self.term_zero, ZeroKnowledge::NonZero)
     }
 
-    /// Return bits for stored Unknown statuses, only at term indices 0..min(TERMS,64); later terms are omitted.
-    pub fn unknown_zero_mask(self) -> u64 {
-        term_mask(self.term_zero, ZeroKnowledge::Unknown)
+    /// Set bit `i` for each unresolved zero test among the first 64 terms.
+    pub fn unknown_zero_prefix_mask(&self) -> u64 {
+        term_prefix_mask(&self.term_zero, ZeroKnowledge::Unknown)
     }
 
-    /// Count stored Zero statuses across all TERMS entries, then cast usize to u32; counts above u32::MAX truncate, unlike the first-64-term masks.
-    pub fn known_zero_count(self) -> u32 {
+    /// Count known zeros across the whole array, including terms after index 63.
+    pub fn known_zero_count(&self) -> usize {
         self.term_zero
-            .into_iter()
-            .filter(|status| matches!(status, ZeroKnowledge::Zero))
-            .count() as u32
+            .iter()
+            .filter(|&&s| s == ZeroKnowledge::Zero)
+            .count()
     }
 
-    /// Count stored NonZero statuses across all TERMS entries, then cast usize to u32; counts above u32::MAX truncate, unlike the first-64-term masks.
-    pub fn known_nonzero_count(self) -> u32 {
+    /// Count known nonzeros across the whole array, even when their sum cancels.
+    pub fn known_nonzero_count(&self) -> usize {
         self.term_zero
-            .into_iter()
-            .filter(|status| matches!(status, ZeroKnowledge::NonZero))
-            .count() as u32
+            .iter()
+            .filter(|&&s| s == ZeroKnowledge::NonZero)
+            .count()
     }
 
-    /// Count stored Unknown statuses across all TERMS entries, then cast usize to u32; counts above u32::MAX truncate, unlike the first-64-term masks.
-    pub fn unknown_zero_count(self) -> u32 {
+    /// Count unresolved zero tests across the whole array without refining them.
+    pub fn unknown_zero_count(&self) -> usize {
         self.term_zero
-            .into_iter()
-            .filter(|status| matches!(status, ZeroKnowledge::Unknown))
-            .count() as u32
+            .iter()
+            .filter(|&&s| s == ZeroKnowledge::Unknown)
+            .count()
     }
 
     /// Return true when every stored status is [`ZeroKnowledge::Zero`].
     /// This includes the empty packet.
     ///
-    /// Scans in order until a nonzero or unknown status occurs, independent of
-    /// mask and count widths. A false result leaves the sum undecided because
-    /// terms may cancel. No factor is queried again. The by-value receiver
-    /// can require a stack copy of the packet even for a boxed input.
-    pub fn all_terms_known_zero(self) -> bool {
+    /// Stops at the first nonzero or unknown status without querying factors.
+    /// A false result alone does not prove a nonzero sum because terms may cancel.
+    pub fn all_terms_known_zero(&self) -> bool {
         self.term_zero
             .iter()
             .all(|status| *status == ZeroKnowledge::Zero)
@@ -291,14 +303,13 @@ impl Displacement2Facts {
     }
 }
 
-/// Scan only indices below min(TERMS,64), setting bit i when its stored status equals needle.
+/// Record matches for `needle` in the low 64 positions, in array order.
 ///
 /// No shifts beyond u64 width occur. Later terms are deliberately absent from the
 /// mask, so a zero mask is not an all-terms statement for arrays longer than 64.
-fn term_mask<const TERMS: usize>(statuses: [ZeroKnowledge; TERMS], needle: ZeroKnowledge) -> u64 {
+fn term_prefix_mask(statuses: &[ZeroKnowledge], needle: ZeroKnowledge) -> u64 {
     let mut mask = 0;
-    let limit = TERMS.min(64);
-    for (index, status) in statuses.into_iter().enumerate().take(limit) {
+    for (index, &status) in statuses.iter().take(u64::BITS as usize).enumerate() {
         if status == needle {
             mask |= 1_u64 << index;
         }
@@ -372,7 +383,7 @@ pub fn product_term2_facts(term: [&Real; 2]) -> ProductTerm2Facts {
 ///
 /// No products or sum are constructed. This is support metadata for choosing algebra
 /// paths, not a test for cancellation or the sign of a sum. Empty input returns an
-/// empty packet; masks/counts retain the limits documented on ProductSum2Facts.
+/// empty packet. The returned [`ProductSum2Facts`] retains every status inline.
 pub fn product_sum2_facts<const TERMS: usize>(
     terms: [[&Real; 2]; TERMS],
 ) -> ProductSum2Facts<TERMS> {
@@ -553,8 +564,8 @@ mod tests {
         let facts = product_sum2_facts([[&zero, &two], [&one, &three]]);
         assert_eq!(facts.term_zero(0), ZeroKnowledge::Zero);
         assert_eq!(facts.term_zero(1), ZeroKnowledge::NonZero);
-        assert_eq!(facts.known_zero_mask(), 0b01);
-        assert_eq!(facts.known_nonzero_mask(), 0b10);
+        assert_eq!(facts.known_zero_prefix_mask(), 0b01);
+        assert_eq!(facts.known_nonzero_prefix_mask(), 0b10);
         assert_eq!(facts.unknown_zero_count(), 0);
         assert!(!facts.all_terms_known_zero());
     }
@@ -599,7 +610,7 @@ mod tests {
 
     /// Check the exact squared norm of supplied (3,4) components is 25; the test does not measure or assert cache reuse.
     #[test]
-    fn squared_norm2_reuses_cached_displacement() {
+    fn squared_norm2_uses_supplied_displacement() {
         let dx = s(3);
         let dy = s(4);
 

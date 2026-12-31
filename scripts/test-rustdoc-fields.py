@@ -80,7 +80,8 @@ class RenderedLinkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing a crate index"):
                 check_crate(crate)
             index = crate / "index.html"
-            for target in ("guide.md", "self", BLOB + "missing.md"):
+            # Inlined interval types once retained this literal crate-relative URL.
+            for target in ("guide.md", "self", "crate#replay-needs-the-source-type", BLOB + "missing.md"):
                 with self.subTest(target=target):
                     index.write_text(f'<a href="{target}">guide</a>')
                     self.assertEqual(len(check_crate(crate, repo)[1]), 1)
