@@ -116,6 +116,27 @@ impl Extended {
     /// branches around zero. Zero-only input returns EmptyDomain; crossing or
     /// touching zero reports Partial. Unattained zero limits can enter the
     /// closed enclosure. Empty maps to empty with Complete local coverage.
+    ///
+    /// Finite ends round outward to multiples of `2^precision`. A coarse grid
+    /// can close the gap between two rays. Both branches and normalization
+    /// draw on the same size and work limits.
+    ///
+    /// ```
+    /// use hyperinterval::{DomainCoverage, DyadicBudget, DyadicInterval, ExtendedInterval, SignSet};
+    ///
+    /// let x = ExtendedInterval::from_finite(DyadicInterval::new((-2).into(), 2.into(), 0)?);
+    /// let mut budget = DyadicBudget::new(256, 100_000);
+    /// // At half-unit spacing, the rays end at -1/2 and start at 1/2.
+    /// let fine = x.reciprocal(-1, &mut budget)?;
+    /// assert_eq!(fine.domain, DomainCoverage::Partial);
+    /// assert_eq!(fine.range.signs(), SignSet::Nonzero);
+    /// assert_eq!(fine.range.hull(&mut budget)?.signs(), SignSet::Mixed);
+    /// // At unit spacing, both closed enclosures reach zero.
+    /// let coarse = x.reciprocal(0, &mut budget)?;
+    /// assert_eq!(coarse.domain, DomainCoverage::Partial);
+    /// assert_eq!(coarse.range.components(), &[ExtendedInterval::entire()]);
+    /// # Ok::<(), hyperinterval::IntervalError>(())
+    /// ```
     pub fn reciprocal(
         &self,
         precision: i32,

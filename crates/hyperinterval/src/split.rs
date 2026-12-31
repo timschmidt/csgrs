@@ -22,8 +22,13 @@ enum State<I: FiniteRealInterval> {
 /// A normalized union of at most two closed extended real intervals.
 /// Components are nonempty, sorted and strictly separated. Touching components
 /// merge. Infinity is a bound direction, never a member. The container itself
-/// allocates nothing and is Copy when its backend is Copy. Two-component
-/// construction and validated replay are currently provided for dyadic data.
+/// allocates nothing and is Copy when its backend is Copy.
+///
+/// With `serde`, empty and connected sets replay through the receiving backend.
+/// Use the same endpoint type and scale on both sides. Only dyadic sets admit
+/// two components. Replay rejects empty, reversed, touching or overlapping
+/// pairs. The exact order check uses a fresh maximum dyadic budget. Callers
+/// must limit input size and retain any domain coverage separately.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IntervalSet2<I: FiniteRealInterval> {
     /// Canonical component count with inline storage for its payload.
@@ -183,32 +188,24 @@ mod dyadic {
             })
         }
     }
-    #[cfg(feature = "serde")]
-    impl<'de> serde::Deserialize<'de> for Set {
-        /// Canonicalize an empty singleton encoding and reject invalid component pairs.
-        /// Callers own parsing limits. Ordering uses a fresh comparison budget.
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            use serde::de::Error;
-            match State::<DyadicInterval>::deserialize(deserializer)? {
-                State::Empty => Ok(Self::empty()),
-                State::One(x) => Ok(Self::from_interval(x)),
-                State::Two([a, b]) => {
-                    // Validate canonical ordering without materializing a hull
-                    // or an exponent-sized alignment. Parsing bounds remain
-                    // caller-owned, as for the finite dyadic deserializer.
-                    let mut budget = DyadicBudget::new(u64::MAX, u64::MAX);
-                    if !a
-                        .strictly_left_of(&b, &mut budget)
-                        .map_err(D::Error::custom)?
-                    {
-                        return Err(D::Error::custom(
-                            "split components must be nonempty, sorted and strictly disjoint",
-                        ));
-                    }
-                    Ok(Self {
-                        state: State::Two([a, b]),
-                    })
-                }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, I: FiniteRealInterval + serde::Deserialize<'de>> serde::Deserialize<'de>
+    for IntervalSet2<I>
+{
+    /// Recheck each component and collapse an empty single component.
+    /// A pair must already be in canonical order on a supported backend.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match State::<I>::deserialize(deserializer)? {
+            State::Empty => Ok(Self::empty()),
+            State::One(x) => Ok(Self::from_interval(x)),
+            #[cfg(feature = "dyadic")]
+            State::Two(pair) => {
+                I::validate_split_replay(&pair)?;
+                Ok(Self {
+                    state: State::Two(pair),
+                })
             }
         }
     }

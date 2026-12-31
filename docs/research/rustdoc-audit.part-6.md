@@ -18647,3 +18647,89 @@ digest `4a8440f0f7e1835ae266e47ecacb1227f1e96c96052a78bb36d7cbda32f52b5b`).
 - Whole-file SHA-256 `crates/hyperinterval/conformance/alumina_clock.rs` `6efc824f8498ac8582471e1b40acad4308b0ac4b44852d0ab56d96b2939ce920`
 - Whole-file SHA-256 `crates/hyperinterval/conformance/alumina_q30.rs` `c4cd10dd0e5ca53ec0ca91a5a3686f7b958168a6dd0068a013a9177a1234d94c`
 - Whole-file SHA-256 `crates/hyperinterval/src/bounds.rs` `5380b84751258249c088ec8f36d42de843ba0c37bf0912d5072c40520041f1dc`
+
+## Connected replay and split division (31 December 2026)
+
+### Review and regression
+
+Reviewed the 21 Hyperinterval files below against
+`485a9c6d540f820c0cc19415c40dcc01dfbc1ce0` and the resulting
+versions. Hyperinterval owns endpoint validation, set normalization,
+local coverage and resource refusal (P1, P5, P6, P11, P35, P37, P38).
+
+- `IntervalSet2` could serialize fixed, rational and IEEE sets but
+  lacked a reader for them. The new generic and concrete tests gave
+  E0277 on the parent. Repeated with the final tests and just
+  `fixed,serde` on 1.88 before and after applying the source patch.
+  A single reader now reuses checked connected ingress and collapses
+  empty components. Only dyadic pairs can pass the strict order check.
+  Touching, reversed, overlapping and empty pairs fail. Preserve the
+  receiving grid, parsing limits and earlier domain receipts separately.
+- Checked the sealed implementations, shape and sign states,
+  comparison order, inclusion and normalization against the finite
+  and extended consumers. The cell oracle covers endpoints and open
+  cells. The overlap sweep checks all pairs of 112 unions. The division
+  oracle uses independent rational corners and one-sided limits on
+  each sign branch. A zero-only divisor takes precedence over an empty
+  numerator. The new reciprocal example shows how the rays for
+  `[-2, 2]` merge on a unit grid with coverage still partial.
+- Reviewed the bisection, zero, product, affine, measurement and power
+  fixtures against signed integer expectations, exact rational bounds,
+  exponent repair, failure precedence, work cutoffs and retry. The
+  split generator uses distinct base-five digits for its two shapes.
+  Exercised 1,500 fixed inputs through the actual driver including
+  replay and continued set queries. The division probe completed
+  540 samples of 1,024 images. No comparative performance claim.
+
+### Checks
+
+- All 364 native library and integration tests and 28 doctests passed.
+  The overlapping twelve suites passed 81 tests each in debug,
+  release and the Rust 1.95 real portfolio, and 73 on the 1.88
+  primitive portfolio. Five reduced Serde builds passed private docs
+  and 21 test executions. Two 1.88 Thumb configurations compiled.
+  Separate consumers exchanged a fixed ray, a rational third with
+  negative sign, a binary32 subnormal and binary64 extremes in both
+  directions with dyadic support on and off. Values, signs and bytes
+  matched. Formatting and focused Clippy passed.
+- WASI passed 332 tests. Nine OS-dependent checks passed on the host.
+  Five parent payloads ran in fresh guests and 450 rational dispatch
+  comparisons matched. The temporary sysroot used verified packages.
+- Checked 56 public and 219 private library pages, 65 and 158 derived
+  methods respectively, 81 expanded tests and hidden inventories
+  for twelve suites, one cost probe and 21 fuzz targets. Eleven
+  hidden Eq methods have verified separate descriptions. The initial
+  HTML search for the dyadic implementation on the trait page was
+  corrected to check the concrete type page.
+- The scan found 104,341 literal docs among 106,320 declarations,
+  1,976 inner module comments, three README inclusions and 1,299
+  documented locals. All 115 integration digests matched. The CORE
+  report agreed with archived evidence for 40 failures, four controls,
+  R9 and T5. No fresh upstream run or full workflow sweep.
+
+Local evidence branch `rustdoc-split-20261231` at
+`70b5a9c2c33100048a5f668858ecabe074337419` retains
+`docs/evidence/2026-12-31-split` (87 files, 301,677 bytes,
+digest `933ee3d42a3a112139f531875c13e7dd4ea0379356a9b4eb40cd8427fee9dd80`).
+
+- Whole-file SHA-256 `crates/hyperinterval/src/extended.rs` `d37f1070f4f697667537be81ce552bcd4fe6b27a87d6901c39274b9e80fb7878`
+- Whole-file SHA-256 `crates/hyperinterval/src/extended/dyadic_overlap.rs` `9623b2421ec5aa63d8f4643afa227b6f24d96f687f2bab6ef07194f71fa3e5a7`
+- Whole-file SHA-256 `crates/hyperinterval/src/extended_dyadic.rs` `1e4c0cb37be0a0e0aca08427ca971026cfa2a9231fd11e7142cb08317dd07fd9`
+- Whole-file SHA-256 `crates/hyperinterval/src/split.rs` `2a122f3c1fe039183071f61b501902e0d4c9b36f2214421a0c95883814ebe982`
+- Whole-file SHA-256 `crates/hyperinterval/src/state.rs` `4b961343bbdb78185bccfcb6576f38584ecb7885c7ebd019ce1ebe6c780f33e5`
+- Whole-file SHA-256 `crates/hyperinterval/tests/extended.rs` `eddcae01603bd23d52d288ed85b43e162775ec30c2be29d8a2e1bc4467151a41`
+- Whole-file SHA-256 `crates/hyperinterval/tests/split_carrier.rs` `7eb08b62dd293c7210a98f7b59e2a54694715f7a122d89024a29acf03a30272a`
+- Whole-file SHA-256 `crates/hyperinterval/tests/split_division.rs` `ee39b2d9ec16c82e452ae6aacd9e72efb87406e39a701a54e113405223643e43`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_overlap.rs` `9ceef3f344683b7aa6f17cc8e1892937401b7fbe6dee2aaf2f0c936f0c63d08c`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/division_oracle.rs` `ba3dd2f1cc9f6e5ab5c2e4a28f87c6ef90f02ee5774590df4907562a50cd26ef`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/split_division.rs` `1e5054e4bd5fcb2c2ae78b71d681fffe9150dada99d26c27e4bddb7c45d59feb`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/division_cost.rs` `84c29fd2d3ecd6029b2ca1db4bf88d9e0bfada92ebfc5527f25c73cf1b050d31`
+- Whole-file SHA-256 `crates/hyperinterval/src/lib.rs` `abf7f832a1aada46ceb7be1ef614ca53d50c75181603e471f898b0c60436a043`
+- Whole-file SHA-256 `crates/hyperinterval/tests/boundary_composition.rs` `323b535cc2f37667879f3db894d5a1b2a2f700aafd47433f9f0146ef158b31b4`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_finite_inclusion.rs` `35d5f7effe59050de8064079dbdd5087138dc51371ca998bb05bf4f4b22bd658`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_set_relations.rs` `d604c14717cb35b834e366e664e8dab14bfed2159532feec3e4d36ba05380e38`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_zero_grid.rs` `5ad07cfbfee8ad7be19b9b8a88a897c0c8c0e3b8b7b81ea798845990551ccd8b`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_bisection.rs` `e329bfe159c380bc4e8cc613c85f5bd3b8c061d0e8889a61841bf1190ec2cb28`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_affine.rs` `a937dc6462cbcfe78cee0e19bf95c54581ac88247a640af7d69a0ee9d1261a1c`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_product_exponents.rs` `ccaa09ebe89f98194a94c8b423ce94e7cc248588a1b9a4b68b887aaa5c238213`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic.rs` `1c672f432cd210197786a0bc66275965b2d7fda80fed8098b82759a80ec4faba`

@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- `IntervalSet2` now reads the empty and connected sets it writes with
+  fixed, rational and qualified IEEE endpoints. Two-component replay
+  still requires a strictly ordered dyadic pair.
+
 - Dyadic division by a signed power of two can keep compact mantissas
   on an exact grid. All four endpoint reservations still apply.
 

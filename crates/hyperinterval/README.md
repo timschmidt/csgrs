@@ -130,8 +130,10 @@ remain compact. Split results retain poles and Partial domain receipts. Large
 degrees or fine grids can exhaust the declared size/work budget.
 
 `IntervalSet2<I>` retains up to two normalized closed components without a
-separate union allocation. Dyadic construction and replay validate order and
-separation; queries preserve real gaps. Extended dyadic `div` and `reciprocal`
+separate union allocation. With `serde`, all finite backends can replay empty
+and connected sets. Keep the endpoint type and fixed grid with the data.
+Only the dyadic backend accepts two components. Replay requires a strict gap
+in the stored order. Extended dyadic `div` and `reciprocal`
 return this carrier with domain coverage, including both branches around zero.
 A zero-only denominator returns EmptyDomain. Existing finite division stays
 strict. Outward rounding or closure can merge components at zero; infinity is

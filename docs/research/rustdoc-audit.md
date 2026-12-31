@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,100 Rust files match explicit versions and 2,558
+At this checkpoint 1,121 Rust files match explicit versions and 2,537
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66836,11 +66836,11 @@ uncertainty handling in the geometry adapters.
 After the [complex enclosure checks](rustdoc-audit.part-6.md#complex-enclosures-and-projective-fixtures-31-december-2026),
 trace other development interval comparisons through exact endpoints,
 especially native bounds with more bits than their reference precision.
-Continue the [grid review](rustdoc-audit.part-6.md#integer-and-fixed-grids-and-inverse-clock-edges-31-december-2026)
-through extended intervals, split division, dyadic overlap and
-the division oracle and cost probe. Check zero, unbounded and empty
-branches, replay and subsequent use. Check coupled generator choices
-and reconcile generated solver members separately.
+Continue the [split review](rustdoc-audit.part-6.md#connected-replay-and-split-division-31-december-2026)
+through logarithm, exponential, arctangent, inverse and periodic
+images. Check domain cutoffs, pole classification, directed bounds,
+shared work and replay. Check coupled generator choices and reconcile
+generated solver members separately.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),
 check shared graphs beyond the scan limit, other Laurent products and
 common denominator growth. Investigate sharing a proof across both

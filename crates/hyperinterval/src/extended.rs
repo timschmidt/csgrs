@@ -7,7 +7,18 @@ use crate::{IntervalError, SignSet};
 /// Restrict certified finite interval backends to implementations in this crate.
 mod sealed {
     /// Implemented only for the supported finite real carriers.
-    pub trait Sealed {}
+    pub trait Sealed {
+        /// Reject a second component unless this backend can certify the stored order.
+        #[cfg(all(feature = "serde", feature = "dyadic"))]
+        fn validate_split_replay<E: serde::de::Error>(
+            _pair: &[super::ExtendedInterval<Self>; 2],
+        ) -> Result<(), E>
+        where
+            Self: super::FiniteRealInterval + Sized,
+        {
+            Err(E::custom("two-component sets require dyadic intervals"))
+        }
+    }
 }
 /// A sealed finite real-interval backend. Integer sets and proposals are excluded.
 ///
@@ -33,8 +44,6 @@ pub trait FiniteRealInterval: sealed::Sealed {
 macro_rules! backend {
     ($feature:literal,$ty:ty) => {
         #[cfg(feature=$feature)]
-        impl sealed::Sealed for $ty {}
-        #[cfg(feature=$feature)]
         impl FiniteRealInterval for $ty {
             /// Delegate empty-set detection to the finite carrier.
             fn is_empty(&self) -> bool {
@@ -51,6 +60,34 @@ macro_rules! backend {
         }
     };
 }
+#[cfg(feature = "rational")]
+impl sealed::Sealed for crate::RationalInterval {}
+#[cfg(feature = "float-enclosure")]
+impl sealed::Sealed for crate::F32Enclosure {}
+#[cfg(feature = "float-enclosure")]
+impl sealed::Sealed for crate::F64Enclosure {}
+#[cfg(feature = "dyadic")]
+impl sealed::Sealed for crate::DyadicInterval {
+    /// Compare the inner ends exactly without aligning both components to one grid.
+    /// Parsing limits remain the caller's responsibility.
+    #[cfg(feature = "serde")]
+    fn validate_split_replay<E: serde::de::Error>(
+        [left, right]: &[ExtendedInterval<Self>; 2],
+    ) -> Result<(), E> {
+        let mut budget = crate::DyadicBudget::new(u64::MAX, u64::MAX);
+        if left
+            .strictly_left_of(right, &mut budget)
+            .map_err(E::custom)?
+        {
+            Ok(())
+        } else {
+            Err(E::custom(
+                "split components must be nonempty, sorted and strictly disjoint",
+            ))
+        }
+    }
+}
+
 backend!("rational", crate::RationalInterval);
 backend!("dyadic", crate::DyadicInterval);
 backend!("float-enclosure", crate::F32Enclosure);
