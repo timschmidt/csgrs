@@ -160,8 +160,10 @@ impl ConstrainedTriangulation {
     ///
     /// These edges index into [`Self::points`]. [`constrained_delaunay`]
     /// splits caller segments at existing sites and intersections, orders
-    /// each chain by increasing x (y on vertical lines) and keeps one copy
-    /// of each undirected edge. Even an unsplit segment can change direction.
+    /// each chain by increasing x and keeps one copy
+    /// of each undirected edge. Vertical lines use increasing y, as do
+    /// segments with undecided endpoint x order and provably distinct y.
+    /// Even an unsplit segment can change direction.
     /// [`constrained_delaunay_convex_hull`] uses the planarized pairs as
     /// supplied. Read [`Self::constraints`] for the original directions.
     pub fn constraint_edges(&self) -> &[Constraint] {
@@ -336,7 +338,9 @@ fn delaunay_spatial_from_validated_owned(
 /// segment as a triangle edge.
 ///
 /// Closed polygon-with-hole inputs are routed through the boundary-preserving
-/// polygon path when `earcut` is enabled. Free sites inside the material join
+/// polygon path when `earcut` is enabled. Containment determines the roles
+/// of the rings even if the preferred ordering among holes is undecided.
+/// Free sites inside the material join
 /// the mesh. Free sites in a hole or outside the exterior retain their point
 /// indices but belong to no triangle. Other planar straight-line graphs are
 /// triangulated over their convex hull, with protected subsegments excluded

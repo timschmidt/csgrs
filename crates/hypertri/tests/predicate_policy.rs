@@ -303,3 +303,148 @@ fn closed_polygon_legalization_carries_its_circle_receipt() {
         TriangulationCertainty::Approximate512Consumed
     );
 }
+
+/// Return to strict policy after a terminal comparison on the same sites.
+/// No qualified equality may become a certificate on the second strict run.
+#[cfg(feature = "cdt")]
+const ORDER_POLICIES: [(&TriangulationContext, TriangulationCertainty); 3] = [
+    (&STRICT, TriangulationCertainty::Certified),
+    (&APPROX, TriangulationCertainty::Approximate512Consumed),
+    (&STRICT, TriangulationCertainty::Certified),
+];
+
+/// Separate holes can have the same leftmost x coordinate without
+/// touching. A scheduling tie should not prevent strict triangulation.
+#[cfg(feature = "cdt")]
+#[test]
+fn symbolic_hole_order() {
+    use std::collections::BTreeSet;
+    let sites = [
+        [-11, -12],
+        [17, -12],
+        [17, 19],
+        [-11, 19],
+        [3, -7],
+        [5, -3],
+        [9, -6],
+        [3, 4],
+        [6, 11],
+        [11, 5],
+    ];
+    let mut points = sites.map(|[x, y]| Point2::new(Real::from(x), Real::from(y)));
+    points[4].x = terminal_equality().0;
+    let next = [1, 2, 3, 0, 5, 6, 4, 8, 9, 7];
+    let mut constraints = next
+        .into_iter()
+        .enumerate()
+        .map(|(i, j)| hypertri::Constraint::new(i, j))
+        .collect::<Vec<_>>();
+    for _ in 0..2 {
+        for (context, expected) in ORDER_POLICIES {
+            let result =
+                hypertri::cdt::constrained_delaunay(context, &points, &constraints).unwrap();
+            assert_eq!(result.certainty, expected);
+            let mesh = result.value;
+            assert_eq!(mesh.constraints(), constraints);
+            assert_eq!(mesh.constraint_edges().len(), constraints.len());
+            for edge in &constraints {
+                assert!(
+                    mesh.constraint_edges()
+                        .iter()
+                        .any(|e| e == edge || (e.from == edge.to && e.to == edge.from))
+                );
+            }
+            let holes = cfg!(feature = "earcut");
+            assert_eq!(mesh.triangles().len(), if holes { 12 } else { 14 });
+            // The sine identity gives the integer coordinates above. A positive
+            // tiling cancels every directed edge except the oriented boundary.
+            let mut edges = BTreeSet::new();
+            for &[a, b, c] in mesh.triangles() {
+                let [x, y] = sites[a];
+                let [u, v] = sites[b];
+                let [s, t] = sites[c];
+                assert!((u - x) * (t - y) > (v - y) * (s - x));
+                for pair in [(a, b), (b, c), (c, a)] {
+                    assert!(edges.insert(pair));
+                }
+            }
+            for (i, j) in next
+                .into_iter()
+                .enumerate()
+                .take(if holes { 10 } else { 4 })
+            {
+                assert!(edges.remove(&(i, j)));
+            }
+            assert!(edges.iter().all(|&(a, b)| edges.contains(&(b, a))));
+            mesh.validate_unconstrained_edges_are_delaunay(&STRICT)
+                .unwrap();
+        }
+        constraints[4..].rotate_left(3);
+    }
+}
+
+/// A constraint whose x order cannot be proved is still ordered by
+/// the strictly increasing y coordinates of its incident sites.
+#[cfg(feature = "cdt")]
+#[test]
+fn symbolic_segment_order() {
+    let (x, three) = terminal_equality();
+    let points = [
+        Point2::new(x, Real::from(5)),
+        Point2::new(three, Real::zero()),
+        Point2::new(Real::from(9), Real::from(2)),
+    ];
+    for constraint in [
+        hypertri::Constraint::new(0, 1),
+        hypertri::Constraint::new(1, 0),
+    ] {
+        for (context, expected) in ORDER_POLICIES {
+            let result =
+                hypertri::cdt::constrained_delaunay(context, &points, &[constraint]).unwrap();
+            assert_eq!(result.certainty, expected);
+            let mesh = result.value;
+            assert_eq!(mesh.constraints(), [constraint]);
+            assert_eq!(mesh.constraint_edges(), [hypertri::Constraint::new(1, 0)]);
+            assert_eq!(mesh.triangles().len(), 1);
+            assert!(matches!(
+                mesh.triangles()[0],
+                [0, 1, 2] | [1, 2, 0] | [2, 0, 1]
+            ));
+            assert_eq!(
+                mesh.validate_unconstrained_edges_are_delaunay(&STRICT)
+                    .unwrap()
+                    .certainty,
+                TriangulationCertainty::Certified
+            );
+        }
+    }
+}
+
+/// An exact midpoint splits a segment into two consecutive protected edges.
+#[cfg(feature = "cdt")]
+#[test]
+fn symbolic_midpoint_order() {
+    let (x, three) = terminal_equality();
+    let midpoint = (&x + &three) / Real::from(2);
+    let points = [
+        Point2::new(x, Real::from(6)),
+        Point2::new(three, Real::zero()),
+        Point2::new(Real::from(9), Real::from(2)),
+        Point2::new(midpoint.unwrap(), Real::from(3)),
+    ];
+    let original = [hypertri::Constraint::new(0, 1)];
+    let result = hypertri::cdt::constrained_delaunay(&STRICT, &points, &original).unwrap();
+    assert_eq!(result.certainty, TriangulationCertainty::Certified);
+    let mesh = result.value;
+    assert_eq!(mesh.constraints(), original);
+    assert_eq!(mesh.triangles().len(), 2);
+    assert_eq!(
+        mesh.constraint_edges(),
+        [
+            hypertri::Constraint::new(1, 3),
+            hypertri::Constraint::new(3, 0)
+        ]
+    );
+    mesh.validate_unconstrained_edges_are_delaunay(&STRICT)
+        .unwrap();
+}

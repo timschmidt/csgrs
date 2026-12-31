@@ -304,21 +304,37 @@ fn constraints_share_endpoint(first: Constraint, second: Constraint) -> bool {
         || first.to == second.to
 }
 
-/// Insertion-sort known incident sites by increasing x, or by increasing y for a vertical
-/// segment. The output can reverse the caller's traversal. Propagate an undecided
-/// comparison even after earlier swaps.
+/// Sort incident sites in increasing x, using y for a vertical segment.
+/// If x order is unresolved, a proved change in y also gives an injective
+/// coordinate on the supporting line. Either order can reverse the caller's
+/// traversal. Comparisons on the chosen axis must succeed even after swaps.
 fn sort_indices_on_segment(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
     constraint: &Constraint,
     indices: &mut [usize],
 ) -> Result<()> {
-    let use_x = compare_segment_axis_reals(
+    let use_x = match compare_segment_axis_reals(
         evaluator,
         &points[constraint.from].x,
         &points[constraint.to].x,
         "compare_constraint_endpoint_x",
-    )? != Ordering::Equal;
+    ) {
+        Ok(order) => order != Ordering::Equal,
+        Err(error) if error.is_deferrable_predicate() => {
+            if compare_segment_axis_reals(
+                evaluator,
+                &points[constraint.from].y,
+                &points[constraint.to].y,
+                "compare_constraint_endpoint_y",
+            )? == Ordering::Equal
+            {
+                return Err(error);
+            }
+            false
+        }
+        Err(error) => return Err(error),
+    };
 
     for index in 1..indices.len() {
         let mut cursor = index;

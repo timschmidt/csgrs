@@ -1,6 +1,6 @@
 //! Shoelace signs, local turns and even-odd classification for polygonal rings.
 //!
-//! [`RingView`] borrows a cyclic walk in slice order or checked index order.
+//! [`crate::RingView`] borrows a cyclic walk in slice order or checked index order.
 //! These predicates do not validate simplicity, hole nesting, material side or
 //! arrangement topology. Shoelace area and local turn consistency are separate
 //! from even-odd membership. Exact coordinates remain authoritative, while the

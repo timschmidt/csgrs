@@ -1,7 +1,7 @@
 //! D-dimensional exact determinant predicates.
 //!
 //! These functions provide the predicate-owner boundary for D-dimensional
-//! triangulation crates. Invalid tuples return [`SimplexError`] before any
+//! triangulation crates. Invalid tuples return [`crate::error::SimplexError`] before any
 //! scalar work. Valid inputs yield a [`crate::PredicateOutcome`] carrying
 //! the decision or its unresolved status. Object crates own the
 //! combinatorics. This layer decides orientation and lifted in-sphere signs.

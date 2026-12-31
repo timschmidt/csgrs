@@ -77,7 +77,9 @@ pub fn classify_point_segment3_with_policy(
 /// A nonzero orientation gives OffLine. Zero proceeds through inclusive x/y bounds
 /// and endpoint equality to OnEndpoint, OnSegment, or CollinearOutside. Collapsed
 /// segments follow the same zero-orientation path. Consumed receipts are retained
-/// and an encountered Unknown propagates.
+/// throughout. If a bound needs more real refinement, a provably varying
+/// coordinate alone locates a collinear point. A collapsed segment has no
+/// such coordinate. Unresolved orientation and resource refusals propagate.
 pub fn classify_point_segment_with_policy(
     a: &Point2,
     b: &Point2,
@@ -108,7 +110,8 @@ pub fn classify_point_segment_with_orientation_and_policy(
 
 /// Locate the borrowed query point on the retained closed segment.
 /// A word-filter decline still uses the same three points for the
-/// fallback and bounds. Any unresolved decision propagates.
+/// fallback and bounds. Collinear points use the same projection rule as
+/// [`crate::classify_point_segment`].
 pub fn classify_point_segment_with_orientation_and_query_and_policy(
     orientation: &Line2Orientation<impl Borrow<Point2>>,
     query: &Line2OrientationQuery<'_>,
@@ -160,8 +163,9 @@ fn reusable_orientation(
 ///
 /// Callers must establish the collinearity relation and combine any inherited
 /// qualification themselves. This outcome starts a fresh trace for coordinate
-/// interval/equality decisions only; an off-line point inside the box can otherwise
-/// be classified as OnSegment.
+/// interval/equality decisions only. A varying coordinate can uniquely locate
+/// a collinear point even when the other bound needs more refinement.
+/// Applying that inference to an off-line point can give false incidence.
 pub(crate) fn classify_collinear_point_segment_with_policy(
     a: &Point2,
     b: &Point2,
@@ -200,7 +204,7 @@ pub fn classify_point_segment_with_policy_and_facts(
 
 /// Consume a policy-admissible turn for the ordered tuple `(a,b,point)`.
 /// A nonzero sign proves OffLine. Only zero requires checking closed bounds
-/// and endpoint equality. Preserve the turn receipt and later refusals.
+/// and endpoint equality. Carry the turn receipt through any projection.
 fn classify_after_orientation(
     a: &Point2,
     b: &Point2,
@@ -936,9 +940,10 @@ fn classify_collinear_segments3(
 
 /// Assume planar collinearity and check inclusive x then y intervals before endpoint equality.
 ///
-/// An excluded coordinate gives CollinearOutside; matching a or b gives OnEndpoint;
-/// otherwise return OnSegment. Updates the trace and propagates Unknown. Without
-/// the collinearity precondition this is only a bounding-box membership test.
+/// A nonconstant coordinate is injective along a line. If one interval
+/// needs real refinement, the other projection can therefore establish
+/// membership and endpoint identity together. Require evidence of variation
+/// before using it, and preserve any resource refusal.
 fn classify_collinear_point_segment(
     a: &Point2,
     b: &Point2,
@@ -946,10 +951,31 @@ fn classify_collinear_point_segment(
     policy: PredicatePolicy,
     trace: &mut DecisionTrace,
 ) -> Result<PointSegmentLocation, UnknownDecision> {
-    if !between_closed(&a.x, &b.x, &point.x, policy, trace)?
-        || !between_closed(&a.y, &b.y, &point.y, policy, trace)?
-    {
-        return Ok(PointSegmentLocation::CollinearOutside);
+    let x = match classify_projection(&a.x, &b.x, &point.x, policy, trace) {
+        Ok(PointSegmentLocation::CollinearOutside) => {
+            return Ok(PointSegmentLocation::CollinearOutside);
+        }
+        Ok(location) => location,
+        Err(unknown) => {
+            if unknown.needed != RefinementNeed::RealRefinement
+                || sign_of_difference(&a.y, &b.y, policy, trace)? == Sign::Zero
+            {
+                return Err(unknown);
+            }
+            return classify_projection(&a.y, &b.y, &point.y, policy, trace);
+        }
+    };
+    match between_closed(&a.y, &b.y, &point.y, policy, trace) {
+        Ok(false) => return Ok(PointSegmentLocation::CollinearOutside),
+        Ok(true) => {}
+        Err(unknown) => {
+            if unknown.needed != RefinementNeed::RealRefinement
+                || sign_of_difference(&a.x, &b.x, policy, trace)? == Sign::Zero
+            {
+                return Err(unknown);
+            }
+            return Ok(x);
+        }
     }
 
     if points_equal(a, point, policy, trace)? || points_equal(b, point, policy, trace)? {
@@ -1180,15 +1206,28 @@ fn between_closed(
     policy: PredicatePolicy,
     trace: &mut DecisionTrace,
 ) -> Result<bool, UnknownDecision> {
+    Ok(classify_projection(a, b, point, policy, trace)?.is_on_segment())
+}
+
+/// Locate the projected scalar on a closed interval in either traversal.
+/// Endpoint equality here concerns just this coordinate. Lifting it to
+/// point equality requires collinearity and distinct projected endpoints.
+fn classify_projection(
+    a: &Real,
+    b: &Real,
+    point: &Real,
+    policy: PredicatePolicy,
+    trace: &mut DecisionTrace,
+) -> Result<PointSegmentLocation, UnknownDecision> {
     let pa = sign_of_difference(point, a, policy, trace)?;
     let pb = sign_of_difference(point, b, policy, trace)?;
-    Ok(matches!(
-        (pa, pb),
-        (Sign::Zero, _)
-            | (_, Sign::Zero)
-            | (Sign::Positive, Sign::Negative)
-            | (Sign::Negative, Sign::Positive)
-    ))
+    Ok(if pa == Sign::Zero || pb == Sign::Zero {
+        PointSegmentLocation::OnEndpoint
+    } else if opposite_strict(pa, pb) {
+        PointSegmentLocation::OnSegment
+    } else {
+        PointSegmentLocation::CollinearOutside
+    })
 }
 
 /// Compare planar coordinates x then y under policy, short-circuiting at a nonzero difference or Unknown.
@@ -2976,5 +3015,60 @@ mod tests {
             .value(),
             Some(SegmentIntersection::Proper)
         );
+    }
+
+    /// After an admitted zero turn, a varying coordinate is injective on
+    /// the line. A missing proof on the other axis need not obscure an
+    /// endpoint, interior site or extension beyond either end.
+    #[test]
+    fn collinear_projection_recovers_unresolved_coordinate() {
+        let strict = PredicatePolicy::STRICT;
+        let zero = terminal_zero();
+        let turn = PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Structural);
+        for transpose in [false, true] {
+            let site = |t, x: Real| {
+                if transpose {
+                    Point2::new(real(t), x)
+                } else {
+                    Point2::new(x, real(t))
+                }
+            };
+            let start = site(0, real(0));
+            let end = site(4, zero.clone());
+            for (a, b) in [(&start, &end), (&end, &start)] {
+                for (t, location) in [
+                    (-1, PointSegmentLocation::CollinearOutside),
+                    (0, PointSegmentLocation::OnEndpoint),
+                    (2, PointSegmentLocation::OnSegment),
+                    (4, PointSegmentLocation::OnEndpoint),
+                    (5, PointSegmentLocation::CollinearOutside),
+                ] {
+                    let query = site(t, real(0));
+                    let out = classify_point_segment_with_known_orientation_and_policy(
+                        a, b, &query, turn, strict,
+                    );
+                    assert_eq!(out.value(), Some(location), "{transpose} {t} {out:?}");
+                    assert!(matches!(
+                        out,
+                        PredicateOutcome::Decided {
+                            certainty: Certainty::Exact | Certainty::Filtered,
+                            ..
+                        }
+                    ));
+                }
+                for endpoint in [a, b] {
+                    let out = classify_point_segment_with_policy(a, b, endpoint, strict);
+                    assert_eq!(
+                        out.value(),
+                        Some(PointSegmentLocation::OnEndpoint),
+                        "{out:?}"
+                    );
+                    assert_eq!(
+                        point_on_segment_with_policy(a, b, endpoint, strict).value(),
+                        Some(true)
+                    );
+                }
+            }
+        }
     }
 }

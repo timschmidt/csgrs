@@ -20,7 +20,8 @@ use crate::types::{Constraint, Point2};
 /// Closed polygonal constraint rings ordered as exterior first, then holes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ConstraintPolygon {
-    /// Nonempty exterior followed by holes sorted by their least vertex. Each cycle lists each vertex once.
+    /// Exterior followed by holes in preferred insertion order. Each cycle
+    /// lists each vertex once.
     rings: Vec<Vec<usize>>,
 }
 
@@ -81,11 +82,12 @@ impl ConstraintPolygon {
 /// Recognize a disjoint set of closed constraint rings as one polygon.
 ///
 /// The accepted subset is one exterior cycle plus zero or more hole cycles.
-/// Ring ordering is decided by exact even-odd containment rather than by input
-/// order. This is the same containment model used by the other polygon
+/// Even-odd containment determines ring roles under the active policy.
+/// This is the same containment model used by the other polygon
 /// algorithms in this crate. Callers supply validated segment indices and planar
 /// subsegments. Isolated sites do not participate in cycle recognition. An open,
-/// branched or multiply nested graph declines polygon dispatch. Predicate errors propagate.
+/// branched or multiply nested graph declines polygon dispatch.
+/// Containment failures propagate. Ordering the holes is optional.
 pub(crate) fn polygon_from_closed_constraints(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -159,6 +161,7 @@ fn extract_closed_rings(
 }
 
 /// Retain a single cycle directly. For multiple cycles require one containing exterior and mutually unnested holes.
+/// Prefer lexicographic order among holes where their representatives can be compared.
 fn order_polygon_rings(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -195,8 +198,10 @@ fn order_polygon_rings(
     Ok(Some(ConstraintPolygon { rings: ordered }))
 }
 
-/// Insert a ring index after equal representatives in the preallocated
-/// hole list. An undecided comparison leaves the order unchanged.
+/// Insert before the first greater representative in the preallocated
+/// hole list. If the comparison needs an unavailable predicate, append the
+/// hole in discovery order. Storage failures propagate. Neither placement
+/// changes which side of a boundary belongs to the polygon.
 fn insert_hole_sorted(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -206,11 +211,14 @@ fn insert_hole_sorted(
 ) -> Result<()> {
     let mut insert_at = holes.len();
     for (candidate_at, candidate) in holes.iter().enumerate() {
-        if compare_ring_representatives(evaluator, points, &rings[hole], &rings[*candidate])?
-            == Ordering::Less
-        {
-            insert_at = candidate_at;
-            break;
+        match compare_ring_representatives(evaluator, points, &rings[hole], &rings[*candidate]) {
+            Ok(Ordering::Less) => {
+                insert_at = candidate_at;
+                break;
+            }
+            Ok(_) => {}
+            Err(error) if error.is_deferrable_predicate() => break,
+            Err(error) => return Err(error),
         }
     }
     holes.insert(insert_at, hole);

@@ -22441,3 +22441,87 @@ digest `6a4ded95e50236ecb5cdd431e272e8a8e4973c2fa53e5b6683f6d15e47e100ef`).
 - Whole-file SHA-256 `crates/hypertri/src/cdt/topology.rs` `b28d9ecdfedf85dda40683370f8111e3f4a5dbf814a446281c13cddda15bb447`
 - Whole-file SHA-256 `crates/hypertri/src/error.rs` `eecf947a044ca6815343769c4ed039d281eb55c716626f33a4181dbf9d4e4523`
 - Whole-file SHA-256 `crates/hypertri/tests/earcutr_differential.rs` `248f2ecb734e323b98e1576cfb21290d3495665a4b6d0d84de5fd435d1fb408e`
+
+## Segment projection and constraint ordering (31 December 2026)
+
+Reviewed Hypertri's CDT validation and predicate-policy suite line by
+line. Rechecked the runtime polygon tests and constraint ring handling.
+Refreshed the reviewed Hyperlimit segment, ring and dimension-generic
+predicate files against their recorded versions. The CDT driver and
+insertion engine received focused review only. Current hashes match
+26 of 52 Hypertri files, all 73 Hyperlimit files and 1,463 of 3,665 Rust
+files repository-wide.
+
+### Incidence, order and certainty
+
+- On `184dbf1ab`, strict point location could stop at RealRefinement
+  even for a segment's own endpoint. The x displacement is the exact
+  zero sin(e+1) − sin(e) cos(1) − cos(e) sin(1), outside the available
+  identity proofs. Once a zero turn is established, any coordinate
+  with distinct endpoint values is injective on that line. Hyperlimit
+  uses this fact when a planar interval test needs real refinement.
+  It preserves the consumed receipts. The regression covers both axes,
+  both directions, endpoints, interior and extensions. Unresolved turns
+  and a segment with no proved varying coordinate still have refusal
+  controls.
+- With only the incidence correction, the same constraint failed at
+  `compare_constraint_endpoint_x`. Hypertri can sort incident sites by
+  increasing y when it establishes distinct y values. The tests check
+  both caller directions, a protected chain through an exact midpoint,
+  caller provenance and subsequent strict mesh validation.
+- Two disjoint triangular holes with equal leftmost x failed at
+  `compare_point2_lexicographic`. If a preferred ordering comparison is
+  unavailable the new hole now follows the holes already discovered.
+  Containment and mesh predicates remain required. Typed storage
+  refusals propagate. Both discovery orders preserve all protected
+  edges. Independent integer determinants and directed edge cancellation
+  check 12 material faces with Earcut and 14 hull faces without it.
+  The original segment and hole cases both returned certified, qualified,
+  then certified results under strict, approximate and strict policies.
+- Distinguished the hull test on an embedded triangulation from raw
+  mesh validation and documented the scope of the internal topology
+  check. Neither local edge incidence nor the hull test alone certifies
+  arbitrary externally supplied faces.
+
+### Verification
+
+- Stable private Rustdoc rejected the parent's unqualified module links
+  to `SimplexError` and `RingView`. Qualified both paths and checked
+  their destinations and the public segment classifier reexport. Stable
+  private pages passed with all Hyperlimit features and with defaults
+  disabled.
+- Stable passed 593 Hyperlimit and 319 Hypertri tests with all features.
+  Checked the two crates separately because their benchmark-writing
+  examples share an output name. Clippy with warnings denied and
+  private docs passed. Also checked Hypertri without default features,
+  with Earcut and CDT separately and with each paired with runtime
+  selection. Rust 1.95 passed 57 focused tests and WASI passed 200.
+  Downstream checks passed 151 tests across Hypergraphics, Hypermesh,
+  Hypercurve and modeling I/O, including surface arrangement, polygon
+  triangulation and line and arc intersections.
+- Nightly checked 267 Hyperlimit and 195 Hypertri fields, public and
+  private links and derived methods. Expanded builds covered 338 and
+  184 library tests respectively, 12 predicate-policy tests and three
+  runtime polygon tests. Raw hidden pages lack prose for 26 of 367
+  Hyperlimit and 38 of 302 Hypertri derived methods, all compiler Eq
+  checks. Verified their supplemental annotations separately.
+- The P37 inventory found literal documentation on 1,302 of 1,302
+  block-local declarations and 104,648 of 106,649 parsed declarations.
+  The remaining entries resolve to 1,998 inner module comments and
+  three README inclusions. All 115 integration digests, 15 Rustdoc
+  test checks, formatting and clean patch replay passed. The running
+  CORE report matched the archived observations and controls. No new
+  upstream run or defect is claimed. Full workflow checks were waived.
+
+Local evidence branch `rustdoc-cdt-20261231` at
+`fdc0755e7ecb55e9f2f404594c7d03be04b9a8ac` retains
+`docs/evidence/2026-12-31-cdt` (86 files, 352,845 bytes,
+digest `d103fc45a12dddad643ede60fb399e7a54d5cedde0e2554cccbf2da5fcb11e3d`).
+
+- Whole-file SHA-256 `crates/hypertri/src/cdt_validate.rs` `a1aea40d659b9f17c88973723db4eba3907af063996e68f697376d3c0cfec517`
+- Whole-file SHA-256 `crates/hypertri/tests/runtime_polygon.rs` `196f63d7bf2f9aca0290932c95a67af74fd5a9ee88b5440e78a6eb253375c5f4`
+- Whole-file SHA-256 `crates/hypertri/src/cdt_constraints.rs` `7c7b63e22c898053cb510ff76f68446fd28568bbd149b290918e0ad9a2c78744`
+- Whole-file SHA-256 `crates/hypertri/tests/predicate_policy.rs` `a4a8dda420b669568caf219b43a0cfe7db94d40c0a56c2c2190dd1f5d745a5b0`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/segment.rs` `2917538642f507e0b535321b282fc8a0ac8133c2690e1fdfaef865678bfbd625`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/nd.rs` `d7efcf712e150cf4898f7185a6e68a02b24e0abc0a712c0572295cb9af8a6f8a`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/ring.rs` `28f10877ef00cbd4b23dcb9cbfe9cb12d01e56d27d638c8e2e987b7bdf4c8e85`

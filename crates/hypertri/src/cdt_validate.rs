@@ -36,8 +36,10 @@ pub(crate) fn validate_delaunay(
     validate_local_delaunay(evaluator, points, &edge_uses, &[])
 }
 
-/// Return whether `triangles` form one complete triangulation of the convex
-/// hull of every input point.
+/// Check hull coverage for an embedded triangulation. With no triangles,
+/// accept only a collinear site set. With faces, check site coverage,
+/// connectivity, Euler characteristic and boundary turns. Raw records still
+/// require separate checks for winding, site identity and embedding.
 ///
 /// This catches finite-supertriangle artifacts that local empty-circle checks
 /// cannot see: missing wedges appear as a concave boundary even though every
@@ -301,7 +303,9 @@ fn union(parents: &mut [usize], first: usize, second: usize) {
 }
 
 #[cfg(any(feature = "earcut", test))]
-/// Check local face incidence and protected edges of an internally constructed mesh.
+/// Check winding, local face incidence and protected edges of a constructed mesh.
+/// This assumes the mesh is embedded and its protected edges already represent
+/// the source constraints. It does not check empty circles.
 pub(crate) fn validate_constrained_topology(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
