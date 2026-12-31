@@ -39,24 +39,24 @@ use hyperlimit::{
     compare_point3_lexicographic, insphere3_batch,
 };
 use hyperlimit::{
-    Plane3, Point2, Point3, PredicatePolicy, Real, affine_independent_d, certified_interval_sign,
+    Plane3, Point2, Point3, PredicatePolicy, Real, affine_independent_d,
     classify_aabb3_intersection, classify_ball_sign, classify_ball3_intersection,
     classify_circle_line2, classify_circle_segment2, classify_halfspace_feasibility3,
-    classify_plane_aabb3, classify_point_aabb3, classify_point_convex_planes3,
-    classify_point_convex_polygon2, classify_point_line_with_orientation,
-    classify_point_oriented_plane_with_evidence, classify_point_plane,
-    classify_point_ring_even_odd, classify_point_segment, classify_point_tetrahedron,
-    classify_point_triangle, classify_point_triangle3, classify_ray_triangle3_intersection,
-    classify_real_closed_interval, classify_real_sign, classify_segment_intersection,
-    classify_segment_triangle3_intersection, classify_segment3_intersection,
-    classify_triangle_triangle3, compare_point_plane_distance_squared,
-    compare_point_segment3_distance_squared, compare_point2_distance_squared,
-    compare_point3_distance_squared, compare_point3_distance_squared_to_threshold, compare_reals,
-    incircle2, incircle2_evidence, incircle2_with_evidence, insphere_d, insphere3,
-    insphere3_evidence, insphere3_with_evidence, intersect_segment_with_plane,
-    intersect_supporting_lines2, intersect_three_planes, line2_orientation, orient_d, orient2,
-    orient2_batch, orient3, oriented_plane3_evidence, reciprocal_real, ring_area_sign,
-    support_dop3_from_points,
+    classify_interval_sign, classify_plane_aabb3, classify_point_aabb3,
+    classify_point_convex_planes3, classify_point_convex_polygon2,
+    classify_point_line_with_orientation, classify_point_oriented_plane_with_evidence,
+    classify_point_plane, classify_point_ring_even_odd, classify_point_segment,
+    classify_point_tetrahedron, classify_point_triangle, classify_point_triangle3,
+    classify_ray_triangle3_intersection, classify_real_closed_interval, classify_real_sign,
+    classify_segment_intersection, classify_segment_triangle3_intersection,
+    classify_segment3_intersection, classify_triangle_triangle3,
+    compare_point_plane_distance_squared, compare_point_segment3_distance_squared,
+    compare_point2_distance_squared, compare_point3_distance_squared,
+    compare_point3_distance_squared_to_threshold, compare_reals, incircle2, incircle2_evidence,
+    incircle2_with_evidence, insphere_d, insphere3, insphere3_evidence, insphere3_with_evidence,
+    intersect_segment_with_plane, intersect_supporting_lines2, intersect_three_planes,
+    line2_orientation, orient_d, orient2, orient2_batch, orient3, oriented_plane3_evidence,
+    reciprocal_real, ring_area_sign, support_dop3_from_points,
 };
 #[cfg(feature = "parallel")]
 use hyperlimit::{insphere3_batch_parallel, orient2_batch_parallel};
@@ -3607,18 +3607,32 @@ impl Pair {
     }
 }
 
+/// Record a mixed enclosure as a missed uniform sign while preserving
+/// the decision receipt. Unknown comparisons keep their refinement need.
+fn uniform_sign(outcome: PredicateOutcome<Option<hyperlimit::Sign>>) -> Staged<()> {
+    match outcome {
+        PredicateOutcome::Decided {
+            value: None,
+            certainty,
+            stage,
+        } => Staged::Unexpected {
+            reason: "enclosure has mixed endpoint signs",
+            certainty,
+            stage,
+        },
+        other => other.decided(),
+    }
+}
+
 /// Sweep scalar comparison, sign, enclosure, interval, and reciprocal recipes.
 ///
 /// Five pair-based operations use all SCALARS, levels 0..52 for F64 or 0..96 for
 /// other kinds in steps of four, followed by the equality sentinel. Pair::values
-/// builds the Reals inside each timed callback. The first four callbacks return
-/// whether a decision exists, with its certainty. The interval-sign filter
-/// distinguishes a declined filter from a returned sign or native unknown.
-/// At exact equality the ball `[b-a,b+a]` and interval `[b-a,b]` touch zero and have
-/// no uniform sign; a declined filter is recorded as a failed atlas probe.
-///
-/// The certified_interval_sign name and report string do not promise a certified
-/// receipt. The atlas exposes the certainty returned under the selected policy. Source x/y relative gaps are transformed nonlinearly
+/// builds the Reals inside each timed callback. At equality, the ball
+/// `[b-a,b+a]` and interval `[b-a,b]` touch zero. Mixed signs fail the
+/// uniform-sign probe with their receipt. The generated radius a is
+/// nonnegative in every recipe. A negative radius would panic.
+/// Source x/y relative gaps are transformed nonlinearly
 /// by square root or logarithm rather than imposing the report's exact output ratio.
 ///
 /// Reciprocal series use rational, square-root, and ln(1+x) operands with numerator
@@ -3644,8 +3658,10 @@ fn scalar_predicates(atlas: &mut Atlas) {
         ),
         (
             "classify_ball_sign",
-            "Sign of the ball with center b and radius a, whose lower end b - a is ≈2^-k (relative) above zero; degenerate balls touch zero, so their sign is undecidable.",
-            |a, b, pol| classify_ball_sign(b, a, pol).decided(),
+            "Sign of the ball with center b and radius a, whose lower end b - a is ≈2^-k (relative) above zero; degenerate pairs give a ball touching zero with mixed signs.",
+            |a, b, pol| {
+                uniform_sign(classify_ball_sign(b, a, pol).expect("nonnegative pair radius"))
+            },
         ),
         (
             "classify_real_closed_interval",
@@ -3678,7 +3694,7 @@ fn scalar_predicates(atlas: &mut Atlas) {
 
     atlas.operation(
         "scalars",
-        "certified_interval_sign",
+        "classify_interval_sign",
         DEGENERACY,
         "Sign of [b − a, b] under the selected policy. A returned sign carries its certainty. An interval touching zero can leave the filter without a uniform sign.",
     );
@@ -3694,10 +3710,7 @@ fn scalar_predicates(atlas: &mut Atlas) {
             |m, rng| Pair::make(kind, level(m), rng),
             |pair| {
                 let (a, b) = pair.values();
-                match certified_interval_sign(&(&b - &a), &b, pair.kind.policy()) {
-                    Some(outcome) => outcome.staged(),
-                    None => Staged::Missed("interval filter returned no sign"),
-                }
+                uniform_sign(classify_interval_sign(&(&b - &a), &b, pair.kind.policy()))
             },
         );
     }

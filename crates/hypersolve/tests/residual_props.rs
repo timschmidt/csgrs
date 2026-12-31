@@ -6936,7 +6936,7 @@ proptest! {
         prop_assert_eq!(report.certified_violation_rows, 1);
         let ball_certified_positive = matches!(
             report.rows[0].status,
-            CertifiedCandidateStatus::BallCertified {
+            CertifiedCandidateStatus::BallSign {
                 sign: RealSign::Positive,
                 ..
             }
@@ -7111,7 +7111,7 @@ proptest! {
 
         let ball_certified_positive = matches!(
             report.rows[0].status,
-            CertifiedCandidateStatus::BallCertified {
+            CertifiedCandidateStatus::BallSign {
                 sign: RealSign::Positive,
                 ..
             }

@@ -202,7 +202,7 @@ fn approximate_ball_receipt_is_preserved_without_a_box_certificate() {
     let replay = report.certification().unwrap();
     assert!(matches!(
         replay.rows[0].status,
-        hypersolve::CertifiedCandidateStatus::BallCertified {
+        hypersolve::CertifiedCandidateStatus::BallSign {
             certainty: hyperlimit::Certainty::Approximate,
             ..
         }
@@ -226,7 +226,7 @@ fn satisfaction_and_violation_counts_require_certified_ball_receipts() {
         Certainty::Approximate,
     ] {
         for satisfied in [false, true] {
-            let status = CertifiedCandidateStatus::BallCertified {
+            let status = CertifiedCandidateStatus::BallSign {
                 sign: RealSign::Positive,
                 certainty,
                 satisfied,

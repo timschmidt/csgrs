@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Residual replay distinguishes mixed endpoint signs, undecided ball
+  comparisons and invalid radii. The `BallSign` status retains the
+  certainty of a uniform sign. Approximate decisions remain unresolved
+  in candidate summaries.
 - Nested Taylor joins use iterative enclosure and release. The graph entry
   budget covers suspended queries. Debug formatting summarizes each model.
 - Polynomial construction reports storage refusal for term tables, histories,
@@ -539,7 +543,7 @@
   `BareissSolveReport::certainty`, `BareissDeterminantReport::method`,
   `DenseResidualReplayReport::certainty` and
   `DenseResidualReplayRow::certainty` are new, dense replay rows no longer
-  store `residual`, and `CertifiedCandidateStatus::BallCertified` gains
+  store `residual`, and `CertifiedCandidateStatus::BallSign` records
   `certainty` and `satisfied`.
 - `AlgebraicRootKind` and `AlgebraicRootRepresentation::kind` are removed.
   `exact_rational_witness` is replaced by `exact_point_witness`, which can

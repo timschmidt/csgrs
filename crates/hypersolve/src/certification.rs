@@ -61,7 +61,7 @@ pub enum CertifiedCandidateStatus {
     },
     /// Hyperlimit returned a uniform sign for the residual ball under the selected policy.
     /// An approximate receipt counts as unresolved in the certification summary.
-    BallCertified {
+    BallSign {
         /// Sign returned for the ball, qualified by the accompanying certainty.
         sign: RealSign,
         /// Certainty supplied by the Hyperlimit predicate cascade.
@@ -69,7 +69,18 @@ pub enum CertifiedCandidateStatus {
         /// Whether that sign satisfies this row's constraint kind.
         satisfied: bool,
     },
-    /// The residual ball had a negative or otherwise unsupported radius.
+    /// The endpoint signs differed under the replay policy. Even a
+    /// certified difference supplies no single sign for the whole ball.
+    MixedBallSigns {
+        /// Qualification of the endpoint comparisons, independent of the point proof.
+        certainty: Certainty,
+    },
+    /// A required radius or endpoint comparison did not decide.
+    BallUnknown(
+        /// Original refinement need and filter stage from Hyperlimit.
+        hyperlimit::PredicateRefinement,
+    ),
+    /// The residual radius was proved negative.
     InvalidBallRadius,
     /// Residual evaluation failed before a scalar sign proof could be asked.
     ReplayFailure {
@@ -100,7 +111,7 @@ impl CertifiedCandidateStatus {
             self,
             Self::CertifiedZero { .. }
                 | Self::CertifiedSatisfiedInequality { .. }
-                | Self::BallCertified {
+                | Self::BallSign {
                     certainty: Certainty::Exact | Certainty::Filtered,
                     satisfied: true,
                     ..
@@ -113,7 +124,7 @@ impl CertifiedCandidateStatus {
         matches!(
             self,
             Self::CertifiedViolation { .. }
-                | Self::BallCertified {
+                | Self::BallSign {
                     certainty: Certainty::Exact | Certainty::Filtered,
                     satisfied: false,
                     ..
@@ -126,8 +137,10 @@ impl CertifiedCandidateStatus {
         matches!(
             self,
             Self::BoundedUnknown { .. }
+                | Self::MixedBallSigns { .. }
+                | Self::BallUnknown(_)
                 | Self::LossyAdapterOnly { .. }
-                | Self::BallCertified {
+                | Self::BallSign {
                     certainty: Certainty::Approximate,
                     ..
                 }
@@ -175,7 +188,7 @@ pub struct CandidateCertificationReport {
     pub certified_satisfied_rows: usize,
     /// Count of rows proved violated.
     pub certified_violation_rows: usize,
-    /// Count of bounded unknowns, approximate ball decisions and proposal-only rows.
+    /// Count of unresolved rows, including mixed or approximate ball signs and proposals.
     pub bounded_unknown_rows: usize,
     /// Count of rows carrying only lossy proposal-adapter evidence.
     pub lossy_adapter_only_rows: usize,
@@ -365,7 +378,9 @@ pub fn report_lossy_adapter_only_candidate(
 /// Selected rows with a center take ball decisions in input order, so a later
 /// selector for the same row replaces the earlier decision. A row without a
 /// center retains its evaluation failure. Approximate ball decisions keep their
-/// receipt and count as unresolved.
+/// receipt and count as unresolved. Mixed endpoint signs and an undecided
+/// comparison also count as unresolved, with distinct row statuses.
+/// A proved negative radius counts as a replay failure.
 ///
 /// ```
 /// use hypersolve::{CandidateResidualBall, Constraint, EvaluationContext, Expr, PredicatePolicy,
@@ -407,7 +422,8 @@ pub fn certify_candidate_with_residual_balls(
 }
 
 /// Replace a point decision with the ball sign at its normalized center. Strict-positive
-/// constraints disable the approximate terminal. Rows without a center keep their status.
+/// constraints disable the approximate terminal. All radii must pass the
+/// certified domain check. Rows without a center keep their status.
 pub(crate) fn apply_residual_ball(
     row: &mut CertifiedCandidateRow,
     radius: &Real,
@@ -422,48 +438,42 @@ pub(crate) fn apply_residual_ball(
     } else {
         policy
     };
-    let status = match classify_ball_sign(center, radius, ball_policy) {
-        hyperlimit::PredicateOutcome::Decided {
-            value: Sign::Zero,
+    row.status = match classify_ball_sign(center, radius, ball_policy) {
+        // Negative radius is the only domain error of this operation.
+        Err(_) => CertifiedCandidateStatus::InvalidBallRadius,
+        Ok(hyperlimit::PredicateOutcome::Unknown { needed, stage }) => {
+            CertifiedCandidateStatus::BallUnknown(hyperlimit::PredicateRefinement { needed, stage })
+        }
+        Ok(hyperlimit::PredicateOutcome::Decided {
+            value: None,
             certainty,
             ..
-        } => CertifiedCandidateStatus::BallCertified {
-            sign: RealSign::Zero,
-            certainty,
-            satisfied: row.kind != ConstraintKind::GreaterThan,
-        },
-        hyperlimit::PredicateOutcome::Decided {
-            value: Sign::Positive,
+        }) => CertifiedCandidateStatus::MixedBallSigns { certainty },
+        Ok(hyperlimit::PredicateOutcome::Decided {
+            value: Some(sign),
             certainty,
             ..
-        } => CertifiedCandidateStatus::BallCertified {
-            sign: RealSign::Positive,
-            certainty,
-            satisfied: false,
-        },
-        hyperlimit::PredicateOutcome::Decided {
-            value: Sign::Negative,
-            certainty,
-            ..
-        } => CertifiedCandidateStatus::BallCertified {
-            sign: RealSign::Negative,
-            certainty,
-            satisfied: matches!(
-                row.kind,
-                ConstraintKind::LessOrEqual
-                    | ConstraintKind::GreaterOrEqual
-                    | ConstraintKind::GreaterThan
-            ),
-        },
-        hyperlimit::PredicateOutcome::Unknown {
-            needed: hyperlimit::RefinementNeed::Unsupported,
-            ..
-        } => CertifiedCandidateStatus::InvalidBallRadius,
-        hyperlimit::PredicateOutcome::Unknown { .. } => CertifiedCandidateStatus::BoundedUnknown {
-            min_precision: CandidateCertificationConfig::default().min_precision,
-        },
+        }) => {
+            let (sign, satisfied) = match sign {
+                Sign::Zero => (RealSign::Zero, row.kind != ConstraintKind::GreaterThan),
+                Sign::Positive => (RealSign::Positive, false),
+                Sign::Negative => (
+                    RealSign::Negative,
+                    matches!(
+                        row.kind,
+                        ConstraintKind::LessOrEqual
+                            | ConstraintKind::GreaterOrEqual
+                            | ConstraintKind::GreaterThan
+                    ),
+                ),
+            };
+            CertifiedCandidateStatus::BallSign {
+                sign,
+                certainty,
+                satisfied,
+            }
+        }
     };
-    row.status = status;
 }
 
 /// Negate a lower-bound residual so every inequality's feasible interior has negative sign.

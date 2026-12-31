@@ -11688,7 +11688,7 @@ fn residual_ball_certification_uses_hyperlimit_filter_boundary() {
     assert_eq!(report.certified_violation_rows, 1);
     assert!(matches!(
         report.rows[0].status,
-        CertifiedCandidateStatus::BallCertified {
+        CertifiedCandidateStatus::BallSign {
             sign: hyperreal::RealSign::Positive,
             ..
         }
@@ -11725,7 +11725,7 @@ fn negative_residual_ball_certifies_inequality_satisfaction() {
     assert!(report.all_satisfied());
     assert!(matches!(
         report.rows[0].status,
-        CertifiedCandidateStatus::BallCertified {
+        CertifiedCandidateStatus::BallSign {
             sign: hyperreal::RealSign::Negative,
             satisfied: true,
             ..
@@ -11761,7 +11761,7 @@ fn residual_ball_certification_preserves_approximate_policy_certainty() {
 
     assert!(matches!(
         report.rows[0].status,
-        CertifiedCandidateStatus::BallCertified {
+        CertifiedCandidateStatus::BallSign {
             sign: hyperreal::RealSign::Zero,
             certainty: hyperlimit::Certainty::Approximate,
             satisfied: true,
@@ -11821,7 +11821,7 @@ fn affine_interval_candidate_certifies_box_away_from_zero() {
     assert_eq!(report.certified_violation_rows, 1);
     assert!(matches!(
         report.rows[0].status,
-        CertifiedCandidateStatus::BallCertified {
+        CertifiedCandidateStatus::BallSign {
             sign: hyperreal::RealSign::Positive,
             ..
         }
@@ -12029,7 +12029,7 @@ fn quadratic_interval_candidate_certifies_taylor_ball_away_from_zero() {
     assert_eq!(report.certified_violation_rows, 1);
     assert!(matches!(
         report.rows[0].status,
-        CertifiedCandidateStatus::BallCertified {
+        CertifiedCandidateStatus::BallSign {
             sign: hyperreal::RealSign::Negative,
             ..
         }
@@ -12064,7 +12064,7 @@ fn quadratic_interval_candidate_certifies_zero_radius_root() {
     assert_eq!(report.certified_satisfied_rows, 1);
     assert!(matches!(
         report.rows[0].status,
-        CertifiedCandidateStatus::BallCertified {
+        CertifiedCandidateStatus::BallSign {
             sign: hyperreal::RealSign::Zero,
             ..
         }
@@ -12107,7 +12107,7 @@ fn multivariate_quadratic_interval_candidate_certifies_cross_term_ball() {
     assert_eq!(report.certified_violation_rows, 1);
     assert!(matches!(
         report.rows[0].status,
-        CertifiedCandidateStatus::BallCertified {
+        CertifiedCandidateStatus::BallSign {
             sign: hyperreal::RealSign::Positive,
             ..
         }

@@ -42,6 +42,36 @@ fn refined_decisions_keep_their_certainty() {
     }
 }
 
+/// A mixed enclosure fails the uniform-sign probe with its decision receipt.
+/// Refinement failures retain their own diagnostic at the same depth.
+#[test]
+fn enclosure_probes_distinguish_mixed_signs_from_refinement() {
+    let zero = angle_addition_zero();
+    let one = Real::one();
+    let positive = uniform_sign(classify_interval_sign(&one, &one, STRICT));
+    assert!(positive.succeeded());
+    assert_eq!(positive.success_note().as_deref(), Some("Filtered"));
+
+    let touching = uniform_sign(classify_ball_sign(&one, &one, STRICT).unwrap());
+    let unknown = uniform_sign(classify_interval_sign(&zero, &one, STRICT));
+    let qualified = uniform_sign(classify_interval_sign(&zero, &one, APPROX));
+    for (probe, reason) in [
+        (
+            touching,
+            "enclosure has mixed endpoint signs (Filtered at Filter)",
+        ),
+        (unknown, "RealRefinement at Filter"),
+        (
+            qualified,
+            "enclosure has mixed endpoint signs (Approximate at Filter)",
+        ),
+    ] {
+        assert!(!probe.succeeded());
+        assert_eq!(probe.reason().as_deref(), Some(reason));
+        assert_eq!(probe.shape().unwrap().depth, 1);
+    }
+}
+
 /// An unresolved batch retains its length, maximum stage and the first missing decision.
 #[test]
 fn failed_batch_keeps_shape_and_reason() {

@@ -894,10 +894,7 @@ fn interval_box_status(
                 affine_box_radius(analysis, affine, radius_by_symbol).definitely_zero()
             });
         let covers_box = constant_over_box
-            || matches!(
-                row.status,
-                crate::CertifiedCandidateStatus::BallCertified { .. }
-            )
+            || matches!(row.status, crate::CertifiedCandidateStatus::BallSign { .. })
             || facts.residual.dependencies.iter().all(|symbol| {
                 radius_by_symbol
                     .get(symbol)
@@ -2550,7 +2547,9 @@ mod tests {
                 let trace = dispatch_trace::take_trace();
                 assert!(matches!(
                     report.rows[0].status,
-                    crate::CertifiedCandidateStatus::BoundedUnknown { .. }
+                    crate::CertifiedCandidateStatus::MixedBallSigns {
+                        certainty: hyperlimit::Certainty::Filtered
+                    }
                 ));
                 for (layer, operation, path, count) in [
                     ("hyperlimit", "compare_reals", "exact-rational", 3),

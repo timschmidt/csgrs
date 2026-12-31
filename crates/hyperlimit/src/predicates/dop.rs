@@ -184,7 +184,10 @@ impl SupportDopExpansionReport {
 
     /// Replay the margin sign and kind/count checks. A decided result carries the
     /// weakest consumed certainty. An unresolved comparison retains its refinement
-    /// need and stage. Adequacy for external rounding loss requires separate evidence.
+    /// need and stage. An approximate success can hide a negative margin.
+    /// [`WitnessedSupportSlab3::expanded_bounds`] checks the sign again
+    /// without a terminal approximation. Adequacy for external rounding loss
+    /// requires separate evidence.
     pub fn replay(
         &self,
         policy: PredicatePolicy,
@@ -334,20 +337,39 @@ impl WitnessedSupportSlab3 {
         }
     }
 
-    /// Subtract the supplied scalar margin from the retained minimum projection.
+    /// Return the lower and upper projections after applying a certified margin.
     ///
-    /// Does not validate the witness, report kind/counts, margin sign, or loss bound;
-    /// uses the margin even when the report declares no expanded slabs.
-    pub fn conservative_min_distance(&self, expansion: &SupportDopExpansionReport) -> Real {
-        self.bounds()[0].0.clone() - expansion.expansion.clone()
-    }
-
-    /// Add the supplied scalar margin to the retained maximum projection.
+    /// A terminal tie cannot authorize expansion. Even when the policy allows
+    /// approximation, the margin must be provably nonnegative and a report
+    /// declaring no expansion must have a proved zero margin. An unresolved
+    /// comparison returns its refinement need. A zero axis, a report covering
+    /// no axes, or inconsistent metadata produces a validation error.
     ///
-    /// Does not validate the witness, report kind/counts, margin sign, or loss bound;
-    /// uses the margin even when the report declares no expanded slabs.
-    pub fn conservative_max_distance(&self, expansion: &SupportDopExpansionReport) -> Real {
-        self.bounds()[1].0.clone() + expansion.expansion.clone()
+    /// The receipt covers these checks only. A single slab cannot verify the
+    /// containing carrier's axis count, the source witnesses or the adequacy
+    /// of the margin for adapter loss. Retain the construction receipt and
+    /// use [`WitnessedSupportDop3::replay`] after edits.
+    pub fn expanded_bounds(
+        &self,
+        report: &SupportDopExpansionReport,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<[Real; 2], SupportDopValidationError>> {
+        let mut trace = DecisionTrace::default();
+        let result = self
+            .axis
+            .validate()
+            .map_err(ReplayFailure::Invalid)
+            .and_then(|()| {
+                if report.axis_count == 0 {
+                    return Err(ReplayFailure::Invalid(
+                        SupportDopValidationError::ExpansionAxisCountMismatch,
+                    ));
+                }
+                report.check(policy.certified_only(), &mut trace)?;
+                let [(lower, _), (upper, _)] = self.bounds();
+                Ok([lower - &report.expansion, upper + &report.expansion])
+            });
+        finish_replay(trace, result)
     }
 
     /// Copy the axis, raw bounds, and proved indices to a classifier slab.
@@ -3164,8 +3186,11 @@ mod tests {
                     raw.classify_point(&probe, APPROX).value(),
                     Some(ConvexPointLocation::Boundary)
                 );
-                let lo = slab.conservative_min_distance(&dop.expansion);
-                let hi = slab.conservative_max_distance(&dop.expansion);
+                let [lo, hi] = slab
+                    .expanded_bounds(&dop.expansion, APPROX)
+                    .value()
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(
                     (raw.slabs()[0].min_witness, raw.slabs()[0].max_witness),
                     (None, None)
@@ -3282,15 +3307,14 @@ mod tests {
         );
         assert_eq!(dop.replay(&changed, APPROX).value(), Some(Ok(())));
         let first = &dop.slabs[0];
+        let [lower, upper] = first
+            .expanded_bounds(&dop.expansion, APPROX)
+            .value()
+            .unwrap()
+            .unwrap();
+        assert_eq!(lower, Real::from(-4));
         assert_eq!(
-            first.conservative_min_distance(&dop.expansion),
-            Real::from(-4)
-        );
-        assert_eq!(
-            first
-                .conservative_max_distance(&dop.expansion)
-                .certified_cmp_until(&Real::one(), -2304)
-                .ordering(),
+            upper.certified_cmp_until(&Real::one(), -2304).ordering(),
             Some(Ordering::Greater)
         );
         // The deeper comparison can now prove the original candidate was
@@ -3342,6 +3366,44 @@ mod tests {
         assert_eq!(
             dispatch_trace::take_trace().operation_count("hyperlimit", "compare_reals"),
             18
+        );
+    }
+
+    /// An exactly negative margin can tie with zero at the terminal.
+    /// The only source point must stay in any published expansion.
+    #[test]
+    fn witnessed_negative_margin_cannot_invert_singleton() {
+        let points = [p3(0, 0, 0)];
+        let axes = [SupportDopAxis3::new([1, 0, 0])];
+        let margin = SupportDopExpansionReport::integer_grid_rounding(
+            1,
+            crate::test_support::terminal_displacement(-1).1,
+        );
+        let PredicateOutcome::Decided {
+            value: Ok(dop),
+            certainty: Certainty::Approximate,
+            ..
+        } = WitnessedSupportDop3::build(&points, &axes, Some(margin), APPROX)
+        else {
+            panic!("expected a qualified margin")
+        };
+        let slab = &dop.slabs[0];
+        for policy in [PredicatePolicy::STRICT, APPROX, PredicatePolicy::STRICT] {
+            assert_eq!(
+                slab.expanded_bounds(&dop.expansion, policy),
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            );
+        }
+        // The unchecked arithmetic would have inverted this singleton.
+        let lo = -dop.expansion.expansion.clone();
+        let hi = &dop.expansion.expansion;
+        assert_eq!(
+            lo.certified_cmp_until(hi, -2304).ordering(),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            slab.expanded_bounds(&dop.expansion, APPROX).value(),
+            Some(Err(SupportDopValidationError::NegativeExpansion))
         );
     }
 }

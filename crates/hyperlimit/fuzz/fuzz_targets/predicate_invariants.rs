@@ -32,11 +32,11 @@ use arbitrary::Arbitrary;
 use hyperlimit::{
     BallIntersection, CoplanarProjection, LineSide, Plane3, Point2, Point3, PredicateOutcome,
     PredicatePolicy, SegmentPlaneRelation, Sign, SupportDop3, SupportDopPlaneRelation,
-    SupportDopRelation, SupportSlab3, TriangleDegeneracy, certified_ball_sign,
-    certified_interval_sign, classify_ball3_intersection, classify_circle_line2,
-    classify_circle_line2_batch, classify_circle_line2_batch_parallel, classify_circle_segment2,
-    classify_circle_segment2_batch, classify_circle_segment2_batch_parallel,
-    classify_coplanar_triangles, classify_halfspace_feasibility3, classify_homogeneous_point_plane,
+    SupportDopRelation, SupportSlab3, TriangleDegeneracy, classify_ball_sign,
+    classify_ball3_intersection, classify_circle_line2, classify_circle_line2_batch,
+    classify_circle_line2_batch_parallel, classify_circle_segment2, classify_circle_segment2_batch,
+    classify_circle_segment2_batch_parallel, classify_coplanar_triangles,
+    classify_halfspace_feasibility3, classify_homogeneous_point_plane, classify_interval_sign,
     classify_plane_aabb3_report, classify_point_convex_planes3, classify_point_convex_polygon2,
     classify_point_line, classify_point_line_batch, classify_point_line_batch_parallel,
     classify_point_ring_even_odd, classify_point_ring_even_odd_report,
@@ -164,7 +164,7 @@ fuzz_target!(|input: Input| {
 /// certified results for an existing vertex and a separate rational query.
 /// Both direct and indexed replay use the original traversal. Repeated circle/sphere
 /// sites must certify zero; lifted coefficient metadata must be
-/// rational with known zero statuses. Interval/ball signs use rational bounds.
+/// rational with known zero statuses. Both the uniform and mixed sign cases require certified rational endpoint decisions.
 ///
 /// Spatial checks recover coordinate-plane intersections, exchange/reverse segment
 /// inputs, and verify endpoint zero distances and point-sized sphere/AABB contacts.
@@ -325,25 +325,22 @@ fn predicate_invariants(input: Input) {
         "rational lifted-sphere coefficients should have decidable zero status"
     );
 
-    let interval = certified_interval_sign(&a.x, &b.x, APPROX);
+    let interval = classify_interval_sign(&a.x, &b.x, APPROX);
     let ax_sign = sign_of_rational(&a.x);
     let bx_sign = sign_of_rational(&b.x);
-    if ax_sign == bx_sign {
-        assert_eq!(
-            interval.and_then(PredicateOutcome::value),
-            Some(ax_sign),
-            "same-sign rational interval endpoints should certify the interval sign"
-        );
-    }
+    assert_eq!(certified(interval), (ax_sign == bx_sign).then_some(ax_sign));
 
     let radius = rational((input.a.x_num.unsigned_abs() % 7) as i16, input.a.x_den);
-    let ball = certified_ball_sign(&a.x, &radius, APPROX);
+    let ball = classify_ball_sign(&a.x, &radius, APPROX).expect("nonnegative rational radius");
     let lower = a.x.clone() - radius.clone();
     let upper = a.x.clone() + radius;
+    let lo = sign_of_rational(&lower);
+    let hi = sign_of_rational(&upper);
+    assert_eq!(certified(ball), (lo == hi).then_some(lo));
     assert_eq!(
-        ball.and_then(PredicateOutcome::value),
-        certified_interval_sign(&lower, &upper, APPROX).and_then(PredicateOutcome::value),
-        "certified ball signs must agree with their exact interval enclosure"
+        ball,
+        classify_interval_sign(&lower, &upper, APPROX),
+        "ball and interval must agree on both sign and certainty"
     );
 
     let strict = hyperlimit::orient2(&a, &b, &c, PredicatePolicy::STRICT);

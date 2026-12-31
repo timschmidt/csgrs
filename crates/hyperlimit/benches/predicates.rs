@@ -33,13 +33,13 @@ use dispatch_trace::{begin_dispatch_trace_run, trace_dispatch_cases, write_dispa
 use hyperlimit::{
     CoplanarProjection, CoplanarTriangleRelation, LineSide, Plane3, PlaneSide, Point2, Point3,
     PredicateOutcome, Segment3Intersection, SegmentPlaneRelation, Sign, SupportDopRelation,
-    TriangleDegeneracy, TriangleTriangleIntersection, affine_independent_d, certified_ball_sign,
-    classify_aabb2_intersection, classify_aabb3_intersection, classify_ball3_intersection,
-    classify_circle_line2, classify_circle_segment2, classify_coplanar_triangles,
-    classify_halfspace_feasibility3, classify_homogeneous_point_plane, classify_plane_aabb3_report,
-    classify_plane_segment, classify_plane_triangle, classify_point_aabb3,
-    classify_point_convex_planes3, classify_point_convex_polygon2, classify_point_line,
-    classify_point_line_with_orientation, classify_point_oriented_plane,
+    TriangleDegeneracy, TriangleTriangleIntersection, affine_independent_d,
+    classify_aabb2_intersection, classify_aabb3_intersection, classify_ball_sign,
+    classify_ball3_intersection, classify_circle_line2, classify_circle_segment2,
+    classify_coplanar_triangles, classify_halfspace_feasibility3, classify_homogeneous_point_plane,
+    classify_plane_aabb3_report, classify_plane_segment, classify_plane_triangle,
+    classify_point_aabb3, classify_point_convex_planes3, classify_point_convex_polygon2,
+    classify_point_line, classify_point_line_with_orientation, classify_point_oriented_plane,
     classify_point_oriented_plane_with_evidence, classify_point_plane,
     classify_point_plane_with_evidence, classify_point_ring_even_odd_report,
     classify_point_segment_with_facts, classify_point_segment3,
@@ -1313,7 +1313,7 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
 /// Time ball-sign certification over 512 rational intervals that exclude zero.
 ///
 /// Centers have magnitude at least 3/7 and radii at most 5/14. Scores distinguish
-/// Some(Unknown) from None but are not asserted against the center's sign.
+/// mixed signs from unresolved comparisons. A negative fixture radius panics.
 fn bench_certified_filters(c: &mut Criterion) {
     let mut group = c.benchmark_group("certified_filters");
     let balls = certified_ball_cases();
@@ -1321,11 +1321,10 @@ fn bench_certified_filters(c: &mut Criterion) {
         bench.iter(|| {
             let mut score = 0_i64;
             for (center, radius) in &balls {
-                score += maybe_sign_score(black_box(certified_ball_sign(
-                    black_box(center),
-                    black_box(radius),
-                    APPROX,
-                )));
+                score += maybe_sign_score(black_box(
+                    classify_ball_sign(black_box(center), black_box(radius), APPROX)
+                        .expect("nonnegative rational radius"),
+                ));
             }
             black_box(score)
         });
@@ -3962,9 +3961,18 @@ fn bool_score(outcome: PredicateOutcome<bool>) -> i64 {
     }
 }
 
-/// Encode None as 11; otherwise use sign_score, which encodes Unknown as 7.
-fn maybe_sign_score(outcome: Option<PredicateOutcome<Sign>>) -> i64 {
-    outcome.map_or(11, sign_score)
+/// Score mixed endpoint signs as 11 and an unresolved comparison as 7.
+/// Uniform signs use the same −1/0/1 encoding as other predicates.
+fn maybe_sign_score(outcome: PredicateOutcome<Option<Sign>>) -> i64 {
+    match outcome {
+        PredicateOutcome::Decided {
+            value: Some(value),
+            certainty,
+            stage,
+        } => sign_score(PredicateOutcome::decided(value, certainty, stage)),
+        PredicateOutcome::Decided { value: None, .. } => 11,
+        PredicateOutcome::Unknown { .. } => 7,
+    }
 }
 
 /// Encode Right/On/Left as -1/0/1 and Unknown as 7, discarding certainty and reasons.

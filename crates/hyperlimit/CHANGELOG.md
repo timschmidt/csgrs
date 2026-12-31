@@ -2,6 +2,12 @@
 
 ## [0.5.0] - Unreleased
 
+- `WitnessedSupportSlab3::expanded_bounds` checks one margin for both
+  projection bounds. An unresolved sign leaves both bounds unpublished.
+- `classify_interval_sign` and `classify_ball_sign` distinguish mixed
+  endpoint signs from a comparison that needs refinement. Ball radii
+  require certified validation under both policies.
+
 - Witnessed integer slabs preserve both projections across terminal ties,
   including after refresh. Use `WitnessedSupportDop3::build` in place of
   slab literals. Conversion can omit an unproved witness index. Replay
@@ -160,9 +166,6 @@
   `ordered_aabb2s_intersect_coordinates`, `point_in_ordered_aabb2_coordinates`,
   `ordered_aabb3s_intersect`, `ordered_aabb3s_intersect_coordinates`,
   `ordered_aabb3_contains` and `point_in_ordered_aabb3_relative_interior`.
-- `classify_ball_sign`, which, unlike `certified_ball_sign`, reports an
-  invalid radius (`RefinementNeed::Unsupported`) separately from an
-  inconclusive enclosure.
 - A `serde` feature that enables serialization of the re-exported `Point2`
   through `hyperreal/serde` and `hyperlattice/serde`.
 - `classify_point_segment_with_known_orientation` and

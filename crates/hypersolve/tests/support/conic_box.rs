@@ -144,14 +144,16 @@ pub fn check(input: [u8; 11]) {
             extrema
         };
         let expected = match row.status {
-            CertifiedCandidateStatus::BoundedUnknown { .. } => {
+            CertifiedCandidateStatus::MixedBallSigns {
+                certainty: hyperlimit::Certainty::Filtered,
+            } => {
                 assert!(
                     !must_decide,
                     "missed separated residual {signed}/4 ± {radius}/4"
                 );
                 Status::Unknown
             }
-            CertifiedCandidateStatus::BallCertified {
+            CertifiedCandidateStatus::BallSign {
                 sign,
                 certainty,
                 satisfied,

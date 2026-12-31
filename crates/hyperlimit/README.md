@@ -122,7 +122,13 @@ fn require_decided<T>(outcome: PredicateOutcome<T>) -> Result<T, RefinementNeed>
 | Compare points | `compare_point2_lexicographic`, `compare_point3_lexicographic`, `point2_equal`, `point3_equal` |
 | Classify a closed interval | `classify_real_closed_interval`, `real_in_closed_interval` |
 | Intersect intervals | `classify_closed_interval_intersection`, `closed_intervals_intersect` |
-| Use certified scalar filters | `certified_ball_sign`, `certified_interval_sign`, `classify_ball_sign` |
+| Test for one sign across an enclosure | `classify_ball_sign`, `classify_interval_sign` |
+
+Both enclosure filters return a decision about the endpoint signs.
+`Some(sign)` means they agree and `None` means they differ. Check the
+certainty in either case. An unresolved comparison returns `Unknown`.
+Ball classification also requires a certified nonnegative radius.
+A proved negative radius returns `PredicateError::NegativeRadius`.
 
 Point equality can use any certified unequal coordinate as a complete witness,
 even when another coordinate is undecided. It checks certified coordinate
@@ -346,6 +352,11 @@ After a terminal tie, `slab.min` and `slab.max` identify candidates.
 Read the enclosing interval from `slab.to_support_slab3()`. Each bound
 can lack a proved source index. Replay can reject an old candidate
 after further refinement. Rebuild from the points when this happens.
+
+Use `slab.expanded_bounds(&dop.expansion, policy)` for the lower and
+upper projections with the declared margin applied. The margin needs
+a certified nonnegative sign even when metadata replay allowed an
+approximate tie. Check separately that the margin covers adapter loss.
 
 If a slab, enclosure, undo log, box report or plane buffer cannot be reserved, the
 predicate returns `Unknown` with `RefinementNeed::StorageUnavailable`.

@@ -635,7 +635,12 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
 - `certify_candidate` and `certify_candidate_with_config` replay active rows
   at the candidate bindings. `certify_candidate_with_residual_balls` applies
   the requested balls by zero-based active-row ordinal. Handle its
-  `ResidualBallIndexError` before using the report.
+  `ResidualBallIndexError` before using the report. A proved negative
+  radius produces `InvalidBallRadius`. An unresolved comparison gives
+  `BallUnknown` with the refinement request. `MixedBallSigns` records
+  different signs at the endpoints. `BallSign` records a uniform
+  decision under the selected policy. Inspect its certainty before
+  using it as proof.
 - `CandidateCertificationReport` stores counts from replay. Its queries
   inspect the current statuses. `all_satisfied()` requires a nonempty
   report, consistent totals and a proof for each row. Approximate ball

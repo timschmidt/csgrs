@@ -724,15 +724,12 @@ pub use predicates::dop::WitnessedSupportSlab3;
 /// Selects directional bounds from points and keeps the construction outcome.
 ///
 pub use predicates::dop::support_dop3_from_points_with_policy as support_dop3_from_points;
-/// Tries a ball sign test whose returned decision may still be approximate.
-///
-pub use predicates::filters::certified_ball_sign_with_policy as certified_ball_sign;
-/// Looks for a uniform sign at both endpoints under the selected policy.
-///
-pub use predicates::filters::certified_interval_sign_with_policy as certified_interval_sign;
-/// Reports uncertainty for an invalid ball radius and preserves sign qualification.
+/// Requires a valid radius and distinguishes mixed endpoint signs from uncertainty.
 ///
 pub use predicates::filters::classify_ball_sign_with_policy as classify_ball_sign;
+/// Tests for a uniform sign on a closed interval under the selected policy.
+///
+pub use predicates::filters::classify_interval_sign_with_policy as classify_interval_sign;
 /// Pairs a feasibility claim with available witness or contradiction data.
 ///
 pub use predicates::halfspace::HalfspaceFeasibilityReport;

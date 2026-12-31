@@ -463,8 +463,36 @@ fn witnessed_axis_and_expansion_metadata_contracts_are_replayable() {
         POLICY,
     ))
     .unwrap();
-    assert_eq!(dop.slabs[0].conservative_min_distance(&rounded), r(-4));
-    assert_eq!(dop.slabs[0].conservative_max_distance(&rounded), r(6));
+    for policy in [PredicatePolicy::STRICT, POLICY] {
+        let bounds = |report: &SupportDopExpansionReport| {
+            certified(dop.slabs[0].expanded_bounds(report, policy))
+        };
+        assert_eq!(bounds(&rounded), Ok([r(-4), r(6)]));
+        assert_eq!(bounds(&exact), Ok([r(-2), r(4)]));
+        assert_eq!(bounds(&lossy), Ok([r(-2), r(4)]));
+        assert_eq!(
+            bounds(&SupportDopExpansionReport::exact(0)),
+            Err(SupportDopValidationError::ExpansionAxisCountMismatch)
+        );
+        let mut edited = rounded.clone();
+        edited.expansion = r(-1);
+        assert_eq!(
+            bounds(&edited),
+            Err(SupportDopValidationError::NegativeExpansion)
+        );
+        edited.expansion = r(2);
+        edited.expanded_slabs = 0;
+        assert_eq!(
+            bounds(&edited),
+            Err(SupportDopValidationError::ExpansionKindMismatch)
+        );
+        let mut slab = dop.slabs[0].clone();
+        slab.axis = SupportDopAxis3::new([0; 3]);
+        assert_eq!(
+            certified(slab.expanded_bounds(&rounded, policy)),
+            Err(SupportDopValidationError::ZeroAxis)
+        );
+    }
     assert_eq!(dop.slabs[0].to_support_slab3().min_witness, Some(0));
     assert_eq!(dop.slabs[0].to_support_slab3().max_witness, Some(1));
 

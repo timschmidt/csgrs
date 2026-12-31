@@ -20638,3 +20638,83 @@ digest `1af7b8d73de553685974364b4cfbfdf8fe2dde630cbc745ce2d9d2b8ecfe3b91`).
 - Whole-file SHA-256 `crates/hyperlimit/tests/support/certified.rs` `b2f9fce3e54564eddb7ca6ad5d9e9b027f4937b8aaed8479ee7481ff142bac89`
 - Whole-file SHA-256 `crates/hyperlimit/src/test_support.rs` `b190bbd16d1d386eeace578cd4767a1d2d61ab1b4311d39952636b04de45f6cc`
 - Whole-file SHA-256 `crates/hyperlimit/src/test_support/terminal.rs` `a38728eec5a98a021c953f402fdd86c01bfc84fb82271d275b238d24ccdbf32c`
+
+## Enclosure signs and projection margins (31 December 2026)
+
+On `46d133e54`, Hyperlimit accepted an approximate tie with zero for
+an angle-addition identity displaced by −2^-2100. The two projection
+accessors reversed the bounds of a singleton. At the same radius the
+sign filter reported an approximate positive ball about one. Both
+parent witnesses failed. The deeper scalar comparison at −2304
+separates the displacement from zero.
+
+Hyperlimit owns the domain and receipt checks (P3, P4, P6, P8–P11).
+A witnessed carrier can still retain a qualified report independently
+of the raw support projections. Applying it requires a certified check
+of the margin, including exact zero for a declaration of no expansion.
+The returned pair covers the retained interval by subtraction and
+addition of the same nonnegative scalar. Carrier replay and evidence
+of adapter loss remain separate obligations.
+
+The sign of a closed interval is uniform exactly when its endpoint
+signs agree, in either order. Ball conversion first requires proof
+of nonnegative radius. An inconclusive comparison retains its
+refinement need at the filter stage. Terminal endpoint decisions
+qualify both uniform and mixed results. Hypersolve separates invalid
+radii, unknown comparisons, mixed signs and uniform decisions.
+Only certified uniform signs can settle a row via a ball. Reviewed
+the atlas, fuzz and benchmark callers and the integer conic oracle
+against these distinctions. See the [migration](../MIGRATIONS.md#enclosure-signs-and-projection-margins-2026-12-31).
+
+- Stable formatting and selected Clippy checks passed. Hyperlimit
+  passed 297 default, 323 all-feature and 297 minimal library tests.
+  The all-feature test run passed 518 including the library, plus
+  four doctests, 16 atlas tests and the rational ball benchmark
+  smoke check. The focused 48 passed on Rust 1.95, nightly and WASI.
+- Hypersolve passed 57 selected cases each with minimal and all
+  features, one certification doctest and 26 nightly integration
+  tests. The parent and revised dispatch reports matched across
+  twelve workloads after changing two operation names. No timing
+  claim. Both affected fuzz targets compiled without a campaign.
+- Nightly public, private and hidden Rustdoc passed with warnings
+  denied and link checks across three Hyperlimit configurations
+  and default and all-feature Hypersolve. Checked fields and
+  expanded test documentation for 323 Hyperlimit library tests,
+  58 integration tests, 16 atlas tests and 26 solver tests.
+  Hyperlimit hidden inventories still count 347 derived members
+  without direct prose, 353 with all features. Raw rendered checks
+  flagged 22 compiler Eq methods per hidden library view. Separate
+  generated notes verified. Solver generated coverage remains open.
+- All 1,302 block locals and 104,518 of 106,507 parsed declarations
+  had literal documentation. The remaining 1,986 module files had
+  inner prose and three declarations included README content.
+  All 115 integration digests matched. CORE report checks matched
+  archived sources, 40 failed checks, four controls and supplemental
+  cases including R9, C3 and T5. No fresh CORE run or finding.
+- Clean patch replay verified the sixteen versions below, including
+  edits to previously reviewed files checked against their recorded
+  parents. The export root, benchmark, predicate fuzz target, solver
+  interval implementation, smoke and property suites received
+  focused caller review only. Full workspace CI was waived.
+
+Local evidence branch `rustdoc-margins-20261231` at
+`756538f3970bbbb8c8995c47c0b387f5c5cecd2a` retains
+`docs/evidence/2026-12-31-margins` (84 files, 582,473 bytes,
+digest `fe61980dfcf0a52de22a85fe3a686532364e4a66d864c38a61ca199b79255f9b`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/dop.rs` `3cc76bb2558b1c2bf2a020d1cee55ade6d018ef4f5d4f9cb41f499ee8ccb7dab`
+- Whole-file SHA-256 `crates/hyperlimit/tests/support_dop.rs` `419f518ad67ec11acd2e79607ceb6d8b9eb84ff9d4dca996328fd0af6b9f46d5`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/filters.rs` `a51c384b21594e8bf72d922355571f4d77d2843a801a32b5aaf4df89e7ca18de`
+- Whole-file SHA-256 `crates/hypersolve/src/certification.rs` `55ca2b57d4978fa000ae9f4df897c8201026d0b50ea30d4ec194cd753f20cb26`
+- Whole-file SHA-256 `crates/hypersolve/tests/residual_certainty.rs` `1de7b6b25a2cef6fa0933b33893b26d1b659fbaf7111681cbf356cf7c6056f99`
+- Whole-file SHA-256 `crates/hyperlimit/src/error.rs` `21732e46dd8534bf61bc880d582e8a44f3f870c85364a64bdadfd8ad8b3d8e1b`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas.rs` `25b0e73225aa597e9798baae1066523b16774ae17b0c5c54d7cb2e9c2c9c99e0`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas/tests.rs` `47bb3fae769769a84d0c59507ab6aa04ffac6d3f89f053b8c776919af5072501`
+- Whole-file SHA-256 `crates/hypersolve/src/solver_contract_tests.rs` `21c4caa7dab6fd02e4597deb12a7c22488e355f99b9de14aaaa9692a5a63d8e4`
+- Whole-file SHA-256 `crates/hypersolve/tests/interval_box_coverage.rs` `888152838f0d5e766d1ad9a20062b653f9627d3a7bd43801e9fc5d207af033c5`
+- Whole-file SHA-256 `crates/hypersolve/tests/quadratic_affine_box.rs` `e790ce6901c4b60ed01f395186bc404c80d28962cc957b55d59826173eca6c6e`
+- Whole-file SHA-256 `crates/hypersolve/tests/interval_quadratic_extrema.rs` `b7073dd3772e140b96bdfd6bb10610d433ba46ac949f6ffee6b44d7db532db8b`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/conic_box.rs` `a8f534879a80dfffd52aee7b7c2d27e6bbba7d51a5443f2f85a6b9fe55bdec45`
+- Whole-file SHA-256 `crates/hypersolve/tests/conic_box_certificates.rs` `83628f8cb74227671747d7de9523d0ba673a349875448bfbdecad72ecea3ca73`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/conic_box_certificates.rs` `897d0c54db29703ad51c9dd067a9029797c18dc1ebd7ea48fb90f566521f5331`
+- Whole-file SHA-256 `crates/hyperlimit/src/trace.rs` `6de40131d3437b33152bb16690b5785808aabfad717cc84cad771470f3628a68`

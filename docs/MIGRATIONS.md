@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Enclosure signs and projection margins (2026-12-31)
+
+Replace `conservative_min_distance` and `conservative_max_distance` with
+one call to `slab.expanded_bounds(&report, policy)`. A successful result
+contains `[lower, upper]` in projection units. Handle the predicate
+receipt and validation error separately. Even a qualified successful
+build can retain a tiny negative margin. Expansion therefore requires
+certified nonnegativity. A report declaring no expansion must have
+a proved zero margin. Rebuild cached bounds computed with unproved
+margins. Keep the construction receipt for source qualification.
+
+Use `classify_interval_sign` in place of `certified_interval_sign`.
+Use `classify_ball_sign(center, radius, policy)?` for both former ball
+entry points, including `certified_ball_sign`. A proved negative radius
+now returns `PredicateError::NegativeRadius { operand: 0 }`. An undecided
+radius comparison prevents classification even under `APPROXIMATE_512`.
+
+Both filters return `PredicateOutcome<Option<Sign>>` after domain checks.
+A decided `None` means the endpoint signs differ under the policy. A
+decided `Some(sign)` means they agree. Preserve the certainty for both.
+Handle `Unknown` as an unresolved comparison. The dispatch operations
+and interval atlas label use the new function names.
+
+In Hypersolve, replace `CertifiedCandidateStatus::BallCertified` with
+`BallSign`. For an inconclusive residual ball, match `MixedBallSigns`
+for a decided difference and `BallUnknown` for the refinement request.
+`BoundedUnknown` still represents an undecided point sign. Only certified
+uniform signs can establish row satisfaction or violation via a ball.
+
 ## Witnessed directional bounds (2026-12-31)
 
 Replace `WitnessedSupportSlab3` literals with `WitnessedSupportDop3::build`

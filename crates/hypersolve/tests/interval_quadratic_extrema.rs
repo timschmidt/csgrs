@@ -67,7 +67,7 @@ fn check_receipt(
     let report = result.certification().expect("valid polynomial box");
     assert_eq!(report.rows.len(), 1);
     match report.rows[0].status {
-        CertifiedCandidateStatus::BallCertified {
+        CertifiedCandidateStatus::BallSign {
             certainty,
             sign,
             satisfied,
@@ -91,7 +91,9 @@ fn check_receipt(
                 }
             );
         }
-        CertifiedCandidateStatus::BoundedUnknown { .. } => {
+        CertifiedCandidateStatus::MixedBallSigns {
+            certainty: hyperlimit::Certainty::Filtered,
+        } => {
             assert_eq!(result.status(), Status::Unknown);
             assert!(
                 !must_decide,

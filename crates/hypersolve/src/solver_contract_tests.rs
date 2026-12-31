@@ -186,7 +186,7 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
         if policy == PredicatePolicy::APPROXIMATE_512 {
             assert!(matches!(
                 row.status,
-                crate::CertifiedCandidateStatus::BallCertified {
+                crate::CertifiedCandidateStatus::BallSign {
                     certainty: hyperlimit::Certainty::Approximate,
                     sign: hyperreal::RealSign::Zero,
                     satisfied: true,
@@ -195,7 +195,10 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
         } else {
             assert!(matches!(
                 row.status,
-                crate::CertifiedCandidateStatus::BoundedUnknown { .. }
+                crate::CertifiedCandidateStatus::BallUnknown(hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Filter
+                })
             ));
         }
         let diagnostic = crate::diagnose_failed_constraints_from_certification(

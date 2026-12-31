@@ -9,8 +9,9 @@ use hypersolve::{
     diagnose_failed_constraints_from_certification,
 };
 
-/// Use an exact rational shift of zero to select the true sign while varying the available scalar proof.
-fn problem(kind: ConstraintKind, positive: bool, exact_control: bool) -> Problem {
+/// Return a signed step of magnitude 2^-2048 with an optional
+/// angle-addition zero that hides the sign at the predicate floor.
+fn signed_step(positive: bool, exact_control: bool) -> Real {
     // The angle-addition identity is independently zero; the retained tiny
     // rational shift makes every equality/soft residual strictly nonzero.
     let zero = if exact_control {
@@ -21,7 +22,12 @@ fn problem(kind: ConstraintKind, positive: bool, exact_control: bool) -> Problem
             - Real::e().cos() * Real::one().sin()
     };
     let tiny = Real::from(2).powi_i64(-2048).unwrap();
-    let value = zero + if positive { tiny } else { -tiny };
+    zero + if positive { tiny } else { -tiny }
+}
+
+/// Use the signed step as the only active constraint in a scalar replay.
+fn problem(kind: ConstraintKind, positive: bool, exact_control: bool) -> Problem {
+    let value = signed_step(positive, exact_control);
     let mut problem = Problem::default();
     problem.add_constraint(Constraint {
         name: "nonzero residual".to_owned(),
@@ -43,7 +49,7 @@ fn ball_summary_helpers_require_exact_or_filtered_evidence() {
     ] {
         for sign in [RealSign::Negative, RealSign::Zero, RealSign::Positive] {
             for satisfied in [false, true] {
-                let status = CertifiedCandidateStatus::BallCertified {
+                let status = CertifiedCandidateStatus::BallSign {
                     sign,
                     certainty,
                     satisfied,
@@ -95,7 +101,7 @@ fn approximate_residual_receipts_never_become_exact_summary_claims() {
                         );
                         assert!(matches!(
                             report.rows[0].status,
-                            CertifiedCandidateStatus::BallCertified {
+                            CertifiedCandidateStatus::BallSign {
                                 certainty: Certainty::Exact | Certainty::Filtered,
                                 ..
                             }
@@ -107,12 +113,17 @@ fn approximate_residual_receipts_never_become_exact_summary_claims() {
                         if policy == PredicatePolicy::STRICT {
                             assert!(matches!(
                                 report.rows[0].status,
-                                CertifiedCandidateStatus::BoundedUnknown { .. }
+                                CertifiedCandidateStatus::BallUnknown(
+                                    hyperlimit::PredicateRefinement {
+                                        needed: hyperlimit::RefinementNeed::RealRefinement,
+                                        stage: hyperlimit::Escalation::Filter
+                                    }
+                                )
                             ));
                         } else {
                             assert!(matches!(
                                 report.rows[0].status,
-                                CertifiedCandidateStatus::BallCertified {
+                                CertifiedCandidateStatus::BallSign {
                                     certainty: Certainty::Approximate,
                                     sign: RealSign::Zero,
                                     satisfied: true
@@ -278,7 +289,7 @@ fn filtered_zero_preserves_redundancy_and_source_rank_evidence() {
             let receipt = report.rows[0].clone();
             assert!(matches!(
                 receipt.status,
-                CertifiedCandidateStatus::BallCertified {
+                CertifiedCandidateStatus::BallSign {
                     certainty: Certainty::Exact | Certainty::Filtered,
                     sign: RealSign::Zero,
                     satisfied: true
@@ -402,4 +413,103 @@ fn current_residual_rows_distinguish_uncertainty_from_failure() {
     }
     report.rows.clear();
     assert!(!report.has_only_uncertainty());
+}
+
+/// A successful equality at the center cannot certify the whole interval.
+/// Keep a mixed endpoint pair, an unresolved radius and a proved domain
+/// error distinct even when the same constraint is replayed repeatedly.
+#[test]
+fn residual_ball_distinguishes_mixed_unknown_and_invalid() {
+    let mut problem = Problem::default();
+    problem.add_constraint(Constraint::equality("origin", Expr::zero()));
+    let analysis = problem.analyze();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let replay = |radius| {
+            certify_candidate_with_residual_balls(
+                &analysis,
+                &EvaluationContext::default(),
+                &[CandidateResidualBall {
+                    active_row: 0,
+                    radius,
+                }],
+                policy,
+            )
+            .unwrap()
+        };
+        let hidden = signed_step(false, false);
+        let unresolved = replay(hidden.clone());
+        assert_eq!(
+            unresolved.rows[0].status,
+            CertifiedCandidateStatus::BallUnknown(hyperlimit::PredicateRefinement {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Filter,
+            })
+        );
+        assert!(unresolved.has_only_uncertainty());
+        assert!(!unresolved.all_satisfied());
+        let mixed = replay(Real::one());
+        assert_eq!(
+            mixed.rows[0].status,
+            CertifiedCandidateStatus::MixedBallSigns {
+                certainty: Certainty::Filtered
+            }
+        );
+        assert!(mixed.has_only_uncertainty());
+        assert_eq!(mixed.bounded_unknown_rows, 1);
+        assert!(!mixed.has_certified_violation());
+        assert_eq!(
+            hidden.certified_cmp_until(&Real::zero(), -2304).ordering(),
+            Some(core::cmp::Ordering::Less)
+        );
+        let invalid = replay(hidden);
+        assert_eq!(
+            invalid.rows[0].status,
+            CertifiedCandidateStatus::InvalidBallRadius
+        );
+        assert_eq!(invalid.replay_failure_rows, 1);
+        assert!(!invalid.has_only_uncertainty());
+        assert!(replay(Real::zero()).all_satisfied());
+    }
+}
+
+/// A near-zero lower endpoint and a strictly positive upper endpoint
+/// give a qualified mixed pair. The original refusal survives a strict retry.
+#[test]
+fn residual_ball_preserves_mixed_sign_qualification() {
+    let mut problem = Problem::default();
+    problem.add_constraint(Constraint::equality(
+        "touch",
+        Expr::real(Real::one() + signed_step(false, false)),
+    ));
+    for policy in [
+        PredicatePolicy::STRICT,
+        PredicatePolicy::APPROXIMATE_512,
+        PredicatePolicy::STRICT,
+    ] {
+        let report = certify_candidate_with_residual_balls(
+            &problem.analyze(),
+            &EvaluationContext::default(),
+            &[CandidateResidualBall {
+                active_row: 0,
+                radius: Real::one(),
+            }],
+            policy,
+        )
+        .unwrap();
+        let expected = if policy == PredicatePolicy::STRICT {
+            CertifiedCandidateStatus::BallUnknown(hyperlimit::PredicateRefinement {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Filter,
+            })
+        } else {
+            CertifiedCandidateStatus::MixedBallSigns {
+                certainty: Certainty::Approximate,
+            }
+        };
+        assert_eq!(report.rows[0].status, expected);
+        assert!(report.has_only_uncertainty());
+        assert_eq!(report.bounded_unknown_rows, 1);
+        assert!(!report.all_satisfied());
+        assert!(!report.has_certified_violation());
+    }
 }
