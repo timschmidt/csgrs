@@ -235,6 +235,23 @@ mod tests {
     /// Allows terminal decisions while rational examples can remain certified.
     const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
 
+    /// Require the expected location and reject any terminal approximation
+    /// on these integer inputs, even under an approximation-permitted policy.
+    #[track_caller]
+    fn assert_location(
+        result: PredicateOutcome<ConvexPointLocation>,
+        expected: ConvexPointLocation,
+    ) {
+        assert!(
+            matches!(result, PredicateOutcome::Decided {
+            value,
+            certainty: Certainty::Exact | Certainty::Filtered,
+            ..
+        } if value == expected),
+            "expected {expected:?}, got {result:?}"
+        );
+    }
+
     /// Constructs an exact integer planar fixture.
     fn p2(x: i32, y: i32) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
@@ -265,17 +282,17 @@ mod tests {
     fn convex_polygon2_classifier_composes_edge_halfspaces() {
         let square = vec![p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
 
-        assert_eq!(
-            crate::classify_point_convex_polygon2(&square, &p2(2, 2), APPROX).value(),
-            Some(ConvexPointLocation::Inside)
+        assert_location(
+            crate::classify_point_convex_polygon2(&square, &p2(2, 2), APPROX),
+            ConvexPointLocation::Inside,
         );
-        assert_eq!(
-            crate::classify_point_convex_polygon2(&square, &p2(4, 2), APPROX).value(),
-            Some(ConvexPointLocation::Boundary)
+        assert_location(
+            crate::classify_point_convex_polygon2(&square, &p2(4, 2), APPROX),
+            ConvexPointLocation::Boundary,
         );
-        assert_eq!(
-            crate::classify_point_convex_polygon2(&square, &p2(5, 2), APPROX).value(),
-            Some(ConvexPointLocation::Outside)
+        assert_location(
+            crate::classify_point_convex_polygon2(&square, &p2(5, 2), APPROX),
+            ConvexPointLocation::Outside,
         );
     }
 
@@ -283,28 +300,27 @@ mod tests {
     /// Checks empty/collinear carriers, clockwise order and area/edge uncertainty.
     /// The approximate query asserts qualification, not a particular location.
     fn convex_polygon2_handles_degenerate_clockwise_and_undecided_inputs() {
-        assert_eq!(
-            crate::classify_point_convex_polygon2(&[], &p2(0, 0), APPROX).value(),
-            Some(ConvexPointLocation::Degenerate)
+        assert_location(
+            crate::classify_point_convex_polygon2(&[], &p2(0, 0), APPROX),
+            ConvexPointLocation::Degenerate,
         );
-        assert_eq!(
+        assert_location(
             crate::classify_point_convex_polygon2(
                 &[p2(0, 0), p2(1, 1), p2(2, 2)],
                 &p2(1, 1),
                 APPROX,
-            )
-            .value(),
-            Some(ConvexPointLocation::Degenerate)
+            ),
+            ConvexPointLocation::Degenerate,
         );
 
         let clockwise = [p2(0, 0), p2(0, 4), p2(4, 4), p2(4, 0)];
-        assert_eq!(
-            crate::classify_point_convex_polygon2(&clockwise, &p2(2, 2), APPROX).value(),
-            Some(ConvexPointLocation::Inside)
+        assert_location(
+            crate::classify_point_convex_polygon2(&clockwise, &p2(2, 2), APPROX),
+            ConvexPointLocation::Inside,
         );
-        assert_eq!(
-            crate::classify_point_convex_polygon2(&clockwise, &p2(0, 2), APPROX).value(),
-            Some(ConvexPointLocation::Boundary)
+        assert_location(
+            crate::classify_point_convex_polygon2(&clockwise, &p2(0, 2), APPROX),
+            ConvexPointLocation::Boundary,
         );
 
         let unknown_area = [
@@ -352,17 +368,17 @@ mod tests {
             Plane3::new(p3(0, 0, 1), Real::from(-4)),
         ];
 
-        assert_eq!(
-            crate::classify_point_convex_planes3(&planes, &p3(2, 2, 2), APPROX).value(),
-            Some(ConvexPointLocation::Inside)
+        assert_location(
+            crate::classify_point_convex_planes3(&planes, &p3(2, 2, 2), APPROX),
+            ConvexPointLocation::Inside,
         );
-        assert_eq!(
-            crate::classify_point_convex_planes3(&planes, &p3(4, 2, 2), APPROX).value(),
-            Some(ConvexPointLocation::Boundary)
+        assert_location(
+            crate::classify_point_convex_planes3(&planes, &p3(4, 2, 2), APPROX),
+            ConvexPointLocation::Boundary,
         );
-        assert_eq!(
-            crate::classify_point_convex_planes3(&planes, &p3(5, 2, 2), APPROX).value(),
-            Some(ConvexPointLocation::Outside)
+        assert_location(
+            crate::classify_point_convex_planes3(&planes, &p3(5, 2, 2), APPROX),
+            ConvexPointLocation::Outside,
         );
     }
 
@@ -370,9 +386,9 @@ mod tests {
     /// Checks the empty-list convention, a constant unresolved constraint,
     /// approximate qualification and selected receipt-rank joins.
     fn convex_planes3_handles_empty_and_undecided_carriers() {
-        assert_eq!(
-            crate::classify_point_convex_planes3(&[], &p3(0, 0, 0), APPROX).value(),
-            Some(ConvexPointLocation::Degenerate)
+        assert_location(
+            crate::classify_point_convex_planes3(&[], &p3(0, 0, 0), APPROX),
+            ConvexPointLocation::Degenerate,
         );
 
         let plane = Plane3::new(p3(0, 0, 0), terminal_zero());
@@ -468,14 +484,13 @@ mod tests {
                     (1, ConvexPointLocation::Outside),
                 ] {
                     let constant = Plane3::new(Point3::origin(), Real::from(offset));
-                    assert_eq!(
+                    assert_location(
                         crate::classify_point_convex_planes3(
                             &[constant],
                             &Point3::origin(),
-                            policy
-                        )
-                        .value(),
-                        Some(expected)
+                            policy,
+                        ),
+                        expected,
                     );
                 }
             }
@@ -560,7 +575,7 @@ mod tests {
                     crate::classify_point_convex_polygon2(ring, &query, policy)
                 });
                 let trace = hyperreal::dispatch_trace::take_trace();
-                assert_eq!(outcome.value(), Some(location));
+                assert_location(outcome, location);
                 assert_eq!(trace.operation_count("hyperlimit", "point2_equal"), checks);
             }
         }

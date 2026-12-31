@@ -359,3 +359,27 @@ fn closed_ball_box_incidence_includes_equality() {
         }
     }
 }
+
+/// The image of a triangle under a plane's affine form is the closed
+/// interval of its vertex extrema. Check all 27 ordered sign triples,
+/// including a split through a vertex and both one-sided contacts.
+#[test]
+fn plane_triangle_relation_follows_the_extreme_vertex_sides() {
+    use hyperlimit::PlaneTriangleRelation as Relation;
+    let sides = [PlaneSide::Below, PlaneSide::On, PlaneSide::Above];
+    for i in 0..3 {
+        for j in 0..3 {
+            for k in 0..3 {
+                let expected = match (i.min(j).min(k), i.max(j).max(k)) {
+                    (0, 0) => Relation::Below,
+                    (1, 1) => Relation::Coplanar,
+                    (2, 2) => Relation::Above,
+                    (0, 2) => Relation::Split,
+                    _ => Relation::BoundaryTouch,
+                };
+                let labels = [sides[i], sides[j], sides[k]];
+                assert_eq!(Relation::from(labels), expected, "{labels:?}");
+            }
+        }
+    }
+}

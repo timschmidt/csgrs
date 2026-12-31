@@ -757,9 +757,12 @@ fn predicate_invariants(input: Input) {
         Point2::new(0.into(), 1.into()),
     ];
     assert_eq!(
-        classify_point_convex_polygon2(&unit_square, &Point2::new(0.into(), 0.into()), APPROX)
-            .value(),
-        Some(hyperlimit::ConvexPointLocation::Boundary),
+        certified(classify_point_convex_polygon2(
+            &unit_square,
+            &Point2::new(0.into(), 0.into()),
+            APPROX
+        )),
+        hyperlimit::ConvexPointLocation::Boundary,
         "convex polygon composition must retain exact boundary points"
     );
     let unit_cube_planes = vec![
@@ -771,13 +774,12 @@ fn predicate_invariants(input: Input) {
         Plane3::new(Point3::new(0.into(), 0.into(), 1.into()), (-1).into()),
     ];
     assert_eq!(
-        classify_point_convex_planes3(
+        certified(classify_point_convex_planes3(
             &unit_cube_planes,
             &Point3::new(0.into(), 0.into(), 0.into()),
             APPROX
-        )
-        .value(),
-        Some(hyperlimit::ConvexPointLocation::Boundary),
+        )),
+        hyperlimit::ConvexPointLocation::Boundary,
         "convex plane composition must retain exact boundary points"
     );
 

@@ -22,7 +22,7 @@
 //! completion bound follows from the fixed ambient dimension.
 
 use crate::predicate::PredicatePolicy;
-use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided, max_stage};
+use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
 use hyperreal::Real;
 
 use crate::classify::{HalfspaceFeasibility, PlaneSide};
@@ -30,7 +30,7 @@ use crate::geometry::{HomogeneousPoint3, Plane3, Point3, intersect_three_planes}
 use crate::plane::classify_point_plane_without_filter_with_policy;
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, RefinementNeed, Sign};
 use crate::predicates::order::{compare_reals_with_policy, reciprocal_real_with_policy};
-use crate::real::{add_ref, mul_ref, sub_ref};
+use crate::real::{add_ref as add, mul_ref as mul, sub_ref as sub};
 use crate::resolve::{map_outcome, resolve_composite_policy, resolve_real_sign_direct};
 
 /// Feasibility label with optional construction data, qualified by its outer outcome.
@@ -250,137 +250,96 @@ impl HalfspaceInfeasibilityCertificate {
 /// APPROXIMATE_512 first runs the full composition under STRICT. A decided strict
 /// outcome is retained; only strict uncertainty triggers replay, whose decided
 /// result is conservatively Approximate/Refined. Other policies evaluate directly.
-/// Keep the enclosing receipt: the report and construction helpers discard parts
-/// of the child evidence. Subset enumeration and nested scalar work have no shared
+/// Keep the enclosing receipt. Each completed pass joins every decision it
+/// consumed, including rejected candidates, singular projections and the
+/// certificate search. Subset enumeration and nested scalar work have no shared
 /// total-work budget or cancellation contract here.
 pub fn classify_halfspace_feasibility3_with_policy(
     planes: &[Plane3],
     policy: PredicatePolicy,
 ) -> PredicateOutcome<HalfspaceFeasibilityReport> {
     resolve_composite_policy(policy, |policy| {
-        classify_halfspace_feasibility3_impl(planes, policy)
+        let mut trace = DecisionTrace::default();
+        match search_halfspaces(planes, policy, &mut trace) {
+            Ok(report) => PredicateOutcome::decided(report, trace.certainty, trace.stage),
+            Err(unknown) => unknown.into_outcome(),
+        }
     })
 }
 
-/// Run one active-set pass, preserving candidate and constraint order.
-///
-/// Candidate Unknown stops immediately rather than searching for a later witness.
-/// Only after all origin/plane/pair/triple candidates fail does certificate search
-/// run. Construction receipts are not aggregated here; the public wrapper owns
-/// strict-first replay and aggregate approximation qualification.
-fn classify_halfspace_feasibility3_impl(
+/// One search step. A missing candidate permits the next subset. An
+/// unresolved decision stops the pass. Decided receipts accumulate in
+/// the caller's trace for both successful and skipped constructions.
+type Search<T> = Result<Option<T>, UnknownDecision>;
+
+/// Run one active-set pass in increasing subset size and index order.
+/// The first accepted witness ends the search. Only complete rejection
+/// of the primal candidates permits an infeasible report.
+fn search_halfspaces(
     planes: &[Plane3],
     policy: PredicatePolicy,
-) -> PredicateOutcome<HalfspaceFeasibilityReport> {
+    trace: &mut DecisionTrace,
+) -> Result<HalfspaceFeasibilityReport, UnknownDecision> {
     crate::trace_dispatch!("hyperlimit", "halfspace_feasibility3", "active-set-search");
 
     let origin = Point3::new(Real::from(0), Real::from(0), Real::from(0));
-    if let Some(outcome) = accept_candidate(&origin, [None, None, None], planes, policy) {
-        return outcome;
+    if let Some(report) = accept_candidate(&origin, [None; 3], planes, policy, trace)? {
+        return Ok(report);
     }
-
     for (index, plane) in planes.iter().enumerate() {
-        let candidate = match closest_point_on_plane(plane, policy) {
-            CandidateConstruction::Point(point) => point,
-            CandidateConstruction::Skip => continue,
-            CandidateConstruction::Unknown { needed, stage } => {
-                return PredicateOutcome::unknown(needed, stage);
-            }
-        };
-        if let Some(outcome) =
-            accept_candidate(&candidate, [Some(index), None, None], planes, policy)
+        if let Some(point) = closest_point_on_plane(plane, policy, trace)?
+            && let Some(report) =
+                accept_candidate(&point, [Some(index), None, None], planes, policy, trace)?
         {
-            return outcome;
+            return Ok(report);
         }
     }
-
     for first in 0..planes.len() {
         for second in first + 1..planes.len() {
-            let candidate =
-                match closest_point_on_plane_pair(&planes[first], &planes[second], policy) {
-                    CandidateConstruction::Point(point) => point,
-                    CandidateConstruction::Skip => continue,
-                    CandidateConstruction::Unknown { needed, stage } => {
-                        return PredicateOutcome::unknown(needed, stage);
-                    }
-                };
-            if let Some(outcome) = accept_candidate(
-                &candidate,
-                [Some(first), Some(second), None],
-                planes,
-                policy,
-            ) {
-                return outcome;
+            if let Some(point) =
+                closest_point_on_plane_pair(&planes[first], &planes[second], policy, trace)?
+                && let Some(report) = accept_candidate(
+                    &point,
+                    [Some(first), Some(second), None],
+                    planes,
+                    policy,
+                    trace,
+                )?
+            {
+                return Ok(report);
             }
         }
     }
-
     for first in 0..planes.len() {
         for second in first + 1..planes.len() {
             for third in second + 1..planes.len() {
                 let homogeneous =
                     intersect_three_planes(&planes[first], &planes[second], &planes[third]);
-                let candidate = match affine_point_with_policy(&homogeneous, policy) {
-                    CandidateConstruction::Point(point) => point,
-                    CandidateConstruction::Skip => continue,
-                    CandidateConstruction::Unknown { needed, stage } => {
-                        return PredicateOutcome::unknown(needed, stage);
-                    }
-                };
-                if let Some(outcome) = accept_candidate(
-                    &candidate,
-                    [Some(first), Some(second), Some(third)],
-                    planes,
-                    policy,
-                ) {
-                    return outcome;
+                if let Some(point) = affine_point_with_policy(&homogeneous, policy, trace)?
+                    && let Some(report) = accept_candidate(
+                        &point,
+                        [Some(first), Some(second), Some(third)],
+                        planes,
+                        policy,
+                        trace,
+                    )?
+                {
+                    return Ok(report);
                 }
             }
         }
     }
-
-    infeasible_outcome_from_certificate_search(find_farkas_certificate(planes, policy))
+    infeasible_report(find_farkas_certificate(planes, policy, trace))
 }
 
-/// Convert completed certificate search to an Exact/Exact infeasible report.
-///
-/// NotFound also yields Infeasible, with no certificate; callers must already have
-/// completed active-set rejection. Unknown preserves its need/stage. This helper
-/// neither proves candidate completeness nor validates the supplied certificate.
-fn infeasible_outcome_from_certificate_search(
-    search: CertificateSearch,
-) -> PredicateOutcome<HalfspaceFeasibilityReport> {
-    let certificate = match search {
-        CertificateSearch::Found(certificate) => Some(*certificate),
-        CertificateSearch::NotFound => None,
-        CertificateSearch::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
-    };
-
-    PredicateOutcome::decided(
-        HalfspaceFeasibilityReport::infeasible(certificate),
-        Certainty::Exact,
-        Escalation::Exact,
-    )
-}
-
-/// Internal certificate-search result, distinct from feasibility of the system.
-enum CertificateSearch {
-    /// A dependency passed the local contradiction checks under the supplied policy.
-    Found(
-        /// Retained certificate data; no child receipt is attached.
-        Box<HalfspaceInfeasibilityCertificate>,
-    ),
-    /// No candidate passed; this is not itself a feasibility decision.
-    NotFound,
-    /// A required decision remained unresolved; no completed result is supplied.
-    Unknown {
-        /// Retained child request or an Unsupported construction blocker.
-        needed: RefinementNeed,
-        /// Escalation stage accompanying the unresolved decision.
-        stage: Escalation,
-    },
+/// Package the optional contradiction after exhaustive primal rejection.
+/// Even then an unresolved certificate search aborts the pass.
+fn infeasible_report(
+    search: Search<Box<HalfspaceInfeasibilityCertificate>>,
+) -> Result<HalfspaceFeasibilityReport, UnknownDecision> {
+    Ok(HalfspaceFeasibilityReport::infeasible(
+        search?.map(|certificate| *certificate),
+    ))
 }
 
 /// Enumerate constant, pair, triple, then quadruple contradiction candidates.
@@ -388,98 +347,65 @@ enum CertificateSearch {
 /// Visit subsets in increasing input-index order, returning on the first accepted
 /// dependency or Unknown. Zero-normal constant candidates use multiplier one.
 /// Pair/triple helpers nominate dependencies; quadruples use signed 3x3 minors.
-/// Every candidate passes normal-sum and positive-offset checks. NotFound means
-/// only that this search completed without an accepted certificate; this helper
-/// alone does not assert feasibility or infeasibility.
-fn find_farkas_certificate(planes: &[Plane3], policy: PredicatePolicy) -> CertificateSearch {
+/// A returned certificate passes normal-sum and positive-offset checks.
+/// Absence alone says nothing about feasibility.
+fn find_farkas_certificate(
+    planes: &[Plane3],
+    policy: PredicatePolicy,
+    trace: &mut DecisionTrace,
+) -> Search<Box<HalfspaceInfeasibilityCertificate>> {
     crate::trace_dispatch!("hyperlimit", "halfspace_feasibility3", "farkas-certificate");
 
     for (index, plane) in planes.iter().enumerate() {
-        match point_zero(&plane.normal, policy) {
-            PredicateOutcome::Decided { value: true, .. } => {
-                match accept_farkas_dependency(
-                    planes,
-                    [Some(index), None, None, None],
-                    [Real::from(1), Real::from(0), Real::from(0), Real::from(0)],
-                    policy,
-                ) {
-                    CertificateSearch::Found(certificate) => {
-                        return CertificateSearch::Found(certificate);
-                    }
-                    CertificateSearch::Unknown { needed, stage } => {
-                        return CertificateSearch::Unknown { needed, stage };
-                    }
-                    CertificateSearch::NotFound => {}
-                }
-            }
-            PredicateOutcome::Decided { value: false, .. } => {}
-            PredicateOutcome::Unknown { needed, stage } => {
-                return CertificateSearch::Unknown { needed, stage };
-            }
+        if decided(point_zero(&plane.normal, policy), trace)?
+            && let Some(certificate) = accept_farkas_dependency(
+                planes,
+                [Some(index), None, None, None],
+                [1.into(), 0.into(), 0.into(), 0.into()],
+                policy,
+                trace,
+            )?
+        {
+            return Ok(Some(certificate));
         }
     }
-
     for first in 0..planes.len() {
         for second in first + 1..planes.len() {
-            match pair_dependency(&planes[first].normal, &planes[second].normal, policy) {
-                DependencySearch::Found(multipliers) => {
-                    match accept_farkas_dependency(
-                        planes,
-                        [Some(first), Some(second), None, None],
-                        multipliers,
-                        policy,
-                    ) {
-                        CertificateSearch::Found(certificate) => {
-                            return CertificateSearch::Found(certificate);
-                        }
-                        CertificateSearch::Unknown { needed, stage } => {
-                            return CertificateSearch::Unknown { needed, stage };
-                        }
-                        CertificateSearch::NotFound => {}
-                    }
-                }
-                DependencySearch::NotFound => {}
-                DependencySearch::Unknown { needed, stage } => {
-                    return CertificateSearch::Unknown { needed, stage };
-                }
+            if let Some(multipliers) =
+                pair_dependency(&planes[first].normal, &planes[second].normal, policy, trace)?
+                && let Some(certificate) = accept_farkas_dependency(
+                    planes,
+                    [Some(first), Some(second), None, None],
+                    multipliers,
+                    policy,
+                    trace,
+                )?
+            {
+                return Ok(Some(certificate));
             }
         }
     }
-
     for first in 0..planes.len() {
         for second in first + 1..planes.len() {
             for third in second + 1..planes.len() {
-                match triple_dependency(
+                if let Some(multipliers) = triple_dependency(
                     &planes[first].normal,
                     &planes[second].normal,
                     &planes[third].normal,
                     policy,
-                ) {
-                    DependencySearch::Found(multipliers) => {
-                        match accept_farkas_dependency(
-                            planes,
-                            [Some(first), Some(second), Some(third), None],
-                            multipliers,
-                            policy,
-                        ) {
-                            CertificateSearch::Found(certificate) => {
-                                return CertificateSearch::Found(certificate);
-                            }
-                            CertificateSearch::Unknown { needed, stage } => {
-                                return CertificateSearch::Unknown { needed, stage };
-                            }
-                            CertificateSearch::NotFound => {}
-                        }
-                    }
-                    DependencySearch::NotFound => {}
-                    DependencySearch::Unknown { needed, stage } => {
-                        return CertificateSearch::Unknown { needed, stage };
-                    }
+                    trace,
+                )? && let Some(certificate) = accept_farkas_dependency(
+                    planes,
+                    [Some(first), Some(second), Some(third), None],
+                    multipliers,
+                    policy,
+                    trace,
+                )? {
+                    return Ok(Some(certificate));
                 }
             }
         }
     }
-
     for first in 0..planes.len() {
         for second in first + 1..planes.len() {
             for third in second + 1..planes.len() {
@@ -490,47 +416,20 @@ fn find_farkas_certificate(planes: &[Plane3], policy: PredicatePolicy) -> Certif
                         &planes[third].normal,
                         &planes[fourth].normal,
                     );
-                    match accept_farkas_dependency(
+                    if let Some(certificate) = accept_farkas_dependency(
                         planes,
                         [Some(first), Some(second), Some(third), Some(fourth)],
                         multipliers,
                         policy,
-                    ) {
-                        CertificateSearch::Found(certificate) => {
-                            return CertificateSearch::Found(certificate);
-                        }
-                        CertificateSearch::Unknown { needed, stage } => {
-                            return CertificateSearch::Unknown { needed, stage };
-                        }
-                        CertificateSearch::NotFound => {}
+                        trace,
+                    )? {
+                        return Ok(Some(certificate));
                     }
                 }
             }
         }
     }
-
-    CertificateSearch::NotFound
-}
-
-/// Candidate normal multipliers or an unresolved/unsuccessful dependency search.
-///
-/// Found is not yet an infeasibility certificate: offset positivity is separate,
-/// and the pair helper has not even checked its full normal sum.
-enum DependencySearch {
-    /// A multiplier candidate was found, with validation depending on its producer.
-    Found(
-        /// Four coefficients in the selected normals' order.
-        [Real; 4],
-    ),
-    /// The helper found no usable dependency in its search.
-    NotFound,
-    /// A required decision remained unresolved; no completed result is supplied.
-    Unknown {
-        /// Retained child request or an Unsupported construction blocker.
-        needed: RefinementNeed,
-        /// Escalation stage accompanying the unresolved decision.
-        stage: Escalation,
-    },
+    Ok(None)
 }
 
 /// Nominate `[b, -a, 0, 0]` from the first axis where both normals decide nonzero.
@@ -538,31 +437,26 @@ enum DependencySearch {
 /// Query first then second normal on x, y, z, stopping at the first Unknown.
 /// Axes with a decided zero are skipped. This cancels one coordinate only;
 /// nonnegative orientation and the full weighted normal must be checked later.
-fn pair_dependency(first: &Point3, second: &Point3, policy: PredicatePolicy) -> DependencySearch {
+fn pair_dependency(
+    first: &Point3,
+    second: &Point3,
+    policy: PredicatePolicy,
+    trace: &mut DecisionTrace,
+) -> Search<[Real; 4]> {
     for (a, b) in [
         (&first.x, &second.x),
         (&first.y, &second.y),
         (&first.z, &second.z),
     ] {
-        let a_sign = match sign_of(a, policy) {
-            PredicateOutcome::Decided { value, .. } => value,
-            PredicateOutcome::Unknown { needed, stage } => {
-                return DependencySearch::Unknown { needed, stage };
-            }
-        };
-        let b_sign = match sign_of(b, policy) {
-            PredicateOutcome::Decided { value, .. } => value,
-            PredicateOutcome::Unknown { needed, stage } => {
-                return DependencySearch::Unknown { needed, stage };
-            }
-        };
+        let a_sign = decided(sign_of(a, policy), trace)?;
+        let b_sign = decided(sign_of(b, policy), trace)?;
         if a_sign == Sign::Zero || b_sign == Sign::Zero {
             continue;
         }
         let multipliers = [b.clone(), neg(a), Real::from(0), Real::from(0)];
-        return DependencySearch::Found(multipliers);
+        return Ok(Some(multipliers));
     }
-    DependencySearch::NotFound
+    Ok(None)
 }
 
 /// Try YZ, XZ, then XY 2x2 minors as a three-normal dependency.
@@ -570,13 +464,14 @@ fn pair_dependency(first: &Point3, second: &Point3, policy: PredicatePolicy) -> 
 /// For each projection, orient multipliers to a nonnegative ray and check the full
 /// 3D weighted sum. The fourth multiplier is zero. Unknown stops immediately;
 /// a rejected orientation or nonzero sum advances to the next projection.
-/// Offset positivity is not checked here, and successful child receipts are lost.
+/// Only the later certificate check decides offset positivity.
 fn triple_dependency(
     first: &Point3,
     second: &Point3,
     third: &Point3,
     policy: PredicatePolicy,
-) -> DependencySearch {
+    trace: &mut DecisionTrace,
+) -> Search<[Real; 4]> {
     for projection in 0..3 {
         let multipliers = match projection {
             0 => [
@@ -598,27 +493,17 @@ fn triple_dependency(
                 Real::from(0),
             ],
         };
-        match orient_nonnegative_multipliers(multipliers, policy) {
-            MultiplierOrientation::Oriented(oriented) => {
-                let zero = Point3::new(0.into(), 0.into(), 0.into());
-                let normal_sum = weighted_normal_sum(&[first, second, third, &zero], &oriented);
-                match point_zero(&normal_sum, policy) {
-                    PredicateOutcome::Decided { value: true, .. } => {
-                        return DependencySearch::Found(oriented);
-                    }
-                    PredicateOutcome::Decided { value: false, .. } => {}
-                    PredicateOutcome::Unknown { needed, stage } => {
-                        return DependencySearch::Unknown { needed, stage };
-                    }
-                }
-            }
-            MultiplierOrientation::NotConePositive => {}
-            MultiplierOrientation::Unknown { needed, stage } => {
-                return DependencySearch::Unknown { needed, stage };
+        if let Some(oriented) =
+            orient_nonnegative_multipliers(multipliers, [true, true, true, false], policy, trace)?
+        {
+            let zero = Point3::new(0.into(), 0.into(), 0.into());
+            let normal_sum = weighted_normal_sum(&[first, second, third, &zero], &oriented);
+            if decided(point_zero(&normal_sum, policy), trace)? {
+                return Ok(Some(oriented));
             }
         }
     }
-    DependencySearch::NotFound
+    Ok(None)
 }
 
 /// Construct alternating 3x3 minors of four normal columns.
@@ -642,23 +527,23 @@ fn four_plane_dependency(
 
 /// Orient a candidate ray, then check zero normal sum and positive offset sum.
 ///
-/// Out-of-range selected indices reject the candidate. Absent slots contribute
-/// zero normals and offsets, without requiring their multipliers to be zero;
-/// search callers supply that extra condition, while public certificate validation
-/// checks it. Successful child receipts are discarded. Unknown stops at the first
-/// undecided orientation/sum/offset check, preserving its need/stage.
+/// Reject invalid indices and require zero multipliers on absent slots
+/// just as in public replay. Stop at the first unresolved decision.
 fn accept_farkas_dependency(
     planes: &[Plane3],
     active_planes: [Option<usize>; 4],
     multipliers: [Real; 4],
     policy: PredicatePolicy,
-) -> CertificateSearch {
-    let multipliers = match orient_nonnegative_multipliers(multipliers, policy) {
-        MultiplierOrientation::Oriented(multipliers) => multipliers,
-        MultiplierOrientation::NotConePositive => return CertificateSearch::NotFound,
-        MultiplierOrientation::Unknown { needed, stage } => {
-            return CertificateSearch::Unknown { needed, stage };
-        }
+    trace: &mut DecisionTrace,
+) -> Search<Box<HalfspaceInfeasibilityCertificate>> {
+    let Some(multipliers) = orient_nonnegative_multipliers(
+        multipliers,
+        active_planes.map(|index| index.is_some()),
+        policy,
+        trace,
+    )?
+    else {
+        return Ok(None);
     };
 
     let mut offset_sum = Real::from(0);
@@ -670,139 +555,65 @@ fn accept_farkas_dependency(
                 normals[slot] = &planes[index].normal;
                 offset_sum = add(&offset_sum, &mul(&multipliers[slot], &planes[index].offset));
             }
-            Some(_) => return CertificateSearch::NotFound,
+            Some(_) => return Ok(None),
             None => {}
         }
     }
 
     let normal_sum = weighted_normal_sum(&normals, &multipliers);
-    match point_zero(&normal_sum, policy) {
-        PredicateOutcome::Decided { value: true, .. } => {}
-        PredicateOutcome::Decided { value: false, .. } => return CertificateSearch::NotFound,
-        PredicateOutcome::Unknown { needed, stage } => {
-            return CertificateSearch::Unknown { needed, stage };
-        }
+    if !decided(point_zero(&normal_sum, policy), trace)?
+        || decided(sign_of(&offset_sum, policy), trace)? != Sign::Positive
+    {
+        return Ok(None);
     }
-    match sign_of(&offset_sum, policy) {
-        PredicateOutcome::Decided {
-            value: Sign::Positive,
-            ..
-        } => CertificateSearch::Found(Box::new(HalfspaceInfeasibilityCertificate {
-            active_planes,
-            multipliers,
-            offset_sum,
-        })),
-        PredicateOutcome::Decided { .. } => CertificateSearch::NotFound,
-        PredicateOutcome::Unknown { needed, stage } => CertificateSearch::Unknown { needed, stage },
-    }
-}
-
-/// Outcome of selecting a nonnegative, nontrivial multiplier ray under policy.
-enum MultiplierOrientation {
-    /// The sign decisions selected a nonnegative, nontrivial ray.
-    Oriented(
-        /// Original or jointly negated coefficients, without sign receipts.
-        [Real; 4],
-    ),
-    /// Signs were mixed or all were decided zero.
-    NotConePositive,
-    /// A required decision remained unresolved; no completed result is supplied.
-    Unknown {
-        /// Retained child request or an Unsupported construction blocker.
-        needed: RefinementNeed,
-        /// Escalation stage accompanying the unresolved decision.
-        stage: Escalation,
-    },
+    Ok(Some(Box::new(HalfspaceInfeasibilityCertificate {
+        active_planes,
+        multipliers,
+        offset_sum,
+    })))
 }
 
 /// Keep a nonnegative nonzero ray or negate a nonpositive nonzero ray.
 ///
-/// Scan all four signs in order; even after seeing mixed signs, a later Unknown
-/// wins over rejection. Mixed signs and all-zero decisions reject the ray.
-/// Successful sign receipts are discarded, so approximate zeros remain qualified
-/// only through the enclosing public classifier's composite replay.
+/// Scan all four signs in order so a later Unknown still takes priority
+/// over mixed signs or a nonzero coefficient in an absent slot.
 fn orient_nonnegative_multipliers(
     multipliers: [Real; 4],
+    occupied: [bool; 4],
     policy: PredicatePolicy,
-) -> MultiplierOrientation {
+    trace: &mut DecisionTrace,
+) -> Search<[Real; 4]> {
     let mut positive = false;
     let mut negative = false;
-    for multiplier in &multipliers {
-        match sign_of(multiplier, policy) {
-            PredicateOutcome::Decided {
-                value: Sign::Positive,
-                ..
-            } => positive = true,
-            PredicateOutcome::Decided {
-                value: Sign::Negative,
-                ..
-            } => negative = true,
-            PredicateOutcome::Decided {
-                value: Sign::Zero, ..
-            } => {}
-            PredicateOutcome::Unknown { needed, stage } => {
-                return MultiplierOrientation::Unknown { needed, stage };
-            }
-        }
+    let mut invalid_slot = false;
+    for (multiplier, present) in multipliers.iter().zip(occupied) {
+        let sign = decided(sign_of(multiplier, policy), trace)?;
+        positive |= sign == Sign::Positive;
+        negative |= sign == Sign::Negative;
+        invalid_slot |= !present && sign != Sign::Zero;
     }
-
-    match (positive, negative) {
-        (true, false) => MultiplierOrientation::Oriented(multipliers),
-        (false, true) => MultiplierOrientation::Oriented([
-            neg(&multipliers[0]),
-            neg(&multipliers[1]),
-            neg(&multipliers[2]),
-            neg(&multipliers[3]),
-        ]),
-        _ => MultiplierOrientation::NotConePositive,
-    }
+    Ok(match (positive, negative, invalid_slot) {
+        (true, false, false) => Some(multipliers),
+        (false, true, false) => Some(multipliers.each_ref().map(neg)),
+        _ => None,
+    })
 }
 
-/// Candidate coordinates, a skipped singular construction, or unresolved arithmetic.
-enum CandidateConstruction {
-    /// Coordinates were constructed but full-system membership is not established.
-    Point(
-        /// Candidate Cartesian point, without the construction receipt.
-        Point3,
-    ),
-    /// A singular or policy-decided zero denominator omitted this construction.
-    Skip,
-    /// A required decision remained unresolved; no completed result is supplied.
-    Unknown {
-        /// Retained child request or an Unsupported construction blocker.
-        needed: RefinementNeed,
-        /// Escalation stage accompanying the unresolved decision.
-        stage: Escalation,
-    },
-}
-
-/// Replay a candidate against all constraints and package an accepted witness.
-///
-/// A decided violation returns None so search continues. Both acceptance and
-/// Unknown return Some, causing the caller to stop. The feasibility receipt is
-/// retained. The generating subset supplies distinct in-range indices. Each
-/// listed constraint must be incident to the candidate.
+/// Replay a candidate against all constraints including the active equalities.
+/// The generating subset supplies distinct in-range indices. A decided
+/// violation advances the search and its receipt stays in the pass trace.
 fn accept_candidate(
     candidate: &Point3,
     active_planes: [Option<usize>; 3],
     planes: &[Plane3],
     policy: PredicatePolicy,
-) -> Option<PredicateOutcome<HalfspaceFeasibilityReport>> {
-    match point_satisfies_halfspaces(candidate, planes, &active_planes, policy) {
-        PredicateOutcome::Decided {
-            value: true,
-            certainty,
-            stage,
-        } => Some(PredicateOutcome::decided(
-            HalfspaceFeasibilityReport::feasible(candidate.clone(), active_planes),
-            certainty,
-            stage,
-        )),
-        PredicateOutcome::Decided { value: false, .. } => None,
-        PredicateOutcome::Unknown { needed, stage } => {
-            Some(PredicateOutcome::unknown(needed, stage))
-        }
-    }
+    trace: &mut DecisionTrace,
+) -> Search<HalfspaceFeasibilityReport> {
+    let accepted = decided(
+        point_satisfies_halfspaces(candidate, planes, &active_planes, policy),
+        trace,
+    )?;
+    Ok(accepted.then(|| HalfspaceFeasibilityReport::feasible(candidate.clone(), active_planes)))
 }
 
 /// Test `n . point + d <= 0` in source order using the unfiltered plane predicate.
@@ -816,59 +627,58 @@ fn point_satisfies_halfspaces(
     active_planes: &[Option<usize>],
     policy: PredicatePolicy,
 ) -> PredicateOutcome<bool> {
-    let mut certainty = Certainty::Exact;
-    let mut stage = Escalation::Structural;
+    let mut trace = DecisionTrace::default();
     for (index, plane) in planes.iter().enumerate() {
-        match classify_point_plane_without_filter_with_policy(point, plane, policy) {
-            PredicateOutcome::Decided {
-                value,
-                certainty: value_certainty,
-                stage: value_stage,
-            } => {
-                absorb_trace(&mut certainty, &mut stage, value_certainty, value_stage);
-                if value == PlaneSide::Above
-                    || (value != PlaneSide::On && active_planes.contains(&Some(index)))
-                {
-                    return PredicateOutcome::decided(false, certainty, stage);
-                }
-            }
-            PredicateOutcome::Unknown { needed, stage } => {
-                return PredicateOutcome::unknown(needed, stage);
-            }
+        let side = match decided(
+            classify_point_plane_without_filter_with_policy(point, plane, policy),
+            &mut trace,
+        ) {
+            Ok(value) => value,
+            Err(unknown) => return unknown.into_outcome(),
+        };
+        if side == PlaneSide::Above
+            || (side != PlaneSide::On && active_planes.contains(&Some(index)))
+        {
+            return PredicateOutcome::decided(false, trace.certainty, trace.stage);
         }
     }
-    PredicateOutcome::decided(true, certainty, stage)
+    PredicateOutcome::decided(true, trace.certainty, trace.stage)
+}
+
+/// Keep the denominator receipt even for a singular projection. Only
+/// division by a decided zero skips a candidate. Other scalar errors
+/// lack a usable construction and stop the pass.
+fn projection_reciprocal(
+    value: &Real,
+    policy: PredicatePolicy,
+    trace: &mut DecisionTrace,
+) -> Search<Real> {
+    match decided(reciprocal_real_with_policy(value, policy), trace)? {
+        Ok(reciprocal) => Ok(Some(reciprocal)),
+        Err(hyperreal::Problem::DivideByZero) => Ok(None),
+        Err(_) => Err(UnknownDecision {
+            needed: RefinementNeed::Unsupported,
+            stage: Escalation::Undecided,
+        }),
+    }
 }
 
 /// Construct the origin projection `-d * n / (n . n)` when division is admitted.
 ///
 /// DivideByZero skips the plane, including a policy-decided terminal zero.
 /// Other arithmetic errors become Unsupported/Undecided; Unknown retains its
-/// need/stage. A successful reciprocal receipt is discarded, and the resulting
-/// point still needs replay against the full constraint system.
-fn closest_point_on_plane(plane: &Plane3, policy: PredicatePolicy) -> CandidateConstruction {
+/// need/stage. The point still needs full membership replay.
+fn closest_point_on_plane(
+    plane: &Plane3,
+    policy: PredicatePolicy,
+    trace: &mut DecisionTrace,
+) -> Search<Point3> {
     let norm2 = dot(&plane.normal, &plane.normal);
-    let reciprocal = match reciprocal_real_with_policy(&norm2, policy) {
-        PredicateOutcome::Decided {
-            value: Err(hyperreal::Problem::DivideByZero),
-            ..
-        } => return CandidateConstruction::Skip,
-        PredicateOutcome::Decided { value: Err(_), .. } => {
-            return CandidateConstruction::Unknown {
-                needed: RefinementNeed::Unsupported,
-                stage: Escalation::Undecided,
-            };
-        }
-        PredicateOutcome::Decided {
-            value: Ok(value), ..
-        } => value,
-        PredicateOutcome::Unknown { needed, stage } => {
-            return CandidateConstruction::Unknown { needed, stage };
-        }
+    let Some(reciprocal) = projection_reciprocal(&norm2, policy, trace)? else {
+        return Ok(None);
     };
-
     let scale = mul(&neg(&plane.offset), &reciprocal);
-    CandidateConstruction::Point(scale_point(&plane.normal, &scale))
+    Ok(Some(scale_point(&plane.normal, &scale)))
 }
 
 /// Solve the 2x2 normal Gram system for the origin projection onto a plane pair.
@@ -876,34 +686,19 @@ fn closest_point_on_plane(plane: &Plane3, policy: PredicatePolicy) -> CandidateC
 /// With `a=n1.n1`, `b=n1.n2`, `c=n2.n2`, divide by `a*c-b*b` and combine the two
 /// normal vectors with the resulting coefficients. A decided zero determinant
 /// skips the construction; other errors become Unsupported/Undecided. Unknown
-/// propagates, while successful reciprocal qualification is discarded. The point
-/// is only a candidate until all halfspaces accept it.
+/// propagates. The point remains a candidate until all halfspaces accept it.
 fn closest_point_on_plane_pair(
     first: &Plane3,
     second: &Plane3,
     policy: PredicatePolicy,
-) -> CandidateConstruction {
+    trace: &mut DecisionTrace,
+) -> Search<Point3> {
     let a = dot(&first.normal, &first.normal);
     let b = dot(&first.normal, &second.normal);
     let c = dot(&second.normal, &second.normal);
     let det = sub(&mul(&a, &c), &mul(&b, &b));
-    let reciprocal = match reciprocal_real_with_policy(&det, policy) {
-        PredicateOutcome::Decided {
-            value: Err(hyperreal::Problem::DivideByZero),
-            ..
-        } => return CandidateConstruction::Skip,
-        PredicateOutcome::Decided { value: Err(_), .. } => {
-            return CandidateConstruction::Unknown {
-                needed: RefinementNeed::Unsupported,
-                stage: Escalation::Undecided,
-            };
-        }
-        PredicateOutcome::Decided {
-            value: Ok(value), ..
-        } => value,
-        PredicateOutcome::Unknown { needed, stage } => {
-            return CandidateConstruction::Unknown { needed, stage };
-        }
+    let Some(reciprocal) = projection_reciprocal(&det, policy, trace)? else {
+        return Ok(None);
     };
 
     let rhs_first = neg(&first.offset);
@@ -913,59 +708,52 @@ fn closest_point_on_plane_pair(
     let lambda_first = mul(&lambda_first_num, &reciprocal);
     let lambda_second = mul(&lambda_second_num, &reciprocal);
 
-    CandidateConstruction::Point(add_points(
+    Ok(Some(add_points(
         &scale_point(&first.normal, &lambda_first),
         &scale_point(&second.normal, &lambda_second),
-    ))
+    )))
 }
 
 /// Recover candidate Cartesian coordinates from a homogeneous triple intersection.
 ///
 /// Known zero weight skips; known nonzero weight tries direct affine conversion.
 /// Unknown weight first uses a policy-controlled reciprocal. DivideByZero skips,
-/// other errors become Unsupported/Undecided, and success scales x/y/z without
-/// retaining its receipt. If reciprocal resolution is Unknown, retry direct affine
-/// conversion: success yields a point, DivideByZero skips, and other failure keeps
-/// the original Unknown. No full-system feasibility is established here.
+/// other errors become Unsupported/Undecided, and success scales x/y/z.
+/// Only an unresolved reciprocal triggers a direct affine retry. If that
+/// also fails without proving zero, retain the original unresolved decision.
 fn affine_point_with_policy(
     point: &HomogeneousPoint3,
     policy: PredicatePolicy,
-) -> CandidateConstruction {
+    trace: &mut DecisionTrace,
+) -> Search<Point3> {
     match point.w.zero_status() {
-        hyperreal::ZeroKnowledge::Zero => return CandidateConstruction::Skip,
+        hyperreal::ZeroKnowledge::Zero => return Ok(None),
         hyperreal::ZeroKnowledge::NonZero => {
-            return match point.to_affine_point() {
-                Ok(point) => CandidateConstruction::Point(point),
-                Err(_) => CandidateConstruction::Unknown {
+            return point
+                .to_affine_point()
+                .map(Some)
+                .map_err(|_| UnknownDecision {
                     needed: RefinementNeed::Unsupported,
                     stage: Escalation::Undecided,
-                },
-            };
+                });
         }
         hyperreal::ZeroKnowledge::Unknown => {}
     }
-
-    match reciprocal_real_with_policy(&point.w, policy) {
-        PredicateOutcome::Decided {
-            value: Err(hyperreal::Problem::DivideByZero),
-            ..
-        } => CandidateConstruction::Skip,
-        PredicateOutcome::Decided { value: Err(_), .. } => CandidateConstruction::Unknown {
+    match decided(reciprocal_real_with_policy(&point.w, policy), trace) {
+        Ok(Err(hyperreal::Problem::DivideByZero)) => Ok(None),
+        Ok(Err(_)) => Err(UnknownDecision {
             needed: RefinementNeed::Unsupported,
             stage: Escalation::Undecided,
-        },
-        PredicateOutcome::Decided {
-            value: Ok(reciprocal),
-            ..
-        } => CandidateConstruction::Point(Point3::new(
+        }),
+        Ok(Ok(reciprocal)) => Ok(Some(Point3::new(
             mul(&point.x, &reciprocal),
             mul(&point.y, &reciprocal),
             mul(&point.z, &reciprocal),
-        )),
-        PredicateOutcome::Unknown { needed, stage } => match point.to_affine_point() {
-            Ok(point) => CandidateConstruction::Point(point),
-            Err(hyperreal::Problem::DivideByZero) => CandidateConstruction::Skip,
-            Err(_) => CandidateConstruction::Unknown { needed, stage },
+        ))),
+        Err(unknown) => match point.to_affine_point() {
+            Ok(point) => Ok(Some(point)),
+            Err(hyperreal::Problem::DivideByZero) => Ok(None),
+            Err(_) => Err(unknown),
         },
     }
 }
@@ -1053,46 +841,11 @@ fn neg(value: &Real) -> Real {
     sub(&Real::from(0), value)
 }
 
-/// Delegate borrowed scalar addition to the shared Real construction helper.
-fn add(left: &Real, right: &Real) -> Real {
-    add_ref(left, right)
-}
-
-/// Delegate borrowed scalar multiplication to the shared Real construction helper.
-fn mul(left: &Real, right: &Real) -> Real {
-    mul_ref(left, right)
-}
-
-/// Delegate borrowed scalar subtraction to the shared Real construction helper.
-fn sub(left: &Real, right: &Real) -> Real {
-    sub_ref(left, right)
-}
-
-/// Join a consumed membership receipt into the current certainty and stage.
-fn absorb_trace(
-    certainty: &mut Certainty,
-    stage: &mut Escalation,
-    value_certainty: Certainty,
-    value_stage: Escalation,
-) {
-    *certainty = max_certainty(*certainty, value_certainty);
-    *stage = max_stage(*stage, value_stage);
-}
-
-/// Retain the weakest consumed certainty: Approximate before Filtered before Exact.
-fn max_certainty(left: Certainty, right: Certainty) -> Certainty {
-    match (left, right) {
-        (Certainty::Approximate, _) | (_, Certainty::Approximate) => Certainty::Approximate,
-        (Certainty::Filtered, _) | (_, Certainty::Filtered) => Certainty::Filtered,
-        _ => Certainty::Exact,
-    }
-}
-
 /// Finite controls for active sets, dependency construction, certificate replay, and Unknown.
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::predicates::decision::stage_rank;
+    use crate::predicates::decision::{max_certainty, max_stage, stage_rank};
     use crate::test_support::exact_normal_positive;
 
     /// Approximation-permitted policy for rational controls and selected helper calls.
@@ -1169,30 +922,51 @@ mod tests {
     #[test]
     fn multiplier_orientation_covers_both_rays_mixed_zero_and_unknown() {
         assert!(matches!(
-            orient_nonnegative_multipliers([1.into(), 2.into(), 0.into(), 0.into()], APPROX),
-            MultiplierOrientation::Oriented(_)
+            orient_nonnegative_multipliers(
+                [1.into(), 2.into(), 0.into(), 0.into()],
+                [true; 4],
+                APPROX,
+                &mut DecisionTrace::default()
+            ),
+            Ok(Some(_))
         ));
-        let negative =
-            orient_nonnegative_multipliers([(-1).into(), (-2).into(), 0.into(), 0.into()], APPROX);
+        let negative = orient_nonnegative_multipliers(
+            [(-1).into(), (-2).into(), 0.into(), 0.into()],
+            [true; 4],
+            APPROX,
+            &mut DecisionTrace::default(),
+        );
         assert!(matches!(
             negative,
-            MultiplierOrientation::Oriented(values)
+            Ok(Some(values))
                 if values[0] == Real::from(1) && values[1] == Real::from(2)
         ));
         assert!(matches!(
-            orient_nonnegative_multipliers([1.into(), (-1).into(), 0.into(), 0.into()], APPROX,),
-            MultiplierOrientation::NotConePositive
+            orient_nonnegative_multipliers(
+                [1.into(), (-1).into(), 0.into(), 0.into()],
+                [true; 4],
+                APPROX,
+                &mut DecisionTrace::default()
+            ),
+            Ok(None)
         ));
         assert!(matches!(
-            orient_nonnegative_multipliers([0.into(), 0.into(), 0.into(), 0.into()], APPROX),
-            MultiplierOrientation::NotConePositive
+            orient_nonnegative_multipliers(
+                [0.into(), 0.into(), 0.into(), 0.into()],
+                [true; 4],
+                APPROX,
+                &mut DecisionTrace::default()
+            ),
+            Ok(None)
         ));
         assert!(matches!(
             orient_nonnegative_multipliers(
                 [terminal_zero(), 0.into(), 0.into(), 0.into()],
+                [true; 4],
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            MultiplierOrientation::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
     }
 
@@ -1203,20 +977,24 @@ mod tests {
     #[test]
     fn active_set_candidate_construction_covers_point_skip_and_unknown() {
         assert!(matches!(
-            closest_point_on_plane(&plane(0, 0, 0, 1), APPROX),
-            CandidateConstruction::Skip
+            closest_point_on_plane(&plane(0, 0, 0, 1), APPROX, &mut DecisionTrace::default()),
+            Ok(None)
         ));
         assert!(matches!(
-            closest_point_on_plane(&plane(1, 0, 0, -2), APPROX),
-            CandidateConstruction::Point(value) if value == p3(2, 0, 0)
+            closest_point_on_plane(&plane(1, 0, 0, -2), APPROX, &mut DecisionTrace::default()),
+            Ok(Some(value)) if value == p3(2, 0, 0)
         ));
         let unresolved_plane = Plane3::new(point(terminal_zero(), 0.into(), 0.into()), 1.into());
         assert!(matches!(
-            closest_point_on_plane(&unresolved_plane, PredicatePolicy::STRICT),
-            CandidateConstruction::Unknown { .. }
+            closest_point_on_plane(
+                &unresolved_plane,
+                PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
+            ),
+            Err(UnknownDecision { .. })
         ));
         assert!(matches!(
-            classify_halfspace_feasibility3_impl(
+            classify_halfspace_feasibility3_with_policy(
                 core::slice::from_ref(&unresolved_plane),
                 PredicatePolicy::STRICT,
             ),
@@ -1224,12 +1002,17 @@ mod tests {
         ));
 
         assert!(matches!(
-            closest_point_on_plane_pair(&plane(1, 0, 0, 0), &plane(2, 0, 0, 1), APPROX),
-            CandidateConstruction::Skip
+            closest_point_on_plane_pair(
+                &plane(1, 0, 0, 0),
+                &plane(2, 0, 0, 1),
+                APPROX,
+                &mut DecisionTrace::default()
+            ),
+            Ok(None)
         ));
         assert!(matches!(
-            closest_point_on_plane_pair(&plane(1, 0, 0, -2), &plane(0, 1, 0, -3), APPROX),
-            CandidateConstruction::Point(value) if value == p3(2, 3, 0)
+            closest_point_on_plane_pair(&plane(1, 0, 0, -2), &plane(0, 1, 0, -3), APPROX, &mut DecisionTrace::default()),
+            Ok(Some(value)) if value == p3(2, 3, 0)
         ));
 
         let deep_positive = exact_normal_positive();
@@ -1237,9 +1020,11 @@ mod tests {
             point(deep_positive.clone(), Real::zero(), Real::zero()),
             -(deep_positive.clone() * Real::from(2)),
         );
-        let CandidateConstruction::Point(deep_point) =
-            closest_point_on_plane(&deep_plane, PredicatePolicy::STRICT)
-        else {
+        let Ok(Some(deep_point)) = closest_point_on_plane(
+            &deep_plane,
+            PredicatePolicy::STRICT,
+            &mut DecisionTrace::default(),
+        ) else {
             panic!("policy-certified norm should construct its closest point");
         };
         assert_eq!(
@@ -1252,9 +1037,12 @@ mod tests {
             point(Real::zero(), deep_positive.clone(), Real::zero()),
             -(deep_positive * Real::from(3)),
         );
-        let CandidateConstruction::Point(deep_point) =
-            closest_point_on_plane_pair(&first_deep, &second_deep, PredicatePolicy::STRICT)
-        else {
+        let Ok(Some(deep_point)) = closest_point_on_plane_pair(
+            &first_deep,
+            &second_deep,
+            PredicatePolicy::STRICT,
+            &mut DecisionTrace::default(),
+        ) else {
             panic!("policy-certified Gram determinant should construct its closest point");
         };
         assert_eq!(
@@ -1271,14 +1059,15 @@ mod tests {
                 &plane(1, 0, 0, 0),
                 &almost_parallel,
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            CandidateConstruction::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
 
         let first = plane(1, 0, 0, 1);
         let second = Plane3::new(point((-1).into(), terminal_zero(), 0.into()), 1.into());
         assert!(matches!(
-            classify_halfspace_feasibility3_impl(&[first, second], PredicatePolicy::STRICT),
+            classify_halfspace_feasibility3_with_policy(&[first, second], PredicatePolicy::STRICT),
             PredicateOutcome::Unknown { .. }
         ));
 
@@ -1286,15 +1075,17 @@ mod tests {
             affine_point_with_policy(
                 &HomogeneousPoint3::new(1.into(), 2.into(), 3.into(), 0.into()),
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            CandidateConstruction::Skip
+            Ok(None)
         ));
         assert!(matches!(
             affine_point_with_policy(
                 &HomogeneousPoint3::new(1.into(), 2.into(), 3.into(), terminal_zero()),
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            CandidateConstruction::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
     }
 
@@ -1349,37 +1140,61 @@ mod tests {
     #[test]
     fn dependency_search_covers_pair_triple_and_four_plane_bases() {
         assert!(matches!(
-            pair_dependency(&p3(1, 0, 0), &p3(-1, 0, 0), APPROX),
-            DependencySearch::Found(_)
+            pair_dependency(
+                &p3(1, 0, 0),
+                &p3(-1, 0, 0),
+                APPROX,
+                &mut DecisionTrace::default()
+            ),
+            Ok(Some(_))
         ));
         assert!(matches!(
-            pair_dependency(&p3(0, 0, 0), &p3(0, 0, 0), APPROX),
-            DependencySearch::NotFound
+            pair_dependency(
+                &p3(0, 0, 0),
+                &p3(0, 0, 0),
+                APPROX,
+                &mut DecisionTrace::default()
+            ),
+            Ok(None)
         ));
         assert!(matches!(
             pair_dependency(
                 &point(terminal_zero(), 0.into(), 0.into()),
                 &p3(1, 0, 0),
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            DependencySearch::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
         assert!(matches!(
             pair_dependency(
                 &p3(1, 0, 0),
                 &point(terminal_zero(), 0.into(), 0.into()),
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            DependencySearch::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
 
         assert!(matches!(
-            triple_dependency(&p3(1, 0, 0), &p3(0, 1, 0), &p3(-1, -1, 0), APPROX),
-            DependencySearch::Found(_)
+            triple_dependency(
+                &p3(1, 0, 0),
+                &p3(0, 1, 0),
+                &p3(-1, -1, 0),
+                APPROX,
+                &mut DecisionTrace::default()
+            ),
+            Ok(Some(_))
         ));
         assert!(matches!(
-            triple_dependency(&p3(1, 0, 0), &p3(0, 1, 0), &p3(0, 0, 1), APPROX),
-            DependencySearch::NotFound
+            triple_dependency(
+                &p3(1, 0, 0),
+                &p3(0, 1, 0),
+                &p3(0, 0, 1),
+                APPROX,
+                &mut DecisionTrace::default()
+            ),
+            Ok(None)
         ));
 
         let dependency =
@@ -1402,27 +1217,23 @@ mod tests {
             &p3(0, 0, 1),
             &point(neg(&independent_terminal_zero), (-1).into(), (-1).into()),
             PredicatePolicy::STRICT,
+            &mut DecisionTrace::default(),
         );
-        assert!(matches!(
-            symbolic_dependency,
-            DependencySearch::Unknown { .. }
-        ));
+        assert!(matches!(symbolic_dependency, Err(UnknownDecision { .. })));
 
         let unknown_multiplier = triple_dependency(
             &p3(1, 0, 0),
             &p3(0, 1, 0),
             &point(0.into(), terminal_zero(), 1.into()),
             PredicatePolicy::STRICT,
+            &mut DecisionTrace::default(),
         );
-        assert!(matches!(
-            unknown_multiplier,
-            DependencySearch::Unknown { .. }
-        ));
+        assert!(matches!(unknown_multiplier, Err(UnknownDecision { .. })));
     }
 
     /// Exercise constant/pair/triple/quadruple search controls and selected Unknown paths.
     ///
-    /// Found and NotFound both map to Infeasible at the packaging boundary; Unknown
+    /// Both completed searches map to Infeasible at the packaging boundary. Unknown
     /// stays Unknown. These fixtures do not enumerate all search or uncertainty paths.
     #[test]
     fn farkas_search_exercises_every_active_set_and_uncertainty_exit() {
@@ -1430,12 +1241,17 @@ mod tests {
             find_farkas_certificate(
                 &[Plane3::new(p3(0, 0, 0), terminal_zero())],
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            CertificateSearch::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
         assert!(matches!(
-            find_farkas_certificate(&[plane(0, 0, 0, -1)], PredicatePolicy::STRICT),
-            CertificateSearch::NotFound
+            find_farkas_certificate(
+                &[plane(0, 0, 0, -1)],
+                PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
+            ),
+            Ok(None)
         ));
 
         assert!(matches!(
@@ -1445,8 +1261,9 @@ mod tests {
                     plane(-1, 0, 0, 0),
                 ],
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            CertificateSearch::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
         assert!(matches!(
             find_farkas_certificate(
@@ -1455,14 +1272,19 @@ mod tests {
                     plane(0, 1, 0, 0),
                 ],
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            CertificateSearch::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
 
         let triple = [plane(1, 0, 0, 1), plane(0, 1, 0, 1), plane(-1, -1, 0, 1)];
         assert!(matches!(
-            find_farkas_certificate(&triple, PredicatePolicy::STRICT),
-            CertificateSearch::Found(_)
+            find_farkas_certificate(
+                &triple,
+                PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
+            ),
+            Ok(Some(_))
         ));
         let triple_unknown = [
             Plane3::new(p3(1, 0, 0), terminal_zero()),
@@ -1470,13 +1292,21 @@ mod tests {
             plane(-1, -1, 0, 0),
         ];
         assert!(matches!(
-            find_farkas_certificate(&triple_unknown, PredicatePolicy::STRICT),
-            CertificateSearch::Unknown { .. }
+            find_farkas_certificate(
+                &triple_unknown,
+                PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
+            ),
+            Err(UnknownDecision { .. })
         ));
         let triple_not_found = [plane(1, 0, 0, -1), plane(0, 1, 0, -1), plane(-1, -1, 0, -1)];
         assert!(matches!(
-            find_farkas_certificate(&triple_not_found, PredicatePolicy::STRICT),
-            CertificateSearch::NotFound
+            find_farkas_certificate(
+                &triple_not_found,
+                PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
+            ),
+            Ok(None)
         ));
         let triple_dependency_unknown = [
             Plane3::new(point(1.into(), 0.into(), terminal_zero()), 0.into()),
@@ -1484,8 +1314,12 @@ mod tests {
             plane(1, 2, 0, 0),
         ];
         assert!(matches!(
-            find_farkas_certificate(&triple_dependency_unknown, PredicatePolicy::STRICT),
-            CertificateSearch::Unknown { .. }
+            find_farkas_certificate(
+                &triple_dependency_unknown,
+                PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
+            ),
+            Err(UnknownDecision { .. })
         ));
 
         let four = [
@@ -1495,8 +1329,12 @@ mod tests {
             plane(-1, -1, -1, 1),
         ];
         assert!(matches!(
-            find_farkas_certificate(&four, PredicatePolicy::STRICT),
-            CertificateSearch::Found(_)
+            find_farkas_certificate(
+                &four,
+                PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
+            ),
+            Ok(Some(_))
         ));
         let four_unknown = [
             Plane3::new(p3(1, 0, 0), terminal_zero()),
@@ -1505,8 +1343,12 @@ mod tests {
             plane(-1, -1, -1, 0),
         ];
         assert!(matches!(
-            find_farkas_certificate(&four_unknown, PredicatePolicy::STRICT),
-            CertificateSearch::Unknown { .. }
+            find_farkas_certificate(
+                &four_unknown,
+                PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
+            ),
+            Err(UnknownDecision { .. })
         ));
         let four_not_found = [
             plane(1, 0, 0, -1),
@@ -1515,29 +1357,36 @@ mod tests {
             plane(-1, -1, -1, -1),
         ];
         assert!(matches!(
-            find_farkas_certificate(&four_not_found, PredicatePolicy::STRICT),
-            CertificateSearch::NotFound
+            find_farkas_certificate(
+                &four_not_found,
+                PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
+            ),
+            Ok(None)
         ));
 
-        let found = find_farkas_certificate(&[plane(0, 0, 0, 1)], PredicatePolicy::STRICT);
+        let found = find_farkas_certificate(
+            &[plane(0, 0, 0, 1)],
+            PredicatePolicy::STRICT,
+            &mut DecisionTrace::default(),
+        );
         assert_eq!(
-            infeasible_outcome_from_certificate_search(found)
-                .value()
-                .map(|report| report.status),
+            infeasible_report(found).ok().map(|report| report.status),
             Some(HalfspaceFeasibility::Infeasible)
         );
         assert_eq!(
-            infeasible_outcome_from_certificate_search(CertificateSearch::NotFound)
-                .value()
-                .map(|report| report.status),
+            infeasible_report(Ok(None)).ok().map(|report| report.status),
             Some(HalfspaceFeasibility::Infeasible)
         );
         assert!(matches!(
-            infeasible_outcome_from_certificate_search(CertificateSearch::Unknown {
+            infeasible_report(Err(UnknownDecision {
                 needed: RefinementNeed::RealRefinement,
                 stage: Escalation::Undecided,
-            }),
-            PredicateOutcome::Unknown { .. }
+            })),
+            Err(UnknownDecision {
+                needed: RefinementNeed::RealRefinement,
+                stage: Escalation::Undecided
+            })
         ));
     }
 
@@ -1551,8 +1400,9 @@ mod tests {
                 [Some(0), None, None, None],
                 [1.into(), 0.into(), 0.into(), 0.into()],
                 APPROX,
+                &mut DecisionTrace::default()
             ),
-            CertificateSearch::Found(_)
+            Ok(Some(_))
         ));
         assert!(matches!(
             accept_farkas_dependency(
@@ -1560,8 +1410,9 @@ mod tests {
                 [Some(9), None, None, None],
                 [1.into(), 0.into(), 0.into(), 0.into()],
                 APPROX,
+                &mut DecisionTrace::default()
             ),
-            CertificateSearch::NotFound
+            Ok(None)
         ));
         assert!(matches!(
             accept_farkas_dependency(
@@ -1569,8 +1420,9 @@ mod tests {
                 [Some(0), None, None, None],
                 [1.into(), 0.into(), 0.into(), 0.into()],
                 APPROX,
+                &mut DecisionTrace::default()
             ),
-            CertificateSearch::NotFound
+            Ok(None)
         ));
         assert!(matches!(
             accept_farkas_dependency(
@@ -1578,8 +1430,9 @@ mod tests {
                 [Some(0), None, None, None],
                 [terminal_zero(), 0.into(), 0.into(), 0.into()],
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            CertificateSearch::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
 
         let unresolved_normal = [Plane3::new(
@@ -1592,8 +1445,9 @@ mod tests {
                 [Some(0), None, None, None],
                 [1.into(), 0.into(), 0.into(), 0.into()],
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            CertificateSearch::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
         let unresolved_offset = [Plane3::new(p3(0, 0, 0), terminal_zero())];
         assert!(matches!(
@@ -1602,8 +1456,9 @@ mod tests {
                 [Some(0), None, None, None],
                 [1.into(), 0.into(), 0.into(), 0.into()],
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            CertificateSearch::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
     }
 
@@ -1623,8 +1478,9 @@ mod tests {
                 [None; 3],
                 &[Plane3::new(p3(0, 0, 0), terminal_zero())],
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            Some(PredicateOutcome::Unknown { .. })
+            Err(UnknownDecision { .. })
         ));
         assert!(matches!(
             point_zero(
@@ -1635,8 +1491,8 @@ mod tests {
         ));
 
         assert!(matches!(
-            find_farkas_certificate(&[], APPROX),
-            CertificateSearch::NotFound
+            find_farkas_certificate(&[], APPROX, &mut DecisionTrace::default()),
+            Ok(None)
         ));
         assert!(matches!(
             find_farkas_certificate(
@@ -1645,8 +1501,9 @@ mod tests {
                     0.into(),
                 )],
                 PredicatePolicy::STRICT,
+                &mut DecisionTrace::default()
             ),
-            CertificateSearch::Unknown { .. }
+            Err(UnknownDecision { .. })
         ));
 
         assert_eq!(
@@ -1666,5 +1523,23 @@ mod tests {
             max_stage(Escalation::Filter, Escalation::Exact),
             Escalation::Exact
         );
+    }
+
+    /// An absent constraint cannot carry a nonzero multiplier, even when
+    /// the occupied slot alone gives a valid contradiction.
+    #[test]
+    fn farkas_construction_rejects_nonzero_inactive_multiplier() {
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            assert!(matches!(
+                accept_farkas_dependency(
+                    &[plane(0, 0, 0, 1)],
+                    [Some(0), None, None, None],
+                    [1.into(), 1.into(), 0.into(), 0.into()],
+                    policy,
+                    &mut DecisionTrace::default()
+                ),
+                Ok(None)
+            ));
+        }
     }
 }

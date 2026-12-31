@@ -21419,3 +21419,85 @@ digest `2d879d40ce3902cc80509cdb18055fe15f7b919a7258d102144ed0edf6553fc1`).
 - Whole-file SHA-256 `crates/hyperlimit/src/lib.rs` `9f03c5dd084bbd1a7d52c13a1e55db115af76bdbb7c908f58b410c0f9939a5b2`
 - Whole-file SHA-256 `crates/hyperlimit/src/classify.rs` `1cef51e372cb3477bc04ffc66b0fcb8f2fd59abc4e76a0d14f035cbbfbbb0061`
 - Whole-file SHA-256 `crates/hyperlimit/src/geometry/plane.rs` `94d43420ab3528b2ec09c1c8004355abdd7a3f862a999e0260484a6fad678b80`
+
+## Halfspace search receipts (31 December 2026)
+
+Hyperlimit owns P3, P4, P6, P8–P10 and P19 for convex membership,
+finite closed 3D inequalities and local replay. Read the convex and
+halfspace modules including the active subsets, singular projections,
+dependent normals, certificate validation and private tests. Reviewed
+the two integration files below and the changed assertions in the
+previously reviewed fuzz target. Traced the support DOP consumer,
+atlas and affected Criterion cases. The benchmark file remains partial.
+
+On `13e041741`, take d equal to π minus its decimal truncation after
+50 places. The origin fails both 0·x + d ≤ 0 and −x + d ≤ 0 by a
+positive sign requiring refinement. Infeasibility of the first system
+reported Exact as the stage. The second returned the projection with
+Structural. Even 0·x + 1 ≤ 0 reported Exact despite structural signs.
+The mathematical answers were correct. Each completed search now
+joins the stages and certainty of the decisions it used, including
+singular denominators, rejected candidates and Farkas signs. A fresh
+validation can still be cheaper. Strict refusal and approximate retry
+remain distinct. No public signature changed.
+
+A fourth parent regression gave an internal contradiction candidate
+weights (1,1,0,0) with only the first slot occupied. Construction
+accepted it while public replay refused. Generated subsets already
+zero-fill missing slots. Construction now checks occupancy during the
+same four signs, preserving the priority of a later unresolved sign.
+The shared decision trace and one optional-result type replace four
+private enums. Empty feasibility accepts the origin. Empty plane
+membership remains Degenerate. Convex fixtures and fuzz boundary
+checks require certified locations. A separate truth table covers
+all 27 plane-side triples by their extrema.
+
+For P35–P37, both policies retained all eleven Hyperlimit dispatch
+counts on eight integer systems from empty to four-plane contradiction.
+Parent and revised report debug data and allocation windows matched
+across 16 rows, with 16 warmed calls per row and zero net live delta.
+Inline report and outcome sizes stayed 504 and 512 bytes on this host.
+No throughput claim. The paired benchmark formerly counted Unknown as
+certificate presence. Its new timed work includes strict replay. The
+membership row checks all 1,024 labels against integer numerators.
+
+Workspace formatting and focused Clippy passed. Default, all-feature
+and minimal library runs passed 306, 333 and 306 tests. The all-feature
+test run passed 561 including the library. Eleven doctests, eight
+README programs, both E0506 controls, seven benchmark smoke cases and
+the sampled dispatch comparison passed. Rust 1.95 and WASI each passed
+72 selected tests, nightly 73. The address-sanitized target replayed
+36 fixed packets. The atlas passed 17 tests. Its quick and ordinary
+sweeps completed 19 and 20 of 21 rows. Timing limits omitted the
+largest symbolic systems. A disposable build raising just the ordinary
+sampling ceiling from 2 to 60 seconds completed all 21 with Exact
+classification and strict replay for 4 through 256 planes.
+
+Public, private and hidden Rustdoc built with warnings denied under
+three configurations. Checked rendered membership and search contracts.
+Expanded checks counted 333 documented unit tests, 171 integration
+tests and 17 atlas tests. Hidden inventories flagged 350 derived
+members without direct prose, 356 with all features. Raw checks found
+24 compiler Eq methods per hidden view. Separate generated notes
+verified. Private benchmark, atlas and quickstart links passed. Private
+fuzz docs built. Generated fuzz entry points still need separate review.
+
+All 1,302 block locals had literal docs. Of 106,544 parsed declarations,
+104,544 had literal docs, 1,997 had inner module docs and three included
+READMEs. All 115 integration digests matched. Five new or refreshed
+reviews bring Hyperlimit to 55 of 73 and the repository to 1,378 of
+3,664 current Rust versions. Full workflows remain waived. Checked
+the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) against
+archived serial, resultant, circle and triangle observations. No new
+upstream reproduction was needed for these local halfspace defects.
+
+Local evidence branch `rustdoc-convex-20261231` at
+`6a04a63d755431d92cf80f7d4f74d3472c2caf35` retains
+`docs/evidence/2026-12-31-convex` (113 files, 709,305 bytes,
+digest `31dfaa4b57f5dc84ba3b51e8b02114ffa0398d29e2f6d06d4c92736e26d317af`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/convex.rs` `986cddd67fabd734c276eb452c0fe710d374fc2a936c11972cd578e1b30befdf`
+- Whole-file SHA-256 `crates/hyperlimit/tests/classification_contracts.rs` `8327a4582336c544d141b4e4232039d600eec00409c99d06d12118ac371bd676`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/halfspace.rs` `d263b9e7e15edb2939ff8d55cf2effca97d6f6de84153e5e0a693370cab931c9`
+- Whole-file SHA-256 `crates/hyperlimit/tests/halfspace_feasibility.rs` `278551d4af4265b7f70a79272307f1369b7d123b73ce5593575979778f14b9cc`
+- Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `d4f4a76c01d819c71d312253cee632a719e2868573c231e34ea3d47f0a4e6999`

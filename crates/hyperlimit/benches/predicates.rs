@@ -240,21 +240,39 @@ fn bench_lifted_predicate_immediate(c: &mut Criterion) {
     sphere_group.finish();
 }
 
-/// Time feasibility of a shifted rational box and the inconsistent pair x≤-1, x≥0.
-///
-/// Planes are prebuilt; each iteration performs classification without asserting its status.
+/// Pair a shifted box with the inconsistent bounds x≤-1 and x≥0.
+/// The first three independent lower faces meet at the box's closest
+/// point (2,3,1). The two inconsistent normals cancel with unit weights.
+fn halfspace_cases() -> (Vec<Plane3>, [Plane3; 2]) {
+    (
+        exact_rational_shifted_box_planes3(),
+        [
+            Plane3::new(rational_point3(1, 1, 0, 1, 0, 1), rational_real(1, 1)),
+            Plane3::new(rational_point3(-1, 1, 0, 1, 0, 1), rational_real(0, 1)),
+        ],
+    )
+}
+
+/// Require a certified result for the requested system. A contradiction
+/// must retain a certificate. Replay is timed separately in the paired row.
+fn checked_halfspace(planes: &[Plane3], feasible: bool) -> hyperlimit::HalfspaceFeasibilityReport {
+    let report = receipt::certified(classify_halfspace_feasibility3(black_box(planes), APPROX));
+    assert_eq!(report.is_feasible(), feasible);
+    assert_eq!(report.witness.is_some(), feasible);
+    assert_eq!(report.infeasibility_certificate.is_some(), !feasible);
+    report
+}
+
+/// Time classification and status checks separately for the box and contradiction.
+/// Each iteration returns the retained report without replay.
 fn bench_halfspace_immediate(c: &mut Criterion) {
-    let feasible = exact_rational_shifted_box_planes3();
-    let infeasible = vec![
-        Plane3::new(rational_point3(1, 1, 0, 1, 0, 1), rational_real(1, 1)),
-        Plane3::new(rational_point3(-1, 1, 0, 1, 0, 1), rational_real(0, 1)),
-    ];
+    let (feasible, infeasible) = halfspace_cases();
     let mut group = c.benchmark_group("halfspace3_immediate");
     group.bench_function("feasible", |bench| {
-        bench.iter(|| classify_halfspace_feasibility3(black_box(&feasible), APPROX))
+        bench.iter(|| checked_halfspace(&feasible, true))
     });
     group.bench_function("infeasible", |bench| {
-        bench.iter(|| classify_halfspace_feasibility3(black_box(&infeasible), APPROX))
+        bench.iter(|| checked_halfspace(&infeasible, false))
     });
     group.finish();
 }
@@ -1604,14 +1622,14 @@ fn repeat_cases<T: Clone>(base: Vec<T>, count: usize) -> Vec<T> {
 ///
 /// Most rows traverse 512 prebuilt cases; distance-order rows make one call, ring
 /// area repeats 64 times, convex membership visits two 512-case sets, and halfspace
-/// feasibility classifies two fixed systems. Ray rows form directions inside timing;
+/// feasibility classifies and strictly replays two fixed systems. Both convex
+/// rows require certified outcomes. Ray rows form directions inside timing;
 /// homogeneous rows build intersections and classify them against source planes.
 /// Plane/AABB rows locally validate each decided report. The segment and ray
 /// triangle report rows require certified results and local validation on every
 /// crossing. Both check contact against the three integer inequalities including
 /// the boundary. Ring reports validate only on potential inclusion.
 /// Other rows can score Unknown, a negative answer and failed validation alike.
-/// The infeasible-halfspace flag even defaults to true on Unknown.
 ///
 /// All predicate calls use APPROXIMATE_512 and no aggregate score is asserted.
 /// Common-denominator inputs can reduce to different scalar storage. The large
@@ -2060,22 +2078,46 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     let planes = exact_rational_convex_box_planes3();
     let orient2_points = exact_rational_orient2d_cases();
     let orient3_points = exact_rational_orient3d_cases();
+    // Every query coordinate is strictly below 40/11. Its integer
+    // numerator alone decides exclusion or contact at a lower face.
+    let expected = |numerators: &[i64]| {
+        use hyperlimit::ConvexPointLocation;
+        if numerators.iter().any(|&v| v < 0) {
+            ConvexPointLocation::Outside
+        } else if numerators.contains(&0) {
+            ConvexPointLocation::Boundary
+        } else {
+            ConvexPointLocation::Inside
+        }
+    };
+    let polygon_labels: Vec<_> = (0..BATCH as i64)
+        .map(|j| expected(&[j % 13 - 6, j % 29 - 14]))
+        .collect();
+    let box_labels: Vec<_> = (0..BATCH as i64)
+        .map(|j| expected(&[j % 37 - 18, j % 41 - 20, j % 43 - 21]))
+        .collect();
+    assert_eq!(polygon_labels.len(), orient2_points.len());
+    assert_eq!(box_labels.len(), orient3_points.len());
     group.bench_function("convex/point_halfspace_composition", |b| {
         b.iter(|| {
             let mut score = 0_i64;
-            for (_, _, point) in &orient2_points {
-                score += i64::from(
-                    classify_point_convex_polygon2(black_box(&polygon), black_box(point), APPROX)
-                        .value()
-                        .is_some_and(|location| location.is_inside_or_boundary()),
-                );
+            for ((_, _, point), &label) in orient2_points.iter().zip(&polygon_labels) {
+                let location = receipt::certified(classify_point_convex_polygon2(
+                    black_box(&polygon),
+                    black_box(point),
+                    APPROX,
+                ));
+                assert_eq!(location, label);
+                score += i64::from(location.is_inside_or_boundary());
             }
-            for (_, _, _, point) in &orient3_points {
-                score += i64::from(
-                    classify_point_convex_planes3(black_box(&planes), black_box(point), APPROX)
-                        .value()
-                        .is_some_and(|location| location.is_inside_or_boundary()),
-                );
+            for ((_, _, _, point), &label) in orient3_points.iter().zip(&box_labels) {
+                let location = receipt::certified(classify_point_convex_planes3(
+                    black_box(&planes),
+                    black_box(point),
+                    APPROX,
+                ));
+                assert_eq!(location, label);
+                score += i64::from(location.is_inside_or_boundary());
             }
             black_box(score)
         });
@@ -2101,21 +2143,21 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     });
 
     group.bench_function("convex/halfspace_feasibility3_active_sets", |b| {
-        let feasible = exact_rational_shifted_box_planes3();
-        let infeasible = vec![
-            Plane3::new(rational_point3(1, 1, 0, 1, 0, 1), rational_real(1, 1)),
-            Plane3::new(rational_point3(-1, 1, 0, 1, 0, 1), rational_real(0, 1)),
-        ];
+        let (feasible, infeasible) = halfspace_cases();
+        let corner = rational_point3(2, 1, 3, 1, 1, 1);
         b.iter(|| {
-            let feasible_status = classify_halfspace_feasibility3(black_box(&feasible), APPROX)
-                .value()
-                .map(|report| report.is_feasible())
-                .unwrap_or(false);
-            let infeasible_status = classify_halfspace_feasibility3(black_box(&infeasible), APPROX)
-                .value()
-                .map(|report| report.infeasibility_certificate.is_some())
-                .unwrap_or(true);
-            black_box((feasible_status, infeasible_status))
+            let witness = checked_halfspace(&feasible, true);
+            assert_eq!(witness.witness.as_ref(), Some(&corner));
+            assert!(receipt::certified(witness.validate_against_planes(
+                &feasible,
+                hyperlimit::PredicatePolicy::STRICT
+            )));
+            let contradiction = checked_halfspace(&infeasible, false);
+            assert!(receipt::certified(contradiction.validate_against_planes(
+                &infeasible,
+                hyperlimit::PredicatePolicy::STRICT
+            )));
+            black_box((witness, contradiction))
         });
     });
 

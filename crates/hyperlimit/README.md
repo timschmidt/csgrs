@@ -566,6 +566,23 @@ and keep approximate decisions out of exact sorting.
 | Work with slabs/axes | `SupportDopAxis3`, `SupportSlab3::new`, `project_point` |
 | Test convex feasibility | `classify_halfspace_feasibility3`, `HalfspaceFeasibilityReport`, `HalfspaceInfeasibilityCertificate` |
 
+For a convex polygon, supply the boundary in cyclic order in either
+direction. The classifier assumes convexity. A repeated vertex cannot
+establish a boundary contact by itself. In 3D orient each plane so the
+included side satisfies `n · x + d <= 0`. A zero normal gives a constant
+constraint. Even equality then contributes no boundary. With no planes,
+`classify_point_convex_planes3` reports `Degenerate`, while
+`classify_halfspace_feasibility3` accepts the origin in all of space.
+
+Feasibility tests the origin, projections onto single planes and pairs,
+then finite triple intersections. Keep the outcome with the report.
+It includes the decisions spent rejecting earlier candidates and checking
+a contradiction. Use `report.validate_against_planes(&planes, policy)`
+to check the witness and its active equalities or the Farkas certificate.
+Without a certificate, replay of infeasibility repeats the search. Replay
+has its own receipt and can require less refinement. A required unresolved
+decision can stop either operation. The subset search has no total work cap.
+
 A witnessed build takes source points, integer axes, optional expansion metadata
 and a predicate policy. Build, refresh and replay return a predicate outcome.
 Inspect its certainty on success or mismatch, and its refinement need on an
