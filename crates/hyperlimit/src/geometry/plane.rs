@@ -156,13 +156,44 @@ impl TrianglePlaneReport {
         }
     }
 
-    /// Validate this report by recomputing it from source triangles.
+    /// Compare a structurally checked report with freshly classified sides.
+    /// Both relations are derived from the three decisions, including the
+    /// first refusal. A proof cache hit may change a certified stage.
+    fn compare_replay(&self, replay: Self) -> Result<(), TrianglePlaneReportValidationError> {
+        for (stored, fresh) in self.vertex_sides.into_iter().zip(replay.vertex_sides) {
+            if stored == fresh {
+                continue;
+            }
+            match (stored, fresh) {
+                (
+                    PredicateOutcome::Decided {
+                        value: a,
+                        certainty: ca,
+                        stage: sa,
+                    },
+                    PredicateOutcome::Decided {
+                        value: b,
+                        certainty: cb,
+                        stage: sb,
+                    },
+                ) if a == b
+                    && ca == cb
+                    && PredicatePolicy::STRICT.accepts(ca)
+                    && sa != Escalation::Undecided
+                    && sb != Escalation::Undecided => {}
+                _ => return Err(TrianglePlaneReportValidationError::SourceReplayMismatch),
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate this record by recomputing the three ordered vertex sides.
     ///
-    /// After structural validation, compares the complete relation/side arrays
-    /// from the same classifier under `policy`. Matching unresolved reports are
-    /// accepted. A changed receipt, even from a stronger proof, fails this
-    /// record comparison. It does not establish plane nondegeneracy or
-    /// original source identity.
+    /// Match side labels and certainty. Certified dispatch stages can differ.
+    /// Terminal decisions and unresolved requests must agree in full. A
+    /// matching refusal checks the record only. It establishes no geometric
+    /// relation. Keep the original receipts for the classification history.
+    /// Replay proves neither plane nondegeneracy nor unique source identity.
     pub fn validate_against_triangles(
         &self,
         plane: [&Point3; 3],
@@ -171,19 +202,15 @@ impl TrianglePlaneReport {
     ) -> Result<(), TrianglePlaneReportValidationError> {
         self.validate()?;
         let replay = classify_triangle_against_oriented_plane_with_policy(plane, query, policy);
-        if self == &replay {
-            Ok(())
-        } else {
-            Err(TrianglePlaneReportValidationError::SourceReplayMismatch)
-        }
+        self.compare_replay(replay)
     }
 
     /// Validate this report against indexed source triangles.
     ///
     /// Checks structural consistency first, then bounds of all six indices,
-    /// then relation/side replay equality. Out-of-range indices map to
-    /// SourceReplayMismatch. Repeated indices and degenerate faces are not
-    /// separately rejected; matching Unknown reports can pass.
+    /// then the same decision comparison as [Self::validate_against_triangles].
+    /// Out-of-range indices map to SourceReplayMismatch. Repeated indices
+    /// and degenerate faces are allowed. Matching Unknown records can pass.
     pub fn validate_against_sources(
         &self,
         points: &[Point3],
@@ -200,11 +227,7 @@ impl TrianglePlaneReport {
             [&points[query[0]], &points[query[1]], &points[query[2]]],
             policy,
         );
-        if self == &replay {
-            Ok(())
-        } else {
-            Err(TrianglePlaneReportValidationError::SourceReplayMismatch)
-        }
+        self.compare_replay(replay)
     }
 }
 
@@ -820,45 +843,15 @@ pub fn classify_plane_triangle_with_policy(
         classify_point_plane_with_filter(filter, b, plane, policy),
         classify_point_plane_with_filter(filter, c, plane, policy),
     ];
-    let mut certainty = Certainty::Exact;
-    let mut stage = Escalation::Structural;
-    let mut below = 0_u8;
-    let mut above = 0_u8;
-    let mut on = 0_u8;
-
-    for outcome in outcomes {
-        match outcome {
-            PredicateOutcome::Decided {
-                value,
-                certainty: value_certainty,
-                stage: value_stage,
-            } => {
-                certainty = max_certainty(certainty, value_certainty);
-                stage = max_stage(stage, value_stage);
-                match value {
-                    PlaneSide::Below => below += 1,
-                    PlaneSide::Above => above += 1,
-                    PlaneSide::On => on += 1,
-                }
-            }
-            PredicateOutcome::Unknown { needed, stage } => {
-                return PredicateOutcome::unknown(needed, stage);
-            }
+    let mut trace = DecisionTrace::default();
+    let mut sides = [PlaneSide::On; 3];
+    for (side, outcome) in sides.iter_mut().zip(outcomes) {
+        match decided(outcome, &mut trace) {
+            Ok(value) => *side = value,
+            Err(unknown) => return unknown.into_outcome(),
         }
     }
-
-    let relation = if below == 3 {
-        PlaneTriangleRelation::Below
-    } else if above == 3 {
-        PlaneTriangleRelation::Above
-    } else if on == 3 {
-        PlaneTriangleRelation::Coplanar
-    } else if below > 0 && above > 0 {
-        PlaneTriangleRelation::Split
-    } else {
-        PlaneTriangleRelation::BoundaryTouch
-    };
-    PredicateOutcome::decided(relation, certainty, stage)
+    PredicateOutcome::decided(sides.into(), trace.certainty, trace.stage)
 }
 
 /// Classify a query triangle against an oriented plane triangle with an
@@ -2162,6 +2155,58 @@ mod tests {
                 Escalation::Refined
             )
         );
+    }
+
+    /// A unit-circle zero can take an exact proof on first use and a
+    /// structural shortcut on replay. Check both borrowed and indexed paths.
+    #[test]
+    fn triangle_plane_replay_accepts_a_cached_certified_zero() {
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            for indexed_first in [false, true] {
+                let points = [
+                    p3(0.0, 0.0, 0.0),
+                    p3(4.0, 0.0, 0.0),
+                    p3(0.0, 4.0, 0.0),
+                    Point3::new(0.into(), 0.into(), crate::test_support::unit_circle_zero()),
+                    p3(1.0, 0.0, 0.0),
+                    p3(0.0, 1.0, 0.0),
+                ];
+                let plane = [0, 1, 2];
+                let query = [3, 4, 5];
+                let a = plane.map(|i| &points[i]);
+                let b = query.map(|i| &points[i]);
+                let report = crate::classify_triangle_against_oriented_plane(a, b, policy);
+                assert_eq!(
+                    report.relation,
+                    PredicateOutcome::decided(
+                        TrianglePlaneRelation::Coplanar,
+                        Certainty::Exact,
+                        Escalation::Exact
+                    )
+                );
+                let indexed = || report.validate_against_sources(&points, plane, query, policy);
+                let borrowed = || report.validate_against_triangles(a, b, policy);
+                if indexed_first {
+                    indexed().unwrap();
+                    borrowed().unwrap();
+                } else {
+                    borrowed().unwrap();
+                    indexed().unwrap();
+                }
+                let mut forged = report;
+                forged.vertex_sides[0] = PredicateOutcome::decided(
+                    PlaneSide::On,
+                    Certainty::Filtered,
+                    Escalation::Filter,
+                );
+                forged.relation = triangle_plane_relation_from_sides(forged.vertex_sides);
+                forged.validate().unwrap();
+                assert_eq!(
+                    forged.validate_against_triangles(a, b, policy),
+                    Err(TrianglePlaneReportValidationError::SourceReplayMismatch)
+                );
+            }
+        }
     }
 
     /// Identical side labels can arise from an exact zero and a terminal.

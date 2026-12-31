@@ -18,7 +18,9 @@ use crate::geometry::{Point2, Point3};
 use crate::predicate::{
     Certainty, Escalation, PredicateOutcome, PredicatePolicy, PredicateRefinement, Sign,
 };
-use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
+use crate::predicates::decision::{
+    DecisionTrace, UnknownDecision, decided, max_certainty, max_stage,
+};
 use crate::predicates::order::compare_reals_with_policy;
 use crate::predicates::ring::ring_area_sign_by;
 use crate::predicates::segment::classify_segment_intersection_with_policy;
@@ -51,10 +53,10 @@ pub enum CoplanarProjection {
 pub enum CoplanarTriangleRelation {
     /// The projected closed triangles are disjoint.
     Disjoint,
-    /// Boundary contact was found without a higher-priority overlap witness.
+    /// For two certified nondegenerate triangles, exactly one common point.
     Touching,
-    /// A proper crossing, overlap edge, or inside vertex was reported.
-    /// For nondegenerate coplanar triangles this includes shared edge intervals.
+    /// For two certified nondegenerate triangles, a common segment of
+    /// positive length, including the case of shared area.
     Overlapping,
     /// Every coordinate projection of the left triangle had zero orientation.
     /// Only a certified report proves collinearity. No contact was classified.
@@ -175,6 +177,16 @@ impl CoplanarTriangleClassification {
         } else {
             Err(Error::RelationMismatch)
         }
+    }
+
+    /// Compare projected geometry and any refusal independently of the
+    /// receipt. Spatial replay combines both qualifications separately.
+    pub(super) fn matches_facts(&self, other: &Self) -> bool {
+        self.projection == other.projection
+            && self.relation == other.relation
+            && self.edge_intersections == other.edge_intersections
+            && self.right_vertices_in_left == other.right_vertices_in_left
+            && self.left_vertices_in_right == other.left_vertices_in_right
     }
 
     /// Run local checks, bounds-check both index triples, and compare a fresh report.
@@ -314,8 +326,8 @@ pub fn classify_triangle3_degeneracy_with_policy(
                     stage,
                 } => {
                     signs[index] = Some(Sign::Zero);
-                    zero_certainty = weaker_certainty(zero_certainty, certainty);
-                    zero_stage = later_stage(zero_stage, stage);
+                    zero_certainty = max_certainty(zero_certainty, certainty);
+                    zero_stage = max_stage(zero_stage, stage);
                 }
                 PredicateOutcome::Unknown { needed, stage } => {
                     unknown.get_or_insert((needed, stage));
@@ -343,35 +355,6 @@ fn record_exact_projection_sign(sign: Sign, slot: &mut Option<Sign>) -> Option<T
         None
     } else {
         Some(TriangleDegeneracy::NonDegenerate)
-    }
-}
-
-/// Join zero-witness qualification, preferring Approximate, then Filtered.
-const fn weaker_certainty(left: Certainty, right: Certainty) -> Certainty {
-    match (left, right) {
-        (Certainty::Approximate, _) | (_, Certainty::Approximate) => Certainty::Approximate,
-        (Certainty::Filtered, _) | (_, Certainty::Filtered) => Certainty::Filtered,
-        (Certainty::Exact, Certainty::Exact) => Certainty::Exact,
-    }
-}
-
-/// Retain the later zero-witness stage according to the local escalation rank.
-const fn later_stage(left: Escalation, right: Escalation) -> Escalation {
-    if escalation_rank(left) >= escalation_rank(right) {
-        left
-    } else {
-        right
-    }
-}
-
-/// Order Structural, Filter, Exact, Refined, and Undecided for receipt joins.
-const fn escalation_rank(stage: Escalation) -> u8 {
-    match stage {
-        Escalation::Structural => 0,
-        Escalation::Filter => 1,
-        Escalation::Exact => 2,
-        Escalation::Refined => 3,
-        Escalation::Undecided => 4,
     }
 }
 
@@ -851,14 +834,17 @@ fn dot2(left: &Point2, right: &Point2) -> Real {
 
 /// Reduce supplied labels with overlap taking priority over touch and disjoint.
 ///
-/// Require nine present edge pairs and six vertex locations. An incomplete
-/// prefix cannot establish disjointness. Proper crossings, common intervals
-/// and inside vertices imply overlap. Endpoint and vertex boundary contacts
-/// imply touch unless overlap wins. Outside and degenerate locations add
-/// nothing. A certified nonzero left turn ensures every projected left
-/// edge has distinct endpoints. In that context an identical edge spans
-/// a common interval. This reducer checks presence only and also groups
-/// identical point-segments as overlap for arbitrary supplied labels.
+/// Require nine edge pairs and six vertex locations. A proper crossing,
+/// common edge interval or inside vertex suffices for overlap. Two distinct
+/// boundary points also suffice by convexity. Without a proper crossing,
+/// the vertices of a positive-area intersection are input vertices. A
+/// segment-only intersection of two proper triangles lies on both boundaries.
+///
+/// A shared vertex occurs in both location arrays, so count it once.
+/// An OnEdge vertex lies strictly between the opposite edge endpoints.
+/// If either triangle is degenerate, repeated vertices need not be distinct.
+/// In that case use only the crossing, interval and inside witnesses above.
+/// This reduction trusts the supplied labels and their common projection.
 pub fn derive_coplanar_triangle_relation(
     edge_intersections: &[Option<SegmentIntersection>; 9],
     right_vertices_in_left: [Option<TriangleLocation>; 3],
@@ -872,16 +858,24 @@ pub fn derive_coplanar_triangle_relation(
             relation.is_proper_crossing() || relation.is_collinear_overlap_or_identical();
         saw_touch |= relation.is_endpoint_touch();
     }
-    for location in right_vertices_in_left
+    let mut boundary_points = 0;
+    let mut degenerate = false;
+    for (i, location) in right_vertices_in_left
         .into_iter()
         .chain(left_vertices_in_right)
+        .enumerate()
     {
         match location.ok_or(CoplanarTriangleValidationError::MissingVertexLocations)? {
             TriangleLocation::Inside => saw_overlap = true,
-            TriangleLocation::OnEdge | TriangleLocation::OnVertex => saw_touch = true,
-            TriangleLocation::Degenerate | TriangleLocation::Outside => {}
+            TriangleLocation::OnEdge => boundary_points += 1,
+            TriangleLocation::OnVertex if i < 3 => boundary_points += 1,
+            TriangleLocation::OnVertex => saw_touch = true,
+            TriangleLocation::Degenerate => degenerate = true,
+            TriangleLocation::Outside => {}
         }
     }
+    saw_touch |= boundary_points != 0;
+    saw_overlap |= !degenerate && boundary_points >= 2;
     Ok(if saw_overlap {
         CoplanarTriangleRelation::Overlapping
     } else if saw_touch {
@@ -897,7 +891,7 @@ fn indices_in_range(points: &[Point3], indices: [usize; 3]) -> bool {
 }
 
 /// Borrow directed edges 0→1, 1→2, and 2→0 in report traversal order.
-fn triangle_edges2(tri: &[Point2; 3]) -> [[&Point2; 2]; 3] {
+pub(super) fn triangle_edges2(tri: &[Point2; 3]) -> [[&Point2; 2]; 3] {
     [[&tri[0], &tri[1]], [&tri[1], &tri[2]], [&tri[2], &tri[0]]]
 }
 
@@ -1131,13 +1125,28 @@ mod tests {
             assert_eq!(report.validate(), Ok(()));
         }
 
-        assert_eq!(escalation_rank(Escalation::Structural), 0);
-        assert_eq!(escalation_rank(Escalation::Filter), 1);
-        assert_eq!(escalation_rank(Escalation::Exact), 2);
-        assert_eq!(escalation_rank(Escalation::Refined), 3);
-        assert_eq!(escalation_rank(Escalation::Undecided), 4);
         assert_eq!(
-            weaker_certainty(Certainty::Exact, Certainty::Filtered),
+            crate::predicates::decision::stage_rank(Escalation::Structural),
+            0
+        );
+        assert_eq!(
+            crate::predicates::decision::stage_rank(Escalation::Filter),
+            1
+        );
+        assert_eq!(
+            crate::predicates::decision::stage_rank(Escalation::Exact),
+            2
+        );
+        assert_eq!(
+            crate::predicates::decision::stage_rank(Escalation::Refined),
+            3
+        );
+        assert_eq!(
+            crate::predicates::decision::stage_rank(Escalation::Undecided),
+            4
+        );
+        assert_eq!(
+            max_certainty(Certainty::Exact, Certainty::Filtered),
             Certainty::Filtered
         );
     }

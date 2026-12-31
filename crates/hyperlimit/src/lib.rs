@@ -992,7 +992,7 @@ pub use predicates::triangle::triangle3_winding_normal_sign_with_policy as trian
 /// Distinguishes a coplanar edge miss from contact with the finite triangle.
 ///
 pub use predicates::triangle_triangle::TriangleEdgeContact;
-/// Stores triangle contact labels whose qualification resides in the outer outcome.
+/// Keeps triangle contact, ordered plane sides and the combined qualification.
 ///
 pub use predicates::triangle_triangle::TriangleTriangleClassification;
 /// Reports conflicting triangle labels or differences from source replay.

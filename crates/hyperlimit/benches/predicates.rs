@@ -1119,9 +1119,12 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
                     APPROX,
                 ));
                 assert_eq!(report.relation, expected);
-                report
-                    .validate_against_triangles(left, right, hyperlimit::PredicatePolicy::STRICT)
-                    .unwrap();
+                receipt::certified(report.validate_against_triangles(
+                    left,
+                    right,
+                    hyperlimit::PredicatePolicy::STRICT,
+                ))
+                .unwrap();
                 black_box(report)
             });
         });

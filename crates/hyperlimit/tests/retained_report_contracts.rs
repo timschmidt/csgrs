@@ -18,6 +18,10 @@ use hyperlimit::{
 };
 use hyperreal::Real;
 
+#[path = "support/certified.rs"]
+mod receipt;
+use receipt::certified;
+
 /// Approximation-permitted policy used by the integer replay fixtures.
 ///
 /// Choosing this policy alone does not establish whether a terminal was consumed;
@@ -511,7 +515,7 @@ fn triangle_triangle_reports_reject_each_publicly_forgeable_shape() {
     );
 
     let mut extra = degenerate_report.clone();
-    extra.right_against_left_plane = crossing_report.right_against_left_plane;
+    extra.right_vertex_sides = crossing_report.right_vertex_sides;
     assert_eq!(
         extra.validate(),
         Err(TriangleTriangleValidationError::PlaneReportMismatch)
@@ -529,7 +533,7 @@ fn triangle_triangle_reports_reject_each_publicly_forgeable_shape() {
         Err(TriangleTriangleValidationError::UnexpectedEdgeReports)
     );
     let mut extra = crossing_report.clone();
-    extra.right_against_left_plane = None;
+    extra.right_vertex_sides = None;
     assert_eq!(
         extra.validate(),
         Err(TriangleTriangleValidationError::PlaneReportMismatch)
@@ -579,11 +583,11 @@ fn triangle_triangle_reports_reject_each_publicly_forgeable_shape() {
 
     let separated = [p3(0, 0, 2), p3(4, 0, 2), p3(0, 4, 2)];
     assert_eq!(
-        crossing_report.validate_against_triangles(
+        certified(crossing_report.validate_against_triangles(
             [&left[0], &left[1], &left[2]],
             [&separated[0], &separated[1], &separated[2]],
             POLICY,
-        ),
+        )),
         Err(TriangleTriangleValidationError::SourceReplayMismatch)
     );
 }
@@ -676,7 +680,10 @@ fn coplanar_edges_of_spatial_triangles_replay_finite_contact() {
                 assert_eq!(report.left_edges_against_right[0], Some(edge));
                 assert_eq!(report.right_edges_against_left[0], Some(edge));
                 assert_eq!(report.validate(), Ok(()));
-                assert_eq!(report.validate_against_triangles(l, r, policy), Ok(()));
+                assert_eq!(
+                    certified(report.validate_against_triangles(l, r, policy)),
+                    Ok(())
+                );
                 let mut missing = report.clone();
                 missing.left_edges_against_right[0] = None;
                 assert_eq!(
@@ -697,7 +704,7 @@ fn coplanar_edges_of_spatial_triangles_replay_finite_contact() {
                 } else {
                     assert_eq!(forged.validate(), Ok(()));
                     assert_eq!(
-                        forged.validate_against_triangles(l, r, policy),
+                        certified(forged.validate_against_triangles(l, r, policy)),
                         Err(TriangleTriangleValidationError::SourceReplayMismatch)
                     );
                 }
@@ -765,6 +772,169 @@ fn coplanar_edge_reports_preserve_spatial_dispatch() {
                 count,
                 "{operation}/{path}"
             );
+        }
+    }
+}
+
+/// All three midpoints are on edges, yet their convex hull has area 9/2.
+/// A shared corner is counted once. A shared base has positive length
+/// even with opposite interiors. Exercise each projection and both windings.
+#[test]
+fn coplanar_triangle_overlap_includes_inscribed_area() {
+    use CoplanarTriangleRelation::{Overlapping, Touching};
+    use TriangleTriangleIntersection::{CoplanarOverlapping, CoplanarTouching};
+    use hyperlimit::{classify_coplanar_triangle_points, classify_triangle_triangle3_points};
+    for projection in [
+        CoplanarProjection::Xy,
+        CoplanarProjection::Xz,
+        CoplanarProjection::Yz,
+    ] {
+        let lift = |(x, y)| match projection {
+            CoplanarProjection::Xy => p3(x, y, 0),
+            CoplanarProjection::Xz => p3(x, 0, y),
+            CoplanarProjection::Yz => p3(0, x, y),
+        };
+        let outer = [(0, 0), (6, 0), (0, 6)].map(lift);
+        for (other, projected, spatial) in [
+            ([(3, 0), (3, 3), (0, 3)], Overlapping, CoplanarOverlapping),
+            ([(6, 0), (7, 0), (6, 1)], Touching, CoplanarTouching),
+            ([(6, 0), (0, 0), (0, -6)], Overlapping, CoplanarOverlapping),
+            ([(3, 0), (2, -1), (4, -1)], Touching, CoplanarTouching),
+            ([(1, 0), (0, 1), (-1, -1)], Overlapping, CoplanarOverlapping),
+        ] {
+            let mut other = other.map(lift);
+            for _ in 0..2 {
+                for (left, right) in [(&other, &outer), (&outer, &other)] {
+                    let (l, r) = (left.each_ref(), right.each_ref());
+                    for policy in [PredicatePolicy::STRICT, POLICY] {
+                        let plane = classify_coplanar_triangle_points(l, r, policy);
+                        assert_eq!(plane.projection, Some(projection));
+                        assert_eq!(plane.certainty, Certainty::Exact);
+                        assert_eq!(plane.relation, projected);
+                        plane.validate().unwrap();
+                        let report = certified(classify_triangle_triangle3_points(l, r, policy));
+                        assert_eq!(report.relation, spatial);
+                        assert_eq!(report.coplanar.as_ref(), Some(&plane));
+                        certified(report.validate_against_triangles(l, r, policy)).unwrap();
+                    }
+                }
+                other.swap(1, 2);
+            }
+        }
+    }
+}
+
+/// The two plane cuts split both supporting triangles but their intervals
+/// are disjoint. Reversing the vertical triangle changes vertex signs
+/// without changing either split or any of the six edge misses.
+#[test]
+fn triangle_replay_checks_ordered_sides_and_edge_branches() {
+    use hyperlimit::{
+        PlaneTriangleRelation, TriangleEdgeContact, classify_triangle_triangle3_points,
+    };
+    let a = [p3(-2, 0, 0), p3(2, 0, 0), p3(0, 4, 0)];
+    let b = [p3(0, 10, -2), p3(0, 10, 2), p3(0, 14, 0)];
+    let (l, r) = (a.each_ref(), b.each_ref());
+    for policy in [PredicatePolicy::STRICT, POLICY] {
+        let mut report = certified(classify_triangle_triangle3_points(l, r, policy));
+        assert_eq!(report.relation, TriangleTriangleIntersection::Disjoint);
+        assert_eq!(
+            report.right_vertex_sides,
+            Some([PlaneSide::Above, PlaneSide::Below, PlaneSide::On])
+        );
+        for sides in [report.left_vertex_sides, report.right_vertex_sides] {
+            assert_eq!(
+                sides.map(PlaneTriangleRelation::from),
+                Some(PlaneTriangleRelation::Split)
+            );
+        }
+        certified(report.validate_against_triangles(l, r, policy)).unwrap();
+        assert_eq!(
+            certified(report.validate_against_triangles(l, [r[1], r[0], r[2]], policy)),
+            Err(TriangleTriangleValidationError::SourceReplayMismatch)
+        );
+        let mut one_sided = report.clone();
+        one_sided.left_vertex_sides = Some([PlaneSide::On; 3]);
+        assert_eq!(
+            one_sided.validate(),
+            Err(TriangleTriangleValidationError::PlaneReportMismatch)
+        );
+        report.right_edges_against_left[1] = Some(TriangleEdgeContact::Proper);
+        report.relation = TriangleTriangleIntersection::NonCoplanarIntersection;
+        assert_eq!(
+            report.validate(),
+            Err(TriangleTriangleValidationError::EdgeSideMismatch)
+        );
+    }
+}
+
+/// Independently classify two proper integer triangles on the 3 by 3 grid.
+/// The separating axis theorem tests both sets of supporting halfplanes.
+/// If the opposite maximum is zero, all common points lie on that edge.
+/// Compare the two exposed intervals along the edge to distinguish an
+/// empty intersection, a singleton and a segment. Products fit in i32.
+fn grid_contact(a: [(i32, i32); 3], b: [(i32, i32); 3]) -> CoplanarTriangleRelation {
+    use CoplanarTriangleRelation::{Disjoint, Overlapping, Touching};
+    for (triangle, other) in [(a, b), (b, a)] {
+        for i in 0..3 {
+            let (x, y) = triangle[i];
+            let (u, v) = triangle[(i + 1) % 3];
+            let (dx, dy) = (u - x, v - y);
+            let normal = |(p, q)| dx * (q - y) - dy * (p - x);
+            let side = normal(triangle[(i + 2) % 3]).signum();
+            let heights = other.map(|p| normal(p) * side);
+            let maximum = *heights.iter().max().unwrap();
+            if maximum < 0 {
+                return Disjoint;
+            }
+            if maximum == 0 {
+                let mut support = other
+                    .into_iter()
+                    .zip(heights)
+                    .filter(|(_, height)| *height == 0)
+                    .map(|((p, q), _)| dx * (p - x) + dy * (q - y));
+                let first = support.next().unwrap();
+                let (lo, hi) = support.fold((first, first), |(lo, hi), t| (lo.min(t), hi.max(t)));
+                return match lo.max(0).cmp(&hi.min(dx * dx + dy * dy)) {
+                    std::cmp::Ordering::Greater => Disjoint,
+                    std::cmp::Ordering::Equal => Touching,
+                    std::cmp::Ordering::Less => Overlapping,
+                };
+            }
+        }
+    }
+    Overlapping
+}
+
+/// Check every ordered pair of noncollinear triples on the grid, with
+/// one index order per triple. The separate midpoint fixture reverses
+/// winding and exercises all projection choices.
+#[test]
+fn coplanar_triangles_match_integer_support_intervals() {
+    use hyperlimit::classify_coplanar_triangle_points;
+    let vertex = |i: i32| (i % 3, i / 3);
+    let mut triangles = Vec::new();
+    for i in 0..9 {
+        for j in i + 1..9 {
+            for k in j + 1..9 {
+                let tri = [i, j, k].map(vertex);
+                let [(x, y), (u, v), (p, q)] = tri;
+                if (u - x) * (q - y) != (v - y) * (p - x) {
+                    triangles.push((tri, tri.map(|(a, b)| p3(a.into(), b.into(), 0))));
+                }
+            }
+        }
+    }
+    assert_eq!(triangles.len(), 76);
+    for (a, l) in &triangles {
+        for (b, r) in &triangles {
+            let expected = grid_contact(*a, *b);
+            for policy in [PredicatePolicy::STRICT, POLICY] {
+                let report = classify_coplanar_triangle_points(l.each_ref(), r.each_ref(), policy);
+                assert_eq!(report.certainty, Certainty::Exact);
+                assert_eq!(report.relation, expected, "{a:?} and {b:?}");
+                report.validate().unwrap();
+            }
         }
     }
 }

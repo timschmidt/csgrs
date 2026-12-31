@@ -1043,8 +1043,37 @@ fn coplanar_edge_refusal_survives_spatial_classification_and_replay() {
                 (report.certainty, report.stage),
                 (Certainty::Approximate, Escalation::Refined)
             );
-            assert!(
-                matches!(spatial, PredicateOutcome::Decided{value, certainty:Certainty::Approximate,stage:Escalation::Refined} if value.relation==TriangleTriangleIntersection::CoplanarOverlapping && value.coplanar.as_ref()==Some(&report))
+            let PredicateOutcome::Decided {
+                value: mut pair,
+                certainty: Certainty::Approximate,
+                stage: Escalation::Refined,
+            } = spatial
+            else {
+                panic!("expected qualified coplanar overlap")
+            };
+            assert_eq!(
+                pair.relation,
+                TriangleTriangleIntersection::CoplanarOverlapping
+            );
+            assert_eq!(pair.coplanar.as_ref(), Some(&report));
+            let left = l.map(|i| &points[i]);
+            let right = r.map(|i| &points[i]);
+            assert_eq!(
+                pair.validate_against_triangles(left, right, policy),
+                PredicateOutcome::decided(Ok(()), Certainty::Approximate, Escalation::Refined)
+            );
+            assert_eq!(
+                pair.validate_against_triangles(left, right, strict),
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            );
+            pair.certainty = Certainty::Exact;
+            assert_eq!(
+                pair.validate_against_triangles(left, right, strict),
+                PredicateOutcome::decided(
+                    Err(hyperlimit::TriangleTriangleValidationError::InconsistentReceipt),
+                    Certainty::Approximate,
+                    Escalation::Refined
+                )
             );
             let mismatch = Err(CoplanarTriangleValidationError::SourceReplayMismatch);
             assert_eq!(
@@ -1677,8 +1706,7 @@ fn ray_triangle_edge_bounds_and_point_dimension_controls() {
                 report.relation,
                 TriangleTriangleIntersection::NonCoplanarIntersection
             );
-            report
-                .validate_against_triangles(left.each_ref(), right.each_ref(), policy)
+            certified(report.validate_against_triangles(left.each_ref(), right.each_ref(), policy))
                 .unwrap();
         }
     }
@@ -1711,5 +1739,65 @@ fn unit_circle_endpoint_replay_keeps_the_initial_decision() {
     assert_eq!(
         triangle_check,
         PredicateOutcome::decided(Ok(()), Certainty::Exact, hyperlimit::Escalation::Exact)
+    );
+}
+
+/// A terminal projection can decide degeneracy before any plane is built.
+/// Preserve both the qualified replay and a subsequent strict refusal.
+#[test]
+fn triangle_pair_replay_preserves_terminal_degeneracy() {
+    use hyperlimit::{
+        Escalation, TriangleTriangleIntersection, classify_triangle_triangle3_points,
+    };
+    let a = [
+        point(0, 0, 0.into()),
+        point(4, 0, 0.into()),
+        point(0, 4, 0.into()),
+    ];
+    let b = [
+        point(0, 0, 0.into()),
+        point(1, 0, 0.into()),
+        Point3::new(0.into(), terminal_zero(), 0.into()),
+    ];
+    let (l, r) = (a.each_ref(), b.each_ref());
+    let strict = PredicatePolicy::STRICT;
+    let approx = PredicatePolicy::APPROXIMATE_512;
+    let PredicateOutcome::Unknown { needed, stage } =
+        classify_triangle_triangle3_points(l, r, strict)
+    else {
+        panic!("the unresolved height requires refinement")
+    };
+    let PredicateOutcome::Decided {
+        value: report,
+        certainty: Certainty::Approximate,
+        stage: Escalation::Refined,
+    } = classify_triangle_triangle3_points(l, r, approx)
+    else {
+        panic!("expected a terminal collinearity decision")
+    };
+    assert_eq!(
+        (report.certainty, report.stage),
+        (Certainty::Approximate, Escalation::Refined)
+    );
+    assert_eq!(report.relation, TriangleTriangleIntersection::Degenerate);
+    assert_eq!(
+        (report.left_vertex_sides, report.right_vertex_sides),
+        (None, None)
+    );
+    assert_eq!(
+        report.validate_against_triangles(l, r, approx),
+        PredicateOutcome::decided(Ok(()), Certainty::Approximate, Escalation::Refined)
+    );
+    assert_eq!(
+        report.validate_against_triangles(l, r, strict),
+        PredicateOutcome::unknown(needed, stage)
+    );
+    assert_eq!(
+        report.validate_against_triangles(l, l, strict),
+        PredicateOutcome::decided(
+            Err(hyperlimit::TriangleTriangleValidationError::SourceReplayMismatch),
+            Certainty::Approximate,
+            Escalation::Refined
+        )
     );
 }

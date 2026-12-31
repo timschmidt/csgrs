@@ -91,6 +91,22 @@ pub enum PlaneTriangleRelation {
     BoundaryTouch,
 }
 
+impl From<[PlaneSide; 3]> for PlaneTriangleRelation {
+    /// Reduce three ordered vertex labels for one plane. Strict opposite
+    /// signs imply a split even when the third vertex is on the plane.
+    /// This uses only the labels. Keep their producing receipt separately.
+    fn from(sides: [PlaneSide; 3]) -> Self {
+        use PlaneSide::{Above, Below, On};
+        match sides {
+            [Below, Below, Below] => Self::Below,
+            [Above, Above, Above] => Self::Above,
+            [On, On, On] => Self::Coplanar,
+            _ if sides.contains(&Below) && sides.contains(&Above) => Self::Split,
+            _ => Self::BoundaryTouch,
+        }
+    }
+}
+
 impl From<Sign> for PlaneSide {
     /// Map the signed plane expression to below/on/above without rechecking geometry.
     fn from(sign: Sign) -> Self {
@@ -478,7 +494,7 @@ pub enum TriangleTriangleIntersection {
     BoundaryTouch,
     /// The triangles are coplanar and their planar projections are disjoint.
     CoplanarDisjoint,
-    /// The triangles are coplanar and touch only on projected boundary.
+    /// The coplanar triangles have exactly one common point.
     CoplanarTouching,
     /// The triangles are coplanar and overlap with positive projected area or
     /// a positive-length edge interval.

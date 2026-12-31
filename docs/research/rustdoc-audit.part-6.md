@@ -21324,3 +21324,98 @@ digest `a3503ab1ce9497cbbc33da3d336befdc70d50a49ef266d69ff349812e8694427`).
 - Whole-file SHA-256 `crates/hyperlimit/src/batch.rs` `3ce8f9bd56b128d703121e9ccdd79df46270bedb98566fe2519318acbef816db`
 - Whole-file SHA-256 `crates/hyperlimit/tests/batch.rs` `45d55cf214cab167f00c7f970a1fb6c476b17ea8761ee533fbf17e04ad7e5a64`
 - Whole-file SHA-256 `crates/hyperlimit/src/predicates/segment_plane.rs` `6935b8b47734db296df03de875fe2b22d2d672d9b6ac1d8a6574f916d1744f61`
+
+## Triangle pair evidence (31 December 2026)
+
+Hyperlimit owns P3, P4, P6, P8–P10 and P19 for ordered triples of
+Real points, projection, contact and replay. P35 and P37 cover the
+regressions and [migration](../MIGRATIONS.md#triangle-pair-evidence-2026-12-31).
+Read the coplanar and spatial pair modules through projection selection,
+degeneracy, area, turns, projected ratios, all edge and vertex tests,
+retained reports and controls. Reviewed the isolated coplanar dispatch
+fixture and changes to the other six reviewed versions below. Benchmark
+review covers only the affected inputs and registrations.
+
+On `c21aa6a96`, the triangle (0,0), (6,0), (0,6) and its three edge
+midpoints gave CoplanarTouching despite a common triangle of area 9/2.
+No edge crosses properly and no vertex is strictly inside. For two
+proper triangles, two distinct boundary vertices give a common segment
+by convexity. Count a vertex on the open opposite edge once. Count a
+shared vertex from one direction only. A segment-only intersection
+requires overlapping edges. Without a proper crossing, the vertices
+of a positive-area intersection are input vertices. Repeated vertices
+on degenerate inputs cannot support the new count.
+
+The maintained grid test compares every ordered pair of the 76 proper
+triangles on a 3 by 3 grid against integer supporting halfplanes and
+exposed intervals under both policies. Separate controls vary the
+projection, winding and input order for inscribed area, point and
+shared-edge contacts. The projected API assumes a common plane and
+retains its separate record comparison, including partial reports.
+
+Three other failures reproduced on the parent. Reversing the distant
+vertical triangle preserved two split labels and six misses, so replay
+accepted changed signs. The pair now retains both ordered triples
+and checks edge branches against their endpoints. A terminal degeneracy
+replayed as unqualified success and strict replay returned a mismatch.
+Spatial replay now joins the stored and fresh qualifications and
+forwards the first unresolved decision. A changed side can refute a
+match. Matching facts still cannot identify unique geometry.
+
+A separate parent probe with sin²(e) + cos²(e) − 1 as vertex height
+produced SourceReplayMismatch when a certified Exact orientation became
+Structural on replay. Borrowed and indexed triangle-plane checks now
+match each side and certainty while allowing a different certified
+stage. Unresolved requests and terminal receipts still match in full.
+A forged certainty with a consistent aggregate fails replay.
+
+Workspace formatting and focused Clippy passed. Library tests passed
+305 default, 332 all-feature and 305 minimal. The all-feature run
+passed 556 tests including the library. Eleven doctests, eight README
+snippets, both E0506 controls and 34 benchmark smoke cases passed.
+Dispatch assertions and the separate trace comparison passed. The
+[layout probes](feature-tradeoffs.md#triangle-pair-evidence-31-december-2026)
+record six more inline bytes for the report and outcome on this host.
+Rust 1.95 and WASI each passed 146 selected tests, nightly 152.
+The atlas passed 17 tests and reported Exact for all 104 quick
+triangle pairs. The address-sanitized target ran 36 fixed packets.
+Eight comparison tests passed, two known CORE cases stayed ignored
+and the memory-sweep caller checked with memory-profile enabled.
+
+Public, private and hidden Rustdoc built with warnings denied under
+three configurations. Checked rendered report fields, replay contracts
+and overlap semantics. The expanded checks counted 332 documented
+unit tests, 150 selected integration tests and 17 atlas tests. Hidden
+inventories found 350 derived members without direct prose, 356 with
+all features. Raw checks flagged 24 compiler Eq methods per hidden
+view. Separate generated notes verified. Private benchmark, quickstart
+and atlas links passed. Private fuzz docs built. Generated fuzz entry
+points still require separate review.
+
+All 1,302 block locals had literal docs. Of 106,567 parsed declarations,
+104,568 had literal docs, 1,996 had inner module docs and three included
+READMEs. All 115 integration digests matched. Nine new or refreshed
+reviews bring Hyperlimit to 51 of 73 and the repository to 1,374 of
+3,664 current Rust versions. Full workflows remain waived.
+
+[CORE T8](../../crates/comparisons/CORE_BUG_REPORT.md#coplanar-triangle-queries)
+records SIGSEGV in three direct Boolean calls on `e9b4e4af`. The
+twelve isolated point, segment and area queries repeated identically
+on three more runs. All six dimension results matched. No crash cause
+is established. Reproduced T5–T7 and checked archived serial, R9 and
+C3 records against the report.
+
+Local evidence branch `rustdoc-triangle-pairs-20261231` at
+`6fc58450b87f419c96debaf3ea4b504b561a1b1f` retains
+`docs/evidence/2026-12-31-triangle-pairs` (118 files, 844,113 bytes,
+digest `2d879d40ce3902cc80509cdb18055fe15f7b919a7258d102144ed0edf6553fc1`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/triangle_triangle.rs` `50d51e1b9bc81b6d6b3cfe9c7ad5894799f54572d1b667a0ce588d14d8263612`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/coplanar.rs` `2d6cd8d625c590b121c2e805b9bd5024b1683bd27aaa164b10ea99af3f7dfd5a`
+- Whole-file SHA-256 `crates/hyperlimit/tests/coplanar_dispatch.rs` `17553840ac46ef6aa88eee14a19a7b27140769e81a2259cb527805367eb3502f`
+- Whole-file SHA-256 `crates/hyperlimit/tests/retained_report_contracts.rs` `d7c6ba20b5836da42929ae35ac794ff0b2c3415827a6a5a4626f20eedb7cd3db`
+- Whole-file SHA-256 `crates/hyperlimit/tests/composite_policy.rs` `584b8d3e22c7810ae46bb22506fe61c4602c403aee076c511ea6e5fd062afc80`
+- Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `5134b017f899ebd08f323780267aa036c62e738bdf4b48656452b1f5956d9c08`
+- Whole-file SHA-256 `crates/hyperlimit/src/lib.rs` `9f03c5dd084bbd1a7d52c13a1e55db115af76bdbb7c908f58b410c0f9939a5b2`
+- Whole-file SHA-256 `crates/hyperlimit/src/classify.rs` `1cef51e372cb3477bc04ffc66b0fcb8f2fd59abc4e76a0d14f035cbbfbbb0061`
+- Whole-file SHA-256 `crates/hyperlimit/src/geometry/plane.rs` `94d43420ab3528b2ec09c1c8004355abdd7a3f862a999e0260484a6fad678b80`

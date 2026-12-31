@@ -2,6 +2,13 @@
 
 ## [0.5.0] - Unreleased
 
+- Accept a cached certified orientation in triangle-plane replay while
+  checking the side and certainty of every vertex.
+- Classify inscribed coplanar triangles as overlapping, including
+  midpoint triangles. A lone shared vertex still counts as touching.
+- Spatial triangle reports keep the six ordered vertex signs when
+  both triangles are nondegenerate. Replay checks them and returns
+  a qualified result or the predicate that blocked comparison.
 - Ray and segment source replay accept the same construction after a
   proof cache hit and keep the combined certainty and stage.
 - Ray/triangle reports preserve plane and location decisions. Local

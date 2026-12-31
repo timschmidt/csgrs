@@ -668,28 +668,22 @@ fn predicate_invariants(input: Input) {
     coplanar
         .validate_against_sources(&lifted, [0, 1, 2], [3, 4, 5], APPROX)
         .expect("coplanar classifier must validate and replay");
-    if let Some(tri_tri) = classify_triangle_triangle3(
+    let tri_tri = certified(classify_triangle_triangle3(
         &lifted[0], &lifted[1], &lifted[2], &lifted[3], &lifted[4], &lifted[5], APPROX,
-    )
-    .value()
-    {
-        tri_tri
-            .validate_against_triangles(
-                [&lifted[0], &lifted[1], &lifted[2]],
-                [&lifted[3], &lifted[4], &lifted[5]],
-                APPROX,
-            )
-            .expect("triangle/triangle report must replay against exact sources");
-        let swapped = classify_triangle_triangle3(
-            &lifted[3], &lifted[4], &lifted[5], &lifted[0], &lifted[1], &lifted[2], APPROX,
-        )
-        .value()
-        .expect("swapped exact triangle pair should decide");
-        assert_eq!(
-            tri_tri.relation, swapped.relation,
-            "triangle/triangle relation must be symmetric under pair exchange"
-        );
-    }
+    ));
+    certified(tri_tri.validate_against_triangles(
+        [&lifted[0], &lifted[1], &lifted[2]],
+        [&lifted[3], &lifted[4], &lifted[5]],
+        APPROX,
+    ))
+    .expect("triangle/triangle report must replay against exact sources");
+    let swapped = certified(classify_triangle_triangle3(
+        &lifted[3], &lifted[4], &lifted[5], &lifted[0], &lifted[1], &lifted[2], APPROX,
+    ));
+    assert_eq!(
+        tri_tri.relation, swapped.relation,
+        "triangle/triangle relation must be symmetric under pair exchange"
+    );
 
     let exact_half = (Real::from(1) / &Real::from(2)).expect("half is rational");
     assert_eq!(

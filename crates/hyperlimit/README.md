@@ -491,7 +491,11 @@ For two triangles known to share a plane, call
 `classify_coplanar_triangle_points` or use `classify_coplanar_triangles`
 with checked indices. Match the indexed result before using the report.
 Keep `certainty` and `stage` with its facts. A shared edge counts as
-`Overlapping` even when the interiors lie on opposite sides.
+`Overlapping` even when the interiors lie on opposite sides. For two
+nondegenerate triangles, two distinct boundary points imply a common
+segment by convexity. This includes an inscribed triangle with all
+three vertices on edges. A lone common vertex counts once and gives
+`Touching`.
 `CollinearLeft` means the left triangle supplied only zero orientations.
 `Unknown(request)` identifies a blocked predicate. Any retained edge
 prefix in that case is incomplete evidence for contact.
@@ -506,8 +510,40 @@ without meeting the triangle. `TriangleEdgeContact::CoplanarDisjoint`
 and `TriangleEdgeContact::CoplanarContact` preserve the finite test.
 For standalone segment or ray queries, `may_intersect()` retains
 `Coplanar` even when the segment or forward ray misses the triangle.
-Resolve contact in the plane and retain the outer predicate outcome
-for the certainty of the spatial classification.
+Resolve contact in the plane. Spatial pair reports keep the combined
+certainty and stage with the ordered vertex sides. For example, to
+check a triangle inscribed at the three edge midpoints, use
+
+```rust
+use hyperlimit::{
+    Certainty, PlaneSide, Point3, PredicateOutcome, PredicatePolicy,
+    TriangleTriangleIntersection, classify_triangle_triangle3_points,
+};
+let p = |x: i32, y: i32| Point3::new(x.into(), y.into(), 0.into());
+let outer = [p(0, 0), p(6, 0), p(0, 6)];
+let inner = [p(3, 0), p(3, 3), p(0, 3)];
+let (l, r) = (outer.each_ref(), inner.each_ref());
+let policy = PredicatePolicy::STRICT;
+let PredicateOutcome::Decided {
+    value: report, certainty: Certainty::Exact | Certainty::Filtered, ..
+} = classify_triangle_triangle3_points(l, r, policy) else {
+    panic!("expected certified midpoint contact")
+};
+assert_eq!(report.relation, TriangleTriangleIntersection::CoplanarOverlapping);
+assert_eq!(report.right_vertex_sides, Some([PlaneSide::On; 3]));
+assert!(matches!(
+    report.validate_against_triangles(l, r, policy),
+    PredicateOutcome::Decided {
+        value: Ok(()), certainty: Certainty::Exact | Certainty::Filtered, ..
+    }
+));
+```
+
+Spatial replay checks the supplied triangles against the retained facts.
+Different sources can yield the same facts. Inspect the replay outcome
+for unresolved decisions and the combined qualification. The projected
+report's indexed replay instead checks the complete record, including
+any partial prefix, refusal and stage.
 
 For the exact magnitude of twice the signed projected area, use
 `projected_polygon_area2_value(points, projection).abs()`. Oppositely

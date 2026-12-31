@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Triangle pair evidence (2026-12-31)
+
+In Hyperlimit, use `TriangleTriangleClassification::right_vertex_sides`
+for the right vertices against the left plane and `left_vertex_sides`
+for the converse. Both are absent on degeneracy. For the former coarse
+labels, map each optional triple with `PlaneTriangleRelation::from`.
+Keep the report's `certainty` and `stage` when consuming those labels.
+
+`validate()` checks local consistency. Match the predicate outcome of
+`validate_against_triangles` before handling its inner result. A strict
+refusal is now `Unknown`. A decided mismatch can arise from a change
+in ordered signs even when all six edges still miss.
+
+For two nondegenerate coplanar triangles, a single point counts as
+touching. A shared segment or area counts as overlapping, including a
+triangle whose three vertices lie on the edges of the other. Recompute
+stored classifications that used the earlier boundary rule.
+
 ## Ray contact decisions (2026-12-31)
 
 For a Hyperlimit `RayTriangleIntersectionReport`, match `origin_side`

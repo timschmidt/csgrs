@@ -13,7 +13,9 @@ On 31 December the [separate containment probe](#off-plane-containment)
 reproduced four false positives on the same revision (T5). The
 [triangle intersection probe](#triangle-intersections) also found a
 false hit beyond an edge (T6) and a missed segment of intersection
-when the arguments were swapped (T7). The serial counts below
+when the arguments were swapped (T7). Three [coplanar Boolean
+queries](#coplanar-triangle-queries) terminated with SIGSEGV (T8).
+The serial counts below
 exclude these probes and the [circle distance comparison](#circle-distance-conventions)
 (C3).
 
@@ -863,4 +865,66 @@ int main() {
     std::cout << u.do_intersect(t) << " " << t.do_intersect(u)
               << " " << u.intersects(t) << " " << t.intersects(u) << "\n";
 }
+```
+
+## Coplanar triangle queries
+
+**T8.** On 31 December 2026 with the same Linux build, three
+`Triangle3d::do_intersect` calls terminated with SIGSEGV. Each call
+ran in its own process. All twelve results repeated on three further
+runs. The dimension queries returned the expected results in both
+orders.
+
+Let `t` be the triangle (0,0), (6,0), (0,6). All coordinates have
+z = 0. The columns below give the four queries in order.
+
+| Second triangle u | a · t.do_intersect(u) | b · u.do_intersect(t) | c · t.intersects(u) | d · u.intersects(t) |
+| --- | --- | --- | --- | --- |
+| m · edge midpoints | SIGSEGV | 1 | 2 | 2 |
+| p · one shared vertex | SIGSEGV | SIGSEGV | 0 | 0 |
+| e · reversed base | 1 | 1 | 1 | 1 |
+
+Expected 1 for both Boolean queries in every row. The midpoint
+triangle lies inside `t` and has area 9/2. The second pair meets
+only at (6,0). The third shares the full base with interiors on
+opposite sides. In the failing orders, the first edge of the receiver
+meets the other triangle at a single point. See T4 and the edge loop
+in `ext/geom3d/triangle3d.cpp:168–177`. The crash cause has not been
+confirmed.
+
+Save as `inscribed.cpp`. Use the Bash arrays in [Reproduction](#reproduction)
+and GNU timeout. The three failed calls printed `exit 139`.
+
+```cpp
+#include <iostream>
+#include <CORE/CORE.h>
+#include <CORE/geometry3d.h>
+
+int main(int argc, char** argv) {
+    if (argc != 3) return 2;
+    const Triangle3d t(Point3d(0,0,0), Point3d(6,0,0), Point3d(0,6,0));
+    const Triangle3d m(Point3d(3,0,0), Point3d(3,3,0), Point3d(0,3,0));
+    const Triangle3d p(Point3d(6,0,0), Point3d(7,0,0), Point3d(6,1,0));
+    const Triangle3d e(Point3d(6,0,0), Point3d(0,0,0), Point3d(0,-6,0));
+    const Triangle3d& u = *argv[1] == 'm' ? m : (*argv[1] == 'p' ? p : e);
+    switch (*argv[2]) {
+    case 'a': std::cout << t.do_intersect(u); break;
+    case 'b': std::cout << u.do_intersect(t); break;
+    case 'c': std::cout << t.intersects(u); break;
+    case 'd': std::cout << u.intersects(t); break;
+    default: return 2;
+    }
+    std::cout << std::endl;
+}
+```
+
+```bash
+g++ "${flags[@]}" inscribed.cpp "${sources[@]}" -lmpfr -lgmp -o inscribed
+ulimit -c 0
+for u in m p e;do
+  for op in a b c d;do
+    result=$(timeout 12 ./inscribed "$u" "$op") || result="exit $?"
+    echo "$u $op $result"
+  done
+done
 ```

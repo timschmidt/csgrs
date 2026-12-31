@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Triangle pair evidence (31 December 2026)
+
+The [spatial pair report](rustdoc-audit.part-6.md#triangle-pair-evidence-31-december-2026)
+retains two ordered side triples and the aggregate qualification.
+Relative to `c21aa6a96`, the report grew from 31 to 37 bytes and its
+outcome from 33 to 39 bytes in the Linux x86-64 debug layout probe.
+Keep the extra inline storage to distinguish reordered sides on replay.
+
+Validation checks up to six edge labels against the side triples.
+The coplanar reduction counts distinct boundary vertices during the
+existing scan. Neither change requires new scalar decisions. Revisit
+array costs for large batches. The `2026-12-31-triangle-pairs` record
+includes layout probes and a 104-case atlas run. These establish
+neither peak memory nor comparative throughput.
+
 ### Ray triangle receipts (31 December 2026)
 
 The [ray report](rustdoc-audit.part-6.md#ray-triangle-receipts-31-december-2026)
