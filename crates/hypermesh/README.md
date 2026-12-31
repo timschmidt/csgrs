@@ -59,12 +59,17 @@ There is one public Boolean entry point: `boolean`. Additional expression
 roots reuse the same intersections, corefinement, cells, windings, and exact
 vertex arena.
 
-Each result keeps only the vertices its set needs. Coplanar facets are
-grouped by plane from coplanarity the arrangement already decided or that an
-earlier result retained; vertices inside one plane, or on a straight crease
-between two, are removed. Corners, crease ends and non-manifold contacts
-stay, and no vertex is added, so results fed into further Booleans stay
-proportional to the represented set.
+The reducer uses current and retained coplanarity evidence to remove
+vertices inside planar faces and along straight creases. It keeps corners,
+crease ends and non-manifold contacts. If a strict decision needed for
+retriangulation or source attribution is unresolved, the fan stays in place.
+Reduction adds no vertices and does not guarantee a minimum triangle count.
+
+Each output triangle names the least input `(mesh, triangle)` covering
+positive area in it. The triangle index runs across the input meshes in
+order. Read `BooleanMeshResult::sources` before converting the batch to
+standalone meshes. Conversion retains construction qualifications but
+discards these individual rows.
 
 ## Quick start
 

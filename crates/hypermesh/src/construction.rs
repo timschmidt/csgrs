@@ -33,7 +33,7 @@ impl ConstructionEvidence {
     const PROJECTED: u8 = 4;
     /// Some dependency was constructed from samples of its intended source.
     const SAMPLED: u8 = 8;
-    /// Current buffers no longer match the identity attached to retained construction evidence.
+    /// At least one dependency lost its binding to the recorded buffers. Descendants inherit this fact.
     const MUTATED: u8 = 16;
 
     /// Start a new claim at explicitly declared coordinates. This does not prove

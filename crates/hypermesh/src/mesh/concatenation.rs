@@ -12,6 +12,8 @@ impl TriangleMesh {
     /// this operation neither computes a Boolean union nor validates topology.
     /// Existing closed-PWN facts are transferred only when every nonempty
     /// input has one for its current buffers, preserving the weakest certainty.
+    /// Construction qualifications include empty inputs too. With no inputs
+    /// the empty mesh starts at declared coordinates with no predicate use.
     ///
     /// Count and inline byte overflow return [`HypermeshError::CapacityOverflow`].
     /// If either addressable buffer cannot be reserved, [`HypermeshError::ReservationFailed`]
@@ -168,6 +170,65 @@ mod tests {
                     operation: "test positions"
                 })
             );
+        }
+    }
+
+    /// Even an empty operand can carry sampling or approximation history.
+    /// Check all 24 reachable qualification states on each side, including
+    /// copy-on-write detachment from an otherwise identical empty buffer.
+    #[test]
+    fn concatenation_inherits_empty_and_nonempty_construction_history() {
+        use crate::ConstructionEvidence;
+        let build = |state: u8, empty: bool| {
+            let mut evidence = ConstructionEvidence::DECLARED_COORDINATES;
+            if state & 1 != 0 {
+                evidence = evidence.with_sampling();
+            }
+            if state & 2 != 0 {
+                evidence = evidence.with_coordinate_projection();
+            }
+            if state & 4 != 0 {
+                evidence = evidence.with_predicate_certainty(MeshCertainty::Approximate512Consumed);
+            }
+            if state & 8 != 0 {
+                evidence = evidence.combine(ConstructionEvidence::UNTRACKED);
+            }
+            let mut mesh = if empty {
+                TriangleMesh::from_construction(vec![], vec![], evidence)
+            } else {
+                let source = tetrahedron();
+                TriangleMesh::from_construction(
+                    source.positions.to_vec(),
+                    source.triangles.to_vec(),
+                    evidence,
+                )
+            };
+            if state & 16 != 0 {
+                let _ = Arc::make_mut(&mut mesh.positions);
+            }
+            mesh
+        };
+        for left in 0..24 {
+            for right in 0..24 {
+                let mesh = TriangleMesh::try_concatenate(&[build(left, false), build(right, true)])
+                    .unwrap();
+                let flags = left | right;
+                let evidence = mesh.construction_evidence();
+                assert_eq!(mesh.as_ref().construction_evidence(), evidence);
+                assert_eq!(evidence.source_sampled(), flags & 1 != 0);
+                assert_eq!(evidence.coordinates_projected(), flags & 2 != 0);
+                assert_eq!(evidence.approximate_512_consumed(), flags & 4 != 0);
+                assert_eq!(evidence.source_history_missing(), flags >= 8);
+                assert_eq!(evidence.buffers_changed(), flags & 16 != 0);
+                assert_eq!(
+                    evidence.predicate_certainty(),
+                    match flags {
+                        0..=3 => Some(MeshCertainty::Certified),
+                        4..=7 => Some(MeshCertainty::Approximate512Consumed),
+                        _ => None,
+                    }
+                );
+            }
         }
     }
 

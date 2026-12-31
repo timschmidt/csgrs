@@ -15,7 +15,9 @@ use std::sync::Arc;
 /// Compare owners with [`Arc::ptr_eq`] when checking cache identity.
 /// Equality of row values alone cannot authorize reuse of construction
 /// evidence. A borrow of an empty table has its own address too, so
-/// swapping even an empty slice in a mesh view is observable.
+/// swapping even an empty slice in a mesh view is observable. This concerns
+/// live mesh buffers. Nonempty slices of zero-sized elements can share a
+/// dangling data pointer and cannot establish identity in this way.
 #[derive(Clone, PartialEq, Eq)]
 pub struct MeshRows<T> {
     /// Exactly the published rows. No unused vector capacity is retained.

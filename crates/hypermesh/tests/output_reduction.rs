@@ -94,25 +94,18 @@ fn batch(meshes: &[&TriangleMesh], program: BooleanProgram<'_>) -> BooleanMeshBa
 
 /// Materialize the single bounded result of a binary operation for the next cut.
 fn operation(left: &TriangleMesh, right: &TriangleMesh, op: BooleanOp) -> TriangleMesh {
-    batch(&[left, right], BooleanProgram::Operation(op))
-        .into_triangle_meshes()
-        .unwrap()
-        .pop()
-        .unwrap()
+    TriangleMesh::try_from(batch(&[left, right], BooleanProgram::Operation(op))).unwrap()
 }
 
 /// The regularized set of one operand, through the Boolean kernel.
 fn regularized(mesh: &TriangleMesh) -> TriangleMesh {
-    batch(
+    TriangleMesh::try_from(batch(
         &[mesh],
         BooleanProgram::Expressions {
             nodes: &[BooleanExpression::Operand(0)],
             roots: &[0],
         },
-    )
-    .into_triangle_meshes()
-    .unwrap()
-    .pop()
+    ))
     .unwrap()
 }
 
@@ -207,6 +200,90 @@ fn a_vertex_interior_to_one_plane_is_removed() {
     let output = regularized(&mesh(positions, &triangles));
     assert_closed_solid(&output, 12, 8, rational(32));
     assert!(!has_point(&output, [2, 2, 2].map(r)));
+}
+
+/// A square cap has either one central subdivision or two interior
+/// vertices removed in succession. Each half of the final square must
+/// name its own least positive-area contributor, also on the complement.
+#[test]
+fn reduced_fan_provenance_excludes_edge_and_vertex_contacts() {
+    for (interior, cap) in [
+        (
+            vec![(4, 4)],
+            vec![[4, 5, 8], [5, 6, 8], [6, 7, 8], [7, 4, 8]],
+        ),
+        (
+            vec![(2, 3), (6, 5)],
+            vec![
+                [4, 8, 7],
+                [4, 5, 8],
+                [5, 9, 8],
+                [5, 6, 9],
+                [6, 7, 9],
+                [7, 8, 9],
+            ],
+        ),
+    ] {
+        let mut positions = box_corners(&[0, 0, 0].map(r), &[8, 8, 4].map(r));
+        positions.extend(
+            interior
+                .into_iter()
+                .map(|(x, y)| Point3::new(r(x), r(y), r(4))),
+        );
+        let mut faces = cap.clone();
+        faces.extend(&BOX_TRIANGLES[2..]);
+        let block = mesh(positions, &faces);
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let outcome = hypermesh::boolean(
+                &MeshContext::new(policy),
+                &[block.as_ref()],
+                BooleanProgram::Expressions {
+                    nodes: &[BooleanExpression::Operand(0), BooleanExpression::Not(0)],
+                    roots: &[0, 1],
+                },
+            )
+            .unwrap();
+            assert_eq!(outcome.certainty, MeshCertainty::Certified);
+            let output = outcome.value;
+            output.validate().unwrap();
+            assert_eq!(output.results.len(), 2);
+            for (result, orientation) in output.results.iter().zip([1, -1]) {
+                assert_eq!(result.exterior_inside, orientation < 0);
+                assert_eq!(result.triangles.len(), 12);
+                let mut halves = BTreeSet::new();
+                for (row, source) in result.triangles.iter().zip(&result.sources) {
+                    let vertices = row.map(|i| &output.vertices[i as usize]);
+                    if vertices.iter().any(|p| p.z != r(4)) {
+                        continue;
+                    }
+                    // The fan apex at (0,0) fixes the diagonal x = y.
+                    // A source has area on a side iff one vertex lies strictly there.
+                    let side = |p: &Point3| {
+                        (&p.x - &p.y)
+                            .exact_rational()
+                            .unwrap()
+                            .partial_cmp(&rational(0))
+                            .unwrap()
+                    };
+                    let signs = vertices.map(side);
+                    assert_eq!(signs.iter().filter(|s| s.is_eq()).count(), 2);
+                    let half = signs.into_iter().find(|s| !s.is_eq()).unwrap();
+                    assert!(halves.insert(half));
+                    let least = cap
+                        .iter()
+                        .position(|face| face.iter().any(|&i| side(&block.positions[i]) == half))
+                        .unwrap();
+                    assert_eq!(source.mesh, 0);
+                    assert_eq!(
+                        source.triangle, least as isize,
+                        "{cap:?} {half:?} {policy:?}"
+                    );
+                    assert_eq!(source.orientation, orientation);
+                }
+                assert_eq!(halves.len(), 2);
+            }
+        }
+    }
 }
 
 /// A midpoint shared by the front and top subdivisions disappears in the regularized box.

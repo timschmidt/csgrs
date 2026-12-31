@@ -80,6 +80,18 @@
 //! leave additional vertices in the output. A successful side with `n`
 //! boundary vertices contributes exactly `n - 2` triangles.
 //!
+//! # Provenance
+//!
+//! A plane class proves coplanarity only. Before merging faces, each
+//! selected facet carries the least input contribution to its interior.
+//! A side with several such sources is tiled by single-source pieces.
+//! Each new triangle takes the least source covering positive area in
+//! it, with winding relative to that source. Pieces crossing a new
+//! diagonal contribute on both sides. Keep their facet IDs until the
+//! corresponding mixed triangles retire. A later removal can then test
+//! those same pieces even when the new diagonal cuts off the old minimum.
+//! An undecided strict test leaves the whole fan in place.
+//!
 //! # Retained facts
 //!
 //! A certified result retains, bound to its unedited buffers, the plane class
@@ -513,6 +525,9 @@ struct ReductionMesh {
     vertices: Vec<u32>,
     /// Live facet IDs keyed by position in the sorted vertex table.
     incident: Vec<Vec<u32>>,
+    /// Live mixed facets mapped to overlapping single-source rows in the
+    /// append-only facet table. Removed rows remain valid geometry witnesses.
+    mixed: StorageHashMap<u32, Vec<u32>>,
 }
 
 /// List the three oriented boundary edges in triangle winding order.
@@ -542,6 +557,7 @@ impl ReductionMesh {
             directed,
             vertices,
             incident,
+            mixed: StorageHashMap::default(),
         };
         reserve_more(&mut mesh.facets, facets.len(), "planar reduction facets")?;
         for facet in facets {
@@ -560,9 +576,9 @@ impl ReductionMesh {
             })
     }
 
-    /// Append a face over existing vertex IDs and update directed multiplicity and
-    /// incidence. An error aborts the reduction and the caller discards its working mesh.
-    fn insert(&mut self, facet: OutputFacet) -> HypermeshResult<()> {
+    /// Append a face over existing vertex IDs, update directed multiplicity and
+    /// incidence, and return the stable ID for provenance tracking. An error aborts the reduction and the caller discards its working mesh.
+    fn insert(&mut self, facet: OutputFacet) -> HypermeshResult<u32> {
         let id =
             u32::try_from(self.facets.len()).map_err(|_| HypermeshError::CapacityOverflow {
                 operation: "planar reduction facets",
@@ -589,7 +605,7 @@ impl ReductionMesh {
         }
         self.facets.push(facet);
         self.alive.push(true);
-        Ok(())
+        Ok(id)
     }
 
     /// Retire a live face without renumbering, removing its incidences and invalidating
@@ -598,6 +614,7 @@ impl ReductionMesh {
     fn remove(&mut self, id: u32) -> HypermeshResult<()> {
         let facet = self.facets[id as usize];
         self.alive[id as usize] = false;
+        self.mixed.remove(&id);
         for edge in facet_edges(facet.vertices) {
             let entry =
                 self.directed
@@ -792,6 +809,161 @@ fn removal(
     }
 }
 
+/// One side in the chart used by the strict triangulator. A triangular
+/// boundary needs no chart because its sole replacement covers every input.
+#[derive(Debug, PartialEq)]
+struct SideTriangles {
+    /// Arrangement point IDs in boundary winding order.
+    triangles: Vec<[u32; 3]>,
+    /// Kept Cartesian axes for testing which source pieces each triangle covers.
+    axes: Option<[usize; 2]>,
+}
+
+/// Test two nondegenerate triangles of the same oriented plane by the six
+/// possible separating edges. Both projected windings agree. Each edge must
+/// have a vertex of the other triangle strictly on its interior side, so a
+/// single shared point or interval cannot supply provenance.
+fn share_area(
+    strict: &DecisionContext,
+    points: &[Point3],
+    axes: [usize; 2],
+    left: [u32; 3],
+    right: [u32; 3],
+) -> HypermeshResult<bool> {
+    // A shared full edge gives the answer directly from its two traversals.
+    let edges = facet_edges(right);
+    for [a, b] in facet_edges(left) {
+        if edges.contains(&[a, b]) {
+            return Ok(true);
+        }
+        if edges.contains(&[b, a]) {
+            return Ok(false);
+        }
+    }
+    let project = |id: u32| project_point(&points[id as usize], axes);
+    let left = left.map(project);
+    let right = right.map(project);
+    let orient = |a, b, c| {
+        strict.decide(
+            hyperlimit::orient2(a, b, c, strict.policy()),
+            "planar reduction provenance",
+        )
+    };
+    let inside = orient(&left[0], &left[1], &left[2])?;
+    if inside == hyperlimit::Sign::Zero {
+        return Err(HypermeshError::SurfaceArrangementFailed {
+            reason: "planar reduction produced a degenerate triangle",
+        });
+    }
+    for (boundary, other) in [(&left, &right), (&right, &left)] {
+        for [i, j] in [[0, 1], [1, 2], [2, 0]] {
+            let mut reaches_inside = false;
+            for point in other {
+                if orient(&boundary[i], &boundary[j], point)? == inside {
+                    reaches_inside = true;
+                    break;
+                }
+            }
+            if !reaches_inside {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// A replacement and the single-source facet IDs needed if it is split
+/// again. A uniform triangle can itself serve as that witness.
+struct Replacement {
+    /// Triangle carrying the least contributor and its oriented support.
+    facet: OutputFacet,
+    /// Nonempty only for triangles spanning multiple source faces.
+    pieces: Vec<u32>,
+}
+
+impl ReductionMesh {
+    /// Gather the single-source pieces covering this side. A piece can
+    /// extend outside the side, but remains in the same embedded plane.
+    /// Sort once by provenance and remove repeated references from prior splits.
+    fn source_pieces(&self, facets: &[u32]) -> HypermeshResult<Vec<u32>> {
+        let mut pieces = reserved(facets.len(), "planar reduction source pieces")?;
+        for id in facets {
+            let rows = self
+                .mixed
+                .get(id)
+                .map_or(std::slice::from_ref(id), Vec::as_slice);
+            reserve_more(&mut pieces, rows.len(), "planar reduction source pieces")?;
+            pieces.extend_from_slice(rows);
+        }
+        pieces.sort_unstable_by_key(|&id| (self.facets[id as usize].source, id));
+        pieces.dedup();
+        Ok(pieces)
+    }
+
+    /// Select the least source with positive area in each replacement.
+    /// Retain all contributors for later cuts because the least can change
+    /// after another vertex removal. For m distinct pieces and n new triangles
+    /// this takes at most mn overlap tests and stores at most mn piece IDs.
+    fn replacements(
+        &self,
+        strict: &DecisionContext,
+        points: &[Point3],
+        facets: &[u32],
+        template: OutputFacet,
+        side: SideTriangles,
+    ) -> HypermeshResult<Vec<Replacement>> {
+        let mut result = reserved(side.triangles.len(), "planar reduction replacements")?;
+        if facets.iter().all(|id| {
+            self.facets[*id as usize].face == template.face && !self.mixed.contains_key(id)
+        }) {
+            result.extend(side.triangles.into_iter().map(|vertices| Replacement {
+                facet: OutputFacet {
+                    vertices,
+                    ..template
+                },
+                pieces: Vec::new(),
+            }));
+            return Ok(result);
+        }
+        let candidates = self.source_pieces(facets)?;
+        for vertices in side.triangles {
+            let mut pieces = Vec::new();
+            for &id in &candidates {
+                if let Some(axes) = side.axes
+                    && !share_area(
+                        strict,
+                        points,
+                        axes,
+                        vertices,
+                        self.facets[id as usize].vertices,
+                    )?
+                {
+                    continue;
+                }
+                reserve_more(&mut pieces, 1, "planar reduction contributors")?;
+                pieces.push(id);
+            }
+            let &first = pieces
+                .first()
+                .ok_or(HypermeshError::SurfaceArrangementFailed {
+                    reason: "planar reduction triangle has no contributing source",
+                })?;
+            let facet = OutputFacet {
+                vertices,
+                ..self.facets[first as usize]
+            };
+            if pieces
+                .iter()
+                .all(|&id| self.facets[id as usize].face == facet.face)
+            {
+                pieces = Vec::new();
+            }
+            result.push(Replacement { facet, pieces });
+        }
+        Ok(result)
+    }
+}
+
 /// Triangulates one reduction polygon under strict policy, fanning around
 /// `boundary[apex]` wherever it sees the polygon. `None` when a strict
 /// predicate lacks geometric evidence, so the caller keeps the vertex.
@@ -802,7 +974,7 @@ fn triangulate_boundary(
     polygon: &ConvexPolygon,
     boundary: &[u32],
     apex: usize,
-) -> HypermeshResult<Option<Vec<[u32; 3]>>> {
+) -> HypermeshResult<Option<SideTriangles>> {
     if boundary.len() < 3 {
         return Err(HypermeshError::SurfaceArrangementFailed {
             reason: "planar reduction polygon has fewer than three vertices",
@@ -810,7 +982,10 @@ fn triangulate_boundary(
     }
     if boundary.len() == 3 {
         // The facets around the vertex tile exactly this triangle.
-        return Ok(Some(vec![[boundary[0], boundary[1], boundary[2]]]));
+        return Ok(Some(SideTriangles {
+            triangles: vec![[boundary[0], boundary[1], boundary[2]]],
+            axes: None,
+        }));
     }
     let axis = match projection_axis(
         strict,
@@ -878,11 +1053,15 @@ fn triangulate_boundary(
             vertex(triangle[2])?,
         ]);
     }
-    Ok(Some(triangles))
+    Ok(Some(SideTriangles {
+        triangles,
+        axes: Some(axes),
+    }))
 }
 
 /// Replaces the facets around one removable vertex. Returns `false`, with the
-/// mesh unchanged, when strict policy cannot triangulate a side.
+/// mesh unchanged, when strict policy cannot triangulate a side or
+/// establish its contributors. Reservation failures abort the operation.
 fn apply_removal(
     strict: &DecisionContext,
     points: &[Point3],
@@ -902,9 +1081,8 @@ fn apply_removal(
                 reason: "planar reduction polygon repeats a vertex",
             });
         }
-        // A source face run keeps its one provenance row. A merged plane
-        // class names its least source row; every row lies in that plane
-        // with the same output orientation.
+        // Use the least row for the winding and chart of the entire side.
+        // Individual replacement triangles can have different contributors.
         let template = facets
             .iter()
             .map(|&facet| mesh.facets[facet as usize])
@@ -952,16 +1130,29 @@ fn apply_removal(
             .min_by_key(|&index| (!older(canonical[index]), canonical[index]))
             .unwrap_or(0);
         canonical.rotate_left(least);
-        let Some(mut triangles) = triangulate_boundary(strict, points, polygon, &canonical, 0)?
-        else {
+        let Some(mut side) = triangulate_boundary(strict, points, polygon, &canonical, 0)? else {
             return Ok(false);
         };
         if reverse {
-            for triangle in &mut triangles {
+            for triangle in &mut side.triangles {
                 triangle.swap(1, 2);
             }
         }
-        replacements.push((template, triangles));
+        match mesh.replacements(strict, points, facets, template, side) {
+            Ok(rows) => replacements.push(rows),
+            Err(
+                error @ HypermeshError::PredicateUndecided {
+                    refinement:
+                        Some(hyperlimit::PredicateRefinement {
+                            needed: hyperlimit::RefinementNeed::StorageUnavailable,
+                            ..
+                        }),
+                    ..
+                },
+            ) => return Err(error),
+            Err(HypermeshError::PredicateUndecided { .. }) => return Ok(false),
+            Err(error) => return Err(error),
+        }
     }
 
     // Boundary edges keep their multiplicity; every new diagonal is used once
@@ -984,9 +1175,9 @@ fn apply_removal(
         }
     }
     let mut diagonals = Vec::new();
-    for (template, triangles) in replacements {
-        for vertices in triangles {
-            for edge in facet_edges(vertices) {
+    for rows in replacements {
+        for Replacement { facet, pieces } in rows {
+            for edge in facet_edges(facet.vertices) {
                 if !boundary_counts
                     .iter()
                     .any(|&(boundary, _)| boundary == edge)
@@ -994,11 +1185,11 @@ fn apply_removal(
                     diagonals.push(edge);
                 }
             }
-            mesh.insert(OutputFacet {
-                vertices,
-                source: template.source,
-                face: template.face,
-            })?;
+            let id = mesh.insert(facet)?;
+            if !pieces.is_empty() {
+                reserve_entries(&mut mesh.mixed, 1, "planar reduction mixed facets")?;
+                mesh.mixed.insert(id, pieces);
+            }
         }
     }
     if boundary_counts
@@ -1328,7 +1519,7 @@ fn held_expression<'point>(
     )
 }
 
-/// Equality decided exactly under strict policy; `false` when undecided.
+/// True only for certified equality. False covers both inequality and an undecided comparison.
 fn strictly_equal(left: &Real, right: &Real) -> bool {
     matches!(
         hyperlimit::compare_reals(left, right, PredicatePolicy::STRICT),
@@ -1482,20 +1673,16 @@ mod tests {
         )
     }
 
-    /// Evaluate a strict two-input subtraction and materialize its sole bounded result for
-    /// reuse as an operand.
-    fn difference(left: &TriangleMesh, right: &TriangleMesh) -> TriangleMesh {
-        crate::boolean(
+    /// Require one bounded result and certified decisions before reusing the output.
+    fn operation(left: &TriangleMesh, right: &TriangleMesh, op: BooleanOp) -> TriangleMesh {
+        let outcome = crate::boolean(
             &STRICT,
             &[left.as_ref(), right.as_ref()],
-            BooleanProgram::Operation(BooleanOp::Difference),
+            BooleanProgram::Operation(op),
         )
-        .unwrap()
-        .into_value()
-        .into_triangle_meshes()
-        .unwrap()
-        .pop()
-        .unwrap()
+        .unwrap();
+        assert_eq!(outcome.certainty, MeshCertainty::Certified);
+        TriangleMesh::try_from(outcome.value).unwrap()
     }
 
     /// Pack and sort synthetic coplanar and distinct source pairs without adding
@@ -1663,7 +1850,11 @@ mod tests {
     #[test]
     fn certified_outputs_retain_plane_classes_bound_to_their_buffers() {
         let block = integer_box([0, 0, 0], [8, 8, 4]);
-        let drilled = difference(&block, &integer_box([3, 2, -1], [5, 6, 5]));
+        let drilled = operation(
+            &block,
+            &integer_box([3, 2, -1], [5, 6, 5]),
+            BooleanOp::Difference,
+        );
         let classes = drilled.retained_plane_classes().expect("certified output");
         assert_eq!(classes.len(), drilled.triangles.len());
         let mut distinct_classes = (0..classes.len())
@@ -1720,7 +1911,11 @@ mod tests {
     #[test]
     fn crease_partners_cross_exactly_the_edges_between_distinct_planes() {
         let block = integer_box([0, 0, 0], [8, 8, 4]);
-        let drilled = difference(&block, &integer_box([3, 2, -1], [5, 6, 5]));
+        let drilled = operation(
+            &block,
+            &integer_box([3, 2, -1], [5, 6, 5]),
+            BooleanOp::Difference,
+        );
         let classes = drilled.retained_plane_classes().expect("certified output");
         let triangles = drilled.triangles.as_ref();
         let partners = classes
@@ -1763,7 +1958,7 @@ mod tests {
         let block = integer_box([0, 0, 0], [8, 8, 4]);
         let overlapping = integer_box([4, -2, 2], [10, 6, 6]);
         let hole = integer_box([3, 2, -1], [5, 6, 5]);
-        let drilled = difference(&block, &hole);
+        let drilled = operation(&block, &hole, BooleanOp::Difference);
         let mut outputs = Vec::new();
         for (left, right) in [(&block, &overlapping), (&drilled, &overlapping)] {
             for op in [
@@ -1771,23 +1966,11 @@ mod tests {
                 BooleanOp::Intersection,
                 BooleanOp::Difference,
             ] {
-                outputs.push(
-                    crate::boolean(
-                        &STRICT,
-                        &[left.as_ref(), right.as_ref()],
-                        BooleanProgram::Operation(op),
-                    )
-                    .unwrap()
-                    .into_value()
-                    .into_triangle_meshes()
-                    .unwrap()
-                    .pop()
-                    .unwrap(),
-                );
+                outputs.push(operation(left, right, op));
             }
         }
         // The overlapping box's reversed faces bound the difference.
-        outputs.push(difference(&overlapping, &drilled));
+        outputs.push(operation(&overlapping, &drilled, BooleanOp::Difference));
         for output in &outputs {
             let classes = output.retained_plane_classes().expect("certified output");
             for (index, triangle) in output.triangles.iter().enumerate() {
@@ -1963,21 +2146,8 @@ mod tests {
                     .collect(),
             )
         };
-        let union = |left: &TriangleMesh, right: &TriangleMesh| {
-            let outcome = crate::boolean(
-                &STRICT,
-                &[left.as_ref(), right.as_ref()],
-                BooleanProgram::Operation(BooleanOp::Union),
-            )
-            .unwrap();
-            assert_eq!(outcome.certainty, MeshCertainty::Certified);
-            outcome
-                .into_value()
-                .into_triangle_meshes()
-                .unwrap()
-                .pop()
-                .unwrap()
-        };
+        let union =
+            |left: &TriangleMesh, right: &TriangleMesh| operation(left, right, BooleanOp::Union);
         let strict = |value: &Real| {
             hyperlimit::compare_reals(value, &Real::zero(), PredicatePolicy::STRICT).value()
         };
@@ -2058,6 +2228,98 @@ mod tests {
         assert_eq!(points, expected);
     }
 
+    /// An undecided side of the final diagonal must not transfer the least
+    /// source of the entire fan to both halves. Retry at the rational center.
+    #[test]
+    fn undecided_provenance_preserves_the_unreduced_fan() {
+        let polygons = source_faces(2);
+        let classes = SourcePlaneClasses::new(&polygons, facts(&[[0, 1]], &[]), &[]).unwrap();
+        let fan = [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1]];
+        let facets = std::array::from_fn::<_, 4, _>(|i| OutputFacet {
+            vertices: fan[i],
+            source: TriangleSource {
+                mesh: 0,
+                triangle: (i / 2) as isize,
+                orientation: 1,
+            },
+            face: (i / 2) as u32,
+        });
+        let zero = crate::test_uncertainty::terminal_zero(
+            Real::e().sin() * Real::e().sin() + Real::e().cos() * Real::e().cos() - Real::one(),
+        );
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let mut points = [[0, 0], [0, 0], [1, 0], [1, 1], [0, 1]]
+            .map(|[x, y]| Point3::new(Real::from(x), Real::from(y), Real::one()));
+        points[0] = Point3::new(half.clone(), half.clone(), Real::one());
+        let reduce = |points: &[Point3]| {
+            reduce_output_facets(points, None, &polygons, &classes, facets.to_vec()).unwrap()
+        };
+        points[0].y += zero;
+        let original = reduce(&points);
+        assert_eq!(original.len(), 4);
+        for (before, after) in facets.iter().zip(original) {
+            assert_eq!(before.vertices, after.vertices);
+            assert_eq!(before.source, after.source);
+        }
+        points[0].y = half;
+        let reduced = reduce(&points);
+        assert_eq!(reduced.len(), 2);
+        for facet in reduced {
+            assert!(!facet.vertices.contains(&0));
+            assert_eq!(
+                facet.source.triangle,
+                isize::from(facet.vertices.contains(&4))
+            );
+        }
+    }
+
+    /// Refuse each provenance vector before insertion. The original pieces
+    /// must still be reusable, with no partial assignment after failure.
+    #[test]
+    fn mixed_provenance_reservations_can_be_retried() {
+        let facets = [0, 1].map(|face| OutputFacet {
+            vertices: if face == 0 { [0, 1, 3] } else { [1, 2, 3] },
+            source: TriangleSource {
+                mesh: 0,
+                triangle: face as isize,
+                orientation: 1,
+            },
+            face,
+        });
+        let mesh = ReductionMesh::new(facets.to_vec()).unwrap();
+        let strict = DecisionContext::new(&STRICT);
+        for (skip, label) in [
+            "planar reduction replacements",
+            "planar reduction source pieces",
+            "planar reduction contributors",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let side = SideTriangles {
+                triangles: vec![[0, 2, 3]],
+                axes: None,
+            };
+            assert_refusal(
+                crate::test_allocation::refuse(None, skip, || {
+                    mesh.replacements(&strict, &[], &[1, 0], facets[0], side)
+                }),
+                label,
+            );
+        }
+        let side = SideTriangles {
+            triangles: vec![[0, 2, 3]],
+            axes: None,
+        };
+        let rows = mesh
+            .replacements(&strict, &[], &[1, 0], facets[0], side)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].pieces, [0, 1]);
+        assert_eq!(rows[0].facet.source, facets[0].source);
+        assert!(mesh.mixed.is_empty());
+    }
+
     /// Compare two planar fans with the same geometry. A certified straight site allows
     /// removal while an undecided turn preserves all five facets.
     #[test]
@@ -2125,12 +2387,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(outcome.certainty, MeshCertainty::Approximate512Consumed);
-        let output = outcome
-            .into_value()
-            .into_triangle_meshes()
-            .unwrap()
-            .pop()
-            .unwrap();
+        let output = TriangleMesh::try_from(outcome.value).unwrap();
         // The embedded-complex fact keeps the certainty of the decisions
         // that built it.
         assert!(!output.is_certified_embedded_complex());
@@ -2304,7 +2561,7 @@ mod tests {
             crate::test_allocation::refuse(None, 0, triangulate),
             "planar reduction polygon",
         );
-        let mut faces = triangulate().unwrap().unwrap();
+        let mut faces = triangulate().unwrap().unwrap().triangles;
         for face in &mut faces {
             let least = face.iter().enumerate().min_by_key(|(_, v)| **v).unwrap().0;
             face.rotate_left(least);

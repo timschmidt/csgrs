@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh reduced triangle sources (2026-12-31)
+
+Regenerate cached Boolean batches and any snapshots that include
+`TriangleSource` rows. A coplanar fan previously assigned its least
+source to every replacement triangle. Each replacement now takes the
+least positive-area contributor to that triangle and the orientation
+relative to that contributor. The global triangle numbering is unchanged.
+When strict attribution is undecided the reducer retains the original
+fan, which can change vertex and index rows too.
+
 ## Hypermesh Boolean program diagnostics (2026-12-31)
 
 Match the `reason` in `HypermeshError::InvalidBooleanProgram` on

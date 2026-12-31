@@ -2,6 +2,10 @@
 
 ## [0.1.0] - Unreleased
 
+- Correct the [source of each reduced triangle](../../docs/MIGRATIONS.md#hypermesh-reduced-triangle-sources-2026-12-31)
+  when a coplanar fan spans multiple input faces. Edge and vertex contacts
+  alone no longer qualify a face.
+
 - Identify malformed Boolean programs with typed node and output
   diagnostics. See the [program migration](../../docs/MIGRATIONS.md#hypermesh-boolean-program-diagnostics-2026-12-31).
 

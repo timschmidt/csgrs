@@ -16,8 +16,11 @@ use crate::surface_reduction::RetainedPlaneClasses;
 /// Boolean output merges coplanar pieces of the selected boundary and
 /// retriangulates them without the vertices the set does not need, so one
 /// output triangle can cover parts of several coplanar input triangles. It
-/// then names the least of them by `(mesh, triangle)`. An output triangle
-/// inside one input triangle names that triangle.
+/// names the least `(mesh, triangle)` with positive-area overlap in the
+/// selected face. Point and edge contacts do not count. This row identifies
+/// one contributor, even when the output spans several. Its certainty is
+/// qualified by the enclosing operation. Raw batches can carry arbitrary
+/// rows because [validation](BooleanMeshBatch::validate) checks only their count.
 ///
 /// The derived ordering compares mesh, triangle, then signed orientation.
 /// The default row has zero in every field and serves as a placeholder.
@@ -287,7 +290,9 @@ impl BooleanMeshBatch {
     }
 }
 
-/// Exact topological closure summary for one Boolean result.
+/// Indexed edge and face counts for one Boolean result. Neither closure
+/// test examines coordinates, index bounds, vertex links, source rows or
+/// exterior truth. Even a passing result can contain a pinched vertex.
 /// The default starts each count at zero. Equality compares all counts.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BooleanMeshClosureEvidence {
@@ -305,7 +310,8 @@ pub struct BooleanMeshClosureEvidence {
 
 impl BooleanMeshClosureEvidence {
     /// Returns true when the boundary is directionally balanced and every
-    /// triangle is a distinct nondegenerate index triple.
+    /// triangle is a distinct nondegenerate index triple. Balanced edges
+    /// with more than two uses are permitted.
     pub const fn has_no_boundary(self) -> bool {
         self.boundary_edges == 0
             && self.unbalanced_edges == 0
@@ -461,13 +467,14 @@ mod tests {
     /// Union adjacent unit cubes under STRICT to produce reusable arrangement evidence.
     fn arrangement_union() -> BooleanMeshBatch {
         let context = crate::MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
-        crate::boolean(
+        let outcome = crate::boolean(
             &context,
             &[unit_box(0).as_ref(), unit_box(1).as_ref()],
             crate::BooleanProgram::Operation(crate::BooleanOp::Union),
         )
-        .unwrap()
-        .into_value()
+        .unwrap();
+        assert_eq!(outcome.certainty, MeshCertainty::Certified);
+        outcome.value
     }
 
     #[test]

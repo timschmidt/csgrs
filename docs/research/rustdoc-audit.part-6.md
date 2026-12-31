@@ -20158,3 +20158,80 @@ digest `3822d0a26def6d55e5f2c1ab1091d3373102c31c8366dab4f0b42a96a6902f7a`).
 - Whole-file SHA-256 `crates/hypermesh/src/boolean.rs` `d88f2e078c85137d357bb0e077b21355c33b91132ddc47102338988c3616a79e`
 - Whole-file SHA-256 `crates/hypermesh/tests/boolean.rs` `e008b21fa2553d19a95c9667d551ab2746248a06e86cb4682e01a6850923a34f`
 - Whole-file SHA-256 `crates/hypermesh/src/test_uncertainty.rs` `a18607b759e14b5db7efdff4eacfa38cea9e002033e8ba70debcb8242a724954`
+
+## Hypermesh triangle sources and construction history (31 December 2026)
+
+Reviewed the seven whole files listed below against `a99da05b2` and
+their final versions. Followed Boolean inputs, sorted contributions,
+selected facets and retained support planes into later operations.
+The reviewed contracts include P4, P6, P8, P9, P19, P21–P23, P35 and P37.
+
+### Reproduced provenance error
+
+The old reducer applied the least source of a whole coplanar fan to
+every replacement. On an 8 by 8 cap split at its center, the half
+above the diagonal named triangle 0 instead of 2. Correct support
+and orientation alone did not detect the error. The public probe
+and a failing regression reproduced it on the parent.
+
+- The plane pass now keeps single-source piece IDs for each live
+  triangle spanning several sources. The pieces tile the relevant
+  region when restricted to that triangle. A new side is the union
+  of its old triangles, so gathering their pieces and testing each
+  new triangle against those pieces preserves this coverage. A piece
+  can extend beyond the side. Its overlap inside a replacement still
+  belongs to that replacement because the boundary is embedded.
+- A common directed edge proves positive area for consistently wound
+  triangles. A reverse edge separates them. Otherwise the six projected
+  edge half-planes decide open-interior overlap. A sole replacement
+  covers all previous pieces. A strict refusal to decide attribution
+  keeps the original fan. A storage error aborts the operation.
+  Per mixed side, m distinct candidates and n replacements require
+  at most m × n overlap checks and as many contributor IDs, in addition
+  to gathering and sorting incoming references. No total work bound
+  or speedup claim. See the [migration](../MIGRATIONS.md#hypermesh-reduced-triangle-sources-2026-12-31).
+- Centered and successive removal cases check source, orientation,
+  cardinality and certainty for both policies and complementary roots.
+  Suppressing the mixed rows in a disposable build failed the second
+  case with 0 instead of 1. A separate sweep passed 864 pairs of roots
+  over 24 cap orders, three coordinate charts, two windings, both
+  policies and three signed center displacements including ±10⁻¹².
+  The oracle uses strict vertex signs relative to the square diagonal.
+  Tested storage refusal, retry and an undecided diagonal separately.
+
+### Receipts and checks
+
+- Distinguished local receipts, proof reuse, indexed closure and
+  construction history. The 576 ordered qualification pairs cover a
+  nonempty input followed by an empty one including detached buffers.
+  Single-result fixtures now check cardinality and local certainty.
+- Formatting and focused Clippy passed. 417 default and 423
+  all-feature checks passed with doctests, plus 94 release downstream
+  tests including all 20 successive-operation chains. All 17 reduction
+  tests passed on Rust 1.95 and three ran on WASI.
+- Each library configuration passed 556 field checks, public and
+  private link checks and 153 public and 335 ordinary private derived
+  checks. The hidden inventories retain 348 derived gaps each. The
+  test library has 349. Each shows 25 rendered Eq signatures without
+  inline prose. Verified the separate generated notes. Checked 707
+  test pages and all 351 expanded test descriptions on nightly.
+- Literal checks covered 104,464 of 106,453 parsed declarations and
+  all 1,302 locals. Reconciled 1,986 inner module comments and three
+  README inclusions. All 115 integration digests matched. CORE serial,
+  R9, C3 and T5 checks matched archived observations. No new CORE run.
+  Budget, scope and 114 audit and archive tests passed. Full workflows
+  were waived. Hypermesh now has 25 of 84 explicit versions and the
+  repository has 1,302 of 3,661. Generated coverage remains separate.
+
+Local evidence branch `rustdoc-receipts-20261231` at
+`b68d0cad5011c82549aca6218c6c6af0d9ff2418` retains
+`docs/evidence/2026-12-31-receipts` (66 files, 405,476 bytes,
+digest `e762e30d53f2bbb8f58e8cde15710979a89aab1f88e7c2537ba008f83739a617`).
+
+- Whole-file SHA-256 `crates/hypermesh/src/context.rs` `977fa66929b48382733de02d804d37875b0be89c76cd99e53c9870d3f1094d54`
+- Whole-file SHA-256 `crates/hypermesh/src/construction.rs` `0ce2f19aee038495b379baef6c4ac7d4bdffaa6f2d44369c515b0a6a99d5a896`
+- Whole-file SHA-256 `crates/hypermesh/src/output.rs` `1438319023e39aef5614674343dd7fb02cd152e15f1f6fee8c9c0af3df6f443f`
+- Whole-file SHA-256 `crates/hypermesh/src/mesh/rows.rs` `58c67cd0b3db56bd5265946888bcda7011cb5282434e68e86c2f0725c6d0946e`
+- Whole-file SHA-256 `crates/hypermesh/src/mesh/concatenation.rs` `7deeda75c49d8077ff20aa3761adb34e40ba1fea1d2f62c2a5ca540abca3b2a3`
+- Whole-file SHA-256 `crates/hypermesh/src/surface_reduction.rs` `df36ddc1af3214f663981891a6e021c4f2c2ec17d6a9f0f93fff61f5c2422bc9`
+- Whole-file SHA-256 `crates/hypermesh/tests/output_reduction.rs` `912c7fd10101ed397d46ce1e25cf5dccbad8ef15f52a5490dae3ea80b94a5b2e`

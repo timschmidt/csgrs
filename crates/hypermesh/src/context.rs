@@ -72,7 +72,7 @@ pub(crate) struct DecisionContext {
     policy: PredicatePolicy,
     /// Weakest consumed decision in the active operation or local receipt scope.
     certainty: Cell<MeshCertainty>,
-    /// Reusable rational plane filters shared within the current context.
+    /// Reusable rational plane filters shared across local scopes but never copied to isolated work.
     pub(crate) rational_linear_form4_filters:
         RefCell<crate::predicate::RationalLinearForm4FilterCache>,
 }
@@ -183,6 +183,8 @@ impl DecisionContext {
 
     /// Consume a decision or retain its request while another component can
     /// still prove a composite result. An unknown leaves certainty unchanged.
+    /// Supply a fresh outcome under this policy or a stricter one. Replayed
+    /// facts require the policy check in [`Self::consume_fact`].
     pub(crate) fn resolve<T>(
         &self,
         outcome: PredicateOutcome<T>,
@@ -218,6 +220,7 @@ pub(crate) struct CertaintyFact(
 
 impl CertaintyFact {
     /// Publish a proof bit without erasing a stronger or concurrent proof.
+    /// The bits are the whole payload. Relaxed access publishes no other data.
     pub(crate) fn record(&self, certainty: MeshCertainty) {
         let bit = match certainty {
             MeshCertainty::Certified => CERTIFIED_FACT,
