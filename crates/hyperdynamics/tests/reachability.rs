@@ -1,5 +1,9 @@
 //! Certified endpoint unions, retained partial histories and source-based replay.
 #![cfg(feature = "reachability")]
+/// Rational exponential bounds independent of the field and step algorithms.
+#[path = "support/exponential_oracle.rs"]
+mod exponential_oracle;
+
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition, FieldError, evolution::*,
     reachability::*,
@@ -24,7 +28,7 @@ fn sb() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
 /// Compile derivatives in state order with time bound to symbol 100.
-fn field<const N: usize>(outputs: &[Expr]) -> ExpressionField<N> {
+fn definition<const N: usize>(outputs: &[Expr]) -> FieldDefinition {
     let state: Vec<_> = (0..N).map(|i| SymbolId(i as u32)).collect();
     let time = SymbolId(100);
     let mut vars = state.clone();
@@ -32,15 +36,15 @@ fn field<const N: usize>(outputs: &[Expr]) -> ExpressionField<N> {
     let source =
         ExpressionProgram::compile(outputs, &vars, &mut ExpressionBudget::new(100000, 10000000))
             .unwrap();
-    ExpressionField::from_definition(
-        FieldDefinition {
-            source: source.definition().clone(),
-            time,
-            state,
-        },
-        &mut b(),
-    )
-    .unwrap()
+    FieldDefinition {
+        source: source.definition().clone(),
+        time,
+        state,
+    }
+}
+/// Admit the source with fresh counters unless a replay measures admission too.
+fn field<const N: usize>(outputs: &[Expr]) -> ExpressionField<N> {
+    ExpressionField::from_definition(definition::<N>(outputs), &mut b()).unwrap()
 }
 /// Build a half-unit horizon from zero with the supplied box and epsilon.
 fn request<const N: usize>(
@@ -296,6 +300,29 @@ fn limits_cancellation_exhaustion_and_retry_remain_typed() {
     assert!(r.end_cover().is_none());
     check(&f.reach(req, Default::default(), &mut b()));
 }
+/// Cross-check every exponential reference degree with backward Horner
+/// evaluation. Start the upper recurrence one degree beyond the lower
+/// with the entire geometric multiplier on that last coefficient.
+#[test]
+fn exponential_reference_bounds_preserve_each_fixture_degree() {
+    use hyperreal::Rational as Q;
+    for degree in [6_u16, 8, 10, 12, 16, 24, 32] {
+        let n = i32::from(degree);
+        for (a, b) in [(0, 1), (1, 4), (9, 32), (1, 2), (3, 4), (1, 1)] {
+            let t = Q::fraction(a, b).unwrap();
+            let mut lower = Q::one();
+            let multiplier = Q::from(n + 2) / (Q::from(n + 2) - &t);
+            let mut upper = Q::one() + &t * multiplier / Q::from(n + 1);
+            for k in (1..=n).rev() {
+                let ratio = &t / Q::from(k);
+                lower = Q::one() + &ratio * lower;
+                upper = Q::one() + ratio * upper;
+            }
+            assert_eq!(exponential_oracle::exp_bounds(&t, degree), (lower, upper));
+        }
+    }
+}
+
 #[test]
 /// Bound exp(1/2) by a rational series and tail and verify each stricter time cap.
 fn affine_point_accuracy_refines_time_and_keeps_every_evolution() {
@@ -317,14 +344,8 @@ fn affine_point_accuracy_refines_time_and_keeps_every_evolution() {
         .to_rational(&mut sb())
         .unwrap();
     // Independent positive Taylor sum and geometric tail bound for exp(1/2).
-    let mut term = hyperreal::Rational::from(1);
-    let mut sum = term.clone();
-    for k in 1..=32 {
-        term = term / hyperreal::Rational::from(2 * k);
-        sum = sum + term.clone();
-    }
-    let upper = sum.clone()
-        + term / hyperreal::Rational::from(66) * hyperreal::Rational::fraction(68, 67).unwrap();
+    let (sum, upper) =
+        exponential_oracle::exp_bounds(&hyperreal::Rational::fraction(1, 2).unwrap(), 32);
     assert!(endpoint.lower().unwrap() <= &sum);
     assert!(endpoint.upper().unwrap() >= &upper);
     for pair in r.attempts().windows(2) {
@@ -438,6 +459,98 @@ fn every_structural_cutoff_and_final_scalar_boundary_withhold_partial_cover() {
         );
     }
     check(&f.reach(req, policy, &mut b()));
+}
+
+/// A stationary interval splits once. Each of the three cells retains
+/// sixteen prefix invocations, each with one native attempt and one
+/// accepted segment. Charge earlier cells even after visiting a sibling.
+#[test]
+fn nested_prefix_history_counts_through_the_last_leaf() {
+    let f = field::<1>(&[Expr::int(0)]);
+    let req = request(BoxN::new([d(0, 2, 0)]).unwrap(), d(1, 1, 0));
+    let policy = ReachabilityPolicy {
+        evolution: EvolutionOptions {
+            maximum_step: Some(d(1, 1, -5)),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let run = |graph_entries| {
+        f.reach(
+            req.clone(),
+            policy.clone(),
+            &mut EnclosureBudget::new(EnclosurePolicy {
+                graph_entries,
+                ..Default::default()
+            }),
+        )
+    };
+    let entries = 3 + 3 + 3 * 16 * (1 + 1 + 1) + 2;
+    let short = run(entries - 1);
+    assert!(short.end_cover().is_none(), "{:?}", short.status());
+    assert!(matches!(
+        short.status(),
+        ReachabilityStatus::Stopped(ReachabilityFailure::Preparation(EvolutionFailure::Field(
+            FieldError::Expression(ExpressionError::SizeExhausted)
+        )))
+    ));
+    assert_eq!(short.cells().len(), 3);
+    assert_eq!(short.attempts().len(), 3);
+    for a in short.attempts() {
+        let cell = a.evolution();
+        assert_eq!(cell.steps().len(), 16);
+        assert_eq!(cell.segments().count(), 16);
+        assert_eq!(cell.end_enclosure(), Some(&cell.request().initial));
+        for step in cell.steps() {
+            assert_eq!(step.native().attempts().len(), 1);
+            assert_eq!(step.native().segments().len(), 1);
+        }
+    }
+    let interrupted = run(entries - 2);
+    assert!(interrupted.end_cover().is_none());
+    assert!(matches!(
+        interrupted.status(),
+        ReachabilityStatus::Stopped(ReachabilityFailure::Evolution {
+            attempt: 2,
+            reason: EvolutionFailure::Field(FieldError::Expression(ExpressionError::SizeExhausted))
+        })
+    ));
+    let last = interrupted.attempts()[2].evolution();
+    assert_eq!(last.segments().count(), 15);
+    assert!(last.end_enclosure().is_none());
+    let step = &last.steps()[15];
+    assert!(step.native().end_enclosure().is_some());
+    assert!(step.carried().is_none());
+    let retry = run(entries);
+    check(&retry);
+    let expected = [
+        BoxN::new([d(0, 1, 0)]).unwrap(),
+        BoxN::new([d(1, 2, 0)]).unwrap(),
+    ];
+    assert!(retry.end_cover().unwrap().boxes().eq(expected.iter()));
+    // Reading the retained proof must not repeat a numeric decision.
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace;
+        dispatch_trace::reset();
+        dispatch_trace::with_recording(|| {
+            for cell in retry.cells() {
+                let _ = (cell.initial(), cell.children(), cell.end_diameter());
+            }
+            for attempt in retry.attempts() {
+                let evolution = attempt.evolution();
+                assert_eq!(evolution.segments().count(), 16);
+                assert!(evolution.end_enclosure().is_some());
+                for step in evolution.steps() {
+                    let _ = (step.carried(), step.native().status());
+                }
+            }
+            assert_eq!(retry.end_cover().unwrap().boxes().count(), 2);
+        });
+        let trace = dispatch_trace::take_trace();
+        assert!(trace.dispatch.is_empty());
+        assert_eq!(trace.rational, Default::default());
+    }
 }
 
 /// Recover the last completed time cap when a finer attempt runs out of segments.
@@ -710,12 +823,20 @@ fn source_request_and_policy_replay_in_fresh_processes() {
         );
         return;
     }
-    let f = field::<2>(&[Expr::int(2), Expr::int(-1)]);
+    let source = definition::<2>(&[Expr::int(2), Expr::int(-1)]);
     let req = request(BoxN::new([d(-1, 1, 0), d(0, 2, 0)]).unwrap(), d(1, 1, 0));
-    let r = f.reach(req.clone(), Default::default(), &mut b());
+    // Account for the same source admission and cover work as the children.
+    let mut budget = b();
+    let original = ExpressionField::<2>::from_definition(source, &mut budget).unwrap();
+    let r = original.reach(req.clone(), Default::default(), &mut budget);
+    check(&r);
     let encoded =
         serde_json::to_string(&(r.identity(), req, ReachabilityPolicy::default())).unwrap();
-    let mut expected = None;
+    let expected = format!(
+        "REPLAY|{r:?}|{}|{}",
+        budget.remaining_graph_work(),
+        budget.remaining_scalar_work()
+    );
     for _ in 0..2 {
         let row = crate::replay::record(
             "source_request_and_policy_replay_in_fresh_processes",
@@ -723,11 +844,7 @@ fn source_request_and_policy_replay_in_fresh_processes() {
             &encoded,
             "REPLAY|",
         );
-        if let Some(old) = expected.as_ref() {
-            assert_eq!(old, &row)
-        } else {
-            expected = Some(row)
-        }
+        assert_eq!(row, expected);
     }
     let mut bad: serde_json::Value = serde_json::from_str(&encoded).unwrap();
     bad[0]["state"] = serde_json::json!([0, 0]);
@@ -814,14 +931,8 @@ fn regridded_exponential_completes_the_growth_case_under_default_resources() {
     let endpoint = cover.boxes().next().unwrap();
     assert_eq!(endpoint, state);
     let value = endpoint.lanes().unwrap()[0].to_rational(&mut sb()).unwrap();
-    let mut term = hyperreal::Rational::from(1);
-    let mut sum = term.clone();
-    for k in 1..=32 {
-        term = term / hyperreal::Rational::from(2 * k);
-        sum = sum + &term;
-    }
-    let upper = &sum
-        + term / hyperreal::Rational::from(66) * hyperreal::Rational::fraction(68, 67).unwrap();
+    let (sum, upper) =
+        exponential_oracle::exp_bounds(&hyperreal::Rational::fraction(1, 2).unwrap(), 32);
     assert!(value.contains_point(&sum));
     assert!(value.contains_point(&upper));
     let spent_graph = work.policy().graph_work - work.remaining_graph_work();
@@ -867,16 +978,8 @@ fn regridded_exponential_completes_the_growth_case_under_default_resources() {
         let end = next.end_enclosure().unwrap().lanes().unwrap()[0]
             .to_rational(&mut sb())
             .unwrap();
-        let mut term = hyperreal::Rational::from(1);
-        let mut lower = term.clone();
-        for k in 1..=16 {
-            term *= hyperreal::Rational::fraction(3, 4 * k).unwrap();
-            lower = lower + &term;
-        }
-        let upper = &lower
-            + term
-                * hyperreal::Rational::fraction(3, 68).unwrap()
-                * hyperreal::Rational::fraction(24, 23).unwrap();
+        let (lower, upper) =
+            exponential_oracle::exp_bounds(&hyperreal::Rational::fraction(3, 4).unwrap(), 16);
         assert!(end.contains_point(&lower));
         assert!(end.contains_point(&upper));
     }
@@ -922,15 +1025,8 @@ fn regridded_portfolio_cap_meets_quality_while_the_coarser_control_does_not() {
                 .unwrap()[0]
                 .to_rational(&mut sb())
                 .unwrap();
-            let mut term = hyperreal::Rational::from(1);
-            let mut lower = term.clone();
-            for k in 1..=32 {
-                term = term / hyperreal::Rational::from(2 * k);
-                lower = lower + &term;
-            }
-            let upper = &lower
-                + term / hyperreal::Rational::from(66)
-                    * hyperreal::Rational::fraction(68, 67).unwrap();
+            let (lower, upper) =
+                exponential_oracle::exp_bounds(&hyperreal::Rational::fraction(1, 2).unwrap(), 32);
             assert!(endpoint.contains_point(&lower));
             assert!(endpoint.contains_point(&upper));
         } else {

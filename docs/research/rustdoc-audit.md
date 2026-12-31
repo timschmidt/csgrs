@@ -66709,14 +66709,18 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Taylor model tables and derivative lookups](rustdoc-audit.part-6.md#taylor-model-tables-and-derivative-lookups-30-december-2026)
 
+## Reachability history and endpoint transport (30 December 2026)
+
+[Reachability history and endpoint transport](rustdoc-audit.part-6.md#reachability-history-and-endpoint-transport-30-december-2026)
+
 ## Next work
 
-At this checkpoint 602 Rust files match explicit versions and 3,016
+At this checkpoint 621 Rust files match explicit versions and 2,997
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Follow reachability and chart transport, remaining replay suites,
-affine and polynomial Taylor tables, noise histories, boxed local
-rules and wide scalar storage. Check wider derivative lookup workloads.
+Follow Hypersolve's affine noise and polynomial combination tables,
+dyadic and matrix storage, and wide derivative lookups. Revisit
+aggregate accounting across nested QR, Taylor and adaptive histories.
 Check Hypersolve's bivariate binding
 and output vectors and local boxed derivative rules. Revisit named
 symbol copying and primitive estimate initialization on wide inputs.

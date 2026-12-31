@@ -1,5 +1,9 @@
 //! Exact coefficient, domain, resource and replay witnesses for forward trajectory enclosures.
 #![cfg(feature = "taylor-flow")]
+/// Rational exponential bounds independent of the field and step algorithms.
+#[path = "support/exponential_oracle.rs"]
+mod exponential_oracle;
+
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     picard::PicardProposal,
@@ -69,17 +73,8 @@ fn exponential_flow_retains_remainder_and_accepts_its_endpoint() {
     let end = report.end_enclosure().unwrap().lanes().unwrap()[0]
         .to_rational(&mut DyadicBudget::new(16384, 1_000_000_000))
         .unwrap();
-    let q = hyperreal::Rational::from(4);
-    let mut term = hyperreal::Rational::from(1);
-    let mut lower = term.clone();
-    for k in 1..=6 {
-        term = term / (&q * hyperreal::Rational::from(k));
-        lower = lower + &term;
-    }
-    let upper = &lower
-        + (&term / hyperreal::Rational::from(28))
-            / (hyperreal::Rational::from(1)
-                - hyperreal::Rational::from(1) / hyperreal::Rational::from(32));
+    let (lower, upper) =
+        exponential_oracle::exp_bounds(&hyperreal::Rational::fraction(1, 4).unwrap(), 6);
     assert!(end.contains_point(&lower));
     assert!(end.contains_point(&upper));
     let next = program.certify_step(
@@ -688,13 +683,7 @@ fn joint_time_state_lie_terms_match_exact_independent_coefficients() {
     );
     // x(t)=2 exp((t^2-1)/2), so x(5/4)=2 exp(9/32).
     let z = Q::from(9) / Q::from(32);
-    let mut term = Q::from(1);
-    let mut lower = term.clone();
-    for k in 1..=10 {
-        term = term * &z / Q::from(k);
-        lower = lower + &term;
-    }
-    let upper = &lower + (&term * &z / Q::from(11)) / (Q::from(1) - &z / Q::from(12));
+    let (lower, upper) = exponential_oracle::exp_bounds(&z, 10);
     let bounds = report.end_enclosure().unwrap().lanes().unwrap()[0]
         .to_rational(&mut DyadicBudget::new(16384, 1_000_000_000))
         .unwrap();

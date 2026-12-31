@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- Reachability reports partition and history storage failures. A stopped
+  search retains earlier proofs and publishes no whole-request cover.
+  The entry limit includes all prefixes and their native search records.
+
 - The performance atlas reports the maximum nonconstant sensitivity
   terms actually retained per step. A zero-duration run has depth zero.
 

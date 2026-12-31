@@ -194,7 +194,16 @@ and uses the same Picard verifier.
 
 `ReachabilityPolicy` bounds cells, depth, whole-cell evolution attempts and time
 refinements. Each attempt performs at most `max(1, evolution.maximum_steps)`
-native prefix searches. All calls share the supplied budget. These bounds retain
+native prefix searches. The search reserves space for each cell attempt
+and native prefix before invoking it. If a table cannot grow, the report
+preserves earlier attempts, exposes the storage error through its cause
+chain and withholds the cover. A spatial split records both children
+together. The graph entry limit counts cells, pending and accepted
+indices, cell attempts, prefix invocations and their native attempts
+and segment indices together. If a returned native report crosses
+this limit, its proof remains available but its endpoint cannot be
+carried forward. A terminal native error keeps its original cause.
+All calls share the supplied budget. These bounds retain
 the existing exclusions for scalar refinement, total CPU work and heap bytes.
 A rounding floor, a mathematical/domain failure or an exhausted bound yields a
 typed stopped report with no whole-request cover. Rebuild the field and rerun

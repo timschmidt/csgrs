@@ -109,7 +109,7 @@ fn complete<const N: usize>(r: &ClockEvolution<N>) {
     assert_eq!(&start, clock.end());
 }
 
-/// Translate uncertain initial states through two constant fields and check the exact endpoints of both horizons.
+/// Translate uncertain initial states through two successive horizons of the same constant field.
 #[test]
 fn rational_physical_coverage_uncertainty_and_endpoint_composition() {
     for c in -3..=3 {
@@ -189,12 +189,14 @@ fn physical_time_affine_and_nonlinear_flows_have_independent_controls() {
     contains(&r.end_enclosure().unwrap().lanes().unwrap()[0], &q(6, 5));
 }
 
-/// Preserve positive durations below ordinary floating resolution and clocks with a 512-bit integer part.
+/// Preserve positive durations below ordinary floating resolution and a clock starting at 2^512 + 1/3.
 #[test]
 fn close_and_large_physical_times_are_not_demoted() {
     let power = |n| (0..n).fold(Rational::one(), |a, _| a * Rational::from(2));
     let tiny = Rational::one() / (Rational::from(3) * power(300));
     let large = power(512) + q(1, 3);
+    // The integer part of this timestamp requires 513 bits in unsigned binary.
+    assert!(power(512) <= large && large < power(513));
     for (a, h) in [(Rational::one(), tiny), (large, q(2, 3))] {
         let end = &a + &h;
         let f = field::<1>(&[Expr::int(1)])

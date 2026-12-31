@@ -14186,3 +14186,159 @@ Local evidence branch `rustdoc-taylor-frontier-20261230` at
 `fd6ffaf0ff7efefa90be1fe870424263ae0e3ad5` retains
 `docs/evidence/2026-12-30-taylor-frontier` (116 files, 502,902 bytes,
 digest `a718c4f820945fbc3933795fdcba02f92448c78429e17a369b2105dde58865a7`).
+
+## Reachability history and endpoint transport (30 December 2026)
+
+### Reproduction and changes
+
+At `1cf656aac` the original reachability, policy and storage suites
+passed 41 tests. Two new isolated allocator refusals aborted on a
+1,184-byte request for the root partition, on both an identity
+and a positive horizon. A separate stationary two-leaf cover
+completed with a 151-entry limit despite retaining 152 records.
+
+Hyperdynamics owns cover admission and outward continuation
+(P4–P6, P8–P10, P30, P35–P37). Reserve the root, attempts, accepted
+indices and each native report before use. Reserve both children
+and the pending sibling before committing a split. Process the
+root, lower child and retries directly. Only deferred upper children
+need stack slots. Search contiguous attempts of the current cell
+for the completed parent duration. Poll cancellation after allocation.
+The uncapped first proposal spans the horizon, so reserve a single
+initial report there. Subsequent growth remains amortized.
+
+Count retained cells, pending and accepted indices, cell attempts,
+prefix invocations and nested native attempts and segment indices
+against one graph entry limit. Both scheduled children count at a
+split. Preserve a native proof that crosses the limit and stop
+before carrying its endpoint. An intermediate combined failure
+at 48 entries hid a refused native segment index behind size
+exhaustion. Inspect the terminal native cause first. The regression
+also checks the same limit with storage available.
+
+The exact stationary boundary is three cells, three cell attempts,
+48 triples of invocation, native attempt and segment index, and
+two accepted indices. At 150 the sixteenth proof of the last cell
+is visible with no transfer. At 151 all transfers succeed but the
+last index fails. Neither stop exposes the union. At 152 the boxes
+are exactly [0,1] and [1,2]. Proof access makes zero dispatches.
+Storage tests exercise refusal, cancellation and retry through
+identity, two and eight leaves with parent, attempt and endpoint
+checks. The tighter limit can stop previously undercounted requests.
+It bounds admission of history records. Scalar payloads, total work,
+the full heap and the size of a returned diagnostic remain separate.
+
+Eight suites now use one degree-explicit exponential reference.
+For rational t in [0,d+2), bound the tail by the first omitted
+term divided by 1−t/(d+2). Backward Horner evaluation checks six
+inputs at degrees 6, 8, 10, 12, 16, 24 and 32. Preserve each
+fixture's degree and local domain. Compare the parent's report
+and remaining budgets to fresh replay and retain invalid-input
+checks. The rational-time test now proves that the integer part
+of 2^512 + 1/3 needs 513 bits.
+
+### Whole-file review
+
+Read the following 34 versions (15,754 lines), including 24 Rust
+files, five of them revisits. Followed chart validation, error
+chains, step and horizon evidence, floating-point mode restoration
+and exact dyadic subdivision. Reviewed the Hyperdynamics manifests,
+package text, licenses, trace fixtures and fuzz configuration.
+Compared the 47 lockfile package versions with frozen Cargo metadata
+and registry checksums with cached archives. All 79 Rust paths
+and ten other tracked paths in Hyperdynamics now have current
+whole-file records. Configuration and expansion checks below have
+their own scope.
+
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/reachability.rs` `b0e30e7f7449396a62785be2d094bb8aa04cb426a051a4b8321ac262ce8f9db2`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/reachability/transport.rs` `e7be52deb4538047cb0cbf478d4d2bf824191606657ce0039266a90cc1d9408c`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/reachability.rs` `367599ca13bba9c3cbd2534a8eda604e3a4934522e65f4ae74b52fad6ae15268`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_storage.rs` `e569e22df347772c43ecd3d97a9dec52fae2300a83480c4d89787c5b7b0cd052`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/error_sources.rs` `68f4ab778774a1a5765f9d95852fd4991e775564785a2488a46d4c94dabdbe35`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/evolution.rs` `309905523623b70dc3325839655a4acdfc965b238f7ecbc966dbc2692e61c192`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/support/exponential_oracle.rs` `e9188caf9472cc96389faca38301a395c6d2a63eac479e3214e22145e6730a98`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_taylor_evolution.rs` `85c3e8cb2dc92cf63e6e5dc212db202fa8975bdc0e363008caebc2a41f18ffc8`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_taylor_flow.rs` `bfe64964ca71776565da674d06e52152d571868124fe437b64598c681a8b1297`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/rk_proposal.rs` `5f532964644f98e353ef16c6d764de155748fec85a761689485c0c4c600218f9`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/flow_noise_witness.rs` `16f18c715ae3da7dca1f6399954d7a77f3f5774a67ec9281bad2f0a926546dda`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/flow_sensitivity.rs` `3f192ebccdfcd2dd950d6ac3e02b765c43b6df939214d7c86336c2799326aae5`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/adaptive_taylor.rs` `41cc0d6e264a840818d39f94e95a03fea9db26422db4dc2d44ca44a64ee0f986`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/support/replay.rs` `29d66e745e3601a86b931921723651452711d6af9995d4a46de86ff714ebcc1f`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/mxcsr_mode.rs` `55fe5de76d853dc2de5fb288ca6892c8d997f7adedd0dcfbeb18ce48ad4e5d75`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/subdivision.rs` `32df235c722ac3c1546fa77ec4537aaacfd55e4e81cd9aa537141a445243e058`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/mxcsr.rs` `8f94f0085b416a4adabb0378fb63983ceb6eb76561d45bdf624cb047e7eb5ed1`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/dyadic_subdivision.rs` `79b2dba0b83220b750a5e966e455b4e1ef339107f586215093484934a1771101`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/expression_field.rs` `1e973f6c3c120f90da5649880016b0761bb455d96512fcf2aab127a2cafcf59f`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/rational_time.rs` `f98c6c13a00be805279e2acfe22e5f258f302a06caff06752a05cf5ce71e5d77`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_coordinates.rs` `285ce153e435cb4ea9f31edc62bc10c789116a93f62f422e5974bafebf252b95`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_coordinates/qr.rs` `b6df7a32fe9fe81182283f26f8b603af200a47cf9c71d53daf285848d8e41b92`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_coordinates/transition.rs` `e79dceb917073a1e1485ab89f123c4d412e70314edb34417281cafa4d3b42101`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_coordinates/whole_horizon.rs` `8b093157acebe20cf125598049eeae28f8ce2986bcbe8d6ee3ab7472a5455f6b`
+- Whole-file SHA-256 `crates/hyperdynamics/CHANGELOG.md` `021e16e7230acbab9901ccb059e8d22f8c54387debff7b728d2988993d27f58c`
+- Whole-file SHA-256 `crates/hyperdynamics/Cargo.toml` `7162a273c2de5fd3aca7bf2c8486eebee36a7cd6d8b4873a5e5fd416844881c0`
+- Whole-file SHA-256 `crates/hyperdynamics/LICENSE-APACHE` `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`
+- Whole-file SHA-256 `crates/hyperdynamics/LICENSE-MIT` `1bd6f730e72e7a1e04a3d4c28001efc23869d953c2d35a19f53935f6e55bd335`
+- Whole-file SHA-256 `crates/hyperdynamics/README.md` `b19d97cfc8971769c6b6e279ade2f0b77ad22d51640155f5cdd28cdd9df89fa1`
+- Whole-file SHA-256 `crates/hyperdynamics/fuzz/Cargo.lock` `eed225eda133c963c0a167f3af3e09aa73aa04769094b8cbe8ea532a034f511d`
+- Whole-file SHA-256 `crates/hyperdynamics/fuzz/Cargo.toml` `03d0329724a00e71fca38bf897918c854fe3b4219444c32a0e18692051caf434`
+- Whole-file SHA-256 `crates/hyperdynamics/fuzz/README.md` `83ab531eb42aac6e8c7c65cc7f61fa1b4e88add1d9c052ac7487446ebc35087e`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/fixtures/flow_noise_trace.txt` `4d03706002d67586465cd61755096d39d9db6b43d18b0abe4fd4113419a36cf0`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/fixtures/flow_noise_warm_trace.txt` `8dab3d8736a4b9780ab668d47bebe4a304570250a169e95c28e4c12bfc297197`
+
+### Checks and limits
+
+The stable run passed 359 tests across 49 harnesses, including
+249 all-feature library and integration tests, examples, doctests,
+feature subsets and 11 certified-flow downstream tests. Checked
+the validated dynamics and fuzz manifests and ran the reachability
+example. Formatting and warnings-denied Clippy passed for the
+affected targets. Four interval and lattice suites passed 40 tests.
+The release run passed 163 tests in twelve suites and eight
+Taylor evolution benchmark smoke cases. Rechecked rational time
+on stable, release and nightly after its last assertion. The
+coordinates and serde shear regression and package file listing
+passed. WASI passed 248 direct tests and 21 fresh replay cases
+alongside three native checks. Seed 20261118 completed 10,000
+reachability policy fuzz inputs on nightly.
+
+Public and private nightly Rustdoc passed 418 field checks,
+140 and 199 linked pages, and 266 and 300 derived methods
+respectively. Checked expanded inventories against executable
+listings in fifteen test suites, with 163 and 50 tests passing
+in two batches. Across the repository 103,919 of 105,824 parsed
+declarations have literal docs. The others have 1,902 inner module
+docs and three included READMEs. All 1,300 block-local declarations,
+115 integration digests and staged patch replay passed. This
+inventory cannot establish semantic coverage. Full workflows waived.
+
+### Cost on this host
+
+Compared ten completed requests, including empty, identity and
+time refinement. Full debug records, dispatch counts and remaining
+budgets matched in each pair. Allocation measurements repeated
+exactly with zero residual bytes after drop. An earlier version
+increased peak storage on some requests. Retained the single initial
+slot adjustment after remeasurement. Six alternating release pairs
+on CPU 8 under shared load gave these median changes.
+
+| Case | Time | Requests | Allocated bytes | Peak bytes | Retained bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 32 stationary leaves | −31.4% | −1 | −96,776 | −95,919 | −96,768 |
+| 16 leaves, 16 prefixes per cell | −3.7% | −2 | −72 | −32 | 0 |
+| Five attempts, x′ = t | −2.6% | −1 | −1,544 | −687 | −1,536 |
+
+Development text, data and BSS together changed by −4,116 bytes
+for the example and +4,092 for the probe. File lengths changed by
+−1,672 and −1,264 bytes respectively. These are local measurements
+of the selected workloads. They do not establish a general speedup,
+serialization equality or shipped binary size.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived 20 issue IDs, 40 failures, four
+controls and the R7 split of three failures and five passes.
+No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-reachability-20261230` at
+`e8df6309d8bacf785d260206c3921d3149ffa1d8` retains
+`docs/evidence/2026-12-30-reachability` (119 files, 666,676 bytes,
+digest `be9630a1f635d3196e79922c06e915579739c75898413ca17ef89a00490f6f1c`).

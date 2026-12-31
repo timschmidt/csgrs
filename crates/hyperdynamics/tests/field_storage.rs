@@ -952,3 +952,183 @@ fn indexed_partials() {
         );
     }
 }
+
+/// Exercise every allocation in a stationary cover and retain the full
+/// report for independent checks of the successful retry.
+#[cfg(feature = "reachability")]
+fn interrupted_cover(
+    identity: bool,
+    width: i32,
+) -> hyperdynamics::field::reachability::ReachabilityReport<1> {
+    use hyperdynamics::field::{evolution::EvolutionOptions, reachability::*};
+    let field = stationary();
+    interrupt(|| {
+        let mut evolution = request();
+        evolution.initial =
+            BoxN::new([DyadicInterval::new(0.into(), width.into(), 0).unwrap()]).unwrap();
+        if identity {
+            evolution.end = zero();
+        }
+        let request = ReachabilityRequest {
+            evolution,
+            epsilon: DyadicInterval::point(1.into(), 0).unwrap(),
+        };
+        let policy = ReachabilityPolicy {
+            evolution: EvolutionOptions {
+                maximum_step: (!identity).then(|| DyadicInterval::point(1.into(), -1).unwrap()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let field = &field;
+        move |b: &mut EnclosureBudget| {
+            let report = field.reach(request, policy, b);
+            if let ReachabilityStatus::Stopped(reason) = report.status() {
+                assert!(report.end_cover().is_none());
+                for (i, cell) in report.cells().iter().enumerate() {
+                    assert_eq!(cell.split_axis().is_some(), cell.children().is_some());
+                    if let Some([left, right]) = cell.children() {
+                        assert_eq!(report.cells()[left].parent(), Some(i));
+                        assert_eq!(report.cells()[right].parent(), Some(i));
+                    }
+                    if let Some(parent) = cell.parent() {
+                        assert!(report.cells()[parent].children().unwrap().contains(&i));
+                    }
+                }
+                for (i, attempt) in report.attempts().iter().enumerate() {
+                    let cell = &report.cells()[attempt.cell()];
+                    assert_eq!(cell.last_attempt(), Some(i));
+                    if let Some(end) = attempt.evolution().end_enclosure() {
+                        assert_eq!(end, cell.initial());
+                    }
+                }
+                Err(reason.clone())
+            } else {
+                Ok(report)
+            }
+        }
+    })
+}
+
+/// A wide identity keeps its whole initial box and requires a retained
+/// native validation and acceptance index even without positive segments.
+#[cfg(feature = "reachability")]
+#[test]
+fn cover_identity() {
+    use hyperdynamics::field::reachability::ReachabilityStatus;
+    let report = interrupted_cover(true, 2);
+    assert!(matches!(report.status(), ReachabilityStatus::Identity));
+    assert_eq!(report.cells().len(), 1);
+    assert_eq!(report.attempts().len(), 1);
+    let evolution = report.attempts()[0].evolution();
+    assert_eq!(evolution.steps().len(), 1);
+    assert_eq!(evolution.segments().count(), 0);
+    assert!(
+        report
+            .end_cover()
+            .unwrap()
+            .boxes()
+            .eq([&report.request().evolution.initial])
+    );
+}
+
+/// A positive horizon requires both transported halves on the root and
+/// each child. Every accepted leaf retains its exact stationary image.
+#[cfg(feature = "reachability")]
+#[test]
+fn cover_partition() {
+    use hyperdynamics::field::reachability::ReachabilityStatus;
+    let report = interrupted_cover(false, 2);
+    assert!(matches!(report.status(), ReachabilityStatus::Completed));
+    assert_eq!(report.cells().len(), 3);
+    assert_eq!(report.cells()[0].children(), Some([1, 2]));
+    assert_eq!(report.attempts().len(), 3);
+    for (index, attempt) in report.attempts().iter().enumerate() {
+        assert_eq!(attempt.cell(), index);
+        assert_eq!(attempt.evolution().segments().count(), 2);
+        assert_eq!(
+            attempt.evolution().end_enclosure(),
+            Some(report.cells()[index].initial())
+        );
+    }
+    let halves = [0, 1]
+        .map(|i| BoxN::new([DyadicInterval::new(i.into(), (i + 1).into(), 0).unwrap()]).unwrap());
+    assert!(report.end_cover().unwrap().boxes().eq(halves.iter()));
+}
+
+/// Grow the partition, attempt and acceptance tables beyond their initial
+/// capacities. Refusal cannot orphan either half of a split or drop an
+/// earlier accepted proof, even when siblings remain pending.
+#[cfg(feature = "reachability")]
+#[test]
+fn cover_growth() {
+    let report = interrupted_cover(false, 8);
+    assert_eq!(report.cells().len(), 15);
+    assert_eq!(report.attempts().len(), 15);
+    let cover = report.end_cover().unwrap();
+    assert_eq!(cover.boxes().len(), 8);
+    for (i, leaf) in cover.boxes().enumerate() {
+        assert_eq!(
+            leaf.lanes().unwrap(),
+            &[DyadicInterval::new(i.into(), (i + 1).into(), 0).unwrap()]
+        );
+    }
+}
+
+/// The last native segment index is refused just as its attempt alone
+/// would exceed the outer history allowance. Preserve the first cause.
+#[cfg(feature = "reachability")]
+#[test]
+fn native_refusal_precedes_cover_history_limit() {
+    use hyperdynamics::field::{EnclosurePolicy, evolution::EvolutionOptions, reachability::*};
+    let f = stationary();
+    // Root, cell attempt, fifteen complete triples and one pending invocation.
+    let graph_entries = 2 + 15 * 3 + 1;
+    let (refused, short) = refuse_last(first_growth::<usize>(), || {
+        f.reach(
+            ReachabilityRequest {
+                evolution: request(),
+                epsilon: zero(),
+            },
+            ReachabilityPolicy {
+                evolution: EvolutionOptions {
+                    maximum_step: Some(DyadicInterval::point(1.into(), -4).unwrap()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            &mut EnclosureBudget::new(EnclosurePolicy {
+                graph_entries,
+                ..Default::default()
+            }),
+        )
+    });
+    for report in [&refused, &short] {
+        assert!(report.end_cover().is_none());
+        assert_eq!(report.attempts()[0].evolution().segments().count(), 15);
+    }
+    let last = refused.attempts()[0].evolution().steps()[15].native();
+    assert_eq!(last.attempts().len(), 1);
+    assert_eq!(last.segments().len(), 0);
+    assert!(last.attempts()[0].report().end_enclosure().is_some());
+    assert!(
+        matches!(
+            refused.status(),
+            ReachabilityStatus::Stopped(ReachabilityFailure::Evolution {
+                attempt: 0,
+                reason: EvolutionFailure::Field(FieldError::Expression(
+                    ExpressionError::StorageUnavailable
+                ))
+            })
+        ),
+        "{:?}",
+        refused.status()
+    );
+    assert!(matches!(
+        short.status(),
+        ReachabilityStatus::Stopped(ReachabilityFailure::Evolution {
+            attempt: 0,
+            reason: EvolutionFailure::Field(FieldError::Expression(ExpressionError::SizeExhausted))
+        })
+    ));
+}

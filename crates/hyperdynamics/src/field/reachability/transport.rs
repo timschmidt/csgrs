@@ -92,6 +92,7 @@ pub(super) fn integrate_cell<const N: usize>(
     field: &ExpressionField<N>,
     request: EvolutionRequest<N>,
     options: EvolutionOptions,
+    records: &mut CoverRecords,
     b: &mut EnclosureBudget,
 ) -> ReachabilityEvolution<N> {
     let mut r = ReachabilityEvolution {
@@ -102,7 +103,7 @@ pub(super) fn integrate_cell<const N: usize>(
         steps: Vec::new(),
         status: EvolutionStatus::Identity,
     };
-    r.status = match run(field, &mut r, b) {
+    r.status = match run(field, &mut r, records, b) {
         Ok(status) => status,
         Err(reason) => EvolutionStatus::Stopped(reason),
     };
@@ -113,6 +114,7 @@ pub(super) fn integrate_cell<const N: usize>(
 fn run<const N: usize>(
     field: &ExpressionField<N>,
     r: &mut ReachabilityEvolution<N>,
+    records: &mut CoverRecords,
     b: &mut EnclosureBudget,
 ) -> Result<EvolutionStatus, EvolutionFailure> {
     let mut start = r.request.start.checked_pow(1, &mut b.arithmetic)?;
@@ -132,12 +134,7 @@ fn run<const N: usize>(
                 limit: r.options.maximum_steps,
             });
         }
-        let count = r
-            .steps
-            .len()
-            .checked_add(1)
-            .ok_or(ExpressionError::SizeExhausted)?;
-        b.graph.check_entries(&[count])?;
+        records.retain(1, b)?;
         b.graph.charge(1)?;
         let request = EvolutionRequest {
             start,
@@ -150,14 +147,32 @@ fn run<const N: usize>(
             maximum_halvings: r.options.maximum_halvings,
             maximum_expansions: r.options.maximum_expansions,
         };
+        // Without a step cap the first proposal spans the whole horizon.
+        // Reserve a single report for that case, then grow geometrically
+        // if the native search actually needs a shorter duration.
+        if r.steps.is_empty() && options.maximum_step.is_none() {
+            r.steps
+                .try_reserve_exact(1)
+                .map_err(ExpressionError::from)?;
+            b.graph.charge(0)?;
+        } else {
+            b.reserve_record(&mut r.steps)?;
+        }
         let native = field.integrate_displacement(request, options, b);
-        let status = native.status().clone();
         r.steps.push(ReachabilityStep {
             native,
             carried: None,
         });
         let step = r.steps.last_mut().expect("retained invocation");
-        match status {
+        // Keep a terminal native failure as the first cause. Only successful
+        // or retryable reports can enter the next outer search stage.
+        match step.native.status() {
+            EvolutionStatus::Stopped(
+                EvolutionFailure::StepLimit { .. } | EvolutionFailure::HalvingLimit { .. },
+            )
+            | EvolutionStatus::Completed => {}
+            EvolutionStatus::Stopped(reason) => return Err(reason.clone()),
+            // Neither outcome invokes the verifier or retains native attempts.
             EvolutionStatus::Empty => {
                 b.graph.charge(0)?;
                 return Ok(EvolutionStatus::Empty);
@@ -166,10 +181,19 @@ fn run<const N: usize>(
                 b.graph.charge(0)?;
                 return Ok(EvolutionStatus::Identity);
             }
-            EvolutionStatus::Completed => {}
-            EvolutionStatus::Stopped(EvolutionFailure::StepLimit { limit: 1 })
-                if step.native.segments().len() == 1 => {}
-            EvolutionStatus::Stopped(reason) => return Err(reason),
+        }
+        let native_count = step
+            .native
+            .attempts()
+            .len()
+            .checked_add(step.native.segments().len())
+            .ok_or(ExpressionError::SizeExhausted)?;
+        records.retain(native_count, b)?;
+        if let EvolutionStatus::Stopped(reason) = step.native.status()
+            && !(matches!(reason, EvolutionFailure::StepLimit { limit: 1 })
+                && step.native.segments().len() == 1)
+        {
+            return Err(reason.clone());
         }
         let proof = step.native.segment(0).expect("one certified segment");
         let endpoint = proof.end_enclosure().expect("certified endpoint");

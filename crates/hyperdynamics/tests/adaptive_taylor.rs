@@ -200,7 +200,7 @@ fn exponential_uncertainty_and_generated_endpoint_have_independent_bounds() {
     let end = r.end_enclosure().unwrap().lanes().unwrap()[0]
         .to_rational(&mut arithmetic())
         .unwrap();
-    let (lo, hi) = exp_bounds(Q::from(1) / Q::from(2));
+    let (lo, hi) = exp_bounds(&(Q::from(1) / Q::from(2)), 12);
     assert!(end.contains_point(&lo));
     assert!(end.contains_point(&(hi * Q::from(2))));
     assert!(r.programs().iter().any(|p| p.order() == 3));
@@ -223,7 +223,7 @@ fn exponential_uncertainty_and_generated_endpoint_have_independent_bounds() {
     let end = continued.end_enclosure().unwrap().lanes().unwrap()[0]
         .to_rational(&mut arithmetic())
         .unwrap();
-    let (lo, hi) = exp_bounds(Q::from(3) / Q::from(4));
+    let (lo, hi) = exp_bounds(&(Q::from(3) / Q::from(4)), 12);
     assert!(end.contains_point(&lo));
     assert!(end.contains_point(&(hi * Q::from(2))));
 }
@@ -571,7 +571,7 @@ fn fresh_process_source_request_and_selection_replay() {
             })
             .integrate(req, &mut b);
         assert!(matches!(r.status(), Status::Completed));
-        let (lo, hi) = exp_bounds(Q::from(1) / Q::from(2));
+        let (lo, hi) = exp_bounds(&(Q::from(1) / Q::from(2)), 12);
         let end = r.end_enclosure().unwrap().lanes().unwrap()[0]
             .to_rational(&mut arithmetic())
             .unwrap();

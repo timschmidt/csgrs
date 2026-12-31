@@ -1,5 +1,9 @@
 //! Check complete and stopped fixed-order Taylor evolutions against independent flows and retained proofs.
 #![cfg(feature = "taylor-evolution")]
+/// Rational exponential bounds independent of the field and step algorithms.
+#[path = "support/exponential_oracle.rs"]
+mod exponential_oracle;
+
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::{EvolutionOptions, EvolutionRequest},
@@ -162,13 +166,7 @@ fn exponential_endpoint_is_tighter_than_picard_and_contains_an_independent_serie
     let end = report.end_enclosure().unwrap().lanes().unwrap()[0]
         .to_rational(&mut arithmetic)
         .unwrap();
-    let mut term = Q::from(1);
-    let mut lower = term.clone();
-    for k in 1..=10 {
-        term = term / Q::from(2 * k);
-        lower = lower + &term;
-    }
-    let upper = &lower + (&term / Q::from(22)) / (Q::from(1) - Q::from(1) / Q::from(24));
+    let (lower, upper) = exponential_oracle::exp_bounds(&Q::fraction(1, 2).unwrap(), 10);
     assert!(end.contains_point(&lower));
     assert!(end.contains_point(&upper));
     let widths = report

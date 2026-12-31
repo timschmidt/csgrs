@@ -108,7 +108,7 @@ impl<const N: usize> ReachabilityCell<N> {
     pub fn split_axis(&self) -> Option<usize> {
         self.split_axis
     }
-    /// Last integration attempt for this cell, if one was invoked.
+    /// Index of the last whole-cell evolution for this cell, if one was invoked.
     pub fn last_attempt(&self) -> Option<usize> {
         self.last_attempt
     }
@@ -333,6 +333,27 @@ impl<'a, const N: usize> EndCover<'a, N> {
     }
 }
 
+/// Live search records counted against the shared structural entry limit.
+/// Count native reports when they return, so a failed outer admission still
+/// retains the last native proof without transporting its endpoint.
+struct CoverRecords {
+    /// Cells, whole-cell attempts, acceptance indices, prefix invocations
+    /// and the attempts and segment indices in those native reports.
+    retained: usize,
+    /// Pending indices at this stage, including both children during a split.
+    pending: usize,
+}
+impl CoverRecords {
+    /// Admit the checked sum before extending the retained history.
+    fn retain(&mut self, count: usize, budget: &EnclosureBudget) -> Result<(), ExpressionError> {
+        budget
+            .graph
+            .check_entries(&[self.retained, self.pending, count])?;
+        self.retained += count;
+        Ok(())
+    }
+}
+
 impl<const N: usize> ExpressionField<N> {
     /// Certify a finite endpoint cover by bounded exact initial-state subdivision.
     ///
@@ -344,6 +365,16 @@ impl<const N: usize> ExpressionField<N> {
     /// completed attempt, falling back to the configured maximum step. Other splits
     /// pass on the current cap. Point cells can only refine time. All attempts share
     /// the enclosing budget. Finite limits can stop the search before coverage.
+    ///
+    /// The graph entry limit includes the partition, pending and accepted
+    /// indices, all cell attempts and every native invocation, attempt and
+    /// segment index. An over-limit native report remains inspectable in
+    /// the stopped search. Its endpoint cannot enter the next prefix.
+    ///
+    /// Partition, pending sibling, acceptance and attempt storage failures stop
+    /// preparation. A failed native step reservation stops the recorded cell
+    /// evolution. Both retain the underlying [`ExpressionError::StorageUnavailable`]
+    /// and withhold the whole cover. A split publishes both children together.
     pub fn reach(
         &self,
         request: ReachabilityRequest<N>,
@@ -386,24 +417,27 @@ impl<const N: usize> ExpressionField<N> {
                 required: 1,
             });
         }
-        b.graph.check_entries(&[1])?;
+        let mut records = CoverRecords {
+            retained: 0,
+            pending: 0,
+        };
+        records.retain(1, b)?;
         let initial = copy_state(&r.request.evolution.initial, b)?;
+        b.reserve_record(&mut r.cells)?;
         r.cells.push(new_cell(initial, None, 0));
-        let mut pending = vec![0];
-        while let Some(cell) = pending.pop() {
+        // Only deferred upper siblings need storage. Visit the root, lower
+        // children and time retries directly, before any deferred sibling.
+        let mut pending = Vec::new();
+        let mut next = Some(0);
+        while let Some(cell) = next.take().or_else(|| pending.pop()) {
             b.graph.charge(0)?;
             if r.attempts.len() == r.policy.maximum_evolutions {
                 return Err(ReachabilityFailure::EvolutionLimit {
                     limit: r.policy.maximum_evolutions,
                 });
             }
-            let count = r
-                .attempts
-                .len()
-                .checked_add(1)
-                .ok_or(ExpressionError::SizeExhausted)?;
-            b.graph
-                .check_entries(&[r.cells.len(), count, r.accepted.len(), pending.len()])?;
+            records.pending = pending.len();
+            records.retain(1, b)?;
             b.graph.charge(1)?;
             let request = EvolutionRequest {
                 start: r
@@ -427,7 +461,8 @@ impl<const N: usize> ExpressionField<N> {
                 maximum_halvings: r.policy.evolution.maximum_halvings,
                 maximum_expansions: r.policy.evolution.maximum_expansions,
             };
-            let evolution = transport::integrate_cell(self, request, options, b);
+            b.reserve_record(&mut r.attempts)?;
+            let evolution = transport::integrate_cell(self, request, options, &mut records, b);
             let status = evolution.status().clone();
             let attempt = r.attempts.len();
             r.attempts.push(ReachabilityAttempt { cell, evolution });
@@ -440,9 +475,9 @@ impl<const N: usize> ExpressionField<N> {
                     return Ok(ReachabilityStatus::Empty);
                 }
                 EvolutionStatus::Identity => {
-                    b.graph
-                        .check_entries(&[r.cells.len(), r.attempts.len(), 1])?;
+                    records.retain(1, b)?;
                     b.graph.charge(1)?;
+                    b.reserve_record(&mut r.accepted)?;
                     r.accepted.push(cell);
                     return Ok(ReachabilityStatus::Identity);
                 }
@@ -456,16 +491,9 @@ impl<const N: usize> ExpressionField<N> {
                         != Ordering::Greater;
                     r.cells[cell].diameter = Some(diameter);
                     if fits {
-                        b.graph.check_entries(&[
-                            r.cells.len(),
-                            r.attempts.len(),
-                            r.accepted
-                                .len()
-                                .checked_add(1)
-                                .ok_or(ExpressionError::SizeExhausted)?,
-                            pending.len(),
-                        ])?;
+                        records.retain(1, b)?;
                         b.graph.charge(1)?;
+                        b.reserve_record(&mut r.accepted)?;
                         r.accepted.push(cell);
                         continue;
                     }
@@ -521,15 +549,13 @@ impl<const N: usize> ExpressionField<N> {
                         required: count,
                     });
                 }
-                b.graph.check_entries(&[
-                    count,
-                    r.attempts.len(),
-                    r.accepted.len(),
-                    pending
-                        .len()
-                        .checked_add(2)
-                        .ok_or(ExpressionError::SizeExhausted)?,
-                ])?;
+                // Both child indices are live at publication, even though
+                // the lower one will become the next active cell directly.
+                records.pending = pending
+                    .len()
+                    .checked_add(2)
+                    .ok_or(ExpressionError::SizeExhausted)?;
+                records.retain(2, b)?;
                 b.graph.charge(
                     N.checked_mul(2)
                         .and_then(|n| n.checked_add(2))
@@ -549,10 +575,10 @@ impl<const N: usize> ExpressionField<N> {
                     r.attempts
                         .iter()
                         .rev()
-                        .find(|a| {
-                            a.cell == cell
-                                && matches!(a.evolution.status(), EvolutionStatus::Completed)
-                        })
+                        // Retries of this cell are contiguous. No earlier
+                        // sibling can supply its accepted duration.
+                        .take_while(|a| a.cell == cell)
+                        .find(|a| matches!(a.evolution.status(), EvolutionStatus::Completed))
                         .and_then(|a| a.evolution.segments().next())
                         .and_then(|s| s.evidence().duration())
                         .or(r.policy.evolution.maximum_step.as_ref())
@@ -565,12 +591,14 @@ impl<const N: usize> ExpressionField<N> {
                 right.step_cap = inherited
                     .map(|cap| cap.checked_pow(1, &mut b.arithmetic))
                     .transpose()?;
+                r.cells.try_reserve(2).map_err(ExpressionError::from)?;
+                b.reserve_record(&mut pending)?;
                 r.cells.push(left);
                 r.cells.push(right);
                 r.cells[cell].children = Some(indices);
                 r.cells[cell].split_axis = Some(axis);
                 pending.push(indices[1]);
-                pending.push(indices[0]);
+                next = Some(indices[0]);
             } else {
                 if step_limit {
                     let EvolutionStatus::Stopped(reason) = r.attempts[attempt].evolution.status()
@@ -618,7 +646,7 @@ impl<const N: usize> ExpressionField<N> {
                 b.graph.charge(1)?;
                 r.cells[cell].time_refinements += 1;
                 r.cells[cell].step_cap = Some(half);
-                pending.push(cell);
+                next = Some(cell);
             }
         }
         b.graph.charge(0)?;

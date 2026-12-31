@@ -939,7 +939,8 @@ mod two_rate {
 
     /// Enclose a positive initial interval times exp(−rate·time/64) by reciprocating rational series bounds.
     fn bounds(time: i64, rate: i64, radius: i64) -> (Q, Q) {
-        let (lo, hi) = crate::exponential_oracle::exp_bounds(Q::from(time * rate) / Q::from(64));
+        let (lo, hi) =
+            crate::exponential_oracle::exp_bounds(&(Q::from(time * rate) / Q::from(64)), 12);
         // Reciprocation reverses the positive exp bounds. Scaling by the
         // positive initial interval gives exact independent solution bounds.
         (

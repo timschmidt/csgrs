@@ -1,5 +1,9 @@
 //! Finite-horizon composition and explicit failure of source-bound dyadic steps.
 #![cfg(feature = "field")]
+/// Rational exponential bounds independent of the field and step algorithms.
+#[path = "support/exponential_oracle.rs"]
+mod exponential_oracle;
+
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition, FieldError,
     evolution::*,
@@ -270,15 +274,9 @@ fn time_affine_oscillator_and_riccati_have_independent_analytic_controls() {
     // bound, since successive tail ratios are at most t/10 on this horizon.
     let exp_bounds = |time: &DyadicInterval| {
         let t = rational_point(time);
-        let mut term = Rational::from(1);
-        let mut sum = term.clone();
-        for k in 1..=8 {
-            term = &term * &t / Rational::from(k);
-            sum = &sum + &term;
-        }
-        let tail = term * &t / Rational::from(9) / (Rational::from(1) - t / Rational::from(10));
+        let (sum, upper) = exponential_oracle::exp_bounds(&t, 8);
         enclosure(&sum)
-            .hull(&enclosure(&(sum + tail)), &mut scalar())
+            .hull(&enclosure(&upper), &mut scalar())
             .unwrap()
     };
     for segment in exp_flow.segments() {

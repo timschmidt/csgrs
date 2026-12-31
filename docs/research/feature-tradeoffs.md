@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Reachability history and endpoint transport (30 December 2026)
+
+Keep fallible partition and prefix storage and charge nested native
+reports to the cover's entry limit. Deferring only upper siblings and
+reserving one initial prefix reduced peak storage by 95,919 bytes for
+32 stationary leaves. The median time fell 31.4%. With 16 leaves and
+16 prefixes per cell the peak fell 32 bytes and the median fell 3.7%.
+All [ten paired cases](rustdoc-audit.part-6.md#reachability-history-and-endpoint-transport-30-december-2026)
+retained equal dispatch, budget and endpoint records. Development
+text, data and BSS together shrank 4,116 bytes for the reachability
+example and grew 4,092 bytes for the probe. Recheck longer histories
+when changing the reservation strategy or native report layout.
+
 ### Taylor model tables and derivative lookups (30 December 2026)
 
 Keep fallible model and recurrence tables, degree ranges and shared

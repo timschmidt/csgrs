@@ -1,5 +1,9 @@
 //! Source-bound numerical proposals, independent exact flow controls and failure replay.
 #![cfg(feature = "rk-proposal")]
+/// Rational exponential bounds independent of the field and step algorithms.
+#[path = "support/exponential_oracle.rs"]
+mod exponential_oracle;
+
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     FieldError,
@@ -316,16 +320,10 @@ fn rk_polynomial_stages_and_verified_nonlinear_flows_have_independent_controls()
     certified(&a);
     // Independent positive Taylor series and a geometric tail for exp(1/4).
     let t = Rational::fraction(1, 4).unwrap();
-    let mut term = Rational::one();
-    let mut sum = term.clone();
-    for k in 1..=8 {
-        term = term * &t / Rational::from(k);
-        sum = &sum + &term;
-    }
-    let tail = term * &t / Rational::from(9) / (Rational::one() - &t / Rational::from(10));
+    let (sum, upper) = exponential_oracle::exp_bounds(&t, 8);
     let end = &a.proof().end_enclosure().unwrap().lanes().unwrap()[0];
     contains(end, &sum);
-    contains(end, &(sum + tail));
+    contains(end, &upper);
 
     let affine = field::<1>(&[Expr::int(2) * Expr::anonymous_symbol(T) + Expr::int(3)]);
     let a = affine

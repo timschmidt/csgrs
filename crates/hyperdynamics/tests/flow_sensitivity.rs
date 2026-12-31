@@ -1,5 +1,9 @@
 //! Certified initial-state sensitivity against independent references.
 #![cfg(feature = "flow-sensitivity")]
+/// Rational exponential bounds independent of the field and step algorithms.
+#[path = "support/exponential_oracle.rs"]
+mod exponential_oracle;
+
 use std::sync::Arc;
 
 use hyperdynamics::field::{
@@ -174,15 +178,7 @@ fn segment_times<const N: usize>(r: &EvolutionReport<N>) -> Vec<(Rational, Ratio
 /// bounded together with its successors by a geometric series of ratio t/26.
 fn exp_bounds(t: &Rational) -> (Rational, Rational) {
     assert!(t >= &Rational::zero() && t <= &Rational::one());
-    let mut term = Rational::from(1);
-    let mut sum = term.clone();
-    for k in 1..=24 {
-        term = &term * t / Rational::from(k);
-        sum = &sum + &term;
-    }
-    let tail = term * t / Rational::from(25) / (Rational::from(1) - t / Rational::from(26));
-    let hi = &sum + &tail;
-    (sum, hi)
+    exponential_oracle::exp_bounds(t, 24)
 }
 
 #[path = "support/flow_oracles.rs"]
