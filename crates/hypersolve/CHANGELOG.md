@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve the first work denial during primitive fiber reduction.
+  See the [migration notes](../../docs/MIGRATIONS.md#primitive-fiber-reduction-2027-01-01)
+  for the new result type and the effect on whole fibers.
+
 - Report storage refusal and stopped work during curve substitution.
   Polynomial and rational Bézier reports share one status type.
   See the [migration notes](../../docs/MIGRATIONS.md#curve-substitution-outcomes-2027-01-01).

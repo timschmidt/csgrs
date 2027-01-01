@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Primitive fiber reduction (2027-01-01)
+
+Match `hypersolve::primitive_bivariate_fiber_component_exact` as
+`Result<Option<BivariatePolynomial>, PolynomialProofError>`.
+Use `Ok(Some(equation))` for the normalized residual. A zero input
+or an inconclusive arithmetic proof gives `Ok(None)` and establishes
+no emptiness claim. Propagate `StorageUnavailable` and
+`BudgetExceeded(receipt)` before considering another proof. A new
+work scope can retry from the original equation.
+
+Keep the original for whole fibers. For example, retaining z in
+`(z−1)(z+1+y)` removes the factor `z−1`. Intersecting only the
+residual with `y=0` then finds z=−1 and misses the contact at z=1.
+
 ## Curve substitution outcomes (2027-01-01)
 
 Use `hypersolve::BezierPowerBasisSubstitutionStatus` for both Bézier

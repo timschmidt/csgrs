@@ -243,3 +243,38 @@ fn interpolation_checks_coefficients_beyond_the_sample_sizes() {
         .unwrap();
     assert_eq!(at_one.coefficients(), &[Real::from(-3)]);
 }
+
+/// For 1+av and 2+av the nominal resultant in v is a. At a=0
+/// both leading terms disappear, so the zero of the determinant
+/// supplies no common root. The terminal order still stores 2+av.
+#[test]
+fn simultaneous_degree_drop_requires_replay() {
+    use hypersolve::{
+        BivariatePolynomial as P, TrivariatePolynomialAxis,
+        TrivariatePolynomialSystemSubresultantStatus as SystemStatus,
+        subresultant_trivariate_polynomial_system,
+    };
+    let linear = |constant: i32, slope: i32| {
+        TrivariatePolynomial::new(vec![
+            vec![vec![Real::from(constant)]],
+            vec![vec![Real::zero(), Real::from(slope)]],
+        ])
+    };
+    let coefficients = |slope, order| {
+        let report = subresultant_trivariate_polynomial_system(
+            &linear(1, slope),
+            &linear(2, slope),
+            TrivariatePolynomialAxis::Third,
+            order,
+            Default::default(),
+        );
+        assert_eq!(report.status, SystemStatus::Constructed);
+        report.coefficients
+    };
+    let constant = |n: i32| P::new(vec![vec![Real::from(n)]]);
+    let a = P::new(vec![vec![], vec![Real::one()]]);
+    assert_eq!(coefficients(1, 0), std::slice::from_ref(&a));
+    assert_eq!(coefficients(1, 1), [constant(2), a]);
+    // Specializing the equations first leaves the empty determinant.
+    assert_eq!(coefficients(0, 0), [constant(1)]);
+}

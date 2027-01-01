@@ -20,23 +20,11 @@ use crate::bivariate_arithmetic::*;
 use crate::curve_resultant::{
     BivariatePolynomial, divide_bivariate_for_proof, divide_polynomial_for_proof, zero_grid,
 };
-use crate::curve_resultant::{PolynomialProofError, factor_row};
+use crate::curve_resultant::{PolynomialProofError, checked_factor, factor_row};
 use crate::integer_interpolation::reserved_row;
 use crate::real_interval::strict_real_sign;
 use crate::root_isolation::{copy_row, gcd_for_proof};
 use crate::work_budget::check_work;
-
-/// Poll before touching the coefficients and after the final proof step.
-/// A recorded denial takes precedence even if the proposal was declined
-/// or a scratch reservation failed before the next poll.
-fn checked_factor<T>(
-    propose: impl FnOnce() -> Result<Option<T>, PolynomialProofError>,
-) -> Result<Option<T>, PolynomialProofError> {
-    check_work()?;
-    let result = propose();
-    check_work()?;
-    result
-}
 
 /// Search for a nonzero rational root using divisors of the primitive integer
 /// coefficients. Supply ascending powers with a nonzero constant and leading

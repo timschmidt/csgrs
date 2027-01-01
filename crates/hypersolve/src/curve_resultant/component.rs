@@ -96,7 +96,15 @@ pub(super) fn common_fiber_component_report_from_coefficients(
     }
 
     let component = primitive_common_fiber_component(coefficients, retained_parameter)
-        .map_err(division_failure)?;
+        .map_err(|error| match error {
+            PolynomialProofError::StorageUnavailable => {
+                BivariatePolynomialComponentStatus::StorageUnavailable
+            }
+            PolynomialProofError::BudgetExceeded(_) => {
+                BivariatePolynomialComponentStatus::BudgetExhausted
+            }
+        })?
+        .ok_or(BivariatePolynomialComponentStatus::DivisionFailed)?;
     let (first_reduced, second_reduced) = (
         divide_bivariate_for_proof(first_equation, &component)
             .map_err(|_| BivariatePolynomialComponentStatus::StorageUnavailable)?
@@ -393,7 +401,10 @@ fn divide_bivariate_by_rational_component(
     if !exact_polynomial_is_zero(&remainder) {
         return Err(SturmError::Undecided);
     }
-    bivariate_from_fiber_coefficients(quotient, retained_parameter)
+    Ok(bivariate_from_fiber_coefficients(
+        quotient,
+        retained_parameter,
+    )?)
 }
 
 /// Restore a canonical first-by-second coefficient grid from polynomial coefficients
@@ -401,7 +412,7 @@ fn divide_bivariate_by_rational_component(
 fn bivariate_from_fiber_coefficients(
     fibers: Vec<Vec<Real>>,
     retained_parameter: CurveResultantParameter,
-) -> Result<BivariatePolynomial, SturmError> {
+) -> Result<BivariatePolynomial, TryReserveError> {
     let rows = match retained_parameter {
         CurveResultantParameter::Second => fibers,
         CurveResultantParameter::First => {
@@ -415,52 +426,71 @@ fn bivariate_from_fiber_coefficients(
             coefficients
         }
     };
-    Ok(finish_bivariate(rows)?)
+    finish_bivariate(rows)
 }
 
-/// Remove common retained-variable content from nonzero fiber coefficients and normalize
-/// the leading scalar. Distinguish refused grid, content and division rows
-/// from an unproved quotient or a missing nonzero component.
+/// Divide lifted coefficients by their strict retained-variable GCD.
+/// A missing pivot or an unproved row leaves the candidate open. Poll
+/// after regrouping and before handing the normalized grid to a caller,
+/// including callers that already own the coefficients.
 pub(crate) fn primitive_common_fiber_component(
     mut fibers: Vec<Vec<Real>>,
     retained_parameter: CurveResultantParameter,
-) -> Result<BivariatePolynomial, SturmError> {
-    for fiber in &mut fibers {
-        while fiber.len() > 1 && fiber.last().is_some_and(exact_real_is_zero) {
-            fiber.pop();
-        }
-    }
-    let mut nonzero = fibers
-        .iter()
-        .filter(|fiber| !exact_polynomial_is_zero(fiber));
-    let mut content = copy_row(nonzero.next().ok_or(SturmError::Undecided)?)?;
-    for fiber in nonzero {
-        content = gcd_for_proof(
-            content,
-            copy_row(fiber)?,
-            hyperlimit::PredicatePolicy::STRICT,
-        )?;
-        if exact_unit_polynomial(&content) {
-            break;
-        }
-    }
-    if !exact_unit_polynomial(&content) && !exact_polynomial_is_zero(&content) {
+) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
+    checked_factor(|| {
         for fiber in &mut fibers {
-            if !exact_polynomial_is_zero(fiber) {
-                *fiber = divide_polynomial_for_proof(std::mem::take(fiber), &content)?;
+            while fiber.len() > 1 && fiber.last().is_some_and(exact_real_is_zero) {
+                fiber.pop();
             }
         }
-    }
-    let mut component = bivariate_from_fiber_coefficients(fibers, retained_parameter)?;
-    let (_, _, leading) =
-        leading_bivariate_term(&component.coefficients).ok_or(SturmError::Undecided)?;
-    if leading != Real::one() {
-        let reciprocal = strict_reciprocal(&leading).ok_or(SturmError::Undecided)?;
-        for coefficient in component.coefficients.iter_mut().flatten() {
-            *coefficient *= &reciprocal;
+        let mut nonzero = fibers
+            .iter()
+            .filter(|fiber| !exact_polynomial_is_zero(fiber));
+        let Some(first) = nonzero.next() else {
+            return Ok(None);
+        };
+        let mut content = copy_row(first)?;
+        for fiber in nonzero {
+            crate::work_budget::check_work()?;
+            let Some(gcd) = factor_row(gcd_for_proof(
+                content,
+                copy_row(fiber)?,
+                hyperlimit::PredicatePolicy::STRICT,
+            ))?
+            else {
+                return Ok(None);
+            };
+            content = gcd;
+            if exact_unit_polynomial(&content) {
+                break;
+            }
         }
-    }
-    (!exact_bivariate_is_zero(&component))
-        .then_some(component)
-        .ok_or(SturmError::Undecided)
+        if !exact_unit_polynomial(&content) && !exact_polynomial_is_zero(&content) {
+            for fiber in &mut fibers {
+                if !exact_polynomial_is_zero(fiber) {
+                    crate::work_budget::check_work()?;
+                    let Some(row) =
+                        factor_row(divide_polynomial_for_proof(std::mem::take(fiber), &content))?
+                    else {
+                        return Ok(None);
+                    };
+                    *fiber = row;
+                }
+            }
+        }
+        let mut component = bivariate_from_fiber_coefficients(fibers, retained_parameter)?;
+        crate::work_budget::check_work()?;
+        let Some((_, _, leading)) = leading_bivariate_term(&component.coefficients) else {
+            return Ok(None);
+        };
+        if leading != Real::one() {
+            let Some(reciprocal) = strict_reciprocal(&leading) else {
+                return Ok(None);
+            };
+            for coefficient in component.coefficients.iter_mut().flatten() {
+                *coefficient *= &reciprocal;
+            }
+        }
+        Ok((!exact_bivariate_is_zero(&component)).then_some(component))
+    })
 }

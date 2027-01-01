@@ -636,6 +636,11 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   not itself certify filled regions or general surface intersections; consumers
   retain their own admission and image requirements. The diagnostic graph
   records used in tests are not a native BRep archive format.
+- `primitive_bivariate_fiber_component_exact` removes common factors
+  in the retained parameter and normalizes the residual. Keep the
+  original for whole fibers at roots of those factors. Only
+  `Ok(Some(equation))` supplies a residual. A missing proof, a stopped
+  work scope and a storage refusal are distinct outcomes.
 - The rational root, bivariate square root and bilinear reconstruction
   searches in `exact_factor` return `Ok(None)` when a proposal is
   unavailable. For example, the rational search skips a primitive leading

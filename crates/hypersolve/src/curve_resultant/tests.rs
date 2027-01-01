@@ -2005,8 +2005,9 @@ fn nonrational_resultant_preserves_specialized_degree_drop_identity() {
     }
 }
 
-/// Compare the degree-thirteen interpolation with the binomial resultant at nineteen exact
-/// points, including the two exceptional fibers.
+/// The degree bound is thirteen, but the two leading terms cancel.
+/// Check the surviving signed coefficient and nineteen exact values,
+/// including the two exceptional fibers.
 #[test]
 fn rational_interpolation_preserves_signed_scale_at_degree_drops_on_either_axis() {
     // F=c(t u^7-(t+2)), G=d((t-1)u^6-(t+3)). Coprime exponents
@@ -2048,6 +2049,13 @@ fn rational_interpolation_preserves_signed_scale_at_degree_drops_on_either_axis(
         assert_eq!(report.status, CurveIntersectionResultantStatus::Constructed);
         assert_eq!(report.degree_bound, 13);
         assert!(report.resultant_coefficients.len() <= 14);
+        // The degree-twelve coefficient before scaling is
+        // (−7 + 6·2) − 7·3 = −16 in the difference of the products.
+        assert_eq!(report.resultant_coefficients.len(), 13);
+        assert_eq!(
+            report.resultant_coefficients[12],
+            &orientation * &scale * real(-16)
+        );
         // Nineteen independent values determine the entire polynomial
         // of degree at most 13, including both exceptional fibers.
         for parameter in (-3..=15).map(real) {
@@ -2088,6 +2096,7 @@ fn rational_resultant_preserves_specialized_degree_drop_identity() {
     ]
     .map(real);
     assert_eq!(report.resultant_coefficients.len(), expected.len());
+    assert_ne!(report.resultant_coefficients[0], Real::zero());
     for (coefficient, expected_coefficient) in report.resultant_coefficients.iter().zip(&expected) {
         assert_eq!(
             coefficient * &expected[0],

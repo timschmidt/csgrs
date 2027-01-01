@@ -7992,47 +7992,9 @@ fn reduction_storage_square_free() {
     }
 }
 
-/// Remove z−1 from z¹²−1 + y(z−1) in each storage orientation.
-/// At z=1 the original whole fiber disappears, leaving y+12.
-/// Refuse regrouping and a late quotient row before the retry.
-#[test]
-fn reduction_storage_primitive_fiber() {
-    use hypersolve::{
-        BivariatePolynomial as P, CurveResultantParameter as Axis,
-        primitive_bivariate_fiber_component_exact,
-    };
-    let f = ints(&[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
-    let g = ints(&[-1, 1]);
-    let mut columns = vec![ints(&[0]); 13];
-    columns[0] = ints(&[-1, -1]);
-    columns[1] = ints(&[0, 1]);
-    columns[12] = ints(&[1]);
-    let mut sum = vec![ints(&[1]); 12];
-    sum[0] = ints(&[1, 1]);
-    for (axis, source, expected) in [
-        (Axis::First, P::new(columns), P::new(sum)),
-        (
-            Axis::Second,
-            P::new(vec![f, g]),
-            P::new(vec![vec![Real::one(); 12], ints(&[1])]),
-        ),
-    ] {
-        let project = || primitive_bivariate_fiber_component_exact(&source, axis);
-        assert_eq!(
-            refuse_row::<Real, _>(13, project),
-            Err(SturmError::StorageUnavailable)
-        );
-        assert_eq!(
-            refuse_final_row::<Real, _>(12, project),
-            Err(SturmError::StorageUnavailable)
-        );
-        assert_eq!(project().unwrap(), expected);
-        assert_eq!(
-            primitive_bivariate_fiber_component_exact(&P::new(vec![]), axis),
-            Err(SturmError::Undecided)
-        );
-    }
-}
+/// Preserve work and storage failures while stripping whole fibers.
+#[path = "tensor_sign_storage/primitive_fiber.rs"]
+mod primitive_fiber;
 
 /// Add selected roots of (x−1)¹² to themselves and to the root of
 /// (x−2)⁵. Refuse the copy and derivative on each distinct carrier.

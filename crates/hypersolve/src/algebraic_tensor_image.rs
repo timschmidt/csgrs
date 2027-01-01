@@ -31,7 +31,8 @@ use crate::algebraic_fiber::{
 };
 use crate::classification::{Classification, UncertaintyReason};
 use crate::curve_resultant::{
-    BivariatePolynomial, CurveResultantParameter, primitive_common_fiber_component,
+    BivariatePolynomial, CurveResultantParameter, PolynomialProofError,
+    primitive_common_fiber_component,
 };
 use crate::root_isolation::{
     IntervalOwnership, IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig,
@@ -110,17 +111,19 @@ fn squared_tag_difference_tensor(rank: usize, tag_axis: usize) -> Option<DenseTe
 }
 
 /// Move a nonempty retained-major grid into fiber-major polynomials before
-/// extracting their primitive component. Reject inconsistent grid dimensions.
+/// extracting their primitive component. An inconsistent shape or
+/// unproved component gives `Ok(None)`. Preserve resource failures
+/// so the tagged projection stops before the final norm.
 fn primitive_first_parameter_component_from_flat_rows(
     retained_count: usize,
     fiber_count: usize,
     coefficients: Vec<Real>,
-) -> Result<BivariatePolynomial, SturmError> {
+) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
     if retained_count == 0
         || fiber_count == 0
         || retained_count.checked_mul(fiber_count) != Some(coefficients.len())
     {
-        return Err(SturmError::Undecided);
+        return Ok(None);
     }
     // The tensor is already owned and row-major in [retained, fiber] order.
     // Move its scalars into the primitive component's fiber-major input rather
@@ -328,11 +331,14 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
         *target_count,
         coefficients,
     ) {
-        Ok(primitive) => primitive,
-        Err(SturmError::StorageUnavailable) => {
+        Ok(Some(primitive)) => primitive,
+        Ok(None) => return projection_report(AlgebraicFiberProjectionStatus::Undecided),
+        Err(PolynomialProofError::StorageUnavailable) => {
             return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
         }
-        Err(_) => return projection_report(AlgebraicFiberProjectionStatus::Undecided),
+        Err(PolynomialProofError::BudgetExceeded(_)) => {
+            return projection_report(AlgebraicFiberProjectionStatus::BudgetExhausted);
+        }
     };
     let first_constraint = constraints
         .into_iter()
@@ -1731,16 +1737,18 @@ mod tests {
         );
         let flat = rows.into_iter().flatten().collect();
         assert_eq!(
-            primitive_first_parameter_component_from_flat_rows(3, 4, flat).unwrap(),
-            expected.unwrap()
+            primitive_first_parameter_component_from_flat_rows(3, 4, flat)
+                .unwrap()
+                .unwrap(),
+            expected.unwrap().unwrap()
         );
         assert_eq!(
             primitive_first_parameter_component_from_flat_rows(0, 4, Vec::new()),
-            Err(SturmError::Undecided)
+            Ok(None)
         );
         assert_eq!(
             primitive_first_parameter_component_from_flat_rows(2, 2, vec![Real::one()]),
-            Err(SturmError::Undecided)
+            Ok(None)
         );
     }
 

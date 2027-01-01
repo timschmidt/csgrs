@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Curve resultants and primitive fiber reduction (1 January 2027)
+
+Keep the [work checks during primitive fiber reduction](rustdoc-audit.part-6.md#curve-resultants-and-primitive-fiber-reduction-1-january-2027).
+A cancellation or earlier work denial now prevents publication of
+a reduced equation. The checks preserve the first receipt without
+charging a promotion.
+
+| Completed query | During builds, ns | After builds, ns | Requested bytes per call | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Retain first axis | 37,423 → 37,201 | 37,581 → 37,418 | 2,824 → 2,824 | 1,352 → 1,352 |
+| Retain second axis | 36,994 → 37,021 | 37,064 → 36,850 | 2,536 → 2,536 | 1,304 → 1,304 |
+| Degree twelve, retain second axis | 41,864 → 41,784 | 41,988 → 41,844 | 5,512 → 5,512 | 2,944 → 2,944 |
+| Already primitive | 6,299 → 6,326 | 6,286 → 6,285 | 952 → 952 | 664 → 664 |
+| First axis in an unlimited work scope | 37,588 → 37,458 | 37,603 → 37,474 | 2,824 → 2,824 | 1,352 → 1,352 |
+| First axis then intersect with y=0 | 40,444 → 40,036 | 40,572 → 39,909 | 4,272 → 4,272 | 1,352 → 1,352 |
+
+Arrows compare `c964b1886` with the revised solver. The release probe
+used −2(z−1)(1+z+y) in both axis orders and z¹²−1+y(z−1) for
+the wider grid. All six materialized outcomes matched. Medians
+include dropping the answer and use six samples during builds,
+then ten in alternating order on one logical CPU. Ranges are in
+the [evidence archive](rustdoc-audit.part-6.md#curve-resultants-and-primitive-fiber-reduction-1-january-2027).
+These timings cover successful rational queries only.
+
+Separate 32-call epochs matched in allocations per call (50, 47,
+48, 17, 50, 71), requested and peak live bytes, with no net live
+growth. The development executable grew from 7,417,872 to
+7,421,144 bytes and the solver rlib from 21,642,642 to 21,647,412
+bytes. This comparison excludes shipped binaries, stack usage and
+process memory. Recheck polling costs and cancellation latency
+on longer symbolic row proofs at phase close.
+
 ### Curve substitution and spline basis work scopes (1 January 2027)
 
 Keep [checked curve substitution](rustdoc-audit.part-6.md#curve-substitution-and-spline-basis-work-scopes-1-january-2027).

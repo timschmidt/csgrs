@@ -30297,3 +30297,116 @@ digest `916699dd7760f7070ba5d34bcb9cd946e55ff1cf001ebf5d5b66401b87986244`).
 - Whole-file SHA-256 `crates/hypersolve/src/lib.rs` `2fc6e2a7eed4d67fb101bb3959e5672e06d8bd589404610789cbb3bc981822c6`
 - Whole-file SHA-256 `crates/hyperbrep/src/geometry/surface_point/rational.rs` `04adede52d0c29e95385503b49e89ea1b3d4cbd258944f25976cccc6035d1d6c`
 - Whole-file SHA-256 `crates/hyperbrep/src/error.rs` `9b17306de7db88ee3aebe802230584f4b6bd3a9071f1cd127efdc703de066025`
+
+## Curve resultants and primitive fiber reduction (1 January 2027)
+
+Read [curve elimination](../../crates/hypersolve/src/curve_resultant.rs),
+[its tests](../../crates/hypersolve/src/curve_resultant/tests.rs),
+[primitive interruption cases](../../crates/hypersolve/tests/tensor_sign_storage/primitive_fiber.rs)
+and the [dispatch test](../../crates/hypersolve/tests/primitive_fiber_dispatch.rs).
+Rechecked the changed component, tagged image, factor and tensor test
+sections against the four reviewed parent digests. The shared storage
+harness remains open for whole-file review.
+
+### Failure and API
+
+For P6, P9, P11, P20 and P35–P37, tested finite ragged bivariate grids
+during retained-axis reduction. On `c964b1886`, reducing
+`(z−1)(1+z+y)` returned success inside the callback after either a
+denied promotion or cancellation during regrouping. The outer work
+scope could conceal that stale result. The [migration](../MIGRATIONS.md#primitive-fiber-reduction-2027-01-01)
+covers the direct call. It now shares the factor searches' entry and
+exit checks and preserves the original denial during GCD and division.
+A missing proof, refused row and stopped scope take separate paths
+through implicit component discovery and tagged tensor projection.
+Polls add no promotion charge and place no total bound on a row proof.
+
+The strict GCD uses nonzero coefficient rows in lifted-power order.
+The normalized residual has leading coefficient one in first-then-second
+lexicographic order. Removing content can discard an entire fiber.
+The regression intersects both input and residual with y=0, yielding
+z²−1 and z+1 respectively in either orientation. It also repeats
+reduction, withholds initial and late rows, checks unresolved constants,
+and verifies cancellation at each observed allocation followed by
+fresh retry. All five cases passed in 30 repeated native runs.
+
+### Projection and replay
+
+Checked ascending powers, affine substitutions, common axis factors,
+closed-box saturation, Bézout parity and exact scale restoration,
+Sylvester minors, degree admission, tensor interpolation and cofactor
+lifts. The degree-thirteen bound on the binomial fixture allows a
+cancellation at the top. The degree-twelve coefficient before scaling
+is −16. The test checks it in both directions and retains the nineteen
+independent evaluations. The cubic-pair test also rejects zero scale.
+
+For 1+av and 2+av the nominal determinant is a. At a=0 the original
+equations specialize to distinct nonzero constants and the new
+empty determinant is one. The [tensor regression](../../crates/hypersolve/tests/tensor_resultant_contract.rs)
+checks both results and the terminal order. A candidate still needs
+the selected real branch, domain and original denominator guards.
+Reviewed [Hypercurve replay](../../crates/hypercurve/src/bezier_offset/bivariate_replay.rs)
+through direct equation checks, specialized fibers and cached linear
+lifts. Common factors require both residual equations to retain
+isolated contacts outside the component.
+
+### Selected source replay
+
+Read the [join retention tests](../../crates/hypersolve/tests/selected_polynomial_join_retention.rs)
+and followed their fresh-process handoff. Independent selections of
+the same real cube root remain distinct sources. A shared transported
+generator can be reused without another promotion. The tests check
+the original references separately from cubing the values, reject
+malformed selectors and replay division by a factor that is nonzero
+only on the chosen component before another root selection. All
+thirteen documented tests passed in both native modes. Ten ran
+directly on WASI and three native parents each verified a fresh
+WASI receiver with the expected completion record. Discarded a
+concurrent run missing one receipt while the host builds shared
+a binary path. The rerun copied the driver-enabled parent to its
+own path and compared each WASI record with native output before
+rebuilding the ordinary tests.
+
+### Checks
+
+The [six release queries](feature-tradeoffs.md#curve-resultants-and-primitive-fiber-reduction-1-january-2027)
+matched in exact output and measured allocation counts. Four cold
+and warm direct comparisons matched the parent, with 71 and 69
+dispatches by axis, eight predicates each and no approximation events.
+All twelve solver benchmark trace summaries matched.
+
+With all features and with defaults disabled, respectively, passed
+787/773 Hypersolve units, 471/416 storage tests, 84/82 other integration
+tests, 44 doctests and 45 certification cases per mode. After strengthening
+the two interpolation fixtures, reran 127 relevant units in each mode and on
+WASI. WASI also passed twenty storage and 36 other integration tests.
+Hypercurve passed 462/448 selected cases. The curve resultant fuzz
+target completed 512 coverage-guided AddressSanitizer runs. Formatting,
+affected Clippy, private Rustdoc, release lockfile tests and the 115
+integration digests passed. The owner waived the full workflow sweep.
+
+Checked 2,378 fields, links on 1,113 public and 2,536 private solver
+pages and 1,357/1,692 derived methods. Inspected the rendered proof
+outcomes and specialization limits. Expanded unit pages covered 2,382
+fields and 1,631 derived methods including 100 hidden equality methods
+with separately verified annotations. Checked test documentation for
+787 solver units, 471 storage cases, one dispatch test, eleven tensor
+cases and 3,955 Hypercurve units. All 1,296 block-local declarations
+and 105,645 of 107,731 parsed items had literal docs. Resolved the
+remainder to 2,082 inner module docs and four README inclusions.
+Manual credit applies only to the following file versions.
+
+Local evidence branch `rustdoc-curve-lift-20270101` at
+`7316c40a3a574674e2ab597ef7bc52c1b5c727d6` retains
+`docs/evidence/2027-01-01-curve-lift` (111 files, 327,815 bytes,
+digest `caecf7c582ce281147af01f7bb4fa4dc3cf89109a0d508ef478def3e0743b826`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant.rs` `d7ea1879904bdbdc375f31880669f0214e80ba88be4755b562e9c756042ee84e`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/tests.rs` `8b9322d32bedac62a9c1276de9ac2a0b48b4224980c271f348b3443478df7c0b`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/primitive_fiber.rs` `7be32dbb6d818fa6c81b395df818693f9ecd5f33c53a4ac6a76f0886a11799fe`
+- Whole-file SHA-256 `crates/hypersolve/tests/primitive_fiber_dispatch.rs` `0107e13f56d70d92d1364d223b2777e36955bfe29c6f70aab2bdb19187176c93`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_join_retention.rs` `dfff01ffe8444077def8c13f0486a3a9ce345193e5abbf2884059b5051948d90`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/component.rs` `32b3549ab3dfce5e5e64677a518d27ffbac6451cefbc07a5b20e2f3c2c508868`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_tensor_image.rs` `9222d88460b967e6cb0956a78db64e6e81c8389ccfb4874d063b761722d2752f`
+- Whole-file SHA-256 `crates/hypersolve/src/exact_factor.rs` `4e840896d36bb95674a8b65c687d7b535f4930488546dea327100c1b074b60a2`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_resultant_contract.rs` `b6844c44e1f31e2412c698a6a1ee097203a8c22e039f0a1fdc93b9fdc892cdda`

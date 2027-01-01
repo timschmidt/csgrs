@@ -411,9 +411,10 @@ pub enum TrivariatePolynomialSystemSubresultantStatus {
 ///
 /// Order zero is their resultant. For positive order,
 /// `coefficients[k]` multiplies eliminated-axis power `k`. Scanning orders
-/// upward and signing the coefficient polynomials at a selected retained pair
-/// recovers the first nonzero fiber GCD without constructing a primitive
-/// element for that pair.
+/// upward at a retained pair with unchanged fiber degrees gives a GCD
+/// up to scale at the first nonzero order. If a leading term vanishes,
+/// specialize the original equations and recheck their degrees before
+/// interpreting a zero minor as a common root.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrivariatePolynomialSystemSubresultantReport {
     /// Final construction status.
@@ -1040,10 +1041,12 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
 ///
 /// This is the multiplicity-preserving companion to
 /// [`resultant_trivariate_polynomial_univariate_constraint`].  Order zero is
-/// the ordinary resultant and remains owned by that function.  Higher orders
-/// expose the first nonzero polynomial remainder in a selected algebraic
-/// fiber, allowing a caller to recover its GCD even when the original
-/// incidence has an even-multiplicity root.
+/// the ordinary resultant and remains owned by that function. For
+/// positive orders below the smaller degree, minors keep the global
+/// degrees even at a sample with a vanishing leading coefficient.
+/// At the terminal order return the lower-degree operand, choosing
+/// the monic constraint on a tie. Recheck the specialized degrees
+/// before using a first nonzero order as a fiber GCD.
 /// A work budget charges one promotion before interpolation. The terminal
 /// order reuses an input polynomial without a promotion charge. Degree-limit
 /// admission alone also spends no promotion unit.
@@ -1240,7 +1243,11 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
 /// Nominal eliminated-axis degrees are preserved at every sample, so a
 /// leading coefficient which vanishes only at one grid point does not change
 /// the represented Sylvester minor. Order zero returns the resultant as one
-/// constant coefficient polynomial.
+/// coefficient of eliminated power zero. At positive terminal order
+/// return the lower-degree operand, choosing the second on a tie.
+/// For example, two linear fibers can both specialize to distinct
+/// nonzero constants. Their nominal determinant vanishes there even
+/// though the specialized equations have no common root.
 /// A work budget charges one promotion before interpolation, after degree and
 /// order admission. A terminal-order input polynomial needs no new promotion.
 ///
@@ -1654,8 +1661,10 @@ pub fn resultant_quadrivariate_polynomial_fourth_axis_constraint(
 ///
 /// Together with
 /// [`resultant_quadrivariate_polynomial_fourth_axis_constraint`], scanning
-/// orders from one upward recovers the exact GCD in a selected three-root
-/// coefficient fiber, including an even-multiplicity fourth-axis contact.
+/// positive orders after a vanishing resultant recovers the GCD up
+/// to scale when specialization preserves the fourth-axis degree.
+/// The terminal order returns the lower-degree operand, choosing the
+/// monic constraint on a tie. Recheck degree drops in the source.
 /// A work budget charges one promotion before interpolation. Degree-limit
 /// admission and terminal-order reuse do not spend a promotion unit.
 ///
@@ -2874,9 +2883,9 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
 /// sampled-fiber GCD fast path first interpolates the low-degree GCD after
 /// scaling it by one authored leading coefficient; polynomial content removes
 /// that scale, and exact division of both authored equations is the authority.
-/// Any failed reconstruction falls through to the complete subresultant scan.
-/// This continues through the complete lifted-degree bound rather than
-/// discarding irreducible or multivalued parameter correspondences. Callers
+/// A missed sampled proposal permits the subresultant scan. A work
+/// denial or storage refusal stops both paths. The scan can reach
+/// the smaller lifted degree and retain an implicit correspondence. Callers
 /// can apply the function again to the exact residual pair. A geometry caller
 /// must still replay and decompose the finite real branches as documented by
 /// [`BivariatePolynomialComponentReport`].
@@ -3889,17 +3898,29 @@ pub(crate) fn fiber_coefficient_polynomials(
 /// zeros of the removed content the two equations define the same fiber
 /// roots. A whole fiber supplied by that content can disappear.
 ///
-/// A zero equation or an uncertified division or normalization gives
-/// [`SturmError::Undecided`]. Refused regrouping, GCD, quotient or
-/// reconstruction storage gives [`SturmError::StorageUnavailable`].
+/// The leading term uses lexicographic order with the first exponent
+/// compared first, regardless of which parameter is retained. Keep the
+/// source equation for multiplicities and whole fibers. For a system
+/// requiring the removed factors and residual equations together, use
+/// [`extract_bivariate_polynomial_system_axis_factors`].
+///
+/// A zero equation or an unproved GCD, quotient or normalization gives
+/// `Ok(None)`. A refused coefficient buffer gives
+/// [`PolynomialProofError::StorageUnavailable`]. Poll the shared work
+/// scope before regrouping, between row proofs and before returning.
+/// [`PolynomialProofError::BudgetExceeded`] preserves the first denial,
+/// including cancellation. These polls charge no promotions and do
+/// not bound work within one row proof.
 pub fn primitive_bivariate_fiber_component_exact(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
-) -> Result<BivariatePolynomial, SturmError> {
-    primitive_common_fiber_component(
-        fiber_coefficient_polynomials(polynomial, retained_parameter)?,
-        retained_parameter,
-    )
+) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
+    checked_factor(|| {
+        primitive_common_fiber_component(
+            fiber_coefficient_polynomials(polynomial, retained_parameter)?,
+            retained_parameter,
+        )
+    })
 }
 
 /// Resource failure during a polynomial proof, including Bernstein sign
@@ -3938,6 +3959,18 @@ impl PolynomialProofError {
             PolynomialProofError::StorageUnavailable => UncertaintyReason::StorageUnavailable,
         }
     }
+}
+
+/// Poll before touching the coefficients and after the final proof step.
+/// A recorded denial takes precedence even if the proposal was declined
+/// or a scratch reservation failed before the next poll.
+pub(crate) fn checked_factor<T>(
+    propose: impl FnOnce() -> Result<Option<T>, PolynomialProofError>,
+) -> Result<Option<T>, PolynomialProofError> {
+    crate::work_budget::check_work()?;
+    let result = propose();
+    crate::work_budget::check_work()?;
+    result
 }
 
 /// Keep an unavailable division or GCD row distinct from a declined
