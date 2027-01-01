@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Ordered line restrictions and mixed envelopes (31 December 2026)
+
+Keep [the inherited bounds and extremum proofs](rustdoc-audit.part-6.md#ordered-line-restrictions-and-mixed-envelopes-31-december-2026).
+On a failed coordinate comparison the segment reads two orderings.
+An unresolved curve endpoint box can cost a scan of the line fragments.
+A quadratic can require two derivative signs, a conic another quadratic
+solve, and a box pair up to four scalar comparisons. Three debug
+processes checked 72 reflected and reversed schedules each in
+4.57–4.80 s with peak RSS 8,168 KiB on Linux x86-64.
+
+Ordinary cubic, conic and mixed schedules kept the same dispatch
+counts and full report debug output for both policies. Four alternating
+process pairs of ten repetitions per policy took 117.87–119.96 ms on
+`56e209300` and 119.05–119.60 ms after. Peak RSS was 7,920 KiB on both.
+The segment, line fragment, envelope, separation and mixed report
+remained 504, 912, 416, 72 and 1,272 bytes inline. The six library files
+grew by 93 lines. The development executable grew by 7,008 bytes, its
+`.text` by 3,232 bytes and its disassembly by 638 instructions.
+These concurrent measurements do not establish a general speed
+change or shipped artifact size.
+
 ### Contact root evidence (31 December 2026)
 
 Keep [the equation status and selection check](rustdoc-audit.part-6.md#contact-root-evidence-31-december-2026).

@@ -3686,3 +3686,178 @@ fn cubic_support_and_inverse_rows_retain_their_status() {
         assert_eq!(report.line_fragments.len(), 2);
     }
 }
+
+/// A gap on the y axis separates the boxes even if one x comparison
+/// cannot be decided. Without either proof, keep the refusal.
+#[test]
+fn mixed_independent_axis_gap() {
+    use hyperpath::{
+        LineMixedBezierArrangementError::UndecidablePointEquality,
+        MixedCurveEndpointRelation::Distinct,
+        MixedCurveFragmentSeparationClass::{LeftBelowRightY, RightBelowLeftY},
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let left = QuadraticBezier::new(p(-2, 0), p(-1, 0), p(0, 0));
+        let right =
+            |y| QuadraticBezier::new(Point2::new(hidden_positive(), r(y)), p(1, y), p(3, y));
+        for (pair, gap) in [
+            ([left.clone(), right(2)], LeftBelowRightY),
+            ([right(2), left.clone()], RightBelowLeftY),
+        ] {
+            let report = mixed(&[], &pair, &[], &[], policy).unwrap();
+            assert_eq!(report.fragment_separations.len(), 1);
+            let proof = &report.fragment_separations[0];
+            assert_eq!(proof.class, gap);
+            assert_eq!(proof.endpoint_relations(), Some([[Distinct; 2]; 2]));
+            assert_eq!(report.cell_graph.edges.len(), 2);
+            assert_eq!(report.cell_graph.vertices.len(), 4);
+        }
+        assert_eq!(
+            mixed(&[], &[left.clone(), right(0)], &[], &[], policy).unwrap_err(),
+            hyperpath::LineMixedBezierArrangementError::Quadratic(
+                hyperpath::LineQuadraticBezierArrangementError::UndecidablePointEquality
+            )
+        );
+        let right = RationalQuadraticBezier::new(
+            Point2::new(hidden_positive(), r(0)),
+            p(1, 0),
+            p(3, 0),
+            r(1),
+            policy,
+        )
+        .unwrap();
+        assert_eq!(
+            mixed(&[], &[left], &[], &[right], policy).unwrap_err(),
+            UndecidablePointEquality
+        );
+    }
+}
+
+/// On L(t) = (ht,t) the visits differ by more than h in y but only
+/// h(h + 2⁻²⁰⁴⁸) in x. The source order certifies that tiny displacement.
+/// Direct construction without an incidence proof still has to refuse.
+#[test]
+fn incident_cuts_inherit_the_line_orders() {
+    use hyperpath::{
+        LinePathSegmentError, arrange_line_segments_with_cubic_beziers,
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    use std::cmp::Ordering::Less;
+    for policy in POLICIES {
+        let h = r(2).powi_i64(-350).unwrap();
+        let half = rq(1, 2);
+        let [a, b] =
+            [half.clone(), &half + &h + hidden_positive()].map(|y| Point2::new(&h * &y, y));
+        assert_eq!(
+            hyperlimit::point2_equal(&a, &b, policy).value(),
+            Some(false)
+        );
+        assert_eq!(
+            LinePathSegment::new(a.clone(), b.clone(), policy).unwrap_err(),
+            LinePathSegmentError::PredicateUnresolved
+        );
+        let lines = [LinePathSegment::new(p(0, 0), Point2::new(h, r(1)), policy).unwrap()];
+        let check = |middle: &LinePathSegment, graph: &CurveArrangementCellGraph| {
+            assert_eq!(middle.start(), &a);
+            assert_eq!(
+                hyperlimit::point2_equal(middle.end(), &b, policy).value(),
+                Some(true)
+            );
+            assert_eq!(middle.bounds_min(), &a);
+            assert_eq!(middle.bounds_max(), middle.end());
+            assert_eq!(middle.facts().endpoint_order, [Less, Less]);
+            assert_eq!(middle.facts().axis_aligned, None);
+            assert_eq!(graph.vertices.len(), 4);
+            assert_eq!(graph.edges.len(), 4);
+            assert_eq!(graph.faces.len(), 2);
+            assert!(graph.unresolved_walks.is_empty());
+            assert!(graph.half_edges.iter().all(|h| h.next.is_some()));
+        };
+
+        let m = Point2::new(r(1), half);
+        let q = [QuadraticBezier::new(a.clone(), m.clone(), b.clone())];
+        let c = [CubicBezier::new(
+            a.clone(),
+            m.clone(),
+            Point2::new(r(1) + &b.x - &a.x, b.y.clone()),
+            b.clone(),
+        )];
+        let w = [
+            RationalQuadraticBezier::new(a.clone(), m.clone(), b.clone(), r(1), policy).unwrap(),
+        ];
+        let quadratic = arrange_line_segments_with_quadratic_beziers(&lines, &q, policy).unwrap();
+        assert_eq!(quadratic.line_fragments.len(), 3);
+        check(&quadratic.line_fragments[1].segment, &quadratic.cell_graph);
+        let cubic = arrange_line_segments_with_cubic_beziers(&lines, &c, policy).unwrap();
+        assert_eq!(cubic.line_fragments.len(), 3);
+        check(&cubic.line_fragments[1].segment, &cubic.cell_graph);
+        let conic =
+            arrange_line_segments_with_rational_quadratic_beziers(&lines, &w, policy).unwrap();
+        assert_eq!(conic.line_fragments.len(), 3);
+        check(&conic.line_fragments[1].segment, &conic.cell_graph);
+
+        // Either traversal of the arch can use the same chord. Its
+        // interior leaves the chord box, so the extrema still matter.
+        for curve in [
+            q[0].clone(),
+            QuadraticBezier::new(b.clone(), m.clone(), a.clone()),
+        ] {
+            let report = mixed(&lines, &[curve], &[], &[], policy).unwrap();
+            assert_eq!(report.line_fragments.len(), 3);
+            check(&report.line_fragments[1].segment, &report.cell_graph);
+            let bounds = &report.fragment_envelopes[0];
+            assert_eq!(bounds.x_min, a.x);
+            assert_eq!(bounds.y_min, a.y);
+            assert_eq!(bounds.y_max, b.y);
+            assert_eq!(real_order(&b.x, &bounds.x_max), Less);
+        }
+    }
+}
+
+/// Two arches contribute one cut each to a nearly vertical line.
+/// The conic y(t) = 1 − (1 − b_y)(1 − t)² is strictly increasing
+/// inside the span. A root near the unit limit in power coordinates
+/// must not hide the proof from its homogeneous controls.
+#[test]
+fn merged_line_between_separate_arches() {
+    use hyperpath::{
+        MixedCurveFragmentSeparationClass::LeftBelowRightY,
+        arrange_line_segments_with_mixed_beziers as mixed,
+    };
+    for policy in POLICIES {
+        let h = r(2).powi_i64(-350).unwrap();
+        let half = rq(1, 2);
+        let [a, b] = [half.clone(), half + &h + hidden_positive()].map(|y| Point2::new(&h * &y, y));
+        let end = Point2::new(h, r(1));
+        let lines = [LinePathSegment::new(p(0, 0), end.clone(), policy).unwrap()];
+        let q = [QuadraticBezier::new(p(0, 0), p(1, 0), a.clone())];
+        let w = [RationalQuadraticBezier::new(b.clone(), p(1, 1), end, r(1), policy).unwrap()];
+        let report = mixed(&lines, &q, &[], &w, policy).unwrap();
+        assert_eq!(report.line_fragments.len(), 3);
+        let bridge = &report.line_fragments[1].segment;
+        assert_eq!(bridge.bounds_min(), &a);
+        assert_eq!(bridge.bounds_max(), &b);
+        assert_eq!(
+            bridge.facts().endpoint_order,
+            lines[0].facts().endpoint_order
+        );
+        assert_eq!(report.fragment_envelopes[0].y_max, a.y);
+        assert_eq!(report.fragment_envelopes[1].y_min, b.y);
+        assert_eq!(report.fragment_envelopes[1].y_max, r(1));
+        assert_eq!(report.fragment_separations[0].class, LeftBelowRightY);
+        let graph = &report.cell_graph;
+        assert_eq!(graph.vertices.len(), 4);
+        assert_eq!(graph.edges.len(), 5);
+        assert_eq!(graph.faces.len(), 3);
+        assert_eq!(
+            graph
+                .faces
+                .iter()
+                .filter(|f| f.class == Face::Bounded)
+                .count(),
+            2
+        );
+        assert!(graph.unresolved_walks.is_empty());
+    }
+}

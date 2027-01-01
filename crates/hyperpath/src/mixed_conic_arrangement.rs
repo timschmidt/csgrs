@@ -52,8 +52,7 @@ pub enum LineRationalQuadraticBezierArrangementError {
         /// Input curve index.
         curve: usize,
     },
-    /// A point comparison failed, or the endpoints of a new line
-    /// fragment could not be ordered to construct its bounds.
+    /// Point identity could not be certified while merging visits or vertices.
     UndecidablePointEquality,
     /// Exact tangent ordering around a retained cell vertex was undecidable.
     UndecidableCellOrder {
@@ -535,7 +534,7 @@ pub fn arrange_line_segments_with_rational_quadratic_beziers(
         policy,
     )
     .map_err(line_rational_quadratic_error_from_curve_cell_error)?;
-    let line_fragments = build_line_fragments(&line_breakpoints, policy)?;
+    let line_fragments = build_line_fragments(lines, &line_breakpoints, policy)?;
     let conic_fragments = build_conic_fragments(&conic_breakpoints, curves, policy)?;
     let walk_mode = if conic_events_allow_walks(&events) {
         WalkMode::RetainUnresolved
@@ -1605,9 +1604,11 @@ fn certify_conic_orders(
     Ok(())
 }
 
-/// Convert consecutive distinct projected points to segments. Construction failure maps to
-/// unresolved point equality.
+/// Connect distinct visits in increasing source order. Each pair lies
+/// on the original segment, so its coordinate orders carry over even
+/// when the projected cuts are too close for a direct bound comparison.
 fn build_line_fragments(
+    lines: &[LinePathSegment],
     breakpoints: &[Vec<MixedConicLineArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<MixedConicLineArrangementFragment>, LineRationalQuadraticBezierArrangementError> {
@@ -1627,14 +1628,11 @@ fn build_line_fragments(
                 source_line: window[0].line,
                 start: window[0].clone(),
                 end: window[1].clone(),
-                segment: LinePathSegment::new(
+                segment: lines[window[0].line].forward_restriction(
                     window[0].point.clone(),
                     window[1].point.clone(),
                     policy,
-                )
-                .map_err(|_| {
-                    LineRationalQuadraticBezierArrangementError::UndecidablePointEquality
-                })?,
+                ),
             });
         }
     }

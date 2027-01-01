@@ -155,8 +155,12 @@ them carry no import provenance.
   the entire parameter domain maps to it. An unresolved or rejected
   equation supplies no cuts.
 - Mixed arrangement entry points combine lines with quadratic, rational
-  quadratic, cubic, or all supported Bézier families. For complete
-  subdivisions of simple, nested or disjoint loops, inspect `loop_roles`
+  quadratic, cubic, or all supported Bézier families. Two ordered
+  contacts on one line inherit its coordinate orders even when a
+  direct comparison cannot resolve a small displacement. A matching
+  chord proves endpoint bounds. Curve envelopes also account for
+  interior extrema. For complete subdivisions of simple, nested or
+  disjoint loops, inspect `loop_roles`
   for containment depth and blockers. A horizontal Bézier edge contributes
   no crossings. The witness must still clear its full image, including
   any part that turns back.

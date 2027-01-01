@@ -2890,14 +2890,15 @@ fn quadratic_line_image_monotone(
     Some(nonconstant && (nonnegative || nonpositive))
 }
 
-/// Certify strict traversal in segment coordinates from the two adjacent differences.
-/// A zero at one end is allowed, a constant or reversal is rejected.
-fn quadratic_scalar_image_monotone(controls: &[Real; 3], policy: PredicatePolicy) -> Option<bool> {
-    // The scalar image is a quadratic Bezier in the retained line parameter.
-    // Its derivative has Bernstein controls `2(s1-s0)` and `2(s2-s1)`;
-    // the common-sign test certifies a unique inverse for every admitted
-    // overlap boundary, matching the exact Bernstein sign discipline used by
-    // Farouki and the Yap retained-object model.
+/// Certify strict monotonicity of a quadratic scalar coordinate on
+/// the unit interval. Its derivative has Bernstein controls 2(s₁−s₀)
+/// and 2(s₂−s₁). A common weak sign with at least one nonzero proves
+/// every interior derivative has that strict sign. This both excludes
+/// interior extrema and makes an admitted inverse unique.
+pub(crate) fn quadratic_scalar_image_monotone(
+    controls: &[Real; 3],
+    policy: PredicatePolicy,
+) -> Option<bool> {
     let first = controls[1].clone() - controls[0].clone();
     let second = controls[2].clone() - controls[1].clone();
     let signs = [

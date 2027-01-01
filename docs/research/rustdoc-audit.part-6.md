@@ -24346,3 +24346,92 @@ digest `64a84af5fc59c4bc0c8315480712f6ba9e06a8d57f51ed5a90a9f3014dc52283`).
 - Whole-file SHA-256 `crates/hyperpath/src/mixed_bezier_arrangement.rs` `77e5c4633470887502b71885099594a4a153df99828c7a1ba7c0480772c86388`
 - Whole-file SHA-256 `crates/hyperpath/src/mixed_conic_arrangement.rs` `0024c40bb9a77e86efc5dccadd9ebfc11b537af23cd55664251a14c19ddba47c`
 - Whole-file SHA-256 `crates/hyperpath/src/mixed_cubic_arrangement.rs` `87f56dba68b34dad0e6a767ee177a4c7779d13ad856f4b0d37436379f85941d9`
+
+## Ordered line restrictions and mixed envelopes (31 December 2026)
+
+Reviewed the complete mixed curve scheduler. Refreshed the line segment
+and three line/Bézier schedulers against their changes. Traced the
+intersection, restriction, graph and endpoint order consumers. The
+Bézier predicate and the cell and primitive test files still need
+whole-file review. Hyperpath owns the restrictions, envelopes and pair
+proofs. Hyperlimit supplies the scalar and point decisions (P4, P6,
+P8–P11, P18–P19, P30, P35–P37).
+
+Three integration tests failed on `56e209300` under the original
+`UndecidablePointEquality` diagnosis.
+
+- On L(t) = (ht, t), take h = 2⁻³⁵⁰. The cuts at 1/2 and
+  1/2 + h + 2⁻²⁰⁴⁸ have provably distinct ordinates. With the
+  last term hidden by a trigonometric identity, direct bounds can
+  fail on the abscissas. For two incident points in increasing
+  parameter order their difference is a positive multiple of the
+  line direction. Keep direct comparisons first, then inherit
+  both orders if necessary. Rebuild all facts for the new endpoints.
+  A projection alone supplies no incidence proof. Construction from
+  the two points alone still refuses this case.
+- Quadratic, cubic and unit-weight conic arches now give three
+  line fragments, four vertices, four edges and two faces. A mixed
+  curve can use the box of a line fragment only after proving both
+  endpoint matches, in either traversal. Check interior extrema
+  independently. Reversing the quadratic required an additional
+  derivative proof. Common weak signs with a nonzero Bernstein
+  derivative control exclude an interior extremum.
+- Two arches supply one contact apiece. The merged bridge retains
+  both tiny coordinate displacements. A conic derivative root at
+  the upper limit can defeat power-basis clipping. Retry all
+  interior extrema in the positive ratio t/(1−t). The test checks
+  the gap, the bridge and both bounded faces. A separate pair
+  with an unresolved x gap now uses strict y separation in either
+  order. Without a certified gap the pair still needs all box
+  comparisons. Both the early family and merged refusals are tested.
+
+Reviewed family order and error wrapping, shared line charts and
+walk eligibility, retained support and inverse evidence, arc cardinal
+points, cubic stationary returns and their source parameter maps,
+homogeneous extrema, sibling provenance, repeated corners, outgoing
+turns and the degree argument for quadratic boundary contacts. Mixed
+success still requires the caller's other curve splits. It does not
+prove that siblings are disjoint. The chord search covers matching
+line fragments only. In the horizontal crossing probes, quadratic
+and conic cell order can still fail after successful line construction.
+The cubic cases completed. A diagnostic copy recorded 18 undecided
+quadratic and 18 undecided conic half-plane queries against lines.
+See `trial.rs`, `slope.rs`, `completions.log` and `crossings.log`.
+
+The three regressions recorded no approximate events. The external
+caller checked 72 schedules under independent axis reflections, both
+arch traversals, both policies and three scales. Ordinary dispatch
+rows and complete debug reports matched the parent for four schedules.
+See [the measurements](feature-tradeoffs.md#ordered-line-restrictions-and-mixed-envelopes-31-december-2026).
+
+Passed 836 all-feature Hyperpath tests including doctests, 287 selected
+default tests and 341 each on Rust 1.95 and WASI. Passed formatting,
+all-target Hyperpath Clippy, private docs, README tests, basic and
+schedule examples and 196 benchmark smoke cases. Passed 181 Hypercircuit
+tests, affected Clippy and private docs, and 42 HyperDRC tests.
+Repeated the downstream suites after the quadratic derivative change.
+Four arrangement fuzz drivers passed Clippy and replayed 256 fixed
+inputs each without sanitizer or coverage guidance. Full workflows
+were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived observations. No new upstream run or finding.
+
+Nightly checks covered 1,395 private and 602 public Hyperpath pages,
+1,325 fields, 1,270 private and 1,095 public derived methods, 790
+expanded unit and integration tests, five atlas tests, the benchmark,
+schedule example and 22 fuzz binaries. The hidden unit build still has
+69 generated Eq methods without direct prose. Verified their supplementary
+notes separately. Of 107,038 parsed declarations, 105,029 had literal
+docs, 2,006 resolved to inner modules and three to included READMEs.
+All 1,303 block-local declarations and 115 integration digests passed.
+Whole-file records cover 117 of 120 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-fragments-20261231` at
+`ea3a72a991534cce2414c842cfe08a835e040cd8` retains
+`docs/evidence/2026-12-31-fragments` (149 files, 667,129 bytes,
+digest `a52904a7034f46d33d36009a37ac14d771ec13a5ee154f228cc349773236f191`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/mixed_curve_arrangement.rs` `761ac81d74a7f1f1c378377501068914cc5a0bda7b0981d4aaeb66335ef68976`
+- Whole-file SHA-256 `crates/hyperpath/src/mixed_bezier_arrangement.rs` `e1a4da4bf732c02ceaf20794e8f244d9f4f27d16d9070fcc970a6f7c71ac4ed8`
+- Whole-file SHA-256 `crates/hyperpath/src/mixed_conic_arrangement.rs` `de2dee41964c9a67a9b39801b6dec878ac17f9e7431d5cebf0921080b958d6a1`
+- Whole-file SHA-256 `crates/hyperpath/src/mixed_cubic_arrangement.rs` `8d934568ca70be075c91d4436c7d761f4b4e3750e96a07685e22c74d615a9310`
+- Whole-file SHA-256 `crates/hyperpath/src/segment.rs` `ed280c589c6889ae8724816d85b05892033ea9b856530c0fcc7ef2d3a2405d73`

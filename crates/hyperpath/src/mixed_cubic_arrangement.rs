@@ -60,8 +60,7 @@ pub enum LineCubicBezierArrangementError {
         /// Input curve index.
         curve: usize,
     },
-    /// A point comparison failed, or the endpoints of a new line
-    /// fragment could not be ordered to construct its bounds.
+    /// Point identity could not be certified while merging visits or vertices.
     UndecidablePointEquality,
     /// Exact tangent ordering of incident mixed line/cubic fragments was undecidable.
     UndecidableCellOrder {
@@ -789,7 +788,7 @@ pub fn arrange_line_segments_with_cubic_beziers(
         policy,
     )
     .map_err(line_cubic_error_from_curve_cell_error)?;
-    let line_fragments = build_line_fragments(&line_breakpoints, policy)?;
+    let line_fragments = build_line_fragments(lines, &line_breakpoints, policy)?;
     let cubic_fragments = build_cubic_fragments(&cubic_breakpoints, curves, policy)?;
     let walk_mode = if cubic_events_allow_walks(&events, &exact_algebraic_breakpoint_promotions) {
         WalkMode::RequireAvailable
@@ -2416,9 +2415,11 @@ fn certify_cubic_orders(
     Ok(())
 }
 
-/// Connect consecutive sorted cuts, skipping equal projections. Translate segment
-/// construction failure to an undecided endpoint equality.
+/// Connect distinct visits in increasing source order. Each pair lies
+/// on the original segment, so its coordinate orders carry over even
+/// when the projected cuts are too close for a direct bound comparison.
 fn build_line_fragments(
+    lines: &[LinePathSegment],
     breakpoints: &[Vec<MixedCubicLineArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<MixedCubicLineArrangementFragment>, LineCubicBezierArrangementError> {
@@ -2438,12 +2439,11 @@ fn build_line_fragments(
                 source_line: window[0].line,
                 start: window[0].clone(),
                 end: window[1].clone(),
-                segment: LinePathSegment::new(
+                segment: lines[window[0].line].forward_restriction(
                     window[0].point.clone(),
                     window[1].point.clone(),
                     policy,
-                )
-                .map_err(|_| LineCubicBezierArrangementError::UndecidablePointEquality)?,
+                ),
             });
         }
     }

@@ -66,7 +66,9 @@ pub struct LinePathSegmentFacts {
     pub endpoint_exact: RealExactSetFacts,
     /// Symbolic families present in endpoint coordinates.
     pub symbolic_dependencies: SymbolicDependencyMask,
-    /// Certified comparisons of start against end in x and y order.
+    /// Certified order of start against end in x and y. An arrangement
+    /// can inherit these orders from a segment after proving incidence
+    /// and strictly increasing parameters.
     /// Reversing traversal reverses both comparisons. A collapsed
     /// segment has two ties, even if structural degeneracy is unknown.
     pub endpoint_order: [Ordering; 2],
@@ -111,7 +113,44 @@ impl LinePathSegment {
         policy: PredicatePolicy,
     ) -> Result<Self, LinePathSegmentError> {
         let policy = policy.certified_only();
-        let (bounds_min, bounds_max, endpoint_order) = bounds_for_points(&start, &end, policy)?;
+        let order = coordinate_orders(&start, &end, policy)?;
+        Ok(Self::from_orders(start, end, order, policy))
+    }
+
+    /// Restrict this segment to two certified incident points in strictly
+    /// increasing parameter order. Only arrangement builders with both
+    /// proofs may call this. Projection order alone cannot prove incidence.
+    ///
+    /// Try direct comparisons first. If a small displacement obscures a
+    /// coordinate, use Q − P = (t₂ − t₁)(end − start). The positive factor
+    /// preserves both coordinate orders, including ties. Recompute all
+    /// representation facts from the retained points.
+    pub(crate) fn forward_restriction(
+        &self,
+        start: Point2,
+        end: Point2,
+        policy: PredicatePolicy,
+    ) -> Self {
+        let policy = policy.certified_only();
+        let order = match coordinate_orders(&start, &end, policy) {
+            Ok(order) => order,
+            Err(LinePathSegmentError::PredicateUnresolved) => self.facts.endpoint_order,
+        };
+        Self::from_orders(start, end, order, policy)
+    }
+
+    /// Assemble a closed segment from coordinate orders proved for these
+    /// endpoints, keeping the traversal even when a bound runs backward.
+    fn from_orders(
+        start: Point2,
+        end: Point2,
+        endpoint_order: [Ordering; 2],
+        policy: PredicatePolicy,
+    ) -> Self {
+        let (min_x, max_x) = ordered_pair(&start.x, &end.x, endpoint_order[0]);
+        let (min_y, max_y) = ordered_pair(&start.y, &end.y, endpoint_order[1]);
+        let bounds_min = Point2::new(min_x, min_y);
+        let bounds_max = Point2::new(max_x, max_y);
         let facts = line_segment_facts(
             &start,
             &end,
@@ -120,13 +159,13 @@ impl LinePathSegment {
             endpoint_order,
             policy,
         );
-        Ok(Self {
+        Self {
             start,
             end,
             bounds_min,
             bounds_max,
             facts,
-        })
+        }
     }
 
     /// Return the start point.
@@ -322,9 +361,11 @@ fn line_segment_facts(
         .fold(SymbolicDependencyMask::NONE, |mask, value| {
             mask.union(value.detailed_facts().symbolic.dependencies)
         });
-    let axis_aligned = if same_real(&start.y, &end.y, policy) == Some(true) {
+    let axis_aligned = if same_real(&start.y, &end.y, policy)
+        .unwrap_or(endpoint_order[1] == Ordering::Equal)
+    {
         Some(Axis::X)
-    } else if same_real(&start.x, &end.x, policy) == Some(true) {
+    } else if same_real(&start.x, &end.x, policy).unwrap_or(endpoint_order[0] == Ordering::Equal) {
         Some(Axis::Y)
     } else {
         None
@@ -341,24 +382,18 @@ fn line_segment_facts(
 }
 
 /// Orders x and y independently and propagates the first undecided comparison.
-fn bounds_for_points(
+fn coordinate_orders(
     first: &Point2,
     second: &Point2,
     policy: PredicatePolicy,
-) -> Result<(Point2, Point2, [Ordering; 2]), LinePathSegmentError> {
+) -> Result<[Ordering; 2], LinePathSegmentError> {
     let x_order = compare_reals(&first.x, &second.x, policy)
         .value()
         .ok_or(LinePathSegmentError::PredicateUnresolved)?;
     let y_order = compare_reals(&first.y, &second.y, policy)
         .value()
         .ok_or(LinePathSegmentError::PredicateUnresolved)?;
-    let (min_x, max_x) = ordered_pair(&first.x, &second.x, x_order);
-    let (min_y, max_y) = ordered_pair(&first.y, &second.y, y_order);
-    Ok((
-        Point2::new(min_x, min_y),
-        Point2::new(max_x, max_y),
-        [x_order, y_order],
-    ))
+    Ok([x_order, y_order])
 }
 
 /// Clones the coordinates in increasing order according to the supplied proof.

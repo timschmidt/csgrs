@@ -25,6 +25,7 @@ use crate::arrangement::{
 use crate::bezier::{BezierParameter, CubicBezier, QuadraticBezier, RationalQuadraticBezier};
 use crate::bezier_arrangement::{
     cubic_coordinates, derivative_cubic_real, eval_quadratic_at_real, quadratic_coordinates,
+    quadratic_scalar_image_monotone,
 };
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, WalkMode, arrangement_buffer,
@@ -326,9 +327,11 @@ impl MixedCurveFragmentSeparation {
 /// Exact coordinate extrema used for cross-source separation. Arcs include cardinal points
 /// in the sweep. Bézier fragments include derivative roots in their local unit interval.
 /// Conics use the quotient derivative numerator and require nonzero weight at projection.
-/// When its power equation cannot be solved, the scheduler can certify
-/// interior extrema using the positive ratio `t/(1−t)`. The endpoints
-/// are always evaluated separately. These bounds do not certify area.
+/// A monotonicity proof can exclude interior extrema of a polynomial
+/// quadratic. If solving or clipping a conic derivative fails, the
+/// scheduler can retry in the positive ratio `t/(1−t)`. A certified
+/// chord can supply endpoint bounds. The curve can extend beyond
+/// those bounds. This envelope does not certify area.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MixedCurveFragmentEnvelope {
     /// Non-line fragment in report fragment-index space.
@@ -358,18 +361,11 @@ pub struct LineMixedBezierArrangementFacts {
     pub fragment_exact: RealExactSetFacts,
 }
 
-/// Retained algebraic evidence copied from the line/cubic sub-scheduler.
-///
-/// The bounded mixed scheduler merges native line breakpoints and then builds
-/// one concrete cell graph only from exact `Real` fragments. Cubic support
-/// roots and overlap boundaries may still be represented algebraic objects, so
-/// they are retained here as replay evidence instead of being discarded at the
-/// family boundary. Exact objects and exact predicates
-/// are preserved even when construction is not yet available. The represented
-/// roots and order certificates use the Sturm/Collins-Loos model described by
-/// Collins and Loos, "Real Zeros of Polynomials" (1982), while native cubic
-/// fragments remain Bezier restrictions in the Farouki curve-carrier sense
-/// (*Pythagorean Hodograph Curves*, 2008).
+/// Support equations and axial inverse visits from the cubic scheduler.
+/// See [the events](LineMixedBezierArrangementReport::cubic_events)
+/// for each equation status, including equations with no visits.
+/// Only promoted visits contribute native cuts. The mixed scheduler
+/// can split a cubic further without renumbering these evidence rows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineMixedCubicAlgebraicEvidence {
     /// Same-support line/cubic overlap candidates retained by the cubic scheduler.
@@ -395,26 +391,19 @@ pub struct LineMixedCubicAlgebraicEvidence {
     pub algebraic_overlap_source_spans: Vec<LineCubicBezierAlgebraicOverlapSourceSpan>,
     /// Conservative endpoint coordinate envelopes for overlap-boundary source spans.
     pub algebraic_overlap_endpoint_envelopes: Vec<LineCubicBezierAlgebraicOverlapEndpointEnvelope>,
-    /// Exact rational true-support roots that were promoted into native split parameters.
+    /// Exact support point witnesses that were promoted into native split parameters.
     pub exact_algebraic_breakpoint_promotions:
         Vec<LineCubicBezierExactAlgebraicBreakpointPromotion>,
-    /// Exact rational overlap-boundary roots that were promoted into native split parameters.
+    /// Exact overlap point witnesses that were promoted into native split parameters.
     pub exact_algebraic_overlap_breakpoint_promotions:
         Vec<LineCubicBezierExactAlgebraicOverlapBreakpointPromotion>,
 }
 
-/// Retained algebraic evidence copied from the line/rational-quadratic sub-scheduler.
-///
-/// Rational quadratic same-support overlap boundaries can be nonmonotone in
-/// the affine line image. The conic sub-scheduler therefore retains
-/// homogeneous boundary roots, exact order evidence, and source-span envelopes
-/// without pretending every represented root is a native `Real` breakpoint.
-/// The mixed scheduler keeps that evidence intact across the family merge.
-/// This is the Yap (1997) exact-geometric-computation boundary: preserve
-/// exact replay artifacts and leave unknown construction explicit. The root
-/// isolation/order model follows Collins and Loos (1982), and the rational
-/// curve remains in the homogeneous Farouki (2008) form until a certified
-/// materializer consumes it.
+/// Axial overlap evidence from the conic scheduler. Check the status
+/// on each inverse boundary before interpreting a missing visit.
+/// A nonmonotone span can reach the same endpoint more than once.
+/// Only promoted visits cut the conic. The line already contains
+/// those endpoints.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineMixedRationalQuadraticAlgebraicEvidence {
     /// Same-support line/conic overlap candidates retained by the conic scheduler.
@@ -429,7 +418,7 @@ pub struct LineMixedRationalQuadraticAlgebraicEvidence {
     pub algebraic_source_spans: Vec<LineRationalQuadraticBezierAlgebraicSourceSpan>,
     /// Conservative endpoint coordinate envelopes for retained conic algebraic spans.
     pub algebraic_endpoint_envelopes: Vec<LineRationalQuadraticBezierAlgebraicEndpointEnvelope>,
-    /// Exact rational represented roots that were promoted into native conic split parameters.
+    /// Exact inverse point witnesses that were promoted into native conic split parameters.
     pub exact_algebraic_breakpoint_promotions:
         Vec<LineRationalQuadraticBezierExactAlgebraicBreakpointPromotion>,
 }
@@ -473,9 +462,9 @@ pub struct LineMixedBezierArrangementReport {
     pub line_fragments: Vec<MixedLineArrangementFragment>,
     /// Positive-length explicit-arc fragments from the pairwise exact scheduler.
     pub arc_fragments: Vec<ExplicitArcArrangementFragment>,
-    /// Positive-length quadratic fragments from the pairwise exact scheduler.
+    /// Positive parameter intervals on the input quadratic curves.
     pub quadratic_fragments: Vec<QuadraticBezierRealFragment>,
-    /// Line-induced cubic fragments, further split at certified stationary
+    /// Cubic restrictions, further split at certified stationary
     /// returns to an endpoint and the matching limits of the retraced span.
     /// Breakpoints retain parameters on the input cubic.
     pub cubic_fragments: Vec<CubicBezierRealFragment>,
@@ -519,6 +508,13 @@ pub fn arrange_line_segments_with_mixed_beziers(
 /// An unknown conic or unresolved cubic limits the graph to incidence.
 /// Isolated cubic contacts can enable walks when every possible visit
 /// has a native split. Promoting overlap boundaries alone is insufficient.
+///
+/// Line cuts carry incidence and strict parameter order. When direct
+/// coordinate comparisons fail, a restriction inherits the direction
+/// of its source. For each curve whose endpoint box is undecided,
+/// the scheduler can scan the line fragments for a matching chord.
+/// It still checks interior extrema. A strict gap on either axis
+/// separates two boxes even when another comparison is undecided.
 ///
 /// Family errors keep their source indices. Merging requires decided
 /// line order, equality, coordinate extrema and local directions. Every
@@ -580,9 +576,10 @@ pub fn arrange_line_segments_with_mixed_curves(
     )?;
     sort_and_dedup_line_breakpoints(&mut line_breakpoints, policy)?;
 
-    let line_fragments = build_line_fragments(&line_breakpoints, policy)?;
+    let line_fragments = build_line_fragments(lines, &line_breakpoints, policy)?;
     let mut cubic_fragments = cubic_report.cubic_fragments;
     let fragment_boxes = build_curve_fragment_boxes(
+        &line_fragments,
         &arc_report.arc_fragments,
         &quadratic_report.bezier_fragments,
         &mut cubic_fragments,
@@ -850,9 +847,11 @@ fn sort_and_dedup_line_breakpoints(
     Ok(())
 }
 
-/// Connect adjacent projected visits, skipping equal parameters and mapping failed segment
-/// construction to the point error.
+/// Connect distinct visits in increasing source order. Each pair lies
+/// on the original segment, so its coordinate orders carry over even
+/// when the projected cuts are too close for a direct bound comparison.
 fn build_line_fragments(
+    lines: &[LinePathSegment],
     breakpoints: &[Vec<MixedLineArrangementBreakpoint>],
     policy: PredicatePolicy,
 ) -> Result<Vec<MixedLineArrangementFragment>, LineMixedBezierArrangementError> {
@@ -871,12 +870,11 @@ fn build_line_fragments(
                 source_line: window[0].line,
                 start: window[0].clone(),
                 end: window[1].clone(),
-                segment: LinePathSegment::new(
+                segment: lines[window[0].line].forward_restriction(
                     window[0].point.clone(),
                     window[1].point.clone(),
                     policy,
-                )
-                .map_err(|_| LineMixedBezierArrangementError::UndecidablePointEquality)?,
+                ),
             });
         }
     }
@@ -956,6 +954,7 @@ impl MixedCurveFragmentEnvelope {
 /// stationary cubic returns before assigning final fragment indices.
 /// Indices restart at zero in each family of emitted fragments.
 fn build_curve_fragment_boxes(
+    lines: &[MixedLineArrangementFragment],
     arcs: &[ExplicitArcArrangementFragment],
     quadratics: &[QuadraticBezierRealFragment],
     cubics: &mut Vec<CubicBezierRealFragment>,
@@ -964,20 +963,23 @@ fn build_curve_fragment_boxes(
 ) -> Result<Vec<FragmentBox>, LineMixedBezierArrangementError> {
     let mut boxes = Vec::new();
     for (index, fragment) in arcs.iter().enumerate() {
-        push_arrangement_entry(&mut boxes, box_from_explicit_arc(index, fragment, policy)?)
-            .map_err(mixed_error_from_curve_cell_error)?;
+        push_arrangement_entry(
+            &mut boxes,
+            box_from_explicit_arc(lines, index, fragment, policy)?,
+        )
+        .map_err(mixed_error_from_curve_cell_error)?;
     }
     for (index, fragment) in quadratics.iter().enumerate() {
         push_arrangement_entry(
             &mut boxes,
-            box_from_quadratic_fragment(index, fragment, policy)?,
+            box_from_quadratic_fragment(lines, index, fragment, policy)?,
         )
         .map_err(mixed_error_from_curve_cell_error)?;
     }
     let mut index = 0;
     while index < cubics.len() {
         let fragment = &cubics[index];
-        let (hull, revisit) = box_from_cubic_fragment(index, fragment, policy)?;
+        let (hull, revisit) = box_from_cubic_fragment(lines, index, fragment, policy)?;
         if let Some((endpoint, parameter)) = revisit {
             let parts = split_cubic_return(fragment, endpoint, parameter, policy)?;
             // The replacement has at least one part. Its exact length
@@ -989,6 +991,7 @@ fn build_curve_fragment_boxes(
             // Its two endpoint images therefore give the exact bounds.
             for (offset, part) in parts.iter().enumerate() {
                 let bounds = box_from_endpoints(
+                    lines,
                     MixedCurveFragmentRef::Cubic(index + offset),
                     part.source_curve,
                     [part.curve.start(), part.curve.end()],
@@ -1011,7 +1014,7 @@ fn build_curve_fragment_boxes(
     for (index, fragment) in conics.iter().enumerate() {
         push_arrangement_entry(
             &mut boxes,
-            box_from_conic_fragment(index, fragment, policy)?,
+            box_from_conic_fragment(lines, index, fragment, policy)?,
         )
         .map_err(mixed_error_from_curve_cell_error)?;
     }
@@ -1099,12 +1102,14 @@ fn fragment_separation(
 /// `Arrangement_on_surface_2`; no sampled angle or approximate tessellation is
 /// allowed to shrink the box.
 fn box_from_explicit_arc(
+    lines: &[MixedLineArrangementFragment],
     index: usize,
     fragment: &ExplicitArcArrangementFragment,
     policy: PredicatePolicy,
 ) -> Result<FragmentBox, LineMixedBezierArrangementError> {
     let arc = &fragment.arc;
     let mut hull = box_from_endpoints(
+        lines,
         MixedCurveFragmentRef::ExplicitArc(index),
         fragment.source_arc,
         [arc.start(), arc.end()],
@@ -1138,12 +1143,14 @@ fn box_from_explicit_arc(
 /// Extend the endpoint box by the in-domain stationary points of each coordinate. Reject
 /// unresolved derivative degree, membership or ordering.
 fn box_from_quadratic_fragment(
+    lines: &[MixedLineArrangementFragment],
     index: usize,
     fragment: &QuadraticBezierRealFragment,
     policy: PredicatePolicy,
 ) -> Result<FragmentBox, LineMixedBezierArrangementError> {
     let curve = &fragment.curve;
     let mut hull = box_from_endpoints(
+        lines,
         MixedCurveFragmentRef::Quadratic(index),
         fragment.source_curve,
         [curve.start(), curve.end()],
@@ -1166,6 +1173,7 @@ fn box_from_quadratic_fragment(
 /// such a return requires two distinct stationary parameters on
 /// every varying axis. Reuse the extrema already needed for the box.
 fn box_from_cubic_fragment(
+    lines: &[MixedLineArrangementFragment],
     index: usize,
     fragment: &CubicBezierRealFragment,
     policy: PredicatePolicy,
@@ -1175,6 +1183,7 @@ fn box_from_cubic_fragment(
 > {
     let curve = &fragment.curve;
     let mut hull = box_from_endpoints(
+        lines,
         MixedCurveFragmentRef::Cubic(index),
         fragment.source_curve,
         [curve.start(), curve.end()],
@@ -1324,6 +1333,7 @@ fn split_cubic_return(
 /// form is the standard rational Bezier hodograph relation described by
 /// Farouki, *Pythagorean Hodograph Curves* (2008).
 fn box_from_conic_fragment(
+    lines: &[MixedLineArrangementFragment],
     index: usize,
     fragment: &RationalQuadraticBezierRealFragment,
     policy: PredicatePolicy,
@@ -1331,6 +1341,7 @@ fn box_from_conic_fragment(
     let start = affine_homogeneous_point(&fragment.start_control, policy)?;
     let end = affine_homogeneous_point(&fragment.end_control, policy)?;
     let mut hull = box_from_endpoints(
+        lines,
         MixedCurveFragmentRef::RationalQuadratic(index),
         fragment.source_curve,
         [&start, &end],
@@ -1357,8 +1368,12 @@ fn box_from_conic_fragment(
 }
 
 /// Seed the box from the two endpoint images. Keep the equality
-/// proof before interior extrema can widen either interval.
+/// proof before interior extrema can widen either interval. If a
+/// comparison fails, a line fragment joining these same endpoints
+/// in either direction also proves their bounds and distinctness.
+/// Only the endpoint box transfers. The curve can leave that box.
 fn box_from_endpoints(
+    lines: &[MixedLineArrangementFragment],
     source: MixedCurveFragmentRef,
     owner_index: usize,
     [start, end]: [&Point2; 2],
@@ -1368,14 +1383,32 @@ fn box_from_endpoints(
     let mut x_max = start.x.clone();
     let mut y_min = start.y.clone();
     let mut y_max = start.y.clone();
-    let x = update_min_max(&mut x_min, &mut x_max, &end.x, policy)?;
-    let y = update_min_max(&mut y_min, &mut y_max, &end.y, policy)?;
+    let orders = update_min_max(&mut x_min, &mut x_max, &end.x, policy)
+        .and_then(|x| update_min_max(&mut y_min, &mut y_max, &end.y, policy).map(|y| x && y));
+    let equal_endpoints = match orders {
+        Ok(equal) => equal,
+        Err(error @ LineMixedBezierArrangementError::UndecidablePointEquality) => {
+            let matches = |a, b| {
+                point2_equal(start, a, policy).value() == Some(true)
+                    && point2_equal(end, b, policy).value() == Some(true)
+            };
+            let chord = lines
+                .iter()
+                .map(|line| &line.segment)
+                .find(|line| matches(line.start(), line.end()) || matches(line.end(), line.start()))
+                .ok_or(error)?;
+            Point2 { x: x_min, y: y_min } = chord.bounds_min().clone();
+            Point2 { x: x_max, y: y_max } = chord.bounds_max().clone();
+            false
+        }
+        Err(error) => return Err(error),
+    };
     Ok(FragmentBox {
         source,
         owner_index,
         start: start.clone(),
         end: end.clone(),
-        equal_endpoints: x && y,
+        equal_endpoints,
         start_tangent: Point2::new(Real::zero(), Real::zero()),
         end_tangent: Point2::new(Real::zero(), Real::zero()),
         x_min,
@@ -1406,8 +1439,10 @@ enum Coordinate {
     Y,
 }
 
-/// Return the isolated derivative zero if it lies in the local unit interval. Constant
-/// derivatives need no extra sample.
+/// Include a stationary parameter when the derivative has one isolated
+/// root in the unit interval. If solving or clipping fails, a strict
+/// monotonicity proof still excludes interior extrema. The endpoint
+/// values are already in the box.
 fn quadratic_coordinate_extrema_parameters(
     curve: &QuadraticBezier,
     coordinate: Coordinate,
@@ -1416,16 +1451,26 @@ fn quadratic_coordinate_extrema_parameters(
     let p0 = coordinate_value(curve.start(), coordinate);
     let p1 = coordinate_value(curve.control(), coordinate);
     let p2 = coordinate_value(curve.end(), coordinate);
-    let denominator = p0.clone() - Real::from(2) * p1.clone() + p2;
-    if compare_required(&denominator, &Real::zero(), policy)? == Ordering::Equal {
-        return Ok(Vec::new());
-    }
-    let root = ((p0 - p1) / denominator)
-        .map_err(|_| LineMixedBezierArrangementError::UndecidablePointEquality)?;
-    if real_in_unit_interval(&root, policy)? {
-        Ok(vec![root])
-    } else {
-        Ok(Vec::new())
+    let solve = || {
+        let denominator = &p0 - Real::from(2) * &p1 + &p2;
+        if compare_required(&denominator, &Real::zero(), policy)? == Ordering::Equal {
+            return Ok(Vec::new());
+        }
+        let root = ((&p0 - &p1) / denominator)
+            .map_err(|_| LineMixedBezierArrangementError::UndecidablePointEquality)?;
+        if real_in_unit_interval(&root, policy)? {
+            Ok(vec![root])
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    match solve() {
+        Err(LineMixedBezierArrangementError::UndecidablePointEquality)
+            if quadratic_scalar_image_monotone(&[p0, p1, p2], policy) == Some(true) =>
+        {
+            Ok(Vec::new())
+        }
+        result => result,
     }
 }
 
@@ -1454,7 +1499,8 @@ fn cubic_coordinate_extrema_parameters(
 }
 
 /// Solve N′W − NW′ = 0 after the cubic terms cancel. If the power
-/// equation cannot be decided, retry in the positive parameter ratio.
+/// equation or root membership cannot be decided, retry the whole
+/// coordinate in the positive parameter ratio.
 /// The caller already included both endpoints in the box.
 fn conic_coordinate_extrema_parameters(
     fragment: &RationalQuadraticBezierRealFragment,
@@ -1478,8 +1524,13 @@ fn conic_coordinate_extrema_parameters(
     };
     let mut accepted = Vec::new();
     for root in roots {
-        if real_in_unit_interval(&root, policy)? {
-            accepted.push(root);
+        match real_in_unit_interval(&root, policy) {
+            Ok(true) => accepted.push(root),
+            Ok(false) => {}
+            Err(LineMixedBezierArrangementError::UndecidablePointEquality) => {
+                return conic_interior_extrema_by_ratio(fragment, coordinate, policy);
+            }
+            Err(error) => return Err(error),
         }
     }
     Ok(accepted)
@@ -1718,21 +1769,30 @@ fn update_min_max(
     Ok(lower == Ordering::Equal || upper == Ordering::Equal)
 }
 
-/// Return the first certified strict gap in x then y order. Touching bounds need a corner
-/// test.
+/// A single strict gap excludes every common point. Keep looking
+/// after an undecided comparison. When no gap is proved, require all
+/// four decisions before passing the pair to the contact tests.
 fn boxes_separation_class(
     left: &FragmentBox,
     right: &FragmentBox,
     policy: PredicatePolicy,
 ) -> Result<Option<MixedCurveFragmentSeparationClass>, LineMixedBezierArrangementError> {
-    if is_less(&left.x_max, &right.x_min, policy)? {
-        Ok(Some(MixedCurveFragmentSeparationClass::LeftBeforeRightX))
-    } else if is_less(&right.x_max, &left.x_min, policy)? {
-        Ok(Some(MixedCurveFragmentSeparationClass::RightBeforeLeftX))
-    } else if is_less(&left.y_max, &right.y_min, policy)? {
-        Ok(Some(MixedCurveFragmentSeparationClass::LeftBelowRightY))
-    } else if is_less(&right.y_max, &left.y_min, policy)? {
-        Ok(Some(MixedCurveFragmentSeparationClass::RightBelowLeftY))
+    use MixedCurveFragmentSeparationClass::*;
+    let mut unresolved = false;
+    for (max, min, class) in [
+        (&left.x_max, &right.x_min, LeftBeforeRightX),
+        (&right.x_max, &left.x_min, RightBeforeLeftX),
+        (&left.y_max, &right.y_min, LeftBelowRightY),
+        (&right.y_max, &left.y_min, RightBelowLeftY),
+    ] {
+        match compare_reals(max, min, policy).value() {
+            Some(Ordering::Less) => return Ok(Some(class)),
+            Some(Ordering::Equal | Ordering::Greater) => {}
+            None => unresolved = true,
+        }
+    }
+    if unresolved {
+        Err(LineMixedBezierArrangementError::UndecidablePointEquality)
     } else {
         Ok(None)
     }
@@ -2041,8 +2101,7 @@ fn homogeneous_endpoint_tangent(
     )
 }
 
-/// Test a strict axis gap, propagating uncertainty even if another axis might separate the
-/// boxes.
+/// Require a strict scalar comparison for an extremum or boundary test.
 fn is_less(
     left: &Real,
     right: &Real,
