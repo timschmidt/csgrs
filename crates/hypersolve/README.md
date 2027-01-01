@@ -652,9 +652,11 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   using it as proof.
 - `CandidateCertificationReport` stores counts from replay. Its queries
   inspect the current statuses. `all_satisfied()` requires a nonempty
-  report, consistent totals and a proof for each row. Approximate ball
-  decisions and proposal-only rows remain unresolved. Repeat replay after
-  changing the problem or the candidate.
+  report, consistent totals and a proof for each row. A proof requires a
+  retained signed residual and a verdict compatible with the relation and
+  any recorded sign. A malformed proof establishes neither satisfaction nor
+  violation. Approximate ball decisions and proposal-only rows remain
+  unresolved. Repeat replay after changing the problem or the candidate.
 - `certify_candidate_domains` preflights division, powers, square root,
   logarithm, inverse circular functions, and inverse hyperbolic functions.
   Handle `DomainReportStorageError` before inspecting the report. Each

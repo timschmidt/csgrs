@@ -98,7 +98,8 @@ pub enum CertifiedCandidateStatus {
 }
 
 impl CertifiedCandidateStatus {
-    /// Returns whether exact or filtered evidence proves this row acceptable.
+    /// Whether this status records exact or filtered satisfaction. The enclosing
+    /// report also checks the retained center, relation and any explicit sign.
     /// Approximate ball receipts remain available but do not certify a row.
     pub const fn is_certified_satisfied(&self) -> bool {
         matches!(
@@ -113,7 +114,8 @@ impl CertifiedCandidateStatus {
         )
     }
 
-    /// Returns whether exact or filtered evidence proves this row unacceptable.
+    /// Whether this status records exact or filtered violation. The enclosing
+    /// report also checks the retained center, relation and any explicit sign.
     pub const fn is_certified_violation(&self) -> bool {
         matches!(
             self,
@@ -162,18 +164,52 @@ pub struct CertifiedCandidateRow {
     pub name: Box<str>,
     /// Constraint kind used to interpret the residual.
     pub kind: ConstraintKind,
-    /// Exact signed residual value after inequality normalization.
+    /// Exact residual after negating lower bounds. Point and ball proofs retain
+    /// this center. Evaluation failures and proposal-only rows have no center.
     pub signed_residual: Option<Real>,
     /// Certification status.
     pub status: CertifiedCandidateStatus,
 }
 
+impl CertifiedCandidateRow {
+    /// Read a point or ball verdict only when the retained evidence agrees with the
+    /// relation. Missing centers and contradictory receipts establish neither outcome.
+    /// This checks the shape of the evidence without repeating a scalar sign decision.
+    pub(crate) fn certified_satisfaction(&self) -> Option<bool> {
+        use CertifiedCandidateStatus as Status;
+        use ConstraintKind::{Equality, GreaterOrEqual, GreaterThan, LessOrEqual, Soft};
+
+        self.signed_residual.as_ref()?;
+        match (self.kind, &self.status) {
+            (Equality | Soft, Status::CertifiedZero { .. }) => Some(true),
+            (
+                LessOrEqual | GreaterOrEqual | GreaterThan,
+                Status::CertifiedSatisfiedInequality { .. },
+            ) => Some(true),
+            (kind, Status::CertifiedViolation { sign, .. }) => {
+                (!accepts_normalized_sign(kind, *sign)).then_some(false)
+            }
+            (
+                kind,
+                Status::BallSign {
+                    sign,
+                    certainty: Certainty::Exact | Certainty::Filtered,
+                    satisfied,
+                },
+            ) => (*satisfied == accepts_normalized_sign(kind, *sign)).then_some(*satisfied),
+            _ => None,
+        }
+    }
+}
+
 /// Replay of active rows in source order, with counts derived from their statuses.
 ///
 /// Counters summarize the original replay. Queries inspect the current row
-/// statuses in linear time at worst. They cannot detect a changed expression,
-/// revalidate a supplied proof or recover a missing constraint. Replay the
-/// candidate again after editing the problem or its bindings.
+/// statuses in linear time at worst. A proof requires a retained residual, a
+/// compatible relation and agreement with any sign in the status. Queries
+/// cannot detect a changed expression, revalidate a supplied proof or recover
+/// a missing constraint. Replay the candidate again after editing the problem
+/// or its bindings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CandidateCertificationReport {
     /// Per-active-row certification results.
@@ -228,22 +264,28 @@ impl CandidateCertificationReport {
     /// consistent satisfaction, violation, uncertainty and failure counts.
     pub fn all_satisfied(&self) -> bool {
         !self.rows.is_empty()
-            && self.certified_satisfied_rows == self.rows.len()
+            && self.satisfaction_counts_match()
+            && self
+                .rows
+                .iter()
+                .all(|row| row.certified_satisfaction() == Some(true))
+    }
+
+    /// Compare totals with the current row count, including an empty replay.
+    /// Each consumer must also check the proofs while visiting its rows.
+    pub(crate) fn satisfaction_counts_match(&self) -> bool {
+        self.certified_satisfied_rows == self.rows.len()
             && self.certified_violation_rows == 0
             && self.bounded_unknown_rows == 0
             && self.lossy_adapter_only_rows == 0
             && self.replay_failure_rows == 0
-            && self
-                .rows
-                .iter()
-                .all(|row| row.status.is_certified_satisfied())
     }
 
     /// A violation needs a current row with exact or filtered evidence.
     pub fn has_certified_violation(&self) -> bool {
         self.rows
             .iter()
-            .any(|row| row.status.is_certified_violation())
+            .any(|row| row.certified_satisfaction() == Some(false))
     }
 
     /// Require at least one unresolved row. Every other current row must
@@ -254,7 +296,7 @@ impl CandidateCertificationReport {
         for row in &self.rows {
             if row.status.is_unknown() {
                 unresolved = true;
-            } else if !row.status.is_certified_satisfied() {
+            } else if row.certified_satisfaction() != Some(true) {
                 return false;
             }
         }
@@ -441,26 +483,33 @@ pub(crate) fn apply_residual_ball(
             certainty,
             ..
         }) => {
-            let (sign, satisfied) = match sign {
-                Sign::Zero => (RealSign::Zero, row.kind != ConstraintKind::GreaterThan),
-                Sign::Positive => (RealSign::Positive, false),
-                Sign::Negative => (
-                    RealSign::Negative,
-                    matches!(
-                        row.kind,
-                        ConstraintKind::LessOrEqual
-                            | ConstraintKind::GreaterOrEqual
-                            | ConstraintKind::GreaterThan
-                    ),
-                ),
+            let sign = match sign {
+                Sign::Zero => RealSign::Zero,
+                Sign::Positive => RealSign::Positive,
+                Sign::Negative => RealSign::Negative,
             };
             CertifiedCandidateStatus::BallSign {
                 sign,
                 certainty,
-                satisfied,
+                satisfied: accepts_normalized_sign(row.kind, sign),
             }
         }
     };
+}
+
+/// Undo the sign reversal in [`normalize_residual`] before applying the raw relation.
+/// Both strict and inclusive lower bounds use a negated residual.
+fn accepts_normalized_sign(kind: ConstraintKind, sign: RealSign) -> bool {
+    let raw = match (kind, sign) {
+        (ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan, RealSign::Negative) => {
+            RealSign::Positive
+        }
+        (ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan, RealSign::Positive) => {
+            RealSign::Negative
+        }
+        _ => sign,
+    };
+    kind.accepts_sign(raw)
 }
 
 /// Negate a lower-bound residual so every inequality's feasible interior has negative sign.

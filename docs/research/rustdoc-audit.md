@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,933 Rust files match explicit versions and 1,811
+At this checkpoint 1,935 Rust files match explicit versions and 1,810
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66952,6 +66952,9 @@ The [sketch review](rustdoc-audit.part-6.md#sketch-benchmark-results-and-workpla
 covers timed sketch outcomes, replay and workplane projection.
 The [form review](rustdoc-audit.part-6.md#sketch-proof-forms-1-january-2027)
 covers all typed sketch builders and the missing extraction families.
+The [replay review](rustdoc-audit.part-6.md#candidate-replay-evidence-1-january-2027)
+covers retained point and ball evidence, fixture validation and the
+substitution consistency tests.
 Continue with the remaining sketch module, smoke tests, storage harness
 and certification driver.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)

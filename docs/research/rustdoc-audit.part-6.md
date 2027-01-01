@@ -29262,3 +29262,64 @@ digest `19a2ca4636298277bd9758bd25d4b598a0a4cd19e073b68bde5f72bcc45f120d`).
 
 - Whole-file SHA-256 `crates/hypersolve/src/sketch_builders.rs` `4ef067ab89c6aac97f9be84bf3f47474dcbdb319e384d32f781fb80c32a7a582`
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_residual_forms.rs` `6cb403f9274fb1e95d00b058a1bb92b5afd3497f055c206beea4165b52a55469`
+
+## Candidate replay evidence (1 January 2027)
+
+The [candidate report](../../crates/hypersolve/src/certification.rs)
+owns the interpretation of retained point and ball decisions. P6,
+P8–P11 and P19 require a distinction between proof, uncertainty and
+failure. On `934ddef4e`, all six
+[regressions](../../crates/hypersolve/tests/sketch_diagnostics.rs)
+failed. Removing a residual or exchanging an equality proof and an
+inequality proof preserved success. A violation could carry a feasible
+sign. A ball flag could contradict its sign. A missing center beside
+an undecided row still gave an uncertainty-only verdict. An empty
+[fixture](../../crates/hypersolve/src/sketch_fixtures.rs) accepted
+a nonzero count.
+
+The report now requires a center and a proof compatible with the
+relation. For a lower bound it reverses the normalized sign before
+testing the raw relation. A zero violates strict positivity. Fixture
+checks compare counts even for the entity catalog and check each
+active proof as they match its index, name and kind. An inconsistent
+receipt supplies neither verdict. Status-only queries still describe
+the tag in isolation. These checks cannot authenticate a replacement
+expression, scalar or binding. Replay after an edit.
+
+Read the four files below in full. The
+[substitution suite](../../crates/hypersolve/tests/substitution_consistency.rs)
+checks raw signs after eliminating equal variables, directed ambiguity,
+undecided offsets, conflicting equations, class application and cold
+dispatch. The new tests exercise the same five relations at −1, 0
+and 1 with point and zero-radius ball receipts under both ball policies.
+On a disposable parent copy, replacing direct handle operands singly
+and together gave 331 distinct missing-input cases across 81 sketch
+kinds. Extraction and lowering agreed on diagnostics and produced no
+forms or residuals. This does not cover every nested reference or
+complete the manual sketch module review.
+
+All features and no default features together passed 2,302 Hypersolve
+test executions including doctests and the substitution suite. Both
+runs passed 188 filtered Criterion cases each. Twelve all-feature
+dispatch summaries matched the parent. The 53 sketch fuzz drivers
+compiled. No fuzz campaign ran. The selected Hyperpath suites and
+library passed 115 tests. See [validation costs](feature-tradeoffs.md#candidate-replay-evidence-1-january-2027)
+for the measured overhead of stricter checks.
+
+Formatting, targeted Clippy, release lockfiles and private documentation
+passed. The paired library checks covered 2,352 fields, 1,095 public
+pages and 2,486 private pages, including generated method checks.
+Expanded test inventories covered six diagnostics, seven substitution
+and 220 smoke tests. The workspace scan found literal documentation
+on all 1,299 block-local declarations. The broader inventory resolved
+2,065 module introductions and four included guides separately.
+
+Local evidence branch `rustdoc-diagnostics-20270101` at
+`b4c7e3bbb662512a536265769ae05b3553a11b1b` retains
+`docs/evidence/2027-01-01-diagnostics` (64 files, 232,873 bytes,
+digest `56539b9720b1e2ddf2c5adcc030096d4903e23997c7319dfe7707d571f44e000`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/certification.rs` `f89e5869132e568e7bbb17ff6f9cbef38005db13bf4d0e01238cf9abd78e3116`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_fixtures.rs` `919ef1a2239ec9ea68ebd1fed265a34e3c52a453cb876a33784f9e70e95b0661`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_diagnostics.rs` `a08312ad65582f9e4c173c1664faabbe5811568ea1128c2e684a4c6a59ce6723`
+- Whole-file SHA-256 `crates/hypersolve/tests/substitution_consistency.rs` `c3808106d3b6e9632e6462fc115c75abe523432c4fc82034b451b9c6bcec2352`

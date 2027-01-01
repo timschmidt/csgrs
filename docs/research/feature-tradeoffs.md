@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Candidate replay evidence (1 January 2027)
+
+Keep the [row checks](rustdoc-audit.part-6.md#candidate-replay-evidence-1-january-2027).
+A fixture can have the expected row count while carrying a proof for
+the wrong relation. Check each proof when matching it to its source.
+A separate pass took 107.5 ns on the planar fixture. The combined
+pass took 81.1 ns. Forcing an inline hint offered no consistent gain
+across the catalog. Revisit if repeated validation becomes a bottleneck.
+
+| Prepared fixture | Median ns before → after |
+| --- | ---: |
+| Entity catalog | 4.2 → 6.0 |
+| Seven planar rows | 79.2 → 81.1 |
+| Spatial coincidence | 36.6 → 37.8 |
+| Workplane symmetry | 66.6 → 72.2 |
+| Arc and line tangency | 78.8 → 100.5 |
+| Oriented angle | 28.6 → 30.1 |
+
+These are six alternating samples per version of 500,000 calls to
+`is_certified_fixture` on one pinned CPU in release mode without default
+features. Construction and replay precede timing. Separate 32-call runs
+recorded zero allocation requests on both versions. The development
+executable grew from 7,782,192 to 7,782,576 bytes and its text section
+from 2,880,187 to 2,880,435 bytes. No shipped artifact was measured.
+
 ### Sketch proof forms (1 January 2027)
 
 Keep [the single-constraint extraction path](rustdoc-audit.part-6.md#sketch-proof-forms-1-january-2027)

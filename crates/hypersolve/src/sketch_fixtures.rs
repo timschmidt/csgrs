@@ -65,13 +65,15 @@ impl SketchCompatibilityReplayReport {
     /// Check generated row indices against the lowered problem and match each active
     /// constraint, in source order, to a satisfied replay row with its label and kind.
     /// A nonempty fixture requires at least one active proof. The entity-only fixture
-    /// accepts an empty lowering and replay. This checks the supplied reports. After
+    /// accepts an empty lowering and replay with zero counts. Each proof needs its
+    /// signed residual and a verdict consistent with its relation and recorded sign. After
     /// changing expressions or candidate bindings, replay the fixture to obtain fresh proofs.
     pub fn is_certified_fixture(&self, expected_generated_rows: usize) -> bool {
         let constraints = &self.lowering.problem.constraints;
         if self.lowering.rows.len() != expected_generated_rows
             || constraints.len() != expected_generated_rows
-            || (expected_generated_rows > 0 && !self.certification.all_satisfied())
+            || (expected_generated_rows > 0 && self.certification.rows.is_empty())
+            || !self.certification.satisfaction_counts_match()
         {
             return false;
         }
@@ -88,7 +90,7 @@ impl SketchCompatibilityReplayReport {
                     proof.constraint_index == index
                         && proof.name.as_ref() == constraint.name
                         && proof.kind == constraint.kind
-                        && proof.status.is_certified_satisfied()
+                        && proof.certified_satisfaction() == Some(true)
                 })
             {
                 return false;

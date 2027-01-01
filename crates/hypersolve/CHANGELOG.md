@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Reject missing residuals and contradictory point or ball proofs in
+  candidate replay queries and sketch fixture checks. Empty fixture
+  replays must have zero counts.
 - Extract proof forms for the remaining sketch relations, including
   planar direction and metric guards, reflections and soft objectives.
   Update [form and status matches](../../docs/MIGRATIONS.md#sketch-residual-form-coverage-2027-01-01).
