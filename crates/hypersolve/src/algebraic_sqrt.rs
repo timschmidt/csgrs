@@ -1,10 +1,10 @@
 //! Exact signed square-root images of represented real algebraic roots.
 //!
-//! If `P(alpha)=0` and `beta^2=alpha`, then `P(beta^2)=0`. The selected
-//! source isolator maps monotonically onto one nonnegative square-root
-//! interval; reflecting that interval selects the negative sheet. This keeps
-//! the defining polynomial and branch interval exact without sampling a
-//! primitive approximation.
+//! For a positive root α of P, both signed images satisfy P(y²) = 0.
+//! The mapped source interval selects one sign. Reflection reverses
+//! endpoint ownership, so first separate any roots on its boundary.
+//! A stored point α allows the smaller equation y² − α, or a linear
+//! equation when the signed image itself is recognized as rational.
 
 use std::cmp::Ordering;
 
@@ -55,7 +55,7 @@ pub enum AlgebraicRootSquareRootStatus {
 /// Exact construction report for `branch*sqrt(alpha)`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicRootSquareRootReport {
-    /// Requested signed radical branch.
+    /// Requested branch, preserved even for an invalid index.
     pub branch: i8,
     /// Final construction status.
     pub status: AlgebraicRootSquareRootStatus,
@@ -69,12 +69,17 @@ pub struct AlgebraicRootSquareRootReport {
 
 /// Constructs the exact represented value `branch*sqrt(alpha)`.
 ///
-/// `branch` is `-1`, `0`, or `1`. A zero radicand canonicalizes every branch
-/// to the exact zero root. Nonzero branch zero is rejected rather than used as
-/// approximate construction evidence. Every construction predicate is
-/// evaluated under `STRICT`; approximate equality is a terminal decision
-/// policy and never selects a square-root image. If a one-root interval straddles
-/// zero, a strict Sturm count can select the negative or positive half.
+/// Requires a saved admission and strict replay of the current payload.
+/// For an interval without a point witness the caller supplies the
+/// [isolation proof](AlgebraicRootRepresentation::has_valid_local_evidence).
+/// A positive-width source owns `(lower, upper]`. A strict Sturm count
+/// can select a half when the interval straddles zero.
+///
+/// The permitted branches are `-1`, `0` and `1`. A zero radicand maps to
+/// the canonical zero point for all three. A negative radicand has no
+/// real image. A positive radicand requires branch `-1` or `1`. Only
+/// certified predicates under `STRICT` select a branch. A successful
+/// image keeps the source constraint, symbol and interval identifiers.
 /// For a negative branch, coincident source bounds map to one point. A
 /// positive-width interval may need refinement to exclude a foreign endpoint.
 ///
@@ -264,10 +269,12 @@ fn construct_signed_square_root(
         validate_algebraic_root_representation(&representation, PredicatePolicy::STRICT);
     if !representation.is_valid() {
         return AlgebraicRootSquareRootReport {
-            branch,
-            status: AlgebraicRootSquareRootStatus::InvalidTransformedEvidence,
             representation: Some(representation),
-            message: Some("square-root image evidence did not validate".to_owned()),
+            ..report(
+                branch,
+                AlgebraicRootSquareRootStatus::InvalidTransformedEvidence,
+                "square-root image evidence did not validate",
+            )
         };
     }
     AlgebraicRootSquareRootReport {

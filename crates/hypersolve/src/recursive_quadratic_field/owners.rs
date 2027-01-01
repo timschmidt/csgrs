@@ -53,8 +53,8 @@ impl RecursiveQuadraticField {
             let witness = if let Some(point) = source.exact_point_witness() {
                 Some(point.clone())
             } else {
-                decided!(coefficient_storage(
-                    crate::algebraic_tensor_image::selected_root_compaction(source).transpose()
+                decided!(Classification::from(
+                    crate::algebraic_tensor_image::selected_root_compaction(source)
                 ))
                 .and_then(|root| root.exact_point_witness().cloned())
             };

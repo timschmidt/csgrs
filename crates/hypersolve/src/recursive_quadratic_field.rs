@@ -3531,8 +3531,8 @@ pub fn recursive_quadratic_source_union(
     let mut second_axes = decided!(coefficient_storage(reserved_row(second.len())));
     for (row, axes) in [(first, &mut first_axes), (second, &mut second_axes)] {
         for source in row {
-            let compact = decided!(coefficient_storage(
-                crate::algebraic_tensor_image::selected_root_compaction(source).transpose()
+            let compact = decided!(Classification::from(
+                crate::algebraic_tensor_image::selected_root_compaction(source)
             ));
             if crate::work_budget::exhaustion().is_some() {
                 return Classification::Uncertain(UncertaintyReason::BudgetExhausted);

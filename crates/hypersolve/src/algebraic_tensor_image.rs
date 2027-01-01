@@ -10,6 +10,13 @@
 //! Construction is always `STRICT`.  `APPROXIMATE_512` is a terminal equality
 //! policy and is deliberately absent from this API.
 
+mod compaction;
+
+/// Seek a strictly verified point on a linear or quadratic factor.
+///
+pub use compaction::compact_algebraic_root_low_degree_witness;
+pub(crate) use compaction::selected_root_compaction;
+
 use hyperlimit::{PredicatePolicy, compare_reals};
 use hyperreal::Real;
 
@@ -78,7 +85,7 @@ pub struct AlgebraicTensorImageReport {
     pub failed_elimination: Option<TensorConstraintResultantReport>,
     /// Resulting represented image, or failed final validation evidence.
     pub representation: Option<AlgebraicRootRepresentation>,
-    /// Compact diagnostic reason.
+    /// Diagnostic text when available. Checked row refusals may omit it.
     pub message: Option<String>,
 }
 
@@ -170,7 +177,9 @@ fn primitive_first_parameter_component_from_flat_rows(
 /// [`AlgebraicFiberProjectionStatus::StorageUnavailable`].
 /// This includes a square or sum whose dense grid exceeds host capacity.
 /// The same status covers the final transpose and primitive
-/// component extraction, including content removal. An inconclusive
+/// component extraction, including content removal. When the first
+/// constraint has repeated factors, the final norm reuses its square-free
+/// equation after replaying the original selector against that equation. An inconclusive
 /// arithmetic proof remains `Undecided`.
 pub fn project_selected_tensor_fiber_via_tagged_norm(
     relation: &DenseTensorPolynomial,
@@ -333,7 +342,9 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
             interval_index: source.interval_index,
             polynomial_coefficients: first_constraint,
             interval: source.interval.clone(),
-            validation: source.validation.clone(),
+            // Replay uses only the new polynomial and the selector.
+            // Never copy a saved diagnostic into this temporary.
+            validation: AlgebraicRootValidationReport::valid(),
         };
         root.validation = validate_algebraic_root_representation(&root, PredicatePolicy::STRICT);
         if !root.is_valid() {
@@ -363,339 +374,6 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
     projection
 }
 
-/// Retains an exact scalar witness for a selected linear or quadratic root,
-/// or an exactly proved low-degree factor of a higher-degree polynomial.
-///
-/// Low-degree roots come directly from the coefficients, independent of the
-/// isolating interval's width. A higher-degree source with a retained rational
-/// point can use it directly after strict replay. Otherwise approximation proposes
-/// a rational linear or quadratic factor. Exact incidence or monic division
-/// and STRICT interval validation prove it. A floating screen may miss a
-/// factor, so absence of a witness cannot establish irreducibility.
-/// Quadratic proposals use both zero and the polynomial
-/// root mean as their center, retaining translated factors without expansion.
-/// A validated genuinely rational witness retains its monic linear equation
-/// so later quotient reduction can eliminate that selected source entirely.
-///
-/// Direct candidates and proposal centers need at most two slots. No
-/// candidate list is allocated. This optional optimization returns `None`
-/// when the evidence, search or output row is unavailable. The source
-/// remains authoritative and may be retried. Scalar arithmetic, validation
-/// and higher-degree factor tests can still allocate.
-pub fn compact_algebraic_root_low_degree_witness(
-    root: &AlgebraicRootRepresentation,
-) -> Option<AlgebraicRootRepresentation> {
-    selected_root_compaction(root)?.ok()
-}
-
-/// Propose one validated compact description. Absence means no witness
-/// was selected. Once selected, failure to reserve its equation must stay
-/// observable to callers that compare compact representations for identity.
-/// Optional scalar shortcuts can continue using the original equation.
-pub(crate) fn selected_root_compaction(
-    root: &AlgebraicRootRepresentation,
-) -> Option<Result<AlgebraicRootRepresentation, std::collections::TryReserveError>> {
-    if !root.is_valid() || root.polynomial_coefficients.len() < 2 {
-        return None;
-    }
-    // Candidate selection relies on a STRICT isolating interval. Prove it
-    // only once a proposed witness exists: for high-degree roots without a
-    // low-degree factor that validation dominates, and no proposal is used
-    // before it succeeds.
-    let strictly_valid = std::cell::OnceCell::new();
-    let strictly_valid = || {
-        *strictly_valid.get_or_init(|| {
-            validate_algebraic_root_representation(root, PredicatePolicy::STRICT).status
-                == AlgebraicRootValidationStatus::Valid
-        })
-    };
-    if root.polynomial_coefficients.len() > 3
-        && let Some(point) = root
-            .exact_point_witness()
-            .filter(|point| point.exact_rational_ref().is_some())
-    {
-        if !strictly_valid() {
-            return None;
-        }
-        let factor = [-point, Real::one()];
-        return compact_selected_root_from_candidates(root, &factor, [point.clone()]);
-    }
-    let direct = (|| match root.polynomial_coefficients.as_slice() {
-        [constant, linear] => Some(((-constant / linear).ok()?, None)),
-        [constant, linear, quadratic] => {
-            let center = (-linear / (Real::from(2) * quadratic)).ok()?;
-            let radius = (&center * &center - (constant / quadratic).ok()?)
-                .sqrt()
-                .ok()?;
-            Some((&center - &radius, Some(center + radius)))
-        }
-        _ => None,
-    })();
-    if let Some((first, second)) = direct {
-        if !strictly_valid() {
-            return None;
-        }
-        return compact_selected_root_from_candidates(
-            root,
-            &root.polynomial_coefficients,
-            std::iter::once(first).chain(second),
-        );
-    }
-    if let Some(witness) = exact_bounded_denominator_root_in_interval(
-        &root.polynomial_coefficients,
-        &root.interval,
-        64,
-    ) {
-        let factor = [-witness.clone(), Real::one()];
-        if !strictly_valid() {
-            return None;
-        }
-        if let Some(compact) = compact_selected_root_from_candidates(root, &factor, [witness]) {
-            return Some(compact);
-        }
-    }
-    let lower = root.interval.lower.to_f64_lossy()?;
-    let upper = root.interval.upper.to_f64_lossy()?;
-    if !lower.is_finite() || !upper.is_finite() {
-        return None;
-    }
-    let midpoint = lower / 2.0 + upper / 2.0;
-    // The mean of the polynomial's roots is a cheap second origin. This
-    // makes the existing pure-quadratic proposal work for translated even
-    // eliminants too, without enumerating arbitrary pairs of coefficients.
-    // A proposal never supplies evidence: exact division and selected-root
-    // validation below still prove the factor and its owned branch.
-    let degree = root.polynomial_coefficients.len() - 1;
-    let leading = &root.polynomial_coefficients[degree];
-    let next = &root.polynomial_coefficients[degree - 1];
-    let mean = if leading.exact_rational_ref().is_some()
-        && next.exact_rational_ref().is_some()
-        && let Ok(center) = -next / (Real::from(degree as u128) * leading)
-        && center
-            .exact_rational_ref()
-            .is_some_and(|value| !value.is_zero())
-    {
-        Some(center)
-    } else {
-        None
-    };
-    let screen = finite_coefficient_images(&root.polynomial_coefficients);
-    for center in std::iter::once(Real::zero()).chain(mean) {
-        let Some(center_approximation) = center.to_f64_lossy().filter(|value| value.is_finite())
-        else {
-            continue;
-        };
-        let displaced = midpoint - center_approximation;
-        let square = displaced * displaced;
-        for denominator in 1_i64..=64 {
-            let numerator = (square * denominator as f64).round();
-            if !numerator.is_finite() || numerator < 0.0 || numerator > i64::MAX as f64 {
-                continue;
-            }
-            let rational =
-                hyperreal::Rational::fraction(numerator as i64, denominator as u64).ok()?;
-            let radius_squared = Real::new(rational);
-            let factor = [
-                &center * &center - &radius_squared,
-                Real::from(-2) * &center,
-                Real::one(),
-            ];
-            if let Some(images) = &screen {
-                let root_offset = (numerator / denominator as f64).sqrt();
-                if polynomial_clearly_nonzero_at(images, center_approximation + root_offset)
-                    && polynomial_clearly_nonzero_at(images, center_approximation - root_offset)
-                {
-                    continue;
-                }
-            }
-            if modular_divisibility_excluded(&root.polynomial_coefficients, &factor)
-                || !exact_polynomial_divides(&root.polynomial_coefficients, &factor)
-            {
-                continue;
-            }
-            if !strictly_valid() {
-                return None;
-            }
-            let radius = radius_squared.sqrt().ok()?;
-            if let Some(compact) = compact_selected_root_from_candidates(
-                root,
-                &factor,
-                [&center - &radius, &center + radius],
-            ) {
-                return Some(compact);
-            }
-        }
-    }
-    None
-}
-
-/// The caller supplies either the original polynomial or an exactly proved
-/// factor. Exactly one distinct candidate must lie in the owned `(lower, upper]`
-/// interval, or the singleton for an exact point. An existing point witness
-/// supplies its effective singleton interval.
-/// STRICT point validation then proves the published polynomial identity.
-fn compact_selected_root_from_candidates(
-    source: &AlgebraicRootRepresentation,
-    polynomial: &[Real],
-    candidates: impl IntoIterator<Item = Real>,
-) -> Option<Result<AlgebraicRootRepresentation, std::collections::TryReserveError>> {
-    let lower = source
-        .exact_point_witness()
-        .unwrap_or(&source.interval.lower);
-    let upper = source
-        .exact_point_witness()
-        .unwrap_or(&source.interval.upper);
-    let singleton =
-        compare_reals(lower, upper, PredicatePolicy::STRICT).value()? == std::cmp::Ordering::Equal;
-    let mut selected = None;
-    for witness in candidates {
-        let lower_order = compare_reals(lower, &witness, PredicatePolicy::STRICT).value()?;
-        if lower_order == std::cmp::Ordering::Greater
-            || (lower_order == std::cmp::Ordering::Equal && !singleton)
-            || compare_reals(&witness, upper, PredicatePolicy::STRICT).value()?
-                == std::cmp::Ordering::Greater
-        {
-            continue;
-        }
-        if let Some(previous) = &selected
-            && compare_reals(previous, &witness, PredicatePolicy::STRICT).value()?
-                != std::cmp::Ordering::Equal
-        {
-            return None;
-        }
-        selected = Some(witness);
-    }
-    let witness = selected?;
-    let polynomial_coefficients = match copy_row(polynomial) {
-        Ok(row) => row,
-        Err(error) => return Some(Err(error)),
-    };
-    let mut compact = AlgebraicRootRepresentation {
-        constraint_index: source.constraint_index,
-        symbol: source.symbol,
-        interval_index: source.interval_index,
-        polynomial_coefficients,
-        interval: IsolatedRootInterval {
-            lower: witness.clone(),
-            upper: witness.clone(),
-            exact_root: Some(witness),
-            distinct_root_count: 1,
-        },
-        validation: AlgebraicRootValidationReport {
-            status: AlgebraicRootValidationStatus::Valid,
-            message: None,
-        },
-    };
-    compact.validation = validate_algebraic_root_representation(&compact, PredicatePolicy::STRICT);
-    if !compact.is_valid() {
-        return None;
-    }
-    if let Some(witness) = compact
-        .exact_point_witness()
-        .filter(|value| value.exact_rational_ref().is_some())
-        .cloned()
-    {
-        // STRICT validation above proves the original equation at the
-        // selected point. Its rational payload gives a smaller defining
-        // equation without making future operations rediscover that root.
-        // Every candidate equation already has at least two coefficients.
-        compact.polynomial_coefficients.clear();
-        compact
-            .polynomial_coefficients
-            .extend([-witness, Real::one()]);
-    }
-    Some(Ok(compact))
-}
-
-/// Proves that a monic `factor` does not divide `polynomial` over the
-/// rationals, using their reductions modulo the prime `2^61 - 1`.
-///
-/// When every coefficient is a rational whose reduced denominator is prime to
-/// the modulus, division by a monic factor keeps each quotient coefficient
-/// integral at the modulus, so exact divisibility over the rationals implies
-/// divisibility of the reductions. A nonzero reduced remainder is therefore
-/// an exact non-divisibility proof. Returns `false` when that implication is
-/// unavailable or the reductions divide; only exact division can then decide.
-fn modular_divisibility_excluded(polynomial: &[Real], factor: &[Real]) -> bool {
-    /// Mersenne prime defining the field used to disprove rational divisibility.
-    const MODULUS: u64 = (1 << 61) - 1;
-    /// Reduce a widened product without overflowing either residue.
-    fn multiply(left: u64, right: u64) -> u64 {
-        ((u128::from(left) * u128::from(right)) % u128::from(MODULUS)) as u64
-    }
-    /// Invert a nonzero residue by Fermat’s little theorem.
-    fn inverse(value: u64) -> u64 {
-        let (mut base, mut exponent, mut result) = (value, MODULUS - 2, 1_u64);
-        while exponent > 0 {
-            if exponent & 1 == 1 {
-                result = multiply(result, base);
-            }
-            base = multiply(base, base);
-            exponent >>= 1;
-        }
-        result
-    }
-    /// Map an explicit rational into the prime field if its denominator is a unit.
-    fn reduce(value: &Real) -> Option<u64> {
-        let rational = value.exact_rational_ref()?;
-        let modulus = num::BigUint::from(MODULUS);
-        let denominator = num::ToPrimitive::to_u64(&(rational.denominator() % &modulus))?;
-        if denominator == 0 {
-            return None;
-        }
-        let numerator = num::ToPrimitive::to_u64(&(rational.numerator() % &modulus))?;
-        let numerator = if rational.is_negative() {
-            (MODULUS - numerator) % MODULUS
-        } else {
-            numerator
-        };
-        Some(multiply(numerator, inverse(denominator)))
-    }
-    if polynomial.len() < factor.len() || factor.last() != Some(&Real::one()) {
-        return false;
-    }
-    let Some(mut remainder) = polynomial.iter().map(reduce).collect::<Option<Vec<_>>>() else {
-        return false;
-    };
-    let Some(factor) = factor.iter().map(reduce).collect::<Option<Vec<_>>>() else {
-        return false;
-    };
-    let factor_degree = factor.len() - 1;
-    for degree in (factor_degree..remainder.len()).rev() {
-        let coefficient = remainder[degree];
-        for (factor_index, factor_coefficient) in factor.iter().enumerate() {
-            let index = degree - factor_degree + factor_index;
-            remainder[index] =
-                (remainder[index] + MODULUS - multiply(coefficient, *factor_coefficient)) % MODULUS;
-        }
-    }
-    remainder[..factor_degree]
-        .iter()
-        .any(|coefficient| *coefficient != 0)
-}
-
-/// Divide by a monic proposed factor and require each remainder coefficient
-/// below its degree to be an explicit rational zero.
-fn exact_polynomial_divides(polynomial: &[Real], factor: &[Real]) -> bool {
-    if polynomial.len() < factor.len() || factor.last() != Some(&Real::one()) {
-        return false;
-    }
-    let factor_degree = factor.len() - 1;
-    let mut remainder = polynomial.to_vec();
-    for degree in (factor_degree..remainder.len()).rev() {
-        let coefficient = remainder[degree].clone();
-        for (factor_degree_index, factor_coefficient) in factor.iter().enumerate() {
-            let index = degree - factor_degree + factor_degree_index;
-            remainder[index] = remainder[index].clone() - &coefficient * factor_coefficient;
-        }
-    }
-    remainder[..factor_degree].iter().all(|coefficient| {
-        coefficient
-            .exact_rational_ref()
-            .is_some_and(|coefficient| coefficient.is_zero())
-    })
-}
-
 /// Constructs one exact represented value from a correlated tensor relation.
 ///
 /// The final tensor axis is the image variable. Every preceding axis matches
@@ -717,6 +395,10 @@ fn exact_polynomial_divides(polynomial: &[Real], factor: &[Real]) -> bool {
 /// refusals, including after a previous successful elimination.
 /// Refused storage during affine identification stops before eliminating
 /// the affected axis and preserves the count of prior substitutions.
+/// Stored point witnesses are substituted when any source lacks one.
+/// With a complete set of point witnesses only those with recognized
+/// rational values are substituted directly. Other axes can still
+/// collapse through a proved affine relation.
 /// Refusal while removing an independent axis stops before attempting
 /// a resultant and leaves the completed count unchanged.
 /// A refused constrained resultant reports storage failure and retains
@@ -1335,88 +1017,6 @@ fn exact_cardinal_root_in_interval(
     None
 }
 
-/// Screen optional candidates using finite binary64 Horner values for both
-/// the polynomial and its absolute coefficient scale. A residual larger than
-/// 1e-9 times that scale skips the candidate. Neither outcome certifies a
-/// sign or root. Acceptance still requires exact replay, and skipping a
-/// proposal leaves the original algebraic carrier available.
-fn polynomial_clearly_nonzero_at(coefficients: &[f64], x: f64) -> bool {
-    let (mut value, mut scale) = (0.0_f64, 0.0_f64);
-    for coefficient in coefficients.iter().rev() {
-        value = value * x + coefficient;
-        scale = scale * x.abs() + coefficient.abs();
-    }
-    value.is_finite() && scale.is_finite() && value.abs() > 1e-9 * scale
-}
-
-/// Finite `f64` images of exact coefficients, when every one has one.
-fn finite_coefficient_images(coefficients: &[Real]) -> Option<Vec<f64>> {
-    coefficients
-        .iter()
-        .map(|coefficient| coefficient.to_f64_lossy().filter(|value| value.is_finite()))
-        .collect()
-}
-
-/// Propose rationals near the floating midpoint up to the denominator cap.
-/// Check containment in the closed bounds and exact polynomial incidence.
-/// The caller still checks ownership of the selected root.
-fn exact_bounded_denominator_root_in_interval(
-    polynomial_coefficients: &[Real],
-    interval: &IsolatedRootInterval,
-    max_denominator: i64,
-) -> Option<Real> {
-    let lower = interval.lower.to_f64_lossy()?;
-    let upper = interval.upper.to_f64_lossy()?;
-    if !lower.is_finite() || !upper.is_finite() {
-        return None;
-    }
-    let midpoint = lower / 2.0 + upper / 2.0;
-    let screen = finite_coefficient_images(polynomial_coefficients);
-    for denominator in 1..=max_denominator {
-        let numerator = (midpoint * denominator as f64).round();
-        if !numerator.is_finite() || numerator < i64::MIN as f64 || numerator > i64::MAX as f64 {
-            continue;
-        }
-        let rational = hyperreal::Rational::fraction(numerator as i64, denominator as u64).ok()?;
-        let candidate = Real::new(rational);
-        if candidate
-            .to_f64_lossy()
-            .is_none_or(|candidate| candidate < lower || candidate > upper)
-        {
-            continue;
-        }
-        if let Some(images) = &screen
-            && candidate
-                .to_f64_lossy()
-                .is_some_and(|candidate| polynomial_clearly_nonzero_at(images, candidate))
-        {
-            continue;
-        }
-        if !matches!(
-            compare_reals(&interval.lower, &candidate, PredicatePolicy::STRICT).value(),
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-        ) || !matches!(
-            compare_reals(&candidate, &interval.upper, PredicatePolicy::STRICT).value(),
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-        ) {
-            continue;
-        }
-        let value = polynomial_coefficients
-            .iter()
-            .rev()
-            .fold(Real::zero(), |value, coefficient| {
-                value * &candidate + coefficient
-            });
-        if value
-            .exact_rational_ref()
-            .is_some_and(|value| value.is_zero())
-        {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
 /// Substitution changes the live axes, never the original selections.
 /// Reserve the active list and both tensor rows before reducing rational
 /// content. An affine substitution can obscure this common scale.
@@ -1466,6 +1066,7 @@ fn report(
 /// Regression fixtures for conjugate selection, exact compaction, elimination and typed exhaustion.
 #[cfg(test)]
 mod tests {
+    use super::compaction::{exact_polynomial_divides, modular_divisibility_excluded};
     use super::*;
     use hyperreal::Real;
 
@@ -1900,10 +1501,13 @@ mod tests {
             validate_algebraic_root_representation(&shifted, PredicatePolicy::STRICT).status,
             AlgebraicRootValidationStatus::Valid
         );
-        assert!(!exact_polynomial_divides(
-            &shifted.polynomial_coefficients,
-            &compact.polynomial_coefficients
-        ));
+        assert!(
+            !exact_polynomial_divides(
+                &shifted.polynomial_coefficients,
+                &compact.polynomial_coefficients
+            )
+            .unwrap()
+        );
         assert!(compact_algebraic_root_low_degree_witness(&shifted).is_none());
 
         let mut nonfactor = root;
@@ -2869,15 +2473,15 @@ mod tests {
             product
         };
         let polynomial = multiply(&multiply(&quadratic, &linear), &other);
-        assert!(exact_polynomial_divides(&polynomial, &quadratic));
-        assert!(!modular_divisibility_excluded(&polynomial, &quadratic));
+        assert!(exact_polynomial_divides(&polynomial, &quadratic).unwrap());
+        assert!(!modular_divisibility_excluded(&polynomial, &quadratic).unwrap());
 
         let non_factor = [r(-3, 1), r(0, 1), r(1, 1)];
-        assert!(!exact_polynomial_divides(&polynomial, &non_factor));
-        assert!(modular_divisibility_excluded(&polynomial, &non_factor));
+        assert!(!exact_polynomial_divides(&polynomial, &non_factor).unwrap());
+        assert!(modular_divisibility_excluded(&polynomial, &non_factor).unwrap());
 
         // A non-rational coefficient leaves the decision to exact division.
         let irrational = [Real::from(2).sqrt().unwrap(), Real::one()];
-        assert!(!modular_divisibility_excluded(&polynomial, &irrational));
+        assert!(!modular_divisibility_excluded(&polynomial, &irrational).unwrap());
     }
 }

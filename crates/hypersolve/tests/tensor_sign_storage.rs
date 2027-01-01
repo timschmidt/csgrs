@@ -6171,6 +6171,10 @@ fn refuse_layout_from_end<R>(layout: Layout, later: usize, mut run: impl FnMut()
     refuse_layout(layout, count - 1 - later, run)
 }
 
+/// Low-degree witness selection, factor storage and retry.
+#[path = "tensor_sign_storage/compaction.rs"]
+mod compaction;
+
 /// Cancellation, storage and work receipts for selected fiber outputs.
 #[path = "tensor_sign_storage/local_fiber.rs"]
 mod local_fiber;

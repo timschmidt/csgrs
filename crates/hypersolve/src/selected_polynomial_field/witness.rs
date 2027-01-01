@@ -70,8 +70,8 @@ pub(super) fn parent_image<C: SelectedAlgebraContext>(
     };
     source.validation =
         crate::validate_algebraic_root_representation(&source, hyperlimit::PredicatePolicy::STRICT);
-    let Some(compact) =
-        crate::algebraic_tensor_image::selected_root_compaction(&source).transpose()?
+    let Some(compact) = crate::algebraic_tensor_image::selected_root_compaction(&source)
+        .map_err(SelectedPolynomialError::Uncertain)?
     else {
         return Ok(None);
     };

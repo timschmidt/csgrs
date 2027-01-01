@@ -29937,3 +29937,86 @@ digest `759922f4454b7b1ed5f5a5f4aec40db7a108d978e6168e6c3f8b70874de535ab`).
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/refinement.rs` `1f65669a5a9cfa487d78d897a72c628c8dbb02040f496246c3d0247377e6f432`
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/axis_factors.rs` `0b1de9999315df755cb91973356420792852927c72256a736161341cc7b6f8ee`
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/local_fiber.rs` `c1951ec9ac30980c47d7ecb3119be596f7fd7d8843f3e74f92cf6a71e919245f`
+
+## Signed square roots and low-degree witnesses (1 January 2027)
+
+Reviewed [signed square roots](../../crates/hypersolve/src/algebraic_sqrt.rs),
+[tensor images](../../crates/hypersolve/src/algebraic_tensor_image.rs),
+[witness search](../../crates/hypersolve/src/algebraic_tensor_image/compaction.rs)
+and [interruption and replay tests](../../crates/hypersolve/tests/tensor_sign_storage/compaction.rs).
+Reconciled three previously read files with their exact recorded parent
+digests. The only changes there adapt the compaction result in recursive
+base construction, source union and the selected polynomial parent proof.
+The evidence includes each reviewed substitution and a comparison of
+the remaining text. The larger allocator harness only registers the suite.
+
+For P6, P9, P11, P20 and P35–P37, traced the distinction between
+a stored point and the upstream proof of a single selected root in
+a positive-width (lower, upper] interval. Negative square roots reverse
+ownership. A decreasing map must account for excluded neighbors before
+transport. At a positive point, a quadratic can replace substitution
+into the entire defining polynomial. Both signs of √(2⁻⁴⁰¹) survived
+a bracket touching zero, exact point recovery, squaring and a second
+selection. Rechecked the zero, invalid, straddling and 4,200-bit cases.
+
+In tensor construction, substitution depends on which sources have
+point witnesses. Affine dependence can remove an axis before a norm.
+The caller still establishes that the authored image lies in the box.
+A tagged projection enumerates candidates after removing target-wide
+content. Each candidate needs replay against the authored tuple.
+On `a7e2321d0`, replacing (x−1)³ by its square-free constraint copied
+a 1,009-byte saved message just before overwriting validation. The
+allocation observer now verifies that replay omits that copy and yields
+the same nonzero projection vanishing at one.
+
+On the same parent, cancellation during a direct quadratic search and
+during exact division both allowed a selected point to escape. Denying
+a 128-byte coefficient screen or a 768-byte dividend separately aborted
+the host process. Retained all four failures as tests. For
+(4x²−3)(x¹³+2) on (−1,−3/4], checked the recovered negative root, its
+monic equation and the union of two copies on a single axis. Each proof
+buffer can be refused. The optional public shortcut gives no point on
+failure. Callers building fields now preserve `StorageUnavailable` and
+`BudgetExhausted` separately from a completed search without a witness.
+The floating screen can discard proposals. Only exact incidence or
+division, ownership and strict replay can establish a witness. If the
+rational proposal is an excluded lower endpoint, the quadratic search
+can still succeed. Checked this with (x−1)(64x²−65) on (1,65/64].
+
+Checked row reservations do not cover scalar internals or every diagnostic
+allocation. The polls do not bound the cost of one scalar operation.
+Four strict search outcomes and their dispatch traces matched the
+parent, as did twelve dispatch benchmark summaries. The
+[release comparisons](feature-tradeoffs.md#signed-square-roots-and-low-degree-witnesses-1-january-2027)
+include the initial peak-memory increase and its correction.
+
+With all features and without defaults respectively, passed 786/772
+solver units, 444/390 storage tests, 367/360 other integration cases,
+44 doctests and 12 certification benchmark cases each, and 257/245
+Hypercurve cases. WASI passed 45 units and 33 storage tests.
+Formatting, affected Clippy, private docs, lockfiles and 115 integration
+digests passed. The owner waived the full workflow sweep.
+
+Corrected the missing introduction on the public re-export. Checked
+2,378 fields, links across 1,115 public and 2,524 private pages, and
+1,360/1,695 derived methods. The expanded solver suite needed separate
+verified annotations on 100 compiler-generated `Eq::assert_fields_are_eq`
+entries. Verified test prose for 786 solver units, 444 storage tests,
+70 recursive quadratic, 15 selected polynomial, seven exact value and
+14 support algebra cases plus 3,955 Hypercurve units. The source scan
+found literal documentation on all 1,293 block-local declarations and
+105,582 of 107,667 parsed items. The rest resolve to 2,081 inner docs
+and four README inclusions. Only the versions below receive review credit.
+
+Local evidence branch `rustdoc-sqrt-20270101` at
+`c0eb40588407598eed2d3582a78c3b75d991e393` retains
+`docs/evidence/2027-01-01-sqrt` (84 files, 311,118 bytes,
+digest `9a03ba9f170ea8ae9a7d3b57daaa66bd6789a2f34281a7b08e35ba064c6a6088`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_sqrt.rs` `f889de253690407d154b38341ae8fc5497ca51b02f948511e0f9f0a140ac17ab`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_tensor_image.rs` `12a566c6d67575a22b636a40c8f70e4f0dcdec85fe77cebdd55ea15eb1fd44d3`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_tensor_image/compaction.rs` `800447dac5fe7fad2b167e4152b25ee3e2a39b4fd3529aa8c0259977d6dd261c`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/compaction.rs` `d6807b3e88d4a124abbee4bb2039ddaa94678113d27db460e61dba7838e3afc7`
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field.rs` `8c11c0f637f7365b06ad03035d84b1e78ac4eb1a5e38ed0c36277d2fdbfecef1`
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/owners.rs` `baa1e19b6f48b4e174e15041363c5529c22ddf1ae120bc6c51c2fac829ebca3d`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/witness.rs` `24cbf0b41f6ad2fcb0662e0d987e74b15645da8ac23fc9f86cbdbbb3a4731880`

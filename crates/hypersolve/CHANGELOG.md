@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Check scratch storage and cancellation while finding linear and
+  quadratic witnesses for selected roots. Preserve the failure reason
+  during field construction and source union. Reuse the coefficient
+  screen for both rational and quadratic proposals.
+
 - Return typed failures when selected-fiber isolation or refinement
   cannot reserve a row or interval. Preserve reported Bernstein cuts on
   exhaustion. Discard cancelled isolators, diagonal quotients and

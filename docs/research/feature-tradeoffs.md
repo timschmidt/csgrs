@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Signed square roots and low-degree witnesses (1 January 2027)
+
+Keep the [checked witness search](rustdoc-audit.part-6.md#signed-square-roots-and-low-degree-witnesses-1-january-2027).
+Refusing scratch storage previously aborted two processes. A cancelled
+call could publish a selected point. Rational and quadratic searches now
+share the coefficient screen on a rational miss. Release it before
+proving a rational candidate. Keeping it through that proof raised the
+measured peak from 376 to 408 bytes in the first revision.
+
+| Query | Median ns during builds | Median ns after builds | Requested bytes | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Direct √2 | 7,232 → 6,643 | 8,015 → 7,438 | 1,856 → 1,856 | 1,376 → 1,376 |
+| Negative quadratic root in degree 15 | 36,673 → 34,607 | 40,771 → 38,482 | 10,088 → 9,664 | 1,000 → 1,000 |
+| Rational 1/2 in a cubic | 1,804 → 1,742 | 2,020 → 1,899 | 512 → 512 | 376 → 376 |
+| No witness for ∛2 | 32,678 → 32,917 | 36,406 → 36,727 | 31,616 → 31,584 | 592 → 592 |
+| Union of two copies of the degree-15 selection | 73,595 → 69,791 | 81,895 → 77,681 | 20,656 → 19,808 | 1,624 → 1,624 |
+| Negative fourth root of two | 5,250 → 5,097 | 5,761 → 5,726 | 2,080 → 2,080 | 1,568 → 1,568 |
+
+Arrows compare parent and revised release probes on one logical CPU.
+Timed calls include output and drop. Three blocks during validation
+and five after it each used parent, revised, revised, parent order.
+The unsuccessful cubic search took about 1% longer by both medians,
+with overlapping ranges after builds. Revisit polling cost for long
+unsuccessful searches at phase close. The factor search avoided six
+reallocations and the union avoided twelve. No allocation epoch ended
+with a live byte change. The development probe grew from 7,582,960 to
+7,587,632 bytes. These measurements exclude deployed binaries and
+downstream workloads.
+
 ### Selected fiber isolation and storage (1 January 2027)
 
 Keep the [checked isolation and export paths](rustdoc-audit.part-6.md#selected-fiber-isolation-and-storage-1-january-2027).

@@ -488,6 +488,17 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
 - `represent_univariate_algebraic_roots` and
   `validate_algebraic_root_representation` create and check retained isolated
   roots.
+- `square_root_algebraic_root_representation` selects either signed
+  square root of a positive value. All three branches select zero at
+  zero. A negative radicand has no real image. For an interval without
+  a point witness, supply a proved singleton. The negative branch may
+  refine the source before reversing its half-open bounds.
+- `compact_algebraic_root_low_degree_witness` looks for a linear or
+  quadratic equation for the selected value. It verifies proposals
+  exactly. Keep the original root if the search returns `None` and
+  check the enclosing work receipt before using any result. Field
+  construction distinguishes unavailable storage and cancelled work
+  from a search that found no witness.
 - `recursive_quadratic_source_union` maps two ordered tuples of isolated
   roots into a shared set of axes. It checks the source constraint,
   symbol and root ordinal before sharing a coordinate. A refined interval
