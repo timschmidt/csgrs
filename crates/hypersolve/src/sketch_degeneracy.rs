@@ -107,7 +107,8 @@ pub struct SketchDegeneracyCheck {
     pub status: SketchDegeneracyStatus,
 }
 
-/// Report for retained sketch entity degeneracy preflight.
+/// Degeneracy checks at the retained parameter values. Counts describe the
+/// original preflight. Rerun it when a reference or parameter changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchDegeneracyReport {
     /// Per-entity degeneracy checks.
@@ -125,9 +126,12 @@ pub struct SketchDegeneracyReport {
 }
 
 impl SketchDegeneracyReport {
-    /// Returns true when at least one entity has a certified degeneracy.
+    /// Search current rows for a certified degeneracy. This may scan every
+    /// row. Missing references and undecided checks supply no such proof.
     pub fn has_certified_degeneracy(&self) -> bool {
-        self.certified_degenerate_checks > 0
+        self.checks
+            .iter()
+            .any(|check| check.status.is_certified_degenerate())
     }
 }
 

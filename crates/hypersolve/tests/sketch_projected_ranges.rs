@@ -34,13 +34,13 @@ fn check_range(
     let valid = add(&mut sketch, frame, b, line);
     let report = certify_sketch_construction(&sketch);
     assert_eq!(
-        report.status,
+        report.status(),
         SketchConstructionCertificateStatus::Certified
     );
-    assert!(!report.lowering.all_generated());
-    assert_eq!(report.residual_replay.rows.len(), 2);
+    assert!(!report.lowering().all_generated());
+    assert_eq!(report.residual_replay().rows.len(), 2);
     let row = report
-        .lowering
+        .lowering()
         .rows
         .iter()
         .find(|r| r.constraint == valid)
@@ -56,10 +56,10 @@ fn check_range(
     let wrong = add(&mut sketch, line, b, line);
     let report = certify_sketch_construction(&sketch);
     assert_eq!(
-        report.status,
+        report.status(),
         SketchConstructionCertificateStatus::LoweringIncomplete
     );
-    assert_eq!(report.residual_replay.rows.len(), 2);
+    assert_eq!(report.residual_replay().rows.len(), 2);
     for (handle, expected) in [
         (stale, SketchGeneratedRowStatus::MissingEntity(missing)),
         (
@@ -71,7 +71,7 @@ fn check_range(
         ),
     ] {
         let rows = report
-            .lowering
+            .lowering()
             .rows
             .iter()
             .filter(|r| r.constraint == handle)
@@ -183,10 +183,10 @@ fn projected_distance_range_uses_the_supporting_line() {
     );
     let rejected = certify_sketch_construction(&sketch);
     assert_eq!(
-        rejected.status,
+        rejected.status(),
         SketchConstructionCertificateStatus::ReplayRejected
     );
-    assert_eq!(rejected.residual_replay.certified_violation_rows, 1);
+    assert_eq!(rejected.residual_replay().certified_violation_rows, 1);
 }
 
 include!("support/hidden_positive.rs");
@@ -397,8 +397,8 @@ fn projected_segment_metrics_replay_the_selected_difference_branch() {
     }
     let rejected = certify_sketch_construction(&sketch);
     assert_eq!(
-        rejected.status,
+        rejected.status(),
         SketchConstructionCertificateStatus::ReplayRejected
     );
-    assert_eq!(rejected.residual_replay.certified_violation_rows, 1);
+    assert_eq!(rejected.residual_replay().certified_violation_rows, 1);
 }

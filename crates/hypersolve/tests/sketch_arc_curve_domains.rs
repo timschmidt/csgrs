@@ -102,10 +102,10 @@ fn construction_rejects_interior_stationary_contact() {
             let (s, _) = cubic_contact(projected, second, controls, half.into(), CounterClockwise);
             let certificate = hypersolve::certify_sketch_construction(&s);
             assert_eq!(
-                certificate.status,
+                certificate.status(),
                 hypersolve::SketchConstructionCertificateStatus::ReplayRejected
             );
-            let statuses = &certificate.residual_replay;
+            let statuses = certificate.residual_replay();
             assert_eq!(statuses.certified_violation_rows, 1);
             assert_eq!(statuses.certified_satisfied_rows + 1, statuses.rows.len());
             assert!(matches!(

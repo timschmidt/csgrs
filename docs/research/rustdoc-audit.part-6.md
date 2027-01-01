@@ -27887,3 +27887,144 @@ digest `2a87b1af06fea409b6bc7c8356d429d78a637d579f7b539d6bdb62967dc24341`).
 - Whole-file SHA-256 `crates/hyperreal/tests/serde_owned_folding.rs` `b05fada740555fa0f407266b06367f6a9d008641e5c45175084fece45b448b64`
 - Whole-file SHA-256 `crates/hyperreal/tests/serde_symbolic_domains.rs` `bc2290a0d9bbf889fb7923e37077e65b212b22ded32708530583155089892748`
 - Whole-file SHA-256 `crates/hyperreal/tests/support/serde_certificates.rs` `a80edcfcb3ff249bd75df1ef5dbcb88e1096295bafc696b111ca0055bb42bd3c`
+
+## Sketch certificate snapshots (1 January 2027)
+
+On `12857d771443df9183a06b82a28aa3b0e122b6db` the Hypersolve
+sketch and root review covered P1–P11 and P35–P37. The
+[migration](../MIGRATIONS.md#hypersolve-sketch-evidence-2027-01-01)
+covers callers that consume the verdict, inspect its evidence or
+match a tolerance status.
+
+### Four reproduced failures
+
+- After an approximate equality to zero, either sign of the hidden
+  2⁻²⁰⁴⁸ tolerance could leave an absent unit unreported. Preserve
+  `missing_unit` on an unresolved sign under both policies and on
+  retry. Count that declaration once in each applicable column.
+  A certified negative remains invalid with either unit choice.
+  A certified nonnegative tolerance needs a unit. This audit only
+  checks label presence. Construction retains the metadata and
+  never uses tolerance to accept a residual.
+- Removing the sole invalid unit row left the query true.
+  Changing a certified degeneracy to unknown did the same in a
+  second report. Both queries inspect current statuses. Restoring
+  the offending status with a zero counter also has to work. The
+  counters describe the original audit. Editing a row cannot prove
+  anything about a changed operand.
+- Deleting one of two active replay rows from a certified coincidence
+  left a positive verdict. The certificate now owns private evidence.
+  A detached clone can lose the row without affecting the original.
+  Adding a conflicting coincidence requires fresh certification and
+  rejects the new candidate. Invalid inputs and bad references take
+  precedence over unresolved preflight, then incomplete lowering,
+  then replay failure. Reference rows alone cannot certify a sketch.
+
+Construction can read its own fresh degeneracy count. Standalone
+queries can visit every row. See the [release measurements](feature-tradeoffs.md#sketch-certificate-snapshots-1-january-2027).
+There is no total work or allocation bound on certification.
+
+### Domain and root witnesses
+
+Read all 16 sketch integration files, the shared contact fixtures and
+the listed preflight, projection and contact implementations. Checked
+inclusive bounds, supporting lines outside finite segments, zero
+projection of a plane normal, scalar-first quaternion axes, reflection
+of fixed points and projection of unequal heights. Principal and
+oriented angles require different witnesses. A zero radius can satisfy
+a distance while ordinary circle tangency and arc incidence require
+positive radius. Internal contact excludes coincident circles while
+an arc endpoint can satisfy a same-direction condition. Minor arc
+selection excludes the antipode. Equal endpoints require separate
+zero and full-turn length checks and trigger degeneracy preflight.
+Cubic extension and bounded parameters differ. Equal stationary jets
+can satisfy C2 while G2 needs regularity. Velocity rescaling can keep
+G2 and lose C2.
+
+For each assignment of multiplicity 0, 1 or 2 at the five quarter
+points, keep the independent sign parity checks for the polynomial
+and its negative. Count distinct roots from presence alone. The 243
+patterns under both policies give 1,458 Sturm counts on (0,½],
+(½,1] and (0,1] and 1,944 decisions for exactly one owned root across
+all endpoint choices. A shared midpoint belongs only to the left half.
+Retained the close negative pocket and the warmed undecided cases.
+Checked stale root evidence, reversed and repeated roots, zero and
+constant polynomials and the caller obligations for policy division.
+The rational root families include sparse degree 50, Chebyshev,
+Laguerre, Wilkinson and resultant examples. These Rust tests did
+not run CORE itself. No new CORE defect was established.
+
+### Verification and limits
+
+The original focused suites passed 27 and 161 tests before adding
+the four failing witnesses. The final two feature configurations
+(all features and no defaults) passed 957 integration executions
+including the filtered smoke and residual suites. Another 43 doctests
+(including 20 compile failures), 124 selected units and four tensor
+storage tests passed. An external consumer read the snapshot and
+checked missing units on all three object kinds. Rust rejected
+writes to all eight fields and mutation through a shared replay.
+Instrumented runs reached 234 of 234 executable lines in 19 functions
+in the unit and certificate modules and the degeneracy query. This
+does not measure branch completeness.
+
+Focused Clippy denied warnings including the two selected benches.
+Stable private documentation checked links on 2,295 and 2,478 pages.
+Nightly all-feature inventories covered 9,781 library items and 2,341
+fields. Private and public checks passed on 2,478 and 1,098 pages and
+1,674 and 1,363 derived methods respectively. Expanded documentation
+covered 757 unit and 510 integration tests in 24 integration targets.
+Rechecked the four polynomial tests after the final edits. Raw expanded
+test pages lacked prose for 101 unit and two represented-root
+`Eq::assert_fields_are_eq` methods. Verified separate annotations
+for those compiler-generated methods. They remain raw page gaps.
+
+Workspace formatting, changed-file formatting and the release lockfile
+check passed. The inventory found literal prose on 105,272 of 107,326
+declarations and all 1,298 local items. The other declarations resolve
+to 2,050 inner module docs and four README inclusions. Updated the
+changelog, migration and tradeoff digests and checked all 115 entries.
+Whole-file credit below excludes partial caller edits and imported
+fixtures outside the list. Full CI was waived for this session.
+
+Local evidence branch `rustdoc-rootdomain-20270101` at
+`db441741d5599b33d75a065a367471fc77bc2b8a` retains
+`docs/evidence/2027-01-01-rootdomain` (76 files, 334,057 bytes,
+digest `38f3f2d2b8c36dec692a9349252fabbb1a9871b5ba9f1928809040093cd6720d`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/predicates.rs` `249f6490716bc4d8ce3623139f9f32bc17207aca2a654ea872ce6f4403a5d7cf`
+- Whole-file SHA-256 `crates/hypersolve/src/policy_division.rs` `7969d61efa43358a27db3f1a45cf287e7684798ddb974fe5cac48b888a9cb4fa`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_certificates.rs` `f3946931b8caca8e0cda55dcebfbf27910fca95538ae4816740cb0a08c901b1c`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_units.rs` `112cdb6920022993afc1fee9d713360dcece5c7b5cf6233528452f1ee55f8249`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_degeneracy.rs` `3fb2ec063fd89666e4b8700fc073e225532d49c5ef2dfcabfd54ec759d0f4887`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_entity_domains.rs` `eb27584e9c91ebbfd7980113c997eb307faa3471fb0f612dc83aae3282ead2f0`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_domains.rs` `4d8e4d74f1b8c9f5623467a8baa69984b923a7afef5a801a6330073d9c2ce4e6`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_arc_incidence.rs` `73a9d230fe7b2770ce216d51df975a89cb77bc084ef9c048be849551817db529`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_arc_length.rs` `bb3f82dd85d1297de84e250e3e8aa12286d773023ea535f02fbfada19e796278`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_arc_tangent.rs` `b3cb7b58505f9f39322b291e4f03e788e8c0187fbb64a578304b3090ee4c7fb0`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_circle_tangent.rs` `0777ac8dc82b54282753c52b6159cee0beb576e7175dcc4880fa5520600d2f95`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_cubic_tangent.rs` `e0dc448b44608256478da42fa7bebbb61ee7372615bee6b7d64604ef0166aea2`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_oriented_angle.rs` `4f5f543d1f03ddfee3025b4f146d683f862d873029679b14c1573c4311eacc82`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_projection.rs` `285d0aafc924d8670099298421e412a53df4fd774638e24dd036507181ffb5a2`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_workplane_symmetry.rs` `69f2e163e06db50a76f8c792b6da48b679831671ef4eabbe5d3e2fa44a5eedf6`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_angle_domains.rs` `b4348161e1616f89e72824d98c3d5a17b74197642fb6a313afa0757a1c34cc73`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_arc_curve_domains.rs` `bd4cc2e225fe4b11bb3803943acb2001368e5752e707b24911a369f5bd3726fa`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_arc_incidence_domains.rs` `b420c30551ba16aaad23b7d41cdc54b75f90842939927a1951b54343a54fef46`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_arc_length_radius.rs` `9d3404c144c8f4938ef02bb2c5f9f97d370ee85b5b84d583405dd20d26c36649`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_arc_line_domains.rs` `c7c07ec25f88eae90be9548c855e031c6b60fd68b1fdcf10cb351935f9c70dc7`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_circle_incidence_domains.rs` `849c51c83a0ffb31ef19da5fdaf80c605042f3c1ad03d3e41b3fa5c846123ce5`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_circle_tangency.rs` `7b15cb1dd89e92e8969d80fb7027665621b60fd03a851f9cd7f706e007823494`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_cubic_contact_domains.rs` `dd8fbe8be00b7f78a1f65e2d90f65929c8d22a216635fef7cd199476df540428`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_cubic_incidence_domains.rs` `1798baec66cdbee73fa45c017d7b6a412b73b99efe8570ac2885f098a1bd1e02`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_direction_domains.rs` `6e5184dc9be573d8ed6833d97b555481e621fd47d3572c3bb711f9b74972e7b3`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_metric_domains.rs` `53071f074d48458801ed98084089771e99b67cf1ec4b6b7006fc75854d4d3b74`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_point_distance_forms.rs` `6f8c1fa86381f0e6aea0aaa8e94ef761c6b5ae18482c0eecd6297c0bd7dd4d90`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_preflight_certainty.rs` `5403ffa981190b96aa7847bbaab92bf919ca854c6e1f6fd3dafa090322384e1b`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_projected_ranges.rs` `2eaa214d301ed521ffd83958383e4847000799e9b816c7a190ed696cb16adedf`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_reflection_domains.rs` `b93f671b96216e27902e40e9b6b4981378a7592837b10a8e44859dd1d31fdf2a`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_supporting_distances.rs` `207013dace3884737897cc4253fd3677d7e81c5329b9d6a64f514b952513fd55`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/sketch_contact.rs` `98d234e14da7f8e388f920c1e0ca92771ebd94c1085f97edf2ec5440f99400e0`
+- Whole-file SHA-256 `crates/hypersolve/tests/exactcore_root_families.rs` `a59fc9760e66364dba32abecd48bb53a39be995ea1fe2a87c77cbc37fb086d74`
+- Whole-file SHA-256 `crates/hypersolve/tests/root_predicate_evidence.rs` `c88b16446b0658b34079bb92297188ac0f661abf8460014ad74e88a169c99fcf`
+- Whole-file SHA-256 `crates/hypersolve/tests/polynomial_nonnegative.rs` `83a8694c092edc972bfa59f55299f5f14b907d0b286f403accbbe63469dafd68`
+- Whole-file SHA-256 `crates/hypersolve/tests/open_half_line.rs` `d9d7f090bd58da6bb49f544ed5e74262ec769c5da55adeb17a24c3dc49e67cef`

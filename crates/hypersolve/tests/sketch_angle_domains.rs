@@ -55,7 +55,7 @@ fn ordinary_angle_certifies_equality_on_the_full_principal_interval() {
         let report = hypersolve::certify_sketch_construction(&s);
         assert_eq!(report.is_certified(), expected, "{b:?}, {d:?}");
         assert_eq!(
-            report.residual_replay.certified_violation_rows,
+            report.residual_replay().certified_violation_rows,
             usize::from(!expected)
         );
     }
@@ -105,7 +105,7 @@ fn unit_frame_does_not_certify_an_angle_with_a_normal_operand() {
     let report = hypersolve::certify_sketch_construction(&s);
     assert!(!report.is_certified());
     assert!(
-        report.residual_replay.rows[2]
+        report.residual_replay().rows[2]
             .status
             .is_certified_violation()
     );
@@ -172,7 +172,10 @@ fn oriented_angles_retain_turn_direction_and_accept_half_turns() {
             let (s, _) = angles([(1, 0), b, (2, 0), d], true, projected);
             let report = hypersolve::certify_sketch_construction(&s);
             assert_eq!(report.is_certified(), violations == 0, "{b:?}, {d:?}");
-            assert_eq!(report.residual_replay.certified_violation_rows, violations);
+            assert_eq!(
+                report.residual_replay().certified_violation_rows,
+                violations
+            );
         }
     }
 }

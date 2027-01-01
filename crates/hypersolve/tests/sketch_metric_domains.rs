@@ -95,12 +95,12 @@ fn check_metrics(first: i32, second: i32, metric: Metric, valid: bool) {
         } else {
             SketchConstructionCertificateStatus::ReplayRejected
         };
-        assert_eq!(certificate.status, expected);
+        assert_eq!(certificate.status(), expected);
         assert_eq!(
-            certificate.residual_replay.certified_violation_rows,
+            certificate.residual_replay().certified_violation_rows,
             usize::from(!valid)
         );
-        let rows = &certificate.lowering.problem.constraints;
+        let rows = &certificate.lowering().problem.constraints;
         let guard = rows.last().unwrap();
         assert_eq!(
             guard.kind,
@@ -240,11 +240,11 @@ fn projected_length_comparison_requires_a_supporting_direction() {
     );
     let certificate = certify_sketch_construction(&invalid);
     assert_eq!(
-        certificate.status,
+        certificate.status(),
         SketchConstructionCertificateStatus::ReplayRejected
     );
-    assert_eq!(certificate.residual_replay.certified_violation_rows, 1);
-    let rows = &certificate.lowering.problem.constraints;
+    assert_eq!(certificate.residual_replay().certified_violation_rows, 1);
+    let rows = &certificate.lowering().problem.constraints;
     assert_eq!(rows.last().unwrap().kind, ConstraintKind::GreaterThan);
     let forms = invalid.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

@@ -70,7 +70,7 @@ fn replay_requires_a_nonzero_measured_tangent() {
 fn a_regular_spatial_segment_can_have_no_tangent_in_the_workplane() {
     let (sketch, _) = contact(true, 0);
     assert_eq!(
-        certify_sketch_construction(&sketch).status,
+        certify_sketch_construction(&sketch).status(),
         hypersolve::SketchConstructionCertificateStatus::ReplayRejected
     );
 }

@@ -1,15 +1,14 @@
 //! Exact sign laws, including repeated and endpoint roots and narrow pockets.
+use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
-use hypersolve::{SturmError, prove_univariate_nonnegativity};
+use hypersolve::{
+    SturmError, UnivariateSturmSequence, prove_univariate_nonnegativity,
+    root_isolation::prove_one_owned_root,
+};
 
 /// Ask for a certified sign law on a closed interval using the strict predicate policy.
 fn certify(polynomial: &[Real], lower: &Real, upper: &Real) -> Result<bool, SturmError> {
-    prove_univariate_nonnegativity(
-        polynomial,
-        lower,
-        upper,
-        hyperlimit::PredicatePolicy::STRICT,
-    )
+    prove_univariate_nonnegativity(polynomial, lower, upper, PredicatePolicy::STRICT)
 }
 
 /// Construct an exact rational fixture endpoint or coefficient with nonzero denominator.
@@ -79,8 +78,8 @@ fn nonnegative_certificate_separates_multiple_algebraic_and_nearby_roots() {
     let negative = square.iter().map(|x| -x).collect::<Vec<_>>();
     assert_eq!(certify(&negative, &zero, &one), Ok(false));
 
-    // Endpoints and a coarse interior grid are positive. Only complete root
-    // separation detects this negative pocket; the coefficients are exact.
+    // The quarter grid misses the negative pocket between a and a + ε.
+    // Its midpoint supplies an independent exact witness of negativity.
     let epsilon = (Real::one() / Real::from(1_u128 << 80)).unwrap();
     let a = q(1, 3);
     let pocket = product(&[-a.clone(), one.clone()], &[-(&a + &epsilon), one.clone()]);
@@ -93,18 +92,23 @@ fn nonnegative_certificate_separates_multiple_algebraic_and_nearby_roots() {
     assert_eq!(certify(&product(&pocket, &pocket), &zero, &one), Ok(true));
 }
 
-/// Enumerate multiplicities zero through two at five rational nodes and use the parity of roots to the right of each cell.
+/// For each assignment of multiplicities 0, 1 and 2 at the five quarter
+/// points, derive cell signs from parity and distinct counts from presence.
+/// Check the two half-open halves separately so a root at 1/2 belongs
+/// only to the left child. Test all endpoint choices on the full interval.
 #[test]
 fn nonnegative_certificate_matches_complete_rational_root_sign_cells() {
     // Every polynomial has exactly the authored root multiset. Integer sign
     // parity in the four complementary cells is an independent complete oracle.
     for code in 0..243 {
-        let mut code = code;
+        let mut digits = code;
+        let mut present = [false; 5];
         let mut polynomial = vec![Real::one()];
         let mut signs = [1_i32; 4];
         for root_index in 0..5 {
-            let multiplicity = code % 3;
-            code /= 3;
+            let multiplicity = digits % 3;
+            digits /= 3;
+            present[root_index as usize] = multiplicity != 0;
             for _ in 0..multiplicity {
                 polynomial = product(&polynomial, &[-q(root_index, 4), Real::one()]);
             }
@@ -118,6 +122,34 @@ fn nonnegative_certificate_matches_complete_rational_root_sign_cells() {
             certify(&polynomial, &Real::zero(), &Real::one()),
             Ok(signs.iter().all(|s| *s > 0))
         );
+        let [at_zero, first, middle, third, at_one] = present.map(usize::from);
+        let interior = first + middle + third;
+        let (zero, half, one) = (Real::zero(), q(1, 2), Real::one());
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let chain = UnivariateSturmSequence::from_coefficients(&polynomial, policy).unwrap();
+            for (lower, upper, count) in [
+                (&zero, &half, first + middle),
+                (&half, &one, third + at_one),
+                (&zero, &one, interior + at_one),
+            ] {
+                assert_eq!(
+                    chain.root_count(lower, upper, policy),
+                    Ok(count),
+                    "pattern {code}"
+                );
+            }
+            for left in [false, true] {
+                for right in [false, true] {
+                    let owned =
+                        interior + usize::from(left) * at_zero + usize::from(right) * at_one;
+                    assert_eq!(
+                        prove_one_owned_root(&polynomial, &zero, &one, policy, left, right),
+                        Ok(owned == 1),
+                        "pattern {code}, lower included {left}, upper included {right}"
+                    );
+                }
+            }
+        }
         let negative = polynomial.iter().map(|x| -x).collect::<Vec<_>>();
         assert_eq!(
             certify(&negative, &Real::zero(), &Real::one()),
@@ -133,18 +165,15 @@ fn nonnegative_certificate_keeps_unknown_after_a_terminal_policy_query() {
         - Real::e().sin() * Real::one().cos()
         - Real::e().cos() * Real::one().sin();
     assert!(matches!(
-        hyperlimit::compare_reals(&zero, &Real::zero(), hyperlimit::PredicatePolicy::STRICT),
+        hyperlimit::compare_reals(&zero, &Real::zero(), PredicatePolicy::STRICT),
         hyperlimit::PredicateOutcome::Unknown { .. }
     ));
     assert_eq!(
         certify(std::slice::from_ref(&zero), &Real::zero(), &Real::one()),
         Err(SturmError::Undecided)
     );
-    let terminal = hyperlimit::compare_reals(
-        &zero,
-        &Real::zero(),
-        hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    let terminal =
+        hyperlimit::compare_reals(&zero, &Real::zero(), PredicatePolicy::APPROXIMATE_512);
     assert!(matches!(
         terminal,
         hyperlimit::PredicateOutcome::Decided {
@@ -157,7 +186,7 @@ fn nonnegative_certificate_keeps_unknown_after_a_terminal_policy_query() {
             std::slice::from_ref(&zero),
             &Real::zero(),
             &Real::one(),
-            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+            PredicatePolicy::APPROXIMATE_512,
         ),
         Err(SturmError::Undecided)
     );
@@ -174,7 +203,7 @@ fn nonnegative_certificate_keeps_unknown_after_a_terminal_policy_query() {
             &[Real::zero(), Real::one()],
             &Real::zero(),
             &Real::one(),
-            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+            PredicatePolicy::APPROXIMATE_512,
         ),
         Ok(true)
     );

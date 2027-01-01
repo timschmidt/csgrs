@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sketch certificate snapshots (1 January 2027)
+
+Keep the [read-only certificate](rustdoc-audit.part-6.md#sketch-certificate-snapshots-1-january-2027)
+so the verdict and evidence stay together. Borrowing the reports and
+reading the verdict take constant time. On standalone unit and
+degeneracy reports the queries scan up to all current rows to avoid
+stale answers after edits. Construction can use the fresh count.
+
+Ten release batches per version used a sketch with 16 labeled
+tolerances, circles and self-coincidences. The median for 1,000
+unit audits including the all-valid query went from 11.666 to
+11.880 ms. For 100 constructions including the verdict it went
+from 64.111 to 64.342 ms. The ranges overlap for both comparisons.
+The development example lost 28 text bytes and gained 32 BSS bytes
+with unchanged data. No shipped size, heap or general speed claim.
+Recheck larger reports and repeated queries at phase close.
+
 ### Weighted arctangent order (1 January 2027)
 
 Keep [unwrapped angle order](rustdoc-audit.part-6.md#weighted-arctangent-order-1-january-2027)

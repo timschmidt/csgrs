@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,836 Rust files match explicit versions and 1,892
+At this checkpoint 1,872 Rust files match explicit versions and 1,856
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66915,6 +66915,10 @@ projections, shallow query costs, the shadowed single-atan returns
 and repeated graph fixture helpers. Check the unreachable large exact
 acosh route under the refactoring gates. Retain the recorded atan
 surd dispatch counts. Measure repeated work on unresolved coordinates.
+The [sketch certificate review](rustdoc-audit.part-6.md#sketch-certificate-snapshots-1-january-2027)
+covers sketch preflight, replay and rational root ownership tests.
+Review repeated sketch vector and lookup helpers, the structural sign
+classification name and other mutable proof summaries.
 Continue with represented-root suites and the tensor storage corpus.
 Revisit CORE reduction storage separately from grid construction.
 Check repeated tangent norm queries and the

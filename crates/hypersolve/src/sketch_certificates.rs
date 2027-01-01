@@ -62,31 +62,100 @@ pub struct SketchConstructionTraceCounts {
     pub algebraic_root_references: usize,
 }
 
-/// Certificate manifest for one retained sketch construction.
+/// Read-only snapshot of one construction at its retained parameter values.
+///
+/// The status belongs to the attached reports. Inspect them by shared
+/// reference or clone a report to edit it independently. Run
+/// [`certify_sketch_construction`] again after changing the sketch.
+/// The snapshot does not certify later candidates or uniqueness.
+///
+/// A caller cannot overwrite the stored verdict.
+///
+/// ```compile_fail,E0616
+/// use hypersolve::{SketchConstructionCertificateStatus, SketchSolveProblem, certify_sketch_construction};
+///
+/// let mut snapshot = certify_sketch_construction(&SketchSolveProblem::new());
+/// snapshot.status = SketchConstructionCertificateStatus::Certified;
+/// ```
+///
+/// An active replay row cannot be removed while retaining the verdict.
+///
+/// ```compile_fail,E0596
+/// use hypersolve::{SketchSolveProblem, certify_sketch_construction};
+///
+/// let mut sketch = SketchSolveProblem::new();
+/// let p = sketch.add_point2d("p", 0.into(), 0.into());
+/// sketch.add_points_coincident("same", p, p);
+/// let mut certificate = certify_sketch_construction(&sketch);
+/// assert!(certificate.is_certified());
+/// certificate.residual_replay().rows.pop();
+/// ```
 #[derive(Clone, Debug)]
 pub struct SketchConstructionCertificate {
     /// Overall status computed from the attached proof reports.
-    pub status: SketchConstructionCertificateStatus,
+    status: SketchConstructionCertificateStatus,
     /// Semantic sketch lowering report and source-row provenance.
-    pub lowering: SketchLoweringReport,
+    lowering: SketchLoweringReport,
     /// Exact scalar parameter-domain preflight.
-    pub parameter_domains: SketchParameterDomainReport,
+    parameter_domains: SketchParameterDomainReport,
     /// Exact retained-entity degeneracy preflight.
-    pub degeneracies: SketchDegeneracyReport,
+    degeneracies: SketchDegeneracyReport,
     /// Exact retained-entity domain preflight.
-    pub entity_domains: SketchEntityDomainReport,
+    entity_domains: SketchEntityDomainReport,
     /// Exact residual replay for the lowered initial candidate.
-    pub residual_replay: CandidateCertificationReport,
+    residual_replay: CandidateCertificationReport,
     /// Round-trip/provenance manifest for retained sketch objects.
-    pub provenance: Vec<SketchConstructionProvenance>,
+    provenance: Vec<SketchConstructionProvenance>,
     /// Proposal-only and future-proof-surface summary counts.
-    pub traces: SketchConstructionTraceCounts,
+    traces: SketchConstructionTraceCounts,
 }
 
 impl SketchConstructionCertificate {
-    /// Read the stored overall verdict. Editing a public report field does not rerun preflight or replay.
+    /// Read the verdict for the retained preflight, lowering and replay.
+    pub fn status(&self) -> SketchConstructionCertificateStatus {
+        self.status
+    }
+
+    /// Whether preflight and lowering succeeded with a nonempty, fully
+    /// satisfied active replay. This reads the verdict in constant time.
     pub fn is_certified(&self) -> bool {
         self.status == SketchConstructionCertificateStatus::Certified
+    }
+
+    /// Inspect generated residuals, reference rows and lowering diagnostics.
+    pub fn lowering(&self) -> &SketchLoweringReport {
+        &self.lowering
+    }
+
+    /// Inspect the declared scalar obligations at the original bindings.
+    pub fn parameter_domains(&self) -> &SketchParameterDomainReport {
+        &self.parameter_domains
+    }
+
+    /// Inspect entity degeneracy witnesses and unresolved references.
+    pub fn degeneracies(&self) -> &SketchDegeneracyReport {
+        &self.degeneracies
+    }
+
+    /// Inspect the domain checks explicitly attached to retained entities.
+    pub fn entity_domains(&self) -> &SketchEntityDomainReport {
+        &self.entity_domains
+    }
+
+    /// Inspect the replay at the initial values, including failures even
+    /// when a preflight error took precedence in the overall verdict.
+    pub fn residual_replay(&self) -> &CandidateCertificationReport {
+        &self.residual_replay
+    }
+
+    /// Borrow object metadata in parameter, entity and constraint order.
+    pub fn provenance(&self) -> &[SketchConstructionProvenance] {
+        &self.provenance
+    }
+
+    /// Copy the counts of proposal labels and attached evidence.
+    pub fn traces(&self) -> SketchConstructionTraceCounts {
+        self.traces
     }
 }
 
@@ -97,6 +166,12 @@ impl SketchConstructionCertificate {
 /// Proposal engines can later attach their own candidate contexts, but this
 /// manifest already records whether the retained construction is internally
 /// certifiable without relying on primitive-float coordinates.
+///
+/// An invalid precondition takes precedence over an unresolved one, then
+/// lowering failures precede replay rejection. Unit labels and declared
+/// tolerances are retained as metadata. Audit them separately with
+/// [`crate::audit_sketch_unit_tolerances`]. The reports own their rows
+/// and copied names. Allocation and total work have no configured cap.
 pub fn certify_sketch_construction(sketch: &SketchSolveProblem) -> SketchConstructionCertificate {
     let parameter_domains = preflight_sketch_parameter_domains(sketch);
     let degeneracies = preflight_sketch_degeneracies(sketch);
@@ -146,7 +221,7 @@ fn classify_certificate_status(
     residual_replay: &CandidateCertificationReport,
 ) -> SketchConstructionCertificateStatus {
     if parameter_domains.has_certified_invalid_domain()
-        || degeneracies.has_certified_degeneracy()
+        || degeneracies.certified_degenerate_checks > 0
         || degeneracies.invalid_reference_checks > 0
         || entity_domains.has_certified_invalid_domain()
         || entity_domains.invalid_reference_checks > 0

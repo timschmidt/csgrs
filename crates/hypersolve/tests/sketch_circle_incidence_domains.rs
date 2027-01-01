@@ -84,10 +84,10 @@ fn construction_rejects_negative_radius_with_matching_magnitude() {
         let (s, _) = incidence(projected, -5, (3, 4));
         let c = certify_sketch_construction(&s);
         assert_eq!(
-            c.status,
+            c.status(),
             hypersolve::SketchConstructionCertificateStatus::ReplayRejected
         );
-        assert_eq!(c.residual_replay.certified_violation_rows, 1);
+        assert_eq!(c.residual_replay().certified_violation_rows, 1);
     }
 }
 
@@ -121,23 +121,23 @@ fn zero_radius_selects_only_the_center_and_retains_preflight_degeneracy() {
             let (s, _) = incidence(projected, 0, offset);
             let c = certify_sketch_construction(&s);
             assert_eq!(
-                c.status,
+                c.status(),
                 hypersolve::SketchConstructionCertificateStatus::InvalidPreflight
             );
-            assert!(c.degeneracies.has_certified_degeneracy());
-            assert_eq!(c.residual_replay.all_satisfied(), at_center);
+            assert!(c.degeneracies().has_certified_degeneracy());
+            assert_eq!(c.residual_replay().all_satisfied(), at_center);
             assert_eq!(
-                c.residual_replay.certified_violation_rows,
+                c.residual_replay().certified_violation_rows,
                 usize::from(!at_center)
             );
             assert_eq!(
-                c.residual_replay.rows[usize::from(projected)]
+                c.residual_replay().rows[usize::from(projected)]
                     .status
                     .is_certified_violation(),
                 !at_center
             );
             assert_eq!(
-                c.residual_replay.certified_satisfied_rows,
+                c.residual_replay().certified_satisfied_rows,
                 1 + usize::from(projected) + usize::from(at_center)
             );
         }

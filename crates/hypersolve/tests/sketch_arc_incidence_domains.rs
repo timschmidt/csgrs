@@ -107,12 +107,12 @@ fn coincident_minor_endpoints_exclude_the_antipode() {
                 let (sketch, _) = incidence(projected, (5, 0), (x, 0), sweep);
                 let result = hypersolve::certify_sketch_construction(&sketch);
                 assert_eq!(
-                    result.status,
+                    result.status(),
                     hypersolve::SketchConstructionCertificateStatus::InvalidPreflight
                 );
-                assert_eq!(result.residual_replay.all_satisfied(), belongs);
+                assert_eq!(result.residual_replay().all_satisfied(), belongs);
                 assert_eq!(
-                    result.residual_replay.certified_violation_rows,
+                    result.residual_replay().certified_violation_rows,
                     usize::from(!belongs)
                 );
             }
@@ -196,11 +196,11 @@ fn algebraic_radius_certifies_in_a_rotated_plane_only_with_its_positive_sign() {
                 s.add_point_on_arc2("on arc", point, arc, CounterClockwiseMinor);
             }
             let certificate = hypersolve::certify_sketch_construction(&s);
-            let replay = certificate.residual_replay;
+            let replay = certificate.residual_replay();
             assert_eq!(replay.all_satisfied(), positive);
             assert_eq!(replay.certified_violation_rows, usize::from(!positive));
             assert_eq!(
-                certificate.status,
+                certificate.status(),
                 if positive {
                     hypersolve::SketchConstructionCertificateStatus::Certified
                 } else {

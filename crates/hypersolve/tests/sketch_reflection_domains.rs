@@ -82,12 +82,16 @@ fn projected_construction_requires_a_line_in_the_workplane() {
     let (s, h) = mirror(true, 0);
     let cert = certify_sketch_construction(&s);
     assert!(!cert.is_certified());
-    assert_eq!(cert.residual_replay.certified_violation_rows, 1);
-    assert!(cert.residual_replay.rows[3].status.is_certified_violation());
+    assert_eq!(cert.residual_replay().certified_violation_rows, 1);
+    assert!(
+        cert.residual_replay().rows[3]
+            .status
+            .is_certified_violation()
+    );
     let forms = s.residual_forms_for_constraint(h).forms;
-    assert_eq!(forms.len(), cert.lowering.rows.len());
-    for (form, source) in forms.iter().zip(&cert.lowering.rows) {
-        let row = &cert.lowering.problem.constraints[source.residual_index.unwrap()];
+    assert_eq!(forms.len(), cert.lowering().rows.len());
+    for (form, source) in forms.iter().zip(&cert.lowering().rows) {
+        let row = &cert.lowering().problem.constraints[source.residual_index.unwrap()];
         assert_eq!(form.residual, row.residual);
         assert_eq!(form.strategy, source.strategy);
         assert_eq!(form.role, hypersolve::SketchResidualFormRole::ExactProof);
@@ -140,5 +144,5 @@ fn affine_midpoint_and_coordinate_mirrors_admit_fixed_points() {
     s.add_symmetric_vertical2("vertical", p, p, 2.into());
     let cert = certify_sketch_construction(&s);
     assert!(cert.is_certified());
-    assert_eq!(cert.residual_replay.certified_satisfied_rows, 6);
+    assert_eq!(cert.residual_replay().certified_satisfied_rows, 6);
 }

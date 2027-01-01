@@ -214,10 +214,10 @@ fn interior_stationary_point_cannot_certify_a_g2_construction() {
     s.add_cubic_cubic_g2_continuity2("join", a, t, b, zero);
     let certificate = hypersolve::certify_sketch_construction(&s);
     assert_eq!(
-        certificate.status,
+        certificate.status(),
         hypersolve::SketchConstructionCertificateStatus::ReplayRejected
     );
-    let replay = certificate.residual_replay;
+    let replay = certificate.residual_replay();
     assert_eq!(replay.certified_violation_rows, 1);
     assert_eq!(replay.certified_satisfied_rows, 5);
     assert!(matches!(

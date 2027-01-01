@@ -120,7 +120,9 @@ fn negative_tolerance_cannot_be_certified_by_a_terminal_zero() {
         let report = audit_sketch_unit_tolerances_with_policy(&sketch, policy);
         assert_eq!(
             report.rows[0].status,
-            SketchUnitToleranceStatus::UnknownToleranceSign
+            SketchUnitToleranceStatus::UnknownToleranceSign {
+                missing_unit: false
+            }
         );
         assert_eq!(report.unknown_declarations, 1);
         assert_eq!(report.certified_declared_tolerances, 0);
@@ -169,15 +171,15 @@ fn construction_reports_unresolved_and_invalid_preflight_separately() {
     let p = sketch.add_point2d("point", Real::zero(), Real::one());
     sketch.add_points_coincident("identity", p, p);
     let unresolved = certify_sketch_construction(&sketch);
-    assert!(unresolved.residual_replay.all_satisfied());
-    assert_eq!(unresolved.parameter_domains.unknown_checks, 1);
-    assert_eq!(unresolved.status, Status::UnresolvedPreflight);
+    assert!(unresolved.residual_replay().all_satisfied());
+    assert_eq!(unresolved.parameter_domains().unknown_checks, 1);
+    assert_eq!(unresolved.status(), Status::UnresolvedPreflight);
     let zero = sketch.add_parameter("zero", Real::zero());
     assert!(sketch.add_parameter_domain(zero, SketchParameterDomain::Positive));
     let invalid = certify_sketch_construction(&sketch);
-    assert_eq!(invalid.parameter_domains.unknown_checks, 1);
-    assert_eq!(invalid.parameter_domains.certified_invalid_checks, 1);
-    assert_eq!(invalid.status, Status::InvalidPreflight);
+    assert_eq!(invalid.parameter_domains().unknown_checks, 1);
+    assert_eq!(invalid.parameter_domains().certified_invalid_checks, 1);
+    assert_eq!(invalid.status(), Status::InvalidPreflight);
 }
 
 /// An editor reference carries provenance alongside a satisfied active row. It supplies no residual proof itself.
@@ -199,21 +201,21 @@ fn reference_dimension_preserves_active_construction_certification() {
         }
     ));
     let alone = certify_sketch_construction(&sketch);
-    assert!(alone.residual_replay.rows.is_empty());
+    assert!(alone.residual_replay().rows.is_empty());
     assert!(!alone.is_certified());
     sketch.add_points_coincident("active", p, p);
     let certificate = certify_sketch_construction(&sketch);
-    assert_eq!(certificate.status, Status::Certified);
+    assert_eq!(certificate.status(), Status::Certified);
     assert!(
         certificate
-            .lowering
+            .lowering()
             .rows
             .iter()
             .any(|row| row.constraint == reference
                 && row.status == SketchGeneratedRowStatus::ReferenceOnly
                 && row.residual_index.is_none())
     );
-    assert_eq!(certificate.residual_replay.certified_satisfied_rows, 2);
+    assert_eq!(certificate.residual_replay().certified_satisfied_rows, 2);
 }
 
 /// Membership fails when the value exceeds the upper endpoint even if the relative
@@ -283,4 +285,95 @@ fn sketch_domain_summaries_require_current_proof_rows() {
         assert!(!entities.all_certified_valid());
         assert!(!entities.has_certified_invalid_domain());
     }
+}
+
+/// A missing unit refutes the declaration independently of the tolerance
+/// sign. Keep both facts after warming a terminal equality in either direction.
+#[test]
+fn missing_unit_survives_an_unresolved_tolerance_sign() {
+    for tolerance in [hidden_positive(), -hidden_positive()] {
+        warm_terminal(&tolerance, &Real::zero());
+        let mut sketch = SketchSolveProblem::new();
+        let parameter = sketch.add_parameter("length", Real::one());
+        assert!(sketch.set_parameter_metadata(
+            parameter,
+            SketchRoundTripMetadata {
+                declared_tolerance: Some(tolerance),
+                ..Default::default()
+            }
+        ));
+        for policy in POLICIES {
+            let report = audit_sketch_unit_tolerances_with_policy(&sketch, policy);
+            assert_eq!(report.invalid_declarations, 1);
+            assert_eq!(report.unknown_declarations, 1);
+            assert_eq!(report.certified_declared_tolerances, 0);
+            assert_eq!(
+                report.rows[0].status,
+                SketchUnitToleranceStatus::UnknownToleranceSign { missing_unit: true }
+            );
+            assert!(report.rows[0].status.is_invalid());
+            assert!(report.has_invalid_declaration());
+        }
+    }
+}
+
+/// Summary queries should only report a violation backed by a current row.
+/// Changing a status cannot revalidate the underlying geometry or metadata.
+#[test]
+fn tolerance_summary_requires_current_rows() {
+    let mut sketch = SketchSolveProblem::new();
+    let parameter = sketch.add_parameter("length", Real::one());
+    assert!(sketch.set_parameter_metadata(
+        parameter,
+        SketchRoundTripMetadata {
+            declared_tolerance: Some(Real::one()),
+            ..Default::default()
+        }
+    ));
+    let mut report = hypersolve::audit_sketch_unit_tolerances(&sketch);
+    assert!(report.has_invalid_declaration());
+    let row = report.rows.pop().unwrap();
+    assert!(!report.has_invalid_declaration());
+    report.invalid_declarations = 0;
+    report.rows.push(row);
+    assert!(report.has_invalid_declaration());
+}
+
+/// Keep a scalar witness distinct from the current verdict on that witness.
+#[test]
+fn degeneracy_summary_requires_current_rows() {
+    let mut sketch = SketchSolveProblem::new();
+    let radius = sketch.add_distance("radius", Real::zero());
+    let center = sketch.add_point2d("center", Real::zero(), Real::zero());
+    sketch.add_circle2("circle", center, radius);
+    let mut report = hypersolve::preflight_sketch_degeneracies(&sketch);
+    assert!(report.has_certified_degeneracy());
+    report.checks[0].status = SketchDegeneracyStatus::Unknown;
+    assert!(!report.has_certified_degeneracy());
+    report.certified_degenerate_checks = 0;
+    report.checks[0].status = SketchDegeneracyStatus::CertifiedDegenerate;
+    assert!(report.has_certified_degeneracy());
+}
+
+/// Only the detached copy can lose a replay row. Changing the source
+/// requires fresh certification and leaves the first snapshot intact.
+#[test]
+fn construction_requires_complete_active_replay() {
+    let mut sketch = SketchSolveProblem::new();
+    let p = sketch.add_point2d("p", Real::zero(), Real::zero());
+    sketch.add_points_coincident("same", p, p);
+    let certificate = hypersolve::certify_sketch_construction(&sketch);
+    assert!(certificate.is_certified());
+    assert_eq!(certificate.residual_replay().rows.len(), 2);
+    let mut replay = certificate.residual_replay().clone();
+    replay.rows.pop();
+    assert!(!replay.all_satisfied());
+    let other = sketch.add_point2d("q", Real::one(), Real::zero());
+    sketch.add_points_coincident("different", p, other);
+    let rejected = hypersolve::certify_sketch_construction(&sketch);
+    assert!(!rejected.is_certified());
+    assert!(rejected.residual_replay().has_certified_violation());
+    assert_eq!(certificate.residual_replay().rows.len(), 2);
+    assert!(certificate.residual_replay().all_satisfied());
+    assert!(certificate.is_certified());
 }

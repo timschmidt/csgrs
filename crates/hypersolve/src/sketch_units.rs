@@ -42,8 +42,11 @@ pub enum SketchUnitToleranceStatus {
     ToleranceWithoutUnit,
     /// The declared tolerance was proved negative.
     CertifiedInvalidNegativeTolerance,
-    /// The declared tolerance sign could not be decided under the policy.
-    UnknownToleranceSign,
+    /// The certified stages could not decide the tolerance sign.
+    UnknownToleranceSign {
+        /// A declared tolerance requires a unit even when its sign is unresolved.
+        missing_unit: bool,
+    },
 }
 
 impl SketchUnitToleranceStatus {
@@ -51,7 +54,9 @@ impl SketchUnitToleranceStatus {
     pub const fn is_invalid(&self) -> bool {
         matches!(
             self,
-            Self::ToleranceWithoutUnit | Self::CertifiedInvalidNegativeTolerance
+            Self::ToleranceWithoutUnit
+                | Self::CertifiedInvalidNegativeTolerance
+                | Self::UnknownToleranceSign { missing_unit: true }
         )
     }
 }
@@ -77,7 +82,10 @@ pub struct SketchUnitToleranceRow {
     pub status: SketchUnitToleranceStatus,
 }
 
-/// Report for retained unit/tolerance declarations.
+/// Audit of the original unit and tolerance declarations. Counts describe
+/// the initial rows. An unresolved sign and a missing unit on one declaration
+/// contribute to both the unknown and invalid counts. Rerun the audit after
+/// changing source metadata.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchUnitToleranceReport {
     /// Per-object audit rows in parameter/entity/constraint order.
@@ -93,9 +101,10 @@ pub struct SketchUnitToleranceReport {
 }
 
 impl SketchUnitToleranceReport {
-    /// Returns true when at least one unit/tolerance declaration is invalid.
+    /// Check the current row statuses for a proved violation. This may scan
+    /// every row and cannot validate edited inputs or recover a removed row.
     pub fn has_invalid_declaration(&self) -> bool {
-        self.invalid_declarations > 0
+        self.rows.iter().any(|row| row.status.is_invalid())
     }
 }
 
@@ -154,7 +163,12 @@ pub fn audit_sketch_unit_tolerances_with_policy(
     let invalid_declarations = rows.iter().filter(|row| row.status.is_invalid()).count();
     let unknown_declarations = rows
         .iter()
-        .filter(|row| row.status == SketchUnitToleranceStatus::UnknownToleranceSign)
+        .filter(|row| {
+            matches!(
+                row.status,
+                SketchUnitToleranceStatus::UnknownToleranceSign { .. }
+            )
+        })
         .count();
 
     SketchUnitToleranceReport {
@@ -197,24 +211,18 @@ fn classify_metadata(
     match (&metadata.source_unit, &metadata.declared_tolerance) {
         (None, None) => SketchUnitToleranceStatus::NoDeclaration,
         (Some(_), None) => SketchUnitToleranceStatus::UnitOnly,
-        (None, Some(tolerance)) => match compare_tolerance_sign(tolerance, policy) {
+        (unit, Some(tolerance)) => match compare_reals(tolerance, &Real::zero(), policy).value() {
             Some(Ordering::Less) => SketchUnitToleranceStatus::CertifiedInvalidNegativeTolerance,
             Some(Ordering::Equal | Ordering::Greater) => {
-                SketchUnitToleranceStatus::ToleranceWithoutUnit
+                if unit.is_some() {
+                    SketchUnitToleranceStatus::CertifiedDeclaredTolerance
+                } else {
+                    SketchUnitToleranceStatus::ToleranceWithoutUnit
+                }
             }
-            None => SketchUnitToleranceStatus::UnknownToleranceSign,
-        },
-        (Some(_), Some(tolerance)) => match compare_tolerance_sign(tolerance, policy) {
-            Some(Ordering::Less) => SketchUnitToleranceStatus::CertifiedInvalidNegativeTolerance,
-            Some(Ordering::Equal | Ordering::Greater) => {
-                SketchUnitToleranceStatus::CertifiedDeclaredTolerance
-            }
-            None => SketchUnitToleranceStatus::UnknownToleranceSign,
+            None => SketchUnitToleranceStatus::UnknownToleranceSign {
+                missing_unit: unit.is_none(),
+            },
         },
     }
-}
-
-/// Compare the declaration with exact zero under the audit’s certified-only policy.
-fn compare_tolerance_sign(tolerance: &Real, policy: PredicatePolicy) -> Option<Ordering> {
-    compare_reals(tolerance, &Real::zero(), policy).value()
 }

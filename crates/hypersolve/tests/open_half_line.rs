@@ -8,6 +8,8 @@ use hypersolve::{
     certify_candidate_with_residual_balls, context_from_problem,
 };
 
+include!("support/hidden_positive.rs");
+
 /// Rebind on either side of zero and at zero under both active masks and ball policies.
 #[test]
 fn strict_and_closed_rows_replay_current_bindings_and_active_masks() {
@@ -61,10 +63,7 @@ fn strict_and_closed_rows_replay_current_bindings_and_active_masks() {
 /// A subterminal positive offset from a trigonometric identity and its negative have opposite exact signs.
 #[test]
 fn point_ball_cannot_turn_an_unresolved_strict_sign_into_a_violation() {
-    let positive = (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin()
-        + Real::from(2).powi_i64(-2048).unwrap();
+    let positive = hidden_positive();
     for (value, inside) in [(positive.clone(), true), (-positive, false)] {
         let mut problem = Problem::default();
         let mut row = Constraint::equality("positive", Expr::real(value));

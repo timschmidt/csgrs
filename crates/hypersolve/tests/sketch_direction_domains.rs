@@ -87,14 +87,15 @@ fn projected_replay_requires_two_directions_in_the_workplane() {
         for handle in [p, q, s] {
             let forms = sketch.residual_forms_for_constraint(handle).forms;
             let rows: Vec<_> = certificate
-                .lowering
+                .lowering()
                 .rows
                 .iter()
                 .filter(|r| r.constraint == handle)
                 .collect();
             assert_eq!(forms.len(), rows.len());
             for (form, source) in forms.iter().zip(rows) {
-                let row = &certificate.lowering.problem.constraints[source.residual_index.unwrap()];
+                let row =
+                    &certificate.lowering().problem.constraints[source.residual_index.unwrap()];
                 assert_eq!(form.residual, row.residual);
                 assert_eq!(form.strategy, source.strategy);
                 assert_eq!(form.role, hypersolve::SketchResidualFormRole::ExactProof);
@@ -196,12 +197,12 @@ fn projected_point_on_line_requires_a_direction_in_the_workplane() {
         assert_eq!(certificate.is_certified(), x != 0);
         if x == 0 {
             assert_eq!(
-                certificate.status,
+                certificate.status(),
                 hypersolve::SketchConstructionCertificateStatus::ReplayRejected
             );
-            assert_eq!(certificate.residual_replay.certified_violation_rows, 1);
+            assert_eq!(certificate.residual_replay().certified_violation_rows, 1);
             assert!(matches!(
-                certificate.residual_replay.rows[2].status,
+                certificate.residual_replay().rows[2].status,
                 CertifiedCandidateStatus::CertifiedViolation {
                     sign: hyperreal::RealSign::Zero,
                     ..

@@ -9190,19 +9190,19 @@ fn sketch_construction_certificate_bundles_replay_preflight_and_provenance() {
 
     assert!(certificate.is_certified());
     assert_eq!(
-        certificate.status,
+        certificate.status(),
         SketchConstructionCertificateStatus::Certified
     );
-    assert!(certificate.lowering.all_generated());
-    assert!(certificate.parameter_domains.all_certified_valid());
-    assert!(certificate.entity_domains.all_certified_valid());
-    assert!(!certificate.degeneracies.has_certified_degeneracy());
-    assert!(certificate.residual_replay.all_satisfied());
-    assert_eq!(certificate.traces.lossy_adapter_metadata_rows, 1);
-    assert_eq!(certificate.traces.predicate_replay_rows, 0);
-    assert_eq!(certificate.traces.interval_uniqueness_reports, 0);
-    assert_eq!(certificate.traces.algebraic_root_references, 0);
-    assert!(certificate.provenance.iter().any(|row| {
+    assert!(certificate.lowering().all_generated());
+    assert!(certificate.parameter_domains().all_certified_valid());
+    assert!(certificate.entity_domains().all_certified_valid());
+    assert!(!certificate.degeneracies().has_certified_degeneracy());
+    assert!(certificate.residual_replay().all_satisfied());
+    assert_eq!(certificate.traces().lossy_adapter_metadata_rows, 1);
+    assert_eq!(certificate.traces().predicate_replay_rows, 0);
+    assert_eq!(certificate.traces().interval_uniqueness_reports, 0);
+    assert_eq!(certificate.traces().algebraic_root_references, 0);
+    assert!(certificate.provenance().iter().any(|row| {
         row.constraint == Some(constraint.handle)
             && row.metadata.display_label.as_deref() == Some("five")
             && row.metadata.source_unit.as_deref() == Some("mm")
@@ -9220,13 +9220,17 @@ fn sketch_construction_certificate_reports_preflight_lowering_and_replay_failure
     assert!(invalid.add_entity_domain(bad_normal, SketchEntityDomain::UnitNormal));
     let invalid_certificate = certify_sketch_construction(&invalid);
     assert_eq!(
-        invalid_certificate.status,
+        invalid_certificate.status(),
         SketchConstructionCertificateStatus::InvalidPreflight
     );
-    assert!(invalid_certificate.degeneracies.has_certified_degeneracy());
     assert!(
         invalid_certificate
-            .entity_domains
+            .degeneracies()
+            .has_certified_degeneracy()
+    );
+    assert!(
+        invalid_certificate
+            .entity_domains()
             .has_certified_invalid_domain()
     );
 
@@ -9242,10 +9246,10 @@ fn sketch_construction_certificate_reports_preflight_lowering_and_replay_failure
     );
     let incomplete_certificate = certify_sketch_construction(&incomplete);
     assert_eq!(
-        incomplete_certificate.status,
+        incomplete_certificate.status(),
         SketchConstructionCertificateStatus::LoweringIncomplete
     );
-    assert!(!incomplete_certificate.lowering.all_generated());
+    assert!(!incomplete_certificate.lowering().all_generated());
 
     let mut rejected = SketchSolveProblem::new();
     let a = rejected.add_point2d("a", real(0), real(0));
@@ -9254,12 +9258,12 @@ fn sketch_construction_certificate_reports_preflight_lowering_and_replay_failure
     sketch_distance_builders::point_point_distance(&mut rejected, "six", a, b, distance);
     let rejected_certificate = certify_sketch_construction(&rejected);
     assert_eq!(
-        rejected_certificate.status,
+        rejected_certificate.status(),
         SketchConstructionCertificateStatus::ReplayRejected
     );
     assert!(
         rejected_certificate
-            .residual_replay
+            .residual_replay()
             .has_certified_violation()
     );
 }

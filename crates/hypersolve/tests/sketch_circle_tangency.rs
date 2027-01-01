@@ -207,15 +207,15 @@ fn construction_rejects_internal_tangency_of_a_circle_with_itself() {
     );
     let certificate = hypersolve::certify_sketch_construction(&sketch);
     assert_eq!(
-        certificate.status,
+        certificate.status(),
         hypersolve::SketchConstructionCertificateStatus::ReplayRejected
     );
     assert!(matches!(
-        certificate.residual_replay.rows[0].status,
+        certificate.residual_replay().rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certificate.residual_replay.rows[3].status,
+        certificate.residual_replay().rows[3].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 }

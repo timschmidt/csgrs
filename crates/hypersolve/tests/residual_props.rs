@@ -3354,11 +3354,11 @@ proptest! {
         let certificate = certify_sketch_construction(&sketch);
 
         prop_assert_eq!(
-            certificate.status,
+            certificate.status(),
             SketchConstructionCertificateStatus::Certified
         );
         prop_assert!(certificate.is_certified());
-        prop_assert!(certificate.residual_replay.all_satisfied());
+        prop_assert!(certificate.residual_replay().all_satisfied());
     }
 
     /// Generate inclusive integer bounds around the candidate and require exact acceptance

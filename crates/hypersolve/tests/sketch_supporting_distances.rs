@@ -316,7 +316,7 @@ fn construction_rejects_negative_distances_and_accepts_zero_on_the_extension() {
         for sketch in [planar, spatial] {
             let certificate = hypersolve::certify_sketch_construction(&sketch);
             assert_eq!(
-                certificate.status,
+                certificate.status(),
                 if value < 0 {
                     hypersolve::SketchConstructionCertificateStatus::ReplayRejected
                 } else {
@@ -324,7 +324,7 @@ fn construction_rejects_negative_distances_and_accepts_zero_on_the_extension() {
                 }
             );
             assert_eq!(
-                certificate.residual_replay.certified_violation_rows,
+                certificate.residual_replay().certified_violation_rows,
                 usize::from(value < 0)
             );
         }

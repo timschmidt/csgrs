@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve sketch evidence (2027-01-01)
+
+Read a construction certificate through its methods. For example, use
+`certificate.status()` and `certificate.residual_replay().rows`. The
+reports are borrowed and `provenance()` returns a slice. Clone a report
+to edit a separate diagnostic copy. After changing the sketch, call
+`certify_sketch_construction` again to obtain a new verdict.
+
+Match `SketchUnitToleranceStatus::UnknownToleranceSign { missing_unit }`.
+A missing unit invalidates the declaration independently of the unknown
+sign, so a row can contribute to both counts. Use `status.is_invalid()`
+when testing a row for any established violation.
+
 ## Principal angles (2027-01-01)
 
 Use the fallible `atan2` on each receiver. There is no panicking

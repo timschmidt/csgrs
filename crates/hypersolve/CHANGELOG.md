@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Sketch construction certificates expose read-only reports. Access the
+  verdict with `status()` and inspect the original candidate with
+  `residual_replay()`. Certify again after editing the sketch.
+- A missing unit invalidates a declared tolerance even when its sign is
+  unresolved. The `UnknownToleranceSign` variant carries `missing_unit`.
+  Invalid and unknown counts can overlap. Unit and degeneracy queries
+  inspect current rows in standalone reports.
 - Residual replay distinguishes mixed endpoint signs, undecided ball
   comparisons and invalid radii. The `BallSign` status retains the
   certainty of a uniform sign. Approximate decisions remain unresolved

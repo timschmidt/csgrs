@@ -43,7 +43,7 @@ fn arc_length_replay_rechecks_the_unsquared_radius() {
 
     let construction = certify_sketch_construction(&sketch);
     assert!(construction.is_certified());
-    let lowered = construction.lowering;
+    let lowered = construction.lowering();
     let initial = context_from_problem(&lowered.problem);
     let analysis = lowered.problem.analyze();
     let symbol = lowered
