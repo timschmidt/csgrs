@@ -685,7 +685,12 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   presentations. A valid root with no certified substitution can still
   give `Undecided`. Denominators must be nonzero at the selected root.
 - Selected-fiber and tensor-image operations preserve the defining field and
-  source relations through projection. Local fiber image norms and
+  source relations through projection. Tensor images and tagged projections
+  clear common rational content across a complete relation. If a scale
+  row cannot be reserved, both return `StorageUnavailable`. The image
+  report still counts every completed axis. Match on the status even
+  when the diagnostic message is absent.
+  Local fiber image norms and
   subresultants check for cancellation while building matrices and
   expanding determinants. A single row can still require expensive
   arithmetic. Retry in a fresh work scope after a cancellation.

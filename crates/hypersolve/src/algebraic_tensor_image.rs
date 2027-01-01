@@ -41,6 +41,7 @@ use crate::root_isolation::{
 use crate::tensor_resultant::{
     DenseTensorPolynomial, TensorConstraintResultantReport, TensorConstraintResultantStatus,
     compact_exact_coefficients, resultant_tensor_polynomial_univariate_constraint,
+    tensor_diagnostic,
 };
 
 /// Outcome of constructing one correlated tensor image. Cloning preserves the
@@ -85,7 +86,7 @@ pub struct AlgebraicTensorImageReport {
     pub failed_elimination: Option<TensorConstraintResultantReport>,
     /// Resulting represented image, or failed final validation evidence.
     pub representation: Option<AlgebraicRootRepresentation>,
-    /// Diagnostic text when available. Checked row refusals may omit it.
+    /// Optional text. A failed copy leaves the status and any nested evidence intact.
     pub message: Option<String>,
 }
 
@@ -175,7 +176,8 @@ fn primitive_first_parameter_component_from_flat_rows(
 /// squares, reducing a source axis, removing an independent axis or
 /// eliminating a tensor axis returns
 /// [`AlgebraicFiberProjectionStatus::StorageUnavailable`].
-/// This includes a square or sum whose dense grid exceeds host capacity.
+/// This includes a square or sum whose dense grid exceeds host capacity
+/// and both rational scale rows before and after each elimination.
 /// The same status covers the final transpose and primitive
 /// component extraction, including content removal. When the first
 /// constraint has repeated factors, the final norm reuses its square-free
@@ -264,7 +266,9 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
     if let Err(status) = reduce_tagged_axes(&mut tagged_relation, &constraints) {
         return projection_report(status);
     }
-    tagged_relation = normalize_tensor_relation(tagged_relation);
+    if tagged_relation.normalize_relation().is_err() {
+        return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
+    }
 
     for (source_index, constraint) in constraints.iter().enumerate() {
         let removed = match tagged_relation
@@ -302,13 +306,17 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
                 .resultant
                 .expect("a constructed tagged tensor resultant retains its polynomial");
         }
-        tagged_relation = normalize_tensor_relation(tagged_relation);
+        if tagged_relation.normalize_relation().is_err() {
+            return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
+        }
         if let Err(status) =
             reduce_tagged_axes(&mut tagged_relation, &constraints[source_index + 1..])
         {
             return projection_report(status);
         }
-        tagged_relation = normalize_tensor_relation(tagged_relation);
+        if tagged_relation.normalize_relation().is_err() {
+            return projection_report(AlgebraicFiberProjectionStatus::StorageUnavailable);
+        }
     }
 
     let (dimensions, coefficients) = tagged_relation.into_parts();
@@ -391,6 +399,8 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
 /// budget is reported through [`AlgebraicTensorImageStatus::BudgetExhausted`].
 /// Refused rows during the input copy, exact substitution or affine
 /// expansion give `StorageUnavailable` without counting the failed step.
+/// Clearing common rational content uses checked rows before and after
+/// elimination. A failure after an elimination counts the completed axis.
 /// Reduction modulo a source equation also preserves row and work
 /// refusals, including after a previous successful elimination.
 /// Refused storage during affine identification stops before eliminating
@@ -430,21 +440,13 @@ pub(crate) fn select_tensor_image(
         return report(
             AlgebraicTensorImageStatus::InvalidRelationShape,
             0,
-            None,
-            None,
             "a correlated tensor image requires one source root per non-output axis",
         );
     }
     if let Err(error) =
         crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1)
     {
-        return report(
-            AlgebraicTensorImageStatus::BudgetExhausted,
-            0,
-            None,
-            None,
-            error.to_string(),
-        );
+        return report(AlgebraicTensorImageStatus::BudgetExhausted, 0, error);
     }
     let mut image = construct_tensor_image(relation, source_roots, image_interval, ownership);
     if let Some(error) = crate::work_budget::exhaustion()
@@ -452,7 +454,7 @@ pub(crate) fn select_tensor_image(
     {
         image.status = AlgebraicTensorImageStatus::BudgetExhausted;
         image.representation = None;
-        image.message = Some(error.to_string());
+        image.message = tensor_diagnostic(error);
     }
     image
 }
@@ -475,8 +477,6 @@ fn construct_tensor_image(
             return report(
                 status,
                 0,
-                None,
-                None,
                 "tensor-image source evidence did not validate under STRICT",
             );
         }
@@ -487,13 +487,7 @@ fn construct_tensor_image(
         return unavailable_image_storage(0);
     };
     if let Err(error) = crate::work_budget::check_work() {
-        return report(
-            AlgebraicTensorImageStatus::BudgetExhausted,
-            0,
-            None,
-            None,
-            error.to_string(),
-        );
+        return report(AlgebraicTensorImageStatus::BudgetExhausted, 0, error);
     }
     let has_unresolved_source = source_roots
         .iter()
@@ -544,8 +538,6 @@ fn construct_tensor_image(
                         return report(
                             AlgebraicTensorImageStatus::BudgetExhausted,
                             eliminated_source_count,
-                            None,
-                            None,
                             "affine source identification exhausted its work budget",
                         );
                     }
@@ -602,8 +594,6 @@ fn construct_tensor_image(
                 return report(
                     AlgebraicTensorImageStatus::SourceSquareFreeFailed,
                     eliminated_source_count,
-                    None,
-                    None,
                     "a tensor-image source constraint could not be square-freed exactly",
                 );
             }
@@ -634,7 +624,9 @@ fn construct_tensor_image(
             );
         }
     }
-    relation = normalize_tensor_relation(relation);
+    if relation.normalize_relation().is_err() {
+        return unavailable_image_storage(eliminated_source_count);
+    }
 
     for (source_index, constraint) in constraints.iter().enumerate() {
         // An independent axis preserves the selected zero set without
@@ -649,8 +641,6 @@ fn construct_tensor_image(
                     return report(
                         AlgebraicTensorImageStatus::BudgetExhausted,
                         eliminated_source_count,
-                        None,
-                        None,
                         "tensor-image independence proof exhausted its work budget",
                     );
                 }
@@ -664,9 +654,12 @@ fn construct_tensor_image(
                 PredicatePolicy::MAX_REFINEMENT_PRECISION,
             );
             if elimination.status != TensorConstraintResultantStatus::Constructed {
-                let message = elimination.message.clone().unwrap_or_else(|| {
-                    "one tensor-image constrained-axis resultant failed".to_owned()
-                });
+                let message = tensor_diagnostic(
+                    elimination
+                        .message
+                        .as_deref()
+                        .unwrap_or("one tensor-image constrained-axis resultant failed"),
+                );
                 return AlgebraicTensorImageReport {
                     status: match elimination.status {
                         TensorConstraintResultantStatus::BudgetExhausted => {
@@ -680,7 +673,7 @@ fn construct_tensor_image(
                     elimination_count: eliminated_source_count,
                     failed_elimination: Some(elimination),
                     representation: None,
-                    message: Some(message),
+                    message,
                 };
             }
             relation = elimination
@@ -688,7 +681,9 @@ fn construct_tensor_image(
                 .expect("a constructed tensor resultant retains its polynomial");
         }
         eliminated_source_count += 1;
-        relation = normalize_tensor_relation(relation);
+        if relation.normalize_relation().is_err() {
+            return unavailable_image_storage(eliminated_source_count);
+        }
         for (axis, remaining_constraint) in constraints.iter().skip(source_index + 1).enumerate() {
             if relation
                 .dimensions()
@@ -707,15 +702,15 @@ fn construct_tensor_image(
                 );
             }
         }
-        relation = normalize_tensor_relation(relation);
+        if relation.normalize_relation().is_err() {
+            return unavailable_image_storage(eliminated_source_count);
+        }
     }
     if relation.dimensions().len() != 1 {
         debug_assert_eq!(eliminated_source_count, original_source_count);
         return report(
             AlgebraicTensorImageStatus::InvalidRelationShape,
             original_source_count,
-            None,
-            None,
             "tensor-image elimination did not leave one output axis",
         );
     }
@@ -731,8 +726,6 @@ fn construct_tensor_image(
                 return report(
                     AlgebraicTensorImageStatus::ImageSquareFreeFailed,
                     original_source_count,
-                    None,
-                    None,
                     "the final tensor-image eliminant could not be square-freed exactly",
                 );
             }
@@ -746,8 +739,6 @@ fn construct_tensor_image(
         return report(
             AlgebraicTensorImageStatus::ImageSquareFreeFailed,
             original_source_count,
-            None,
-            None,
             "the final tensor-image eliminant was constant",
         );
     }
@@ -756,8 +747,6 @@ fn construct_tensor_image(
         return report(
             AlgebraicTensorImageStatus::NonIsolatingImageInterval,
             original_source_count,
-            None,
-            None,
             "tensor-image selection requires a declared singleton isolator",
         );
     }
@@ -877,7 +866,7 @@ fn construct_tensor_image(
             elimination_count: original_source_count,
             failed_elimination: None,
             representation: Some(representation),
-            message: Some("tensor-image representation did not validate under STRICT".to_owned()),
+            message: tensor_diagnostic("tensor-image representation did not validate under STRICT"),
         };
     }
     AlgebraicTensorImageReport {
@@ -972,7 +961,7 @@ fn image_reduction_failure(
         UncertaintyReason::BudgetExhausted => AlgebraicTensorImageStatus::BudgetExhausted,
         _ => AlgebraicTensorImageStatus::SourceSquareFreeFailed,
     };
-    report(status, count, None, None, message)
+    report(status, count, message)
 }
 
 /// A failed proof row supplies no image and no failed resultant.
@@ -1020,46 +1009,31 @@ fn exact_cardinal_root_in_interval(
 /// Substitution changes the live axes, never the original selections.
 /// Reserve the active list and both tensor rows before reducing rational
 /// content. An affine substitution can obscure this common scale.
-/// Return `None` if any of the three input rows cannot be reserved.
+/// Return `None` on a refused input or normalization row.
 fn tensor_image_inputs<'a>(
     relation: &DenseTensorPolynomial,
     sources: &'a [AlgebraicRootRepresentation],
 ) -> Option<(Vec<&'a AlgebraicRootRepresentation>, DenseTensorPolynomial)> {
     let mut active = crate::integer_interpolation::reserved_row(sources.len()).ok()?;
     active.extend(sources.iter());
-    let copy = crate::tensor_support::try_clone_dense_tensor(relation)?;
-    Some((active, normalize_tensor_relation(copy)))
+    let mut copy = crate::tensor_support::try_clone_dense_tensor(relation)?;
+    copy.normalize_relation().ok()?;
+    Some((active, copy))
 }
 
-// Compact between eliminations, before their arithmetic history reaches the
-// square-free/GCD and Sturm kernels. This is an optional exact reduction, not a
-// restriction of the polynomial's coefficient field.
-/// Remove common rational content where an exact primitive integer representative
-/// exists. All other coefficient fields retain their original relation.
-fn normalize_tensor_relation(polynomial: DenseTensorPolynomial) -> DenseTensorPolynomial {
-    let (dimensions, coefficients) = polynomial.into_parts();
-    let coefficients = compact_exact_coefficients(coefficients);
-    // These tensors describe zero sets. Clear one common rational scale
-    // before the next norm can raise that irrelevant content to another power.
-    let normalized = crate::integer_interpolation::primitive_integer_polynomial(&coefficients);
-    DenseTensorPolynomial::try_new(dimensions, normalized.unwrap_or(coefficients))
-        .expect("normalizing tensor coefficients preserves its validated shape")
-}
-
-/// Preserve the completed axis count and any available evidence with a diagnostic.
+/// Report a failed step with no result or nested evidence. A refused
+/// diagnostic buffer cannot change the status or completed axis count.
 fn report(
     status: AlgebraicTensorImageStatus,
     elimination_count: usize,
-    failed_elimination: Option<TensorConstraintResultantReport>,
-    representation: Option<AlgebraicRootRepresentation>,
-    message: impl Into<String>,
+    message: impl std::fmt::Display,
 ) -> AlgebraicTensorImageReport {
     AlgebraicTensorImageReport {
         status,
         elimination_count,
-        failed_elimination,
-        representation,
-        message: Some(message.into()),
+        failed_elimination: None,
+        representation: None,
+        message: tensor_diagnostic(message),
     }
 }
 

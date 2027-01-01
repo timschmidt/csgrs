@@ -69,6 +69,15 @@ impl DenseTensorPolynomial {
         self
     }
 
+    /// Compact exact expressions, then clear common rational content
+    /// across the complete grid. Use only for a zero set, since a norm
+    /// of a scaled polynomial changes by a power of that scale. A row
+    /// refusal leaves the relation equivalent, with shape unchanged.
+    pub(crate) fn normalize_relation(&mut self) -> Result<(), std::collections::TryReserveError> {
+        compact_entries(&mut self.coefficients);
+        crate::integer_interpolation::normalize_positive_scale(&mut self.coefficients)
+    }
+
     /// Move out the dimensions and flat coefficient row without copying
     /// either buffer. The last axis varies fastest. A scalar has no axes
     /// and one coefficient. Pass both vectors to [`Self::try_new`] to
@@ -883,6 +892,32 @@ pub enum TensorConstraintResultantStatus {
     InterpolationDivisionFailed,
 }
 
+/// Format optional failure text without making the typed report
+/// depend on a successful string allocation. Discard a partial message
+/// on any refused fragment, including a numeric budget field.
+pub(crate) fn tensor_diagnostic(message: impl std::fmt::Display) -> Option<String> {
+    use std::fmt::{self, Write};
+
+    /// Accumulate complete fragments from the existing display implementation.
+    struct Diagnostic(
+        /// The accepted prefix, moved into the report only after the last write.
+        String,
+    );
+
+    impl Write for Diagnostic {
+        /// Reserve enough space for this UTF-8 fragment before appending.
+        fn write_str(&mut self, fragment: &str) -> fmt::Result {
+            self.0.try_reserve(fragment.len()).map_err(|_| fmt::Error)?;
+            self.0.push_str(fragment);
+            Ok(())
+        }
+    }
+
+    let mut text = Diagnostic(String::new());
+    write!(text, "{message}").ok()?;
+    Some(text.0)
+}
+
 /// Exact report for eliminating one dense tensor axis.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TensorConstraintResultantReport {
@@ -896,7 +931,7 @@ pub struct TensorConstraintResultantReport {
     pub resultant: Option<DenseTensorPolynomial>,
     /// Sampled univariate resultant error, when applicable.
     pub resultant_error: Option<UnivariateResultantError>,
-    /// Compact diagnostic reason.
+    /// Optional explanation. A refused text buffer leaves the status and evidence intact.
     pub message: Option<String>,
 }
 
@@ -915,7 +950,8 @@ pub struct TensorConstraintResultantReport {
 /// `usize` gives [`TensorConstraintResultantStatus::DimensionOverflow`].
 /// A refused shape, fiber, quotient matrix, product, sample, interpolation
 /// or canonicalization row gives [`TensorConstraintResultantStatus::AllocationFailed`].
-/// Scalar payloads and diagnostics can still allocate independently. The
+/// Scalar payloads can still allocate independently. Refused diagnostic
+/// storage omits the message and preserves the original status. The
 /// sample count is the product of one plus each retained degree bound.
 /// Each axis needs a line of forward differences and a falling factorial
 /// basis. An undecided trailing sign withholds the entire interpolant.
@@ -951,7 +987,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
                 degree_bounds,
                 resultant: None,
                 resultant_error: None,
-                message: Some(error.to_string()),
+                message: tensor_diagnostic(error),
             };
         }
         TensorConstraintResultantReport {
@@ -969,7 +1005,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
             Vec::new(),
             None,
             None,
-            Some(error.to_string()),
+            tensor_diagnostic(error),
         )
     };
     if polynomial.dimensions.is_empty() || eliminated_axis >= polynomial.dimensions.len() {
@@ -978,7 +1014,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
             Vec::new(),
             None,
             None,
-            Some("tensor resultant requires one valid eliminated axis".to_owned()),
+            tensor_diagnostic("tensor resultant requires one valid eliminated axis"),
         );
     }
     if let Err(error) =
@@ -1004,7 +1040,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
                 Vec::new(),
                 None,
                 None,
-                Some("tensor resultant requires a nonconstant constraint".to_owned()),
+                tensor_diagnostic("tensor resultant requires a nonconstant constraint"),
             );
         }
         Err(status) => {
@@ -1013,7 +1049,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
                 Vec::new(),
                 None,
                 None,
-                Some("constraint degree or monic normalization was undecided".to_owned()),
+                tensor_diagnostic("constraint degree or monic normalization was undecided"),
             );
         }
     };
@@ -1047,7 +1083,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
                 Vec::new(),
                 None,
                 None,
-                Some("quadratic norm dimensions overflow the host index".to_owned()),
+                tensor_diagnostic("quadratic norm dimensions overflow the host index"),
             );
         }
         let Some(resultant) = a
@@ -1107,7 +1143,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
                     bounds,
                     None,
                     Some(error),
-                    Some("one exact tensor-grid resultant failed".to_owned()),
+                    tensor_diagnostic("one exact tensor-grid resultant failed"),
                 );
             }
             TensorGridError::UndecidedCoefficient => (
@@ -1126,7 +1162,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
                 return report(Status::AllocationFailed, bounds, None, None, None);
             }
         };
-        report(status, bounds, None, None, Some(message.to_owned()))
+        report(status, bounds, None, None, tensor_diagnostic(message))
     };
     let degrees = match certified_tensor_degrees(polynomial, min_precision) {
         Ok(Some(degrees)) => degrees,
@@ -1275,7 +1311,14 @@ fn normalized_constraint(
 
 /// Keep rational payloads and replace other coefficients by a compact exact tower or rational normal form when available.
 pub(crate) fn compact_exact_coefficients(mut coefficients: Vec<Real>) -> Vec<Real> {
-    for coefficient in &mut coefficients {
+    compact_entries(&mut coefficients);
+    coefficients
+}
+
+/// Replace only proved normal forms. Reuse a dense tensor or a
+/// univariate coefficient row without changing its stored extent.
+fn compact_entries(coefficients: &mut [Real]) {
+    for coefficient in coefficients {
         // A rational-class Real has no arithmetic DAG to collapse. Preserve
         // its storage directly; Rational operations already consult the lazy
         // canonical-coordinate cache when numeric normalization is required.
@@ -1288,7 +1331,6 @@ pub(crate) fn compact_exact_coefficients(mut coefficients: Vec<Real>) -> Vec<Rea
             *coefficient = Real::new(rational);
         }
     }
-    coefficients
 }
 
 /// Reserve the caller's requested rank before filling each new axis with its constant term.

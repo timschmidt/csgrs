@@ -47,6 +47,22 @@ fn factor_cancellation() {
     retry(&source);
 }
 
+/// Cancel when the three residues of the proposed quadratic are
+/// reserved after reducing the degree-255 source. The source is
+/// (4x²−3)(x²⁵³+2), with one root in (−1,−3/4]. Retry must still
+/// certify the negative root and its smaller defining equation.
+#[test]
+fn modular_cancellation() {
+    let mut coefficients = [0; 256];
+    coefficients[0] = -6;
+    coefficients[2] = 8;
+    coefficients[253] = -3;
+    coefficients[255] = 4;
+    let source = support::root(&coefficients, support::int(-1), support::q(-3, 4));
+    cancel_row::<u64>(3, || assert!(compact(&source).is_none()));
+    retry(&source);
+}
+
 /// Refuse the exact dividend without affecting the original selector.
 #[test]
 fn exact_storage() {

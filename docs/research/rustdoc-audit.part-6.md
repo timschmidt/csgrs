@@ -30020,3 +30020,91 @@ digest `9a03ba9f170ea8ae9a7d3b57daaa66bd6789a2f34281a7b08e35ba064c6a6088`).
 - Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field.rs` `8c11c0f637f7365b06ad03035d84b1e78ac4eb1a5e38ed0c36277d2fdbfecef1`
 - Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/owners.rs` `baa1e19b6f48b4e174e15041363c5529c22ddf1ae120bc6c51c2fac829ebca3d`
 - Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/witness.rs` `24cbf0b41f6ad2fcb0662e0d987e74b15645da8ac23fc9f86cbdbbb3a4731880`
+
+## Rational tensor scales and failure diagnostics (1 January 2027)
+
+Reviewed [integer interpolation](../../crates/hypersolve/src/integer_interpolation.rs),
+its [integer identity tests](../../crates/hypersolve/src/integer_interpolation/tests.rs)
+and [tensor refusals and retries](../../crates/hypersolve/tests/tensor_sign_storage/tensor_resultant.rs).
+Checked the changed sections of five previously reviewed versions
+against their recorded digests. These cover the tensor and image
+implementations, the two ordered-field test contexts and a cancellation
+test in the witness suite. Verified the move of the 630 existing test
+lines after dedenting and rewrapping one expression. The shared allocator
+harness registers the new suite and remains open for full review.
+
+For P6, P9, P11, P20 and P35–P37, followed scale through integer
+quotients, reduced products, inverse reconstruction, signed Sturm
+chains and Newton interpolation. With samples at 0 through n, multiplying
+the falling factorial of order k by n!/k! clears the denominator of
+the kth forward difference term. Removing positive content preserves
+orientation and the stored high zeros. A degree-preserving reduction
+with constant GCD proves coprimality. A reconstructed nonconstant GCD
+must meet the best modular degree bound and divide both inputs.
+A reconstructed inverse needs a zero remainder after subtracting its
+common denominator from the product. An inconclusive reconstruction
+leaves the decision to its caller. Refused rows propagate separately.
+
+A tensor used as a zero set can discard a single positive scale across
+the entire grid. Scaling fibers independently would change the equation.
+The [constrained norm](../../crates/hypersolve/src/tensor_resultant.rs)
+retains its scale. [Selected images](../../crates/hypersolve/src/algebraic_tensor_image.rs)
+now reuse the coefficient row after reserving the reference and integer
+tables. The unit test includes 9/14 and −3/7, padding, empty and zero
+rows and an irrational last entry that leaves the whole input unchanged.
+
+On `1ab38053b` seven individual host refusals aborted the process.
+For 2(y−x) with x = √2, the reference and integer rows needed 128 and
+512 bytes. For x = 2 the 256-byte integer row failed after substitution.
+The reduced tagged sum of squares needed 576 bytes. All four now
+give `StorageUnavailable`, with the completed count preserved for
+images. Retried the positive branch of y²−2, the exact point at two
+and the tagged projection. The remaining 51, 70 and 72-byte refusals
+affected invalid axis, invalid shape and nested promotion messages.
+Optional text can be absent. The original status, work receipt and
+failed norm evidence survive a refused outer copy.
+
+Cancellation at the first integer row and at the modular factor row
+for (4x²−3)(x²⁵³+2) already suppressed the result on the parent.
+Retained both checks with fresh retries. The factor screen polls per
+coefficient and per eliminated degree. The separate integer GCD and
+inverse schedules still have no internal cancellation poll. Their
+256-prime bounds do not limit total work or scalar storage. Checked
+tensor rows and messages do not cover allocations inside scalar
+arithmetic or other layers' diagnostics.
+
+Two strict reports and traces and twelve dispatch benchmark summaries
+matched the parent. The [release measurements](feature-tradeoffs.md#rational-tensor-scales-and-failure-diagnostics-1-january-2027)
+cover six complete queries. With all features and without defaults
+respectively, passed 787/773 solver units, 454/399 storage cases,
+411/403 other integration cases, 44 doctests and 19 certification
+benchmarks each, and 257/245 Hypercurve units. WASI passed 115 units
+and 11 storage cases. Formatting, affected Clippy, private docs,
+lockfile checks and 115 integration digests passed. The owner waived
+the full workflow sweep.
+
+Checked 2,378 fields, links on 1,115 public and 2,525 private pages
+and 1,360/1,695 derived methods. Verified separate annotations for
+100 hidden generated equality methods on expanded unit pages. Checked
+test documentation on 787 solver units, 454 storage tests, ten tensor
+contracts, one tensor remainder, 14 ordered-field Sturm and 34 represented
+root sign cases plus 3,955 Hypercurve units. Documented the local tuple
+field identified by the first scan. The final inventory found literal
+documentation on all 1,296 block-local declarations and 105,602 of
+107,687 parsed items. Resolved the remainder to 2,081 inner module
+docs and four README inclusions. Only the following versions receive
+manual credit.
+
+Local evidence branch `rustdoc-interp-20270101` at
+`8b9d11c85bc52013ab80e7b72a0a31502cd648c5` retains
+`docs/evidence/2027-01-01-interp` (83 files, 308,939 bytes,
+digest `78d15daeff350a4bed4e8b04dba7ec1be5bb5ccfaecd656e44b1ed1e570396b6`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/integer_interpolation.rs` `f1c992933657be1a53bf916065d64ee700174c610f98352f201fc0822e7d0d7b`
+- Whole-file SHA-256 `crates/hypersolve/src/integer_interpolation/tests.rs` `9aea6a8d7d3c3f9528da4edf43b5e21ae2a4515bf9bc331493f5e38807f4b89e`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/tensor_resultant.rs` `1800537bce248bdb9867296fb5d5dcc9ad2a7bdaf42893ed87cae3405981946a`
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_roots.rs` `256b57b6e9864e1c685610f27dfa2ae698a6dc8004b00393855ffdce34ad090b`
+- Whole-file SHA-256 `crates/hypersolve/src/root_sign.rs` `c119861efdb34fb969fca8f7432307c937a33b2b770db5fb3c5505dea47f2d9e`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_tensor_image.rs` `d1df762462b14fd4c9befe8b4fc0e524b9783a79d15ddef097fc783b20941521`
+- Whole-file SHA-256 `crates/hypersolve/src/tensor_resultant.rs` `026089f328f00727bf9966be8dcc32312988fe734387896fb22096c447f37be1`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/compaction.rs` `0ae6f22cc6a6a8558dd076854b00b34b8367172aee7bdfa0dda835822d5e9bde`

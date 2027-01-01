@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Check rational scale storage before normalizing tensor images and
+  tagged projections. Reuse the coefficient row and retain the number
+  of completed eliminations on failure. A refused diagnostic buffer
+  leaves tensor statuses and nested elimination evidence intact.
 - Check scratch storage and cancellation while finding linear and
   quadratic witnesses for selected roots. Preserve the failure reason
   during field construction and source union. Reuse the coefficient

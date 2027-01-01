@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational tensor scales and failure diagnostics (1 January 2027)
+
+Keep [checked normalization](rustdoc-audit.part-6.md#rational-tensor-scales-and-failure-diagnostics-1-january-2027).
+Reserve both scratch rows before moving primitive integers back into
+the existing coefficient slots. This removes a replacement scalar row
+and repeated growth of the reference table. Failure to allocate optional
+diagnostic text preserves the typed outcome and nested evidence.
+
+| Completed query | During builds, ns | After builds, ns | Requested bytes per call | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| √2 image, 8 columns | 25,221 → 23,834 | 27,713 → 26,344 | 9,128 → 7,096 | 2,992 → 2,552 |
+| √2 image, 64 columns | 36,075 → 33,907 | 39,771 → 37,497 | 36,008 → 21,432 | 18,224 → 11,872 |
+| √2 image, 512 columns | 158,020 → 118,893 | 178,181 → 132,165 | 251,048 → 136,120 | 140,080 → 90,720 |
+| Point at two, 64 columns | 22,186 → 20,532 | 24,550 → 22,758 | 29,344 → 18,656 | 17,640 → 11,288 |
+| Tagged projection | 54,590 → 53,375 | 60,414 → 58,921 | 37,112 → 32,952 | 7,920 → 7,920 |
+| Constrained norm | 2,040 → 1,983 | 2,272 → 2,175 | 1,344 → 1,344 | 720 → 720 |
+
+Arrows compare `1ab38053b` to the revised release probe. Each timed
+call includes materialization and drop. The images use 2(y−x) with
+high zeros. The last two queries use y−x. All six reports matched.
+Each median uses six samples per version during validation and ten
+afterwards, alternating order on one logical CPU. Allocation counts
+come from separate 32-call epochs. Each ended with zero live byte
+change. The largest padded image fell from 16 reallocations per call
+to zero. The constrained norm does no relation normalization and
+retained the same allocation profile.
+
+The development executable shrank from 7,858,024 to 7,854,208 bytes.
+These results exclude deployed binaries, stack and total process memory.
+Recheck the gains on mixed algebraic coefficients and long elimination
+chains at phase close.
+
 ### Signed square roots and low-degree witnesses (1 January 2027)
 
 Keep the [checked witness search](rustdoc-audit.part-6.md#signed-square-roots-and-low-degree-witnesses-1-january-2027).

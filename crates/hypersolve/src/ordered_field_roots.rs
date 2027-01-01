@@ -1184,12 +1184,8 @@ mod tests {
             &mut self,
             coefficients: &mut [Real],
         ) -> Result<(), Self::Error> {
-            if let Some(normalized) =
-                crate::integer_interpolation::primitive_integer_polynomial(coefficients)
-            {
-                coefficients.clone_from_slice(&normalized);
-            }
-            Ok(())
+            crate::integer_interpolation::normalize_positive_scale(coefficients)
+                .map_err(Self::storage_error)
         }
 
         /// Compares the exact field value with zero.

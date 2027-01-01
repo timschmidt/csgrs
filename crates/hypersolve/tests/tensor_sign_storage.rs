@@ -11268,3 +11268,7 @@ mod simplex_projection;
 
 #[path = "tensor_sign_storage/sparse_replay.rs"]
 mod sparse_replay;
+
+/// Tensor scale restoration, diagnostic storage and exact retries.
+#[path = "tensor_sign_storage/tensor_resultant.rs"]
+mod tensor_resultant;
