@@ -10,6 +10,9 @@
 //! in setup callbacks. Timed callbacks include the conversions or analysis named
 //! by each series. Graph, arithmetic and refinement limits can stop a point.
 //! A completed proposal or modular filter has only its documented evidence.
+#[path = "../benches/support/solve_checks.rs"]
+mod solve_checks;
+
 use std::sync::Arc;
 
 use hyperinterval::{DyadicBudget, DyadicInterval};
@@ -1930,11 +1933,53 @@ fn replay_candidate(
 ) -> Result<(), String> {
     let replay = replay_sparse_linear_residuals(n, n, terms, rhs, x, MIN_PRECISION)
         .map_err(|e| format!("{e:?}"))?;
-    if replay.accepted {
-        Ok(())
-    } else {
-        Err("nonzero sparse residual".into())
+    solve_checks::sparse_replay(&replay, n).map_err(String::from)
+}
+
+/// Return a candidate only if the solve and the residual replay both
+/// stayed certified. Keep solver diagnostics on failure.
+fn dense_solve(matrix: &[Vec<Real>], rhs: &[Real]) -> Result<Vec<Real>, String> {
+    let report = solve_dense_linear_system_bareiss(matrix, rhs, MIN_PRECISION, POLICY)
+        .map_err(|error| format!("{error:?}"))?;
+    solve_checks::dense(&report, matrix.len())?;
+    Ok(report.solution)
+}
+
+/// Measure the selected tridiagonal solve through acceptance of the
+/// planted rational solution. Check each strategy's own replay evidence.
+fn sparse_solve(
+    kind: &str,
+    terms: &[SparseResidualTerm],
+    rhs: &[Real],
+    expected: &[Real],
+) -> Result<(), String> {
+    let n = expected.len();
+    match kind {
+        "general" => {
+            let report = solve_sparse_linear_system_bareiss(n, n, terms, rhs, MIN_PRECISION)
+                .map_err(|error| format!("{error:?}"))?;
+            solve_checks::general(&report, expected)
+        }
+        "pattern-preserving" => {
+            let report = solve_sparse_linear_system_bareiss_pattern_preserving(
+                n,
+                n,
+                terms,
+                rhs,
+                MIN_PRECISION,
+            )
+            .map_err(|error| format!("{error:?}"))?;
+            solve_checks::authored(&report, expected)
+        }
+        "minimum-degree" => {
+            let report =
+                solve_sparse_linear_system_bareiss_minimum_degree(n, n, terms, rhs, MIN_PRECISION)
+                    .map_err(|error| format!("{error:?}"))?;
+            solve_checks::reordered(&report, expected)
+        }
+        other => unreachable!("unknown sparse strategy {other}"),
     }
+    .map_err(String::from)
 }
 
 /// Measure dense and sparse exact solves, residual replay, simplex projection and a floating proposal step.
@@ -1986,7 +2031,7 @@ fn linear_algebra(atlas: &mut Atlas) {
         group,
         "dense Bareiss solve",
         "matrix dimension",
-        "Exact solve A x = b with Cramer numerators and exact residual replay.",
+        "Solve A x = b with Cramer numerators. Require certified decisions and a zero residual in every row.",
     );
     for (kind, entries, bits) in kinds {
         atlas.sweep(
@@ -1998,9 +2043,7 @@ fn linear_algebra(atlas: &mut Atlas) {
                 let b: Vec<Real> = (0..n).map(|_| rand_int(rng, bits)).collect();
                 (a, b)
             },
-            |(a, b)| {
-                solve_dense_linear_system_bareiss(a, b, MIN_PRECISION, POLICY).map(|r| r.solution)
-            },
+            |(a, b)| dense_solve(a, b),
         );
     }
 
@@ -2008,37 +2051,14 @@ fn linear_algebra(atlas: &mut Atlas) {
         group,
         "sparse Bareiss solve",
         "system dimension (tridiagonal)",
-        "Exact solve of a diagonally dominant tridiagonal system with three sparse strategies.",
+        "Three sparse strategies must recover the planted rational solution and pass all residual replays.",
     );
     for kind in ["general", "pattern-preserving", "minimum-degree"] {
         atlas.sweep(
             kind,
             &powers_of_two(1, 8),
-            |m, rng| {
-                let n = m as usize;
-                let (terms, rhs, _) = tridiagonal(n, false, rng);
-                (n, terms, rhs)
-            },
-            move |(n, terms, rhs)| match kind {
-                "general" => solve_sparse_linear_system_bareiss(*n, *n, terms, rhs, MIN_PRECISION)
-                    .map(|_| ()),
-                "pattern-preserving" => solve_sparse_linear_system_bareiss_pattern_preserving(
-                    *n,
-                    *n,
-                    terms,
-                    rhs,
-                    MIN_PRECISION,
-                )
-                .map(|_| ()),
-                _ => solve_sparse_linear_system_bareiss_minimum_degree(
-                    *n,
-                    *n,
-                    terms,
-                    rhs,
-                    MIN_PRECISION,
-                )
-                .map(|_| ()),
-            },
+            |m, rng| tridiagonal(m as usize, false, rng),
+            move |(terms, rhs, expected)| sparse_solve(kind, terms, rhs, expected),
         );
     }
 

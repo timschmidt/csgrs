@@ -27,8 +27,8 @@ impl Outcome for Receipt {
     }
 }
 
-/// A tuple, vector and shape adapter preserve both notes in order. Timing inspects
-/// the first probe while resource measurement inspects the call after warm-up.
+/// A tuple, vector and shape adapter preserve both notes in order. Successful timing
+/// batches keep the probe note. Resource measurement uses the call after warm-up.
 #[test]
 fn successful_points_retain_composed_notes_in_both_modes() {
     for resources in [false, true] {

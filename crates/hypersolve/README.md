@@ -864,6 +864,14 @@ distinct and both square to two. The timing checksum counts roots across
 warmup and measured iterations. The driver validates this count and the
 ordered, positive timing statistics before replacing the report.
 
+The Bareiss solve cases in the certification benchmark and the
+performance atlas check replay acceptance inside the timed call.
+Exact dense cases require certified solve and replay decisions. The
+separate transcendental terminal case requires an approximate receipt.
+Sparse fixtures with planted rational solutions also check the returned
+coordinates in source order. The minimum-degree solve must pass replay
+in both orders. Compare timings only across runs with the same checks.
+
 The benchmark protocol and retained/rejected optimization record are in
 [PERFORMANCE.md](PERFORMANCE.md). The automatically refreshed
 [benchmarks.md](benchmarks.md) catalogues every timing and diagnostic suite,

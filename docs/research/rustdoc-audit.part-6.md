@@ -29059,3 +29059,81 @@ digest `f52dbfd021df78632fc14b341680953e8f7cc28cd3874a9064bf6cc74e1db188`).
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/sparse_pattern.rs` `8f14bafbe61bb1e858391c7b3f20921a155b019404b864aa0503e64570e1f3d7`
 - Whole-file SHA-256 `crates/hypersolve/tests/sparse_bareiss_evidence.rs` `3e189789c76945e1bf4788a86fde8440b038c98532c4c0ad0b8b1248dc268c9b`
 - Whole-file SHA-256 `crates/hypersolve/tests/sparse_factorization_dispatch.rs` `79e7b4efb16db1ff6ad5a4086deca8d51e5e86c6155718300be12f7b533b720c`
+
+## Solver and timing sample acceptance (1 January 2027)
+
+Under P6, P8–P11, P30 and P35–P37, Hypersolve's measurement code
+owns acceptance of a solve and Perf Atlas owns the status of a timed
+point. The witnesses cover square linear systems and callbacks that
+change status across repeated calls on fresh or reused inputs.
+
+On `a90388fdf`, forcing every dense and sparse replay's acceptance
+bit to false left four Criterion cases successful. All 61 reached
+points across the seven debug atlas solve series also reported success.
+With the same mutation the four benchmarks now stop at their replay
+checks and all 61 reached points report errors, including five time
+stops. A separate parent control returned `ok` with the probe's
+qualification when the second callback failed.
+
+The [linear algebra benchmarks](../../crates/hypersolve/benches/support/linear_systems.rs)
+check the prescribed solutions, fill, swaps, replay and certainty for
+their respective fixtures. The triangular and terminal cases keep their
+distinct expected qualifications. The [shared checks](../../crates/hypersolve/benches/support/solve_checks.rs)
+read row indices, signs and receipts without new refinement. The atlas
+keeps the planted rational coordinates for all three sparse strategies.
+It requires successful checks of the dense and sparse equations after
+materialization and of both orders after permutation. Tests perturb
+coordinates, individual receipts, row order and coverage, and exercise
+work denial and retry. Solver arithmetic and policy are unchanged.
+
+In [Perf Atlas](../../scripts/perf-atlas/README.md#what-is-measured)
+a timing point requires the probe and every repetition to succeed.
+Status checks run through the first failure. Its optional diagnostic
+replaces any success note. The remaining calls still run. On success
+the note still describes just the probe. Tests cover sweep, fuzz and
+grid output, including a silent failure and success after failure.
+Resource mode still inspects the measured call unless the warm-up
+crosses the ceiling. Status checks and any first failure diagnostic
+inside a batch now contribute to its timing. Earlier timings measured
+a different contract.
+
+The two feature configurations passed 1,651 Hypersolve tests including
+doctests and 64 Perf Atlas tests. All 21 selected Criterion names ran
+in the original order in both modes. All 12 solver dispatch summaries
+matched the parent. Twenty Hypersolve atlas tests, 27 Hyperreal,
+Hyperinterval and Hyperlimit atlas tests and ten renderer tests passed.
+Both release atlas modes reached 68 of 84 points. Each had four time
+stops, one predicted omission and 15 skipped points. All reached
+outcomes succeeded. The resource report includes 64 measured calls.
+This is completion evidence only.
+
+Formatting, targeted Clippy, release lockfile checks and the private
+Rustdoc builds passed. Nightly checks covered public and private
+harness pages, 34 expanded unit and ten integration tests, the solver
+atlas including its 20 tests and 143 benchmark pages. Verified separate
+annotations for four compiler-omitted `Eq` methods on expanded unit
+pages. The source check resolved 2,063 external modules and four
+README includes. All 1,299 block-local declarations had literal docs
+and all 115 integration digests matched. Full checks were waived by
+the owner.
+
+Reviewed the two extracted modules and harness regressions throughout.
+Carried prior whole-file reviews forward only after checking the
+changes to the atlas, its tests and the harness. The remaining
+certification driver received a targeted review of imports, registration
+order and the moved sections. The sketch compatibility loop still
+discards its replay result. Check that workload against the fixtures'
+expected outcomes before using its timing as completion evidence.
+
+Local evidence branch `rustdoc-samples-20270101` at
+`157c5f85758213b07fb54d279da31e27ca504a24` retains
+`docs/evidence/2027-01-01-samples` (61 files, 224,606 bytes,
+digest `7c459f1d37f2a3d934bd534c737388341f97c563ef38673ec847370371aa71ad`).
+
+- Whole-file SHA-256 `crates/perf-atlas/src/lib.rs` `9a66179187ad791eb365903359bd4ea17ff31520c3e79eca6fd657ff22855472`
+- Whole-file SHA-256 `crates/perf-atlas/tests/success_notes.rs` `a7bc11de8a2c03a9d39674ab80b18aa1c294e6e647c8374125f246614dbafb72`
+- Whole-file SHA-256 `crates/perf-atlas/tests/time_ceiling.rs` `4935f2d2ffe7de3a73ec75bbd21ba87c430a5cf8017f5f7232798c69f6f200f9`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/linear_systems.rs` `b19acdac6772423b4c0d5f0f13993c056ea4379d3b2d1b3c15b5856adf3e7c99`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/solve_checks.rs` `b7bd9e736dd8af144d38a723770593d71ea81c6ac154660d009def92bcf50700`
+- Whole-file SHA-256 `crates/hypersolve/examples/perf_atlas/tests.rs` `880d05f211ce20fe16f547fe797dd1984b8376c8d1e9691a977e1beedb77b95a`
+- Whole-file SHA-256 `crates/hypersolve/examples/perf_atlas.rs` `2377f9901f8f498b6359e3f87d261d34a271bef1f13041a8890f2a2f3fdaabdc`

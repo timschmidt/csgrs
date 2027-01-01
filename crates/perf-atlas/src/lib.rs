@@ -7,7 +7,8 @@
 //! perf-atlas/1 schema.
 //!
 //! One initial call estimates a fixed batch size; subsequent batches are not extended
-//! until they reach the target. Timing mode checks the initial result through Outcome.
+//! until they reach the target. A timing point succeeds only if the probe
+//! and all repeated calls satisfy the callback's Outcome contract.
 //! Fresh input objects are built outside each timed batch by default, but factories
 //! may share state or caches; no cache reset or input-equivalence proof is provided.
 //! Reuse mode retains one separate input for the repeated batches after the probe.
@@ -241,7 +242,8 @@ impl Rng {
 
 /// Callback-defined completion status and optional resource description.
 ///
-/// Timing mode checks its initial probe and drops subsequent batch results. Resource
+/// Timing mode checks the probe and subsequent results through the first
+/// failure, while still timing every call in the batch. Resource
 /// mode checks the fresh measured result unless the warm-up exceeds the time
 /// ceiling. In that case it checks the warm-up alone. For Option
 /// and Result the outer variant determines success: Some(Err(...)) and Ok(false) still succeed. Numeric and String results
@@ -253,7 +255,8 @@ pub trait Outcome {
     /// status again when selecting the diagnostic to report.
     fn succeeded(&self) -> bool;
     /// Optional evidence about a successful probe or measured call, such as its predicate
-    /// certainty. Sweep and fuzz points store this text in their diagnostic slot. Grid cells
+    /// certainty. Successful sweep and fuzz points retain the initial timing
+    /// probe's note or the measured resource call's note. Grid cells
     /// retain text only for initial calls that exceed the time ceiling.
     fn success_note(&self) -> Option<String> {
         None
@@ -470,7 +473,7 @@ fn combine(shapes: impl IntoIterator<Item = Option<Shape>>) -> Option<Shape> {
     shapes.into_iter().flatten().reduce(Shape::max)
 }
 
-/// One axis sample's timing statistics and coarse first-probe status.
+/// One axis sample's timing statistics and callback completion status.
 ///
 /// Default is an empty zero-valued record, not a performed measurement. Skipped and
 /// panicked records use NaN timings, serialized as null. This carrier contains no
@@ -534,7 +537,7 @@ struct Series {
 /// Row-major timing and error matrices with copied magnitude axes.
 ///
 /// Rows correspond to b and columns to a. Missing cells conflate prediction, prior
-/// blocking, and panics; errors distinguishes panics/failed probes where available.
+/// blocking and panics. The errors matrix marks failed measurements and panics.
 /// Only time stops retain text. Iteration counts and timing spreads are omitted.
 #[derive(Clone, Debug)]
 struct Grid {
@@ -550,7 +553,7 @@ struct Grid {
     b: Vec<f64>,
     /// Optional per-call nanoseconds for each row/column; ceiling durations remain present.
     ns: Vec<Vec<Option<f64>>>,
-    /// Parallel matrix marking failed probes or caught panics; skipped cells are false.
+    /// Parallel matrix marking failed calls or caught panics. Skipped cells are false.
     errors: Vec<Vec<bool>>,
     /// Initial calls above the time ceiling as zero-based (row, column, diagnostic).
     /// The corresponding errors entry distinguishes failure from qualified success.
@@ -613,7 +616,7 @@ const PREDICTED_FACTOR: f64 = 8.0;
 
 /// Internal measurement result separating recorded statistics, an exceeded initial ceiling, and unwind failure.
 enum Measured {
-    /// Completed timing record, which can still have an error status from its initial probe.
+    /// Completed timing record, including failures in the probe or any timed batch.
     Done(
         /// Recorded first-call or batch statistics, before the caller assigns the axis magnitude.
         Point,
@@ -931,7 +934,9 @@ impl Atlas {
     /// calibration ensures the target is attained. Fresh batches build all inputs first;
     /// reuse mode builds one separate shared input after the probe. Repeated timing
     /// includes loop/black_box overhead and result drops, but excludes input setup/drop.
-    /// Repeated results are not checked with Outcome and can disagree with the probe.
+    /// Until the first failure, repeated timings include the status check.
+    /// The first failure replaces any success note with its optional diagnostic.
+    /// Obtaining that diagnostic is timed if the failure occurs in a batch.
     ///
     /// Checks elapsed time, including setup, only between batches; if samples>0, at
     /// least one batch runs even after setup consumed the point budget. The sorted
@@ -952,10 +957,9 @@ impl Atlas {
         if first > config.single_ceiling {
             return time_stop(first, &result);
         }
-        let (succeeded, reason) = inspect_outcome(&result);
+        let (mut succeeded, mut reason) = inspect_outcome(&result);
         black_box(result);
         drop(input);
-        let status = if succeeded { "ok" } else { "error" };
         if first * 2 > config.point_budget {
             let ns = first.as_nanos() as f64;
             return Measured::Done(Point {
@@ -974,20 +978,29 @@ impl Atlas {
         let calls = wanted.clamp(1, if reuse { usize::MAX >> 1 } else { MAX_FRESH });
         let mut samples = Vec::new();
         let shared = if reuse { Some(copy()) } else { None };
+        // Keep the batch size fixed after a failed call. Later successes
+        // cannot restore a failed sample or replace the first diagnostic.
+        let mut record = |result: R| {
+            let result = black_box(result);
+            if succeeded && !result.succeeded() {
+                succeeded = false;
+                reason = result.reason();
+            }
+        };
         while samples.len() < config.samples
             && (samples.is_empty() || start.elapsed() < config.point_budget)
         {
             let ns = if let Some(input) = &shared {
                 let t = Instant::now();
                 for _ in 0..calls {
-                    black_box(run(black_box(input)));
+                    record(run(black_box(input)));
                 }
                 t.elapsed().as_nanos()
             } else {
                 let inputs: Vec<I> = (0..calls).map(|_| copy()).collect();
                 let t = Instant::now();
                 for input in &inputs {
-                    black_box(run(black_box(input)));
+                    record(run(black_box(input)));
                 }
                 let ns = t.elapsed().as_nanos();
                 drop(inputs);
@@ -1002,7 +1015,7 @@ impl Atlas {
             min_ns: samples[0],
             max_ns: samples[samples.len() - 1],
             iterations: calls as u64,
-            status,
+            status: if succeeded { "ok" } else { "error" },
             reason,
             resources: None,
         })
@@ -1044,7 +1057,7 @@ impl Atlas {
     /// invocation. Equal inputs require make to be deterministic beyond that RNG argument;
     /// external mutable state is not reset. Magnitudes are used in caller order.
     ///
-    /// Ordinary failed Outcome probes retain timings and do not stop the series. Their
+    /// Ordinary callback failures retain timings and do not stop the series. Their
     /// finite timings also feed prediction. A time ceiling stores the initial duration and
     /// outcome as ok-ceiling or error-ceiling with any diagnostic. A heap ceiling preserves the measured result
     /// status. A caught unwinding panic stores an error and stops. Prediction
@@ -1211,8 +1224,8 @@ impl Atlas {
     /// and all columns to its right; those columns stay blocked in subsequent rows.
     /// This assumes cost grows in caller axis order and does not validate that assumption.
     ///
-    /// Decided/failed probe durations remain present, with error=true only for failed
-    /// probes, including calls that exceed a time or heap ceiling. Initial calls
+    /// Measured durations remain present. A failed probe, repetition or measured
+    /// resource call sets the error flag, including on time or heap stops. Initial calls
     /// over the time ceiling retain their locations and optional text in time_ceilings.
     /// A caught panic stores None/error=true and discards its message. Skipped cells use
     /// None/error=false. Other diagnostics, timing spread and iteration counts are lost.

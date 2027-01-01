@@ -38,7 +38,7 @@ Sweep and fuzz records can carry a successful callback's `Outcome::success_note`
 in the same optional text slot as a failure diagnostic. The status and the
 resource record's `succeeded` flag identify the outcome. Hypermesh uses the note
 to report the local predicate receipt for its union-policy comparison. Timing
-mode inspects the probe. Resource mode inspects the measured call unless
+mode keeps the probe’s note only if all repeated calls succeed. Resource mode inspects the measured call unless
 the warm-up exceeds the time ceiling, in which case it inspects the warm-up
 alone. Grid cells retain text only for time stops.
 
@@ -57,10 +57,13 @@ representations, backends or input shapes. For each point:
   Batches need not reach the target duration. Their average times per call supply
   the minimum, maximum, and upper median. The reported iteration count is calls
   per batch, not the total number of calls.
-- **Failures:** only the initial result is inspected. `None`, `Err`, and `false`
-  mark failures, while `Some(Err(...))`, `Ok(false)`, and numeric results still
-  count as success. Callbacks must check their intended result and required
-  evidence. Ordinary failed probes remain timed and do not stop a sweep.
+- A failed probe or repetition marks the point as failed. The first failure
+  replaces any success note with its optional diagnostic. Batches include
+  status checks up to that failure and the cost of its diagnostic if it
+  occurs during repetition. The remaining calls still run. `None`, `Err`
+  and `false` mark failures. `Some(Err(...))`, `Ok(false)` and numeric results
+  still count as success. Callbacks must check their intended result and
+  required evidence. Ordinary failures retain timings and the sweep continues.
 - **Ceiling.** A slow initial call ends the sweep after it returns. The report
   retains the duration, any message and the status `ok-ceiling` or
   `error-ceiling`. Historical `ceiling` rows have unknown outcomes.

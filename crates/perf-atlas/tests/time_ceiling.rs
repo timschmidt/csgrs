@@ -1,4 +1,4 @@
-//! Preserve the initial callback outcome even when there is no second call.
+//! Preserve callback outcomes across time stops and repeated measurements.
 mod support;
 
 use perf_atlas::{Atlas, Config, CountingAllocator, Outcome};
@@ -177,6 +177,78 @@ fn nested_failure_reaches_the_report() {
         assert_eq!(point[6], "invalid");
         if resources {
             assert_eq!(point[7]["succeeded"], false);
+        }
+    }
+}
+
+/// Each batch contains one call. A failed repetition must displace the
+/// probe's qualification in all three report shapes, even if a later
+/// batch succeeds. A silent failure must clear the success note too.
+#[test]
+fn failed_repetition_overrides_the_probe() {
+    for reuse in [false, true] {
+        let path = support::report_path();
+        let mut atlas = Atlas::new(
+            "batches",
+            Config {
+                target_batch: Duration::ZERO,
+                samples: 3,
+                fuzz_per_magnitude: 1,
+                single_ceiling: Duration::from_secs(30),
+                point_budget: Duration::from_secs(30),
+                ..Config::quick()
+            },
+            Some(path.to_str().unwrap().to_owned()),
+        );
+        atlas.reuse_inputs(reuse);
+        let cases = [
+            (1, Some("probe")),
+            (2, Some("repeat")),
+            (2, None),
+            (3, Some("middle")),
+        ];
+        for (fail, message) in cases {
+            atlas.operation("time", message.unwrap_or("silent"), "n", "changing result");
+            for mode in ["sweep", "fuzz", "grid"] {
+                let mut calls = 0;
+                let run = |_: &()| {
+                    calls += 1;
+                    Probe {
+                        pass: calls != fail,
+                        message: if calls == fail {
+                            message
+                        } else {
+                            Some("qualified")
+                        },
+                    }
+                };
+                match mode {
+                    "sweep" => atlas.sweep("s", &[1.], |_, _| (), run),
+                    "fuzz" => atlas.fuzz("f", &[1.], |_, _| (), run),
+                    _ => atlas.grid("g", ("x", &[1.]), ("y", &[1.]), |_, _, _| (), run),
+                }
+                assert_eq!(calls, if mode == "fuzz" { 2 } else { 4 });
+            }
+        }
+        atlas.finish();
+        let report: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        path.close().unwrap();
+        for (index, (fail, message)) in cases.into_iter().enumerate() {
+            let op = &report["operations"][index];
+            for mode in ["series", "fuzz"] {
+                let point = &op[mode][0]["points"][0];
+                assert!(point[1].is_number());
+                assert_eq!(point[4], 1);
+                if mode == "fuzz" && fail == 3 {
+                    assert_eq!(point[5], "ok");
+                    assert_eq!(point[6], "qualified");
+                } else {
+                    assert_eq!(point[5], "error", "{mode} {fail} {point}");
+                    assert_eq!(point[6], json!(message));
+                }
+            }
+            assert_eq!(op["grids"][0]["errors"][0][0], true);
+            assert!(op["grids"][0]["ns"][0][0].is_number());
         }
     }
 }

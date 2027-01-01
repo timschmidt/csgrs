@@ -311,3 +311,88 @@ fn selected_root_atlas_completion() {
     assert!(denied.result.is_err());
     assert_eq!(sign(0), Ok(std::cmp::Ordering::Equal));
 }
+
+/// A valid replay for a different system cannot validate the planted
+/// coordinates. All strategies must reject the perturbed fixture and
+/// preserve work denial independently of the mismatch.
+#[test]
+fn sparse_solve_checks_the_planted_coordinates_and_denial() {
+    use hypersolve::work_budget::{WorkKind, consume};
+    let (terms, rhs, expected) = tridiagonal(5, false, &mut Rng::new(9));
+    let mut wrong = expected.clone();
+    wrong[2] += Real::one();
+    for kind in ["general", "pattern-preserving", "minimum-degree"] {
+        let solve = |x: &[Real]| sparse_solve(kind, &terms, &rhs, x);
+        assert_eq!(solve(&wrong).unwrap_err(), "unexpected source solution");
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            let error = solve(&expected).unwrap_err();
+            assert!(
+                error.contains("WorkDenied") && error.contains("RootRefinement"),
+                "{error}"
+            );
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        solve(&expected).unwrap();
+    }
+}
+
+/// Change one receipt at a time on a completed solve. Neither a rejected
+/// row nor an approximate decision may enter the exact series.
+#[test]
+fn dense_solve_requires_certified_receipts() {
+    use hyperlimit::Certainty;
+    let a = [vec![int(2), int(1)], vec![int(1), int(-1)]];
+    let b = [int(5), int(1)];
+    assert_eq!(dense_solve(&a, &b).unwrap(), [int(2), int(1)]);
+    assert!(
+        dense_solve(&a, &[])
+            .unwrap_err()
+            .contains("DimensionMismatch")
+    );
+    let report = solve_dense_linear_system_bareiss(&a, &b, MIN_PRECISION, POLICY).unwrap();
+    let check = |r| solve_checks::dense(r, 2);
+    let mut bad = report.clone();
+    bad.residual_replay.accepted = false;
+    assert_eq!(check(&bad), Err("rejected dense replay"));
+    let mut bad = report.clone();
+    bad.certainty = Certainty::Approximate;
+    assert_eq!(check(&bad), Err("approximate dense solve"));
+    let mut bad = report.clone();
+    bad.residual_replay.certainty = Certainty::Approximate;
+    assert_eq!(check(&bad), Err("approximate dense replay"));
+    let mut bad = report.clone();
+    bad.residual_replay.rows[1].certainty = Certainty::Approximate;
+    assert_eq!(check(&bad), Err("approximate dense replay"));
+    let mut bad = report.clone();
+    bad.residual_replay.rows[1].row_index = 0;
+    assert!(check(&bad).is_err());
+    check(&report).unwrap();
+}
+
+/// Both orders of a permuted solve and both representations of a
+/// materialized solve must pass, even when all coordinates are correct.
+#[test]
+fn nested_replays_are_required() {
+    let (terms, rhs, x) = tridiagonal(4, false, &mut Rng::new(7));
+    let mut general =
+        solve_sparse_linear_system_bareiss(4, 4, &terms, &rhs, MIN_PRECISION).unwrap();
+    solve_checks::general(&general, &x).unwrap();
+    general.dense_solve.residual_replay.accepted = false;
+    assert!(solve_checks::general(&general, &x).is_err());
+    general.dense_solve.residual_replay.accepted = true;
+    general.sparse_residual_replay.accepted = false;
+    assert!(solve_checks::general(&general, &x).is_err());
+    let mut reordered =
+        solve_sparse_linear_system_bareiss_minimum_degree(4, 4, &terms, &rhs, MIN_PRECISION)
+            .unwrap();
+    solve_checks::reordered(&reordered, &x).unwrap();
+    reordered.source_residual_replay.accepted = false;
+    assert!(solve_checks::reordered(&reordered, &x).is_err());
+    reordered.source_residual_replay.accepted = true;
+    reordered.permuted_solve.sparse_residual_replay.accepted = false;
+    assert!(solve_checks::reordered(&reordered, &x).is_err());
+    reordered.permuted_solve.sparse_residual_replay.accepted = true;
+    reordered.permuted_solve.sparse_residual_replay.rows.pop();
+    assert!(solve_checks::reordered(&reordered, &x).is_err());
+}

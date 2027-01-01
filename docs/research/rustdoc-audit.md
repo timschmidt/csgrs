@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,926 Rust files match explicit versions and 1,813
+At this checkpoint 1,928 Rust files match explicit versions and 1,813
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66944,8 +66944,11 @@ covers checked assembly, work denial, batch publication and the shared
 measurement fixtures.
 The [sparse factorization review](rustdoc-audit.part-6.md#sparse-factorization-resources-1-january-2027)
 covers the Bareiss module, structural and numeric storage, work
-denial, fill and dispatch. Continue the certification benchmark,
-atlas solve acceptance, smoke, storage harness and generated residual
+denial, fill and dispatch.
+The [measurement review](rustdoc-audit.part-6.md#solver-and-timing-sample-acceptance-1-january-2027)
+covers Bareiss timing, solver replay and failure during repeated
+atlas calls. Continue the remaining certification driver with sketch
+compatibility replay, plus smoke, storage harness and generated residual
 reviews.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
 covers the symbolic builder, variable capacity and Jacobian proposals.

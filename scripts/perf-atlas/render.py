@@ -632,7 +632,8 @@ suggest a power law over the measured range, but does not prove an algorithm's c
 is at least {VALLEY:.0f}× faster than both such neighbours. These comparisons can cross failed or missing rows.
 Highlight tables cover ordinary series only. Hollow markers show measured error rows; missing-duration failures have no marker.
 "Ceiling" records an initial call that finished over its threshold; "predicted" means the magnitude was not run.</p>
-<p>Statuses describe the initial probe, not every repeated call or an independent correctness check.
+<p>A timing point fails if the probe or a repeated call reports failure. A success note describes the probe.
+The callback defines success. The atlas does not independently verify its answer.
 Input factories, cache reuse, and required output materialization depend on the producing workload.
 Hover timings are rounded; tables are summaries. Retain the JSON and compare equivalent completed work
 under matched host, toolchain, and settings.</p>"""
