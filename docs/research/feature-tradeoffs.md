@@ -14,6 +14,18 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Scalar benchmark inputs (1 January 2027)
+
+Keep the [matched controls and exact fixture checks](rustdoc-audit.part-6.md#scalar-benchmark-inputs-1-january-2027).
+Against `3ffda1baa`, constructing one 4,194,304-bit input requested
+1,048,576 bytes in two allocations, down from 17,181,704,200 bytes
+in 65,537 allocations. Both seeds reproduced their exact inputs.
+These are cumulative requests during setup. The linked development
+text grew by 61,344 bytes for scalar_micro, 161,032 for borrowed_ops
+and 3,296 for float_convert. Revisit harness size and setup costs
+when adding new cases. Compare ownership using the batched rows and
+remeasure before drawing performance conclusions about arithmetic.
+
 ### Magnitude division and multiplication (1 January 2027)
 
 Keep the [typed benchmark failures and exact Toom offsets](rustdoc-audit.part-6.md#magnitude-division-and-multiplication-1-january-2027).

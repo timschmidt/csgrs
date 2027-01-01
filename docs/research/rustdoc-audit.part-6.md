@@ -27052,3 +27052,90 @@ digest `06f59685d8827dadfbfc8123735e0963470710cf2a3b5b3df15fd54d15daaa18`).
 - Whole-file SHA-256 `crates/hyperreal/examples/write_benchmarks_md.rs` `7d083b3b05d7ab08af73297c439337f3ff18f44162f534d96b0cbb773e6ae51b`
 - Whole-file SHA-256 `crates/hyperreal/benches/support/bench_docs.rs` `79a4862ad4464f19e23926fe5e83541ec06b53bd2a43fe106250ecc0fe3ebe10`
 - Whole-file SHA-256 `crates/hyperreal/benches/support/benchmark_report.rs` `2c5bc4696c4e01f6fb25b65399a0c20b4ab9ead187e2ebc3b1e212f876e36085`
+
+## Scalar benchmark inputs (1 January 2027)
+
+Reviewed all of Hyperreal's scalar_micro, float_convert and borrowed_ops
+benchmarks, the shared input generator and the rational arithmetic module
+that includes its test consumers. Read the affected parts of the included
+arithmetic tests. The unit tests file still needs a complete review.
+P1, P5 and P35–P36 apply to fixture fidelity, failed operations, construction
+cost and comparisons of completed work. Library arithmetic is unchanged.
+
+### Matched operands and timing boundaries
+
+On `3ffda1baa`, the catalogue agreed with the registrations even though
+15 balanced Toom-6, Toom-8 and NTT cases lacked direct backend controls
+on the same inputs. Other rows used different seeds at the same width.
+The row called `mul_backend_reference_131072_bits` invoked the production
+selector. All 22 balanced candidates now share their borrowed inputs
+with direct BigUint multiplication. Setup checks the full products,
+including the six selected controls. The 131,072-bit selector has its
+own name. The historical aggregate still identifies the old measurement.
+
+For addition, subtraction, multiplication and division of rational,
+rational-backed Real and square-root operands, compare `owned` against
+`refs_batched`. Both exclude setup and returned-output destruction.
+Consuming owned operands can still include their destruction. The
+ordinary `refs` control includes output destruction and remains useful
+for its separate workload. Construction alone gives no numerical
+accuracy guarantee for the symbolic values. The catalogue test rejected
+the 15 missing direct controls, one missing selector label and 12 missing
+borrowed comparisons on the parent. The test also requires the original
+candidate widths. It checks names and counts. Operand identity follows
+from the shared registration routine.
+
+### Deterministic construction and outcome checks
+
+The generator fills little-endian limbs once while preserving the original
+high-to-low sequence of wrapping 64-bit words. The regression pins the
+exact values and state transitions at 14 widths through 192 bits, including
+partial limbs. A separate release comparison with the parent reproduced
+the integers at 25 widths for each NTT seed and checked the final state
+against the recurrence. At 4,194,304 bits each build went from 65,537
+allocation requests totaling 17,181,704,200 bytes to two requests totaling
+1,048,576 bytes. This measures cumulative input construction requests.
+It gives no peak-memory or arithmetic throughput bound. See the
+[development binary measurements](feature-tradeoffs.md#scalar-benchmark-inputs-1-january-2027).
+
+Fixed array lengths enforce the dot and matrix dimensions. The rational
+dot product, retained binary64 products, fused differences, power cases,
+rational signed sums, determinant and signed plane cofactors now have
+exact expectations. The three binary64 exports check both endpoints
+before timing and require success during measurement. Explicit lossy
+projections must be finite. The inverse hyperbolic tangent case requires
+the domain error for the positive square root of two. Other symbolic
+constructions can leave evaluation deferred. None of these checks proves
+which internal dispatch path ran.
+
+### Validation
+
+Stable 1.100 passed focused Clippy with warnings denied, 227 arithmetic
+tests with all features and 198 without defaults, magnitude candidates,
+rational oracle and Real representations in both configurations, all-feature
+GMP and roundtrip tests, doctests and default private documentation.
+The three changed release executables passed all 329 scalar, 36 ownership
+and 11 conversion cases in Criterion test mode. The five simple-feature
+listings matched 686 cases in the checked-in and scratch-generated reports.
+The new rows have no timing estimates.
+
+Nightly 1.101 checked public and private links, fields and derived
+members, all 1,299 listed unit test docs and the three expanded benchmark
+inventories. Verified supplemental notes for the 30 generated Eq gaps
+on the raw unit pages. Workspace formatting passed. Standalone formatting
+of the included test fragment retained its 194 parent differences with
+identical changed lines. The source inventory counted 105,180 literal
+docs in 107,232 declarations, 2,048 inner docs, four README inclusions,
+1,298 documented block-local declarations and 115 matching integration
+digests. The owner waived full CI for this session.
+
+Local evidence branch `rustdoc-scalar-20270101` at
+`f24ff7c725e326582b731309fe91bbfe19d8e378` retains
+`docs/evidence/2027-01-01-scalar-inputs` (71 files, 339,630 bytes,
+digest `d649dc4b2373f29ffe0f74f12963b0fd8ba9d09e18df67abe133f6d4499a91eb`).
+
+- Whole-file SHA-256 `crates/hyperreal/benches/scalar_micro.rs` `92b75e816af928a33488c9ff7af30c4cb7e3f5c0ff9684e5b59709dd1f2f3933`
+- Whole-file SHA-256 `crates/hyperreal/benches/float_convert.rs` `6a5aa0afb21a1da2ecad8eb0f255822e2ff6bb9e53c301a550c86f8a6543ea77`
+- Whole-file SHA-256 `crates/hyperreal/tests/support/magnitude.rs` `a378157432fc03ae4623f86f5dbb664296c02dc1d61a1de42b6e5bf0531f25c8`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic.rs` `fd77f6e66d22ee96250d3a22aee7c3d2beb62a130710a08ca1816bc112dcd8fc`
+- Whole-file SHA-256 `crates/hyperreal/benches/borrowed_ops.rs` `fe021608a6c9b7e2d52da473ec9873712170fd875158bf4e6da65b93958670c1`

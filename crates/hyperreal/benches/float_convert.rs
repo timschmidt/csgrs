@@ -6,9 +6,8 @@
 //! the exact binary float value, not the decimal spelling's ideal rational value.
 //!
 //! `iter` includes returned-value destruction; setup for export operands is outside
-//! the measured loop. Imports unwrap construction, while exports black-box the
-//! returned `Option` without checking success or endpoint values. These fixed
-//! workloads are timing probes, not a complete correctness or resource contract.
+//! the measured loop. Setup verifies both endpoints for each export. All timed
+//! conversions require success. These cases impose no total resource bound.
 
 use criterion::{Criterion, black_box};
 use hyperreal::{Rational, Real};
@@ -86,8 +85,8 @@ const FLOAT_CONVERT_GROUPS: &[BenchGroupDoc] = &[BenchGroupDoc {
 /// Construct export operands before timing: 3/4, (2^54 + 1)/8 = 2^51 + 1/8, and
 /// `f64::MAX` minus the exact integer one. Their outward binary64 enclosures are
 /// respectively the 3/4 singleton, endpoints 2^51 - 1/4 and 2^51 + 1/2, and the predecessor
-/// of `f64::MAX` paired with `f64::MAX`. The loop consumes the returned `Option`
-/// without asserting these expectations; independent acceptance tests are required.
+/// of `f64::MAX` paired with `f64::MAX`. Check those endpoints before timing
+/// and require the enclosure to exist on every iteration.
 /// Report I/O precedes the group and is outside the timed conversion closures.
 fn bench_float_convert(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
@@ -127,13 +126,29 @@ fn bench_float_convert(c: &mut Criterion) {
     let exact = Rational::fraction(3, 4).unwrap();
     let rounded = Rational::fraction((1_i64 << 54) + 1, 8).unwrap();
     let near_max = Rational::try_from(f64::MAX).unwrap() - Rational::one();
-    for (name, value) in [
-        ("f64_enclosure_exact", exact),
-        ("f64_enclosure_rounded", rounded),
-        ("f64_enclosure_near_max", near_max),
+    let power = 2.0_f64.powi(51);
+    for (name, value, expected) in [
+        ("f64_enclosure_exact", exact, [0.75; 2]),
+        (
+            "f64_enclosure_rounded",
+            rounded,
+            [power.next_down(), power.next_up()],
+        ),
+        (
+            "f64_enclosure_near_max",
+            near_max,
+            [f64::MAX.next_down(), f64::MAX],
+        ),
     ] {
+        assert_eq!(value.to_f64_enclosure(), Some(expected), "{name}");
         group.bench_function(name, |b| {
-            b.iter(|| black_box(black_box(&value).to_f64_enclosure()))
+            b.iter(|| {
+                black_box(
+                    black_box(&value)
+                        .to_f64_enclosure()
+                        .expect("finite enclosure"),
+                )
+            })
         });
     }
 

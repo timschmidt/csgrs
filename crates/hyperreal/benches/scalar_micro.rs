@@ -12,17 +12,17 @@
 //! proofs and caches, and even fresh wrappers do not reset global state. Cold/retained
 //! and algorithm labels describe the intended fixture, not a dispatch-count test.
 //!
-//! Most results are only black-boxed. Backend comparison/equality assertions run in
-//! setup, including large inputs even when a Criterion row filter excludes them.
-//! Some candidate rows reuse differently seeded baseline rows, so their names do
-//! not guarantee identical operands. Precision, fixed iteration sizes and limb labels
+//! Setup checks include large products even when a row filter excludes them.
+//! Each forced balanced product has a direct backend timing on the same two
+//! inputs. Equal widths across families can use different seeds. Timing
+//! alone establishes no numerical guarantee. Precisions, sizes and limb labels
 //! are not total-work or memory limits. Unwraps/assertions panic on unmet assumptions.
 //!
 //! The guarded catalogue writer runs before the cache group and again in
 //! the final report callback.
 
-use criterion::{BatchSize, Criterion, black_box};
-use hyperreal::{Computable, Rational, Real};
+use criterion::{BatchSize, BenchmarkGroup, Criterion, black_box, measurement::WallTime};
+use hyperreal::{Computable, Problem, Rational, Real};
 use num::Integer as _;
 use num::bigint::{BigInt, BigUint};
 
@@ -33,13 +33,18 @@ mod bench_docs;
 /// Aggregate Criterion estimates through the shared report finalizer and its write guards.
 mod benchmark_report;
 
+/// Share the exact seed stream used by the rational arithmetic tests.
+#[path = "../tests/support/magnitude.rs"]
+mod magnitude;
+
 use bench_docs::{BenchDoc, BenchGroupDoc};
+use magnitude::generated_magnitude;
 
 /// Authored descriptions used to render eleven groups, not to register or validate them.
 ///
-/// All six cache rows prewarm at -256. Compare candidate and reference operands
-/// in the dispatch group before using their timings. Equal widths can come
-/// from different seeds.
+/// All six cache rows prewarm at -256. Each balanced multiplication
+/// candidate has its own backend control. The Toom-4 controls use the
+/// reference label and the others name the fixture family.
 const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
     BenchGroupDoc {
         name: "construction_speed",
@@ -654,11 +659,19 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
                 description: "Runs Hyperreal's eleven-product Rust-native Toom-6 candidate above its crossover.",
             },
             BenchDoc {
+                name: "mul_backend_toom6_1048576_bits",
+                description: "Multiplies the 1,048,576-bit Toom-6 candidate operands directly with BigUint.",
+            },
+            BenchDoc {
                 name: "mul_toom6_candidate_131072_bits",
                 description: "Runs Hyperreal's Rust-native Toom-6 candidate on balanced 131,072-bit operands.",
             },
             BenchDoc {
-                name: "mul_backend_reference_131072_bits",
+                name: "mul_backend_toom6_131072_bits",
+                description: "Multiplies the 131,072-bit Toom-6 candidate operands directly with BigUint.",
+            },
+            BenchDoc {
+                name: "mul_selected_131072_bits",
                 description: "Calls the production multiplication selector on the 131,072-bit Toom-6 fixture.",
             },
             BenchDoc {
@@ -666,8 +679,16 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
                 description: "Runs Hyperreal's Rust-native Toom-6 candidate on balanced 262,144-bit operands.",
             },
             BenchDoc {
+                name: "mul_backend_toom6_262144_bits",
+                description: "Multiplies the 262,144-bit Toom-6 candidate operands directly with BigUint.",
+            },
+            BenchDoc {
                 name: "mul_toom6_candidate_524288_bits",
                 description: "Runs Hyperreal's Rust-native Toom-6 candidate on balanced 524,288-bit operands.",
+            },
+            BenchDoc {
+                name: "mul_backend_toom6_524288_bits",
+                description: "Multiplies the 524,288-bit Toom-6 candidate operands directly with BigUint.",
             },
             BenchDoc {
                 name: "mul_selected_524288_bits",
@@ -678,16 +699,24 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
                 description: "Runs Hyperreal's Rust-native Toom-6 candidate on balanced 2,097,152-bit operands.",
             },
             BenchDoc {
+                name: "mul_backend_toom6_2097152_bits",
+                description: "Multiplies the 2,097,152-bit Toom-6 candidate operands directly with BigUint.",
+            },
+            BenchDoc {
                 name: "mul_selected_toom4_unbalanced_1258291_by_1048576",
-                description: "Runs retained Toom-4 on a 6:5 operand pair outside Toom-6's balance band.",
+                description: "Calls the selector on a roughly 6:5 pair outside Toom-6's balance band.",
             },
             BenchDoc {
                 name: "mul_backend_unbalanced_1258291_by_1048576",
-                description: "Runs the native backend on the same 6:5 operand pair.",
+                description: "Runs the native backend on the same roughly 6:5 operand pair.",
             },
             BenchDoc {
                 name: "mul_toom8_candidate_262144_bits",
                 description: "Runs Hyperreal's fifteen-product Rust-native Toom-8 candidate on balanced 262,144-bit operands.",
+            },
+            BenchDoc {
+                name: "mul_backend_toom8_262144_bits",
+                description: "Multiplies the 262,144-bit Toom-8 candidate operands directly with BigUint.",
             },
             BenchDoc {
                 name: "mul_selected_262144_bits",
@@ -698,24 +727,48 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
                 description: "Runs Hyperreal's Rust-native Toom-8 candidate on balanced 65,536-bit operands.",
             },
             BenchDoc {
+                name: "mul_backend_toom8_65536_bits",
+                description: "Multiplies the 65,536-bit Toom-8 candidate operands directly with BigUint.",
+            },
+            BenchDoc {
                 name: "mul_toom8_candidate_131072_bits",
                 description: "Runs Hyperreal's Rust-native Toom-8 candidate on balanced 131,072-bit operands.",
+            },
+            BenchDoc {
+                name: "mul_backend_toom8_131072_bits",
+                description: "Multiplies the 131,072-bit Toom-8 candidate operands directly with BigUint.",
             },
             BenchDoc {
                 name: "mul_toom8_candidate_524288_bits",
                 description: "Runs Hyperreal's Rust-native Toom-8 candidate at the Toom-6 crossover.",
             },
             BenchDoc {
+                name: "mul_backend_toom8_524288_bits",
+                description: "Multiplies the 524,288-bit Toom-8 candidate operands directly with BigUint.",
+            },
+            BenchDoc {
                 name: "mul_toom8_candidate_1048576_bits",
                 description: "Runs Hyperreal's Rust-native Toom-8 candidate on balanced 1,048,576-bit operands.",
+            },
+            BenchDoc {
+                name: "mul_backend_toom8_1048576_bits",
+                description: "Multiplies the 1,048,576-bit Toom-8 candidate operands directly with BigUint.",
             },
             BenchDoc {
                 name: "mul_toom8_candidate_2097152_bits",
                 description: "Runs Hyperreal's Rust-native Toom-8 candidate on balanced 2,097,152-bit operands.",
             },
             BenchDoc {
+                name: "mul_backend_toom8_2097152_bits",
+                description: "Multiplies the 2,097,152-bit Toom-8 candidate operands directly with BigUint.",
+            },
+            BenchDoc {
                 name: "mul_toom8_candidate_4194304_bits",
                 description: "Runs Hyperreal's Rust-native Toom-8 candidate on balanced 4,194,304-bit operands.",
+            },
+            BenchDoc {
+                name: "mul_backend_toom8_4194304_bits",
+                description: "Multiplies the 4,194,304-bit Toom-8 candidate operands directly with BigUint.",
             },
             BenchDoc {
                 name: "mul_selected_4194304_bits",
@@ -723,23 +776,35 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             },
             BenchDoc {
                 name: "mul_selected_toom6_unbalanced_599186_by_524288",
-                description: "Runs retained Toom-6 on an 8:7 operand pair outside Toom-8's balance band.",
+                description: "Calls the selector on a roughly 8:7 pair outside Toom-8's balance band.",
             },
             BenchDoc {
                 name: "mul_backend_unbalanced_599186_by_524288",
-                description: "Runs the native backend on the same 8:7 operand pair.",
+                description: "Runs the native backend on the same roughly 8:7 operand pair.",
             },
             BenchDoc {
                 name: "mul_ntt_candidate_262144_bits",
                 description: "Runs Hyperreal's exact two-prime Rust-native NTT/CRT candidate on balanced 262,144-bit operands.",
             },
             BenchDoc {
+                name: "mul_backend_ntt_262144_bits",
+                description: "Multiplies the 262,144-bit NTT candidate operands directly with BigUint.",
+            },
+            BenchDoc {
                 name: "mul_ntt_candidate_1048576_bits",
                 description: "Runs the Rust-native NTT/CRT candidate on balanced 1,048,576-bit operands.",
             },
             BenchDoc {
+                name: "mul_backend_ntt_1048576_bits",
+                description: "Multiplies the 1,048,576-bit NTT candidate operands directly with BigUint.",
+            },
+            BenchDoc {
                 name: "mul_ntt_candidate_4194304_bits",
                 description: "Runs the Rust-native NTT/CRT candidate on balanced 4,194,304-bit operands.",
+            },
+            BenchDoc {
+                name: "mul_backend_ntt_4194304_bits",
+                description: "Multiplies the 4,194,304-bit NTT candidate operands directly with BigUint.",
             },
             BenchDoc {
                 name: "reduce_backend_single_limb_cold",
@@ -1455,12 +1520,8 @@ fn structural_values() -> Vec<(&'static str, Real)> {
     ]
 }
 
-/// Left-fold borrowed products from zero over the shorter of two rational slices.
-///
-/// Zip silently ignores an unmatched tail; either empty slice yields zero. Factors
-/// are black-boxed, and each product/addition materializes exact rational arithmetic.
-/// This control has no length validation or resource bound.
-fn rational_dot(left: &[Rational], right: &[Rational]) -> Rational {
+/// Fold exactly 64 borrowed rational products from zero, materializing each sum.
+fn rational_dot(left: &[Rational; 64], right: &[Rational; 64]) -> Rational {
     left.iter()
         .zip(right)
         .fold(Rational::zero(), |acc, (left, right)| {
@@ -1468,12 +1529,8 @@ fn rational_dot(left: &[Rational], right: &[Rational]) -> Rational {
         })
 }
 
-/// Left-fold borrowed Real products from zero over the shorter input slice.
-///
-/// Unmatched trailing entries are ignored and an empty side gives zero. Exact
-/// expression construction does not force numeric evaluation; factor black-boxing
-/// prevents the benchmark from assuming known inputs. No length check is made.
-fn real_dot(left: &[Real], right: &[Real]) -> Real {
+/// Construct the sum of 36 borrowed products from zero without forcing approximation.
+fn real_dot(left: &[Real; 36], right: &[Real; 36]) -> Real {
     left.iter()
         .zip(right)
         .fold(Real::zero(), |acc, (left, right)| {
@@ -1481,13 +1538,8 @@ fn real_dot(left: &[Real], right: &[Real]) -> Real {
         })
 }
 
-/// Allocate and fill a row-major 8-by-8 exact rational matrix product.
-///
-/// Each output uses eight multiply/add steps from zero. Both slices must have at
-/// least 64 entries or indexing panics; extra entries are ignored. Output allocation
-/// and arithmetic belong to this helper; it is a fixed-size benchmark control, not
-/// a shape-checked general matrix API.
-fn rational_matmul_8(left: &[Rational], right: &[Rational]) -> Vec<Rational> {
+/// Allocate the row-major 8-by-8 product, folding eight exact products per entry.
+fn rational_matmul_8(left: &[Rational; 64], right: &[Rational; 64]) -> Vec<Rational> {
     let n = 8;
     let mut out = vec![Rational::zero(); n * n];
     for row in 0..n {
@@ -1502,12 +1554,8 @@ fn rational_matmul_8(left: &[Rational], right: &[Rational]) -> Vec<Rational> {
     out
 }
 
-/// Allocate a row-major 6-by-6 Real product with six terms per output entry.
-///
-/// Slices shorter than 36 entries panic and trailing entries are ignored. Products
-/// and sums preserve exact expressions without forcing approximation. The result
-/// includes its vector allocation; no caller-provided output buffer is reused.
-fn real_matmul_6(left: &[Real], right: &[Real]) -> Vec<Real> {
+/// Allocate the row-major 6-by-6 product, constructing six symbolic terms per entry.
+fn real_matmul_6(left: &[Real; 36], right: &[Real; 36]) -> Vec<Real> {
     let n = 6;
     let mut out = vec![Real::zero(); n * n];
     for row in 0..n {
@@ -1557,13 +1605,21 @@ fn bench_raw_cache_hit_cost(c: &mut Criterion) {
     group.finish();
 }
 
+/// Require a finite lossy projection for the bounded fixtures in this suite.
+/// This check supplies no error bound on the rounded value.
+fn finite_projection(value: &Real) -> f64 {
+    let result = value.to_f64_lossy().expect("representable fixture");
+    assert!(result.is_finite());
+    result
+}
+
 /// Register six queries per structural fixture plus two structural-negation probes.
 ///
 /// Each fixture first requests structural_facts outside timing. Timed rows query
 /// zero status, sign, magnitude, full/detailed facts and lossy binary64 conversion
 /// in that order; later rows may inherit more cache evidence. The final comparisons
-/// use sqrt(2) with its negative and with pi. No query result or floating-point
-/// accuracy is asserted; an Unknown fact must not be interpreted as a false claim.
+/// use sqrt(2) with its negative and with pi. Lossy projections must be finite.
+/// Their accuracy is unchecked. An unknown fact remains inconclusive.
 fn bench_structural_query_speed(c: &mut Criterion) {
     let mut group = c.benchmark_group("structural_query_speed");
 
@@ -1586,7 +1642,7 @@ fn bench_structural_query_speed(c: &mut Criterion) {
             b.iter(|| black_box(black_box(&value).detailed_facts()))
         });
         group.bench_function(format!("{name}_to_f64_lossy"), |b| {
-            b.iter(|| black_box(black_box(&value).to_f64_lossy()))
+            b.iter(|| black_box(finite_projection(black_box(&value))))
         });
     }
 
@@ -1618,9 +1674,9 @@ fn bench_structural_query_speed(c: &mut Criterion) {
 /// inputs may warm reductions over iterations; cloning them does not clear caches.
 ///
 /// Fused/composed integer controls use A=2^191+17 and B=2^159+29 for A-3B and
-/// (7A-4B)/(-1). Checked fused outputs are merely black-boxed, so their success and
-/// equality with composed arithmetic are not asserted. Other unwraps require success
-/// but do not test the value. Batched setup/output-drop and ordinary timing follow
+/// (7A-4B)/(-1). Setup checks both fused results against integer arithmetic
+/// and the retained dyadic products against the exact binary fraction. Every
+/// timed fused call must succeed. Batched setup and output destruction follow
 /// the module contract; no general numeric evaluation is requested.
 fn bench_pure_scalar_algorithm_speed(c: &mut Criterion) {
     let mut group = c.benchmark_group("pure_scalar_algorithm_speed");
@@ -1630,7 +1686,13 @@ fn bench_pure_scalar_algorithm_speed(c: &mut Criterion) {
     let exact_real_rhs = Real::new(rhs.clone());
     let retained_lhs = Rational::new(1_000_000_000);
     let retained_rhs = Rational::try_from(1.0e-9_f64).expect("finite f64 imports exactly");
-    let _ = black_box(&retained_lhs * &retained_rhs);
+    // The exact binary64 import is slightly larger than one billionth.
+    let expected_product = Rational::from_bigint_fraction(
+        BigInt::from(9_444_732_965_739_291_015_625_u128),
+        BigUint::from(1_u8) << 73_usize,
+    )
+    .unwrap();
+    assert_eq!(&retained_lhs * &retained_rhs, expected_product);
     let retained_inverse_input = rational(123_456_789, 987_654_321);
     let _retained_inverse = retained_inverse_input.clone().inverse().unwrap();
     let retained_negation_input = rational(123_456_789, 987_654_321);
@@ -1641,7 +1703,7 @@ fn bench_pure_scalar_algorithm_speed(c: &mut Criterion) {
     let retained_real_lhs = Real::new(Rational::new(1_000_000_000));
     let retained_real_rhs =
         Real::new(Rational::try_from(1.0e-9_f64).expect("finite f64 imports exactly"));
-    let _ = black_box(&retained_real_lhs * &retained_real_rhs);
+    assert_eq!(&retained_real_lhs * &retained_real_rhs, expected_product);
     let sqrt_input = Real::new(Rational::new(90));
     let _cold_sqrt = sqrt_input.clone().sqrt().unwrap();
     let _retained_sqrt = sqrt_input.clone().sqrt().unwrap();
@@ -1746,18 +1808,39 @@ fn bench_pure_scalar_algorithm_speed(c: &mut Criterion) {
             BatchSize::SmallInput,
         )
     });
+    let difference_inputs = || {
+        (
+            Rational::from_bigint(BigInt::from(
+                (BigUint::from(1_u8) << 191_usize) + BigUint::from(17_u8),
+            )),
+            Rational::from_bigint(BigInt::from(
+                (BigUint::from(1_u8) << 159_usize) + BigUint::from(29_u8),
+            )),
+        )
+    };
+    let cross_inputs = || {
+        let (a, b) = difference_inputs();
+        (a, Rational::new(7), b, Rational::new(4))
+    };
+    let (left, right, sub_left, sub_right) = cross_inputs();
+    let a = (BigInt::from(1) << 191_usize) + 17;
+    let b = (BigInt::from(1) << 159_usize) + 29;
+    assert_eq!(
+        left.checked_exact_integer_scaled_difference(&sub_left, 3),
+        Some(Rational::from_bigint(&a - &b * 3))
+    );
+    assert_eq!(
+        left.checked_exact_integer_cross_difference_quotient(
+            &right,
+            &sub_left,
+            &sub_right,
+            &Rational::new(-1)
+        ),
+        Some(Rational::from_bigint(b * 4 - a * 7))
+    );
     group.bench_function("rational_scaled_difference_composed_cold", |b| {
         b.iter_batched(
-            || {
-                (
-                    Rational::from_bigint(BigInt::from(
-                        (BigUint::from(1_u8) << 191_usize) + BigUint::from(17_u8),
-                    )),
-                    Rational::from_bigint(BigInt::from(
-                        (BigUint::from(1_u8) << 159_usize) + BigUint::from(29_u8),
-                    )),
-                )
-            },
+            difference_inputs,
             |(left, subtractand)| {
                 black_box(black_box(&left) - &(black_box(&subtractand) * Rational::new(3)))
             },
@@ -1766,20 +1849,12 @@ fn bench_pure_scalar_algorithm_speed(c: &mut Criterion) {
     });
     group.bench_function("rational_scaled_difference_fused_cold", |b| {
         b.iter_batched(
-            || {
-                (
-                    Rational::from_bigint(BigInt::from(
-                        (BigUint::from(1_u8) << 191_usize) + BigUint::from(17_u8),
-                    )),
-                    Rational::from_bigint(BigInt::from(
-                        (BigUint::from(1_u8) << 159_usize) + BigUint::from(29_u8),
-                    )),
-                )
-            },
+            difference_inputs,
             |(left, subtractand)| {
                 black_box(
                     black_box(&left)
-                        .checked_exact_integer_scaled_difference(black_box(&subtractand), 3),
+                        .checked_exact_integer_scaled_difference(black_box(&subtractand), 3)
+                        .expect("integer inputs"),
                 )
             },
             BatchSize::SmallInput,
@@ -1789,18 +1864,7 @@ fn bench_pure_scalar_algorithm_speed(c: &mut Criterion) {
         "rational_cross_difference_unit_divisor_composed_cold",
         |b| {
             b.iter_batched(
-                || {
-                    (
-                        Rational::from_bigint(BigInt::from(
-                            (BigUint::from(1_u8) << 191_usize) + BigUint::from(17_u8),
-                        )),
-                        Rational::new(7),
-                        Rational::from_bigint(BigInt::from(
-                            (BigUint::from(1_u8) << 159_usize) + BigUint::from(29_u8),
-                        )),
-                        Rational::new(4),
-                    )
-                },
+                cross_inputs,
                 |(left, right, subtract_left, subtract_right)| {
                     black_box(
                         &(black_box(&left) * black_box(&right)
@@ -1814,25 +1878,17 @@ fn bench_pure_scalar_algorithm_speed(c: &mut Criterion) {
     );
     group.bench_function("rational_cross_difference_unit_divisor_fused_cold", |b| {
         b.iter_batched(
-            || {
-                (
-                    Rational::from_bigint(BigInt::from(
-                        (BigUint::from(1_u8) << 191_usize) + BigUint::from(17_u8),
-                    )),
-                    Rational::new(7),
-                    Rational::from_bigint(BigInt::from(
-                        (BigUint::from(1_u8) << 159_usize) + BigUint::from(29_u8),
-                    )),
-                    Rational::new(4),
-                )
-            },
+            cross_inputs,
             |(left, right, subtract_left, subtract_right)| {
-                black_box(left.checked_exact_integer_cross_difference_quotient(
-                    black_box(&right),
-                    black_box(&subtract_left),
-                    black_box(&subtract_right),
-                    &Rational::new(-1),
-                ))
+                black_box(
+                    left.checked_exact_integer_cross_difference_quotient(
+                        black_box(&right),
+                        black_box(&subtract_left),
+                        black_box(&subtract_right),
+                        &Rational::new(-1),
+                    )
+                    .expect("exact unit divisor"),
+                )
             },
             BatchSize::SmallInput,
         )
@@ -1982,24 +2038,53 @@ fn backend_limb_rational(limbs: usize, low: u8) -> Rational {
     Rational::from_bigint(BigInt::from(magnitude))
 }
 
-/// Generate a deterministic positive integer of exactly bits bits from a u64 seed.
+/// Time a forced product and direct BigUint multiplication on the same
+/// borrowed operands. Selected rows also exercise the production selector.
+/// Check every complete product before registration, outside timing.
 ///
-/// Append ceil(bits/64) wrapping LCG words using multiplier 6364136223846793005
-/// and increment 1442695040888963407, keep the low bits bits, then force the top bit.
-/// For partial words this retains the low bits of the concatenation. bits must be
-/// positive: zero underflows in bits-1. Repeated growing shifts/copies and allocations
-/// have no explicit work or memory cap; this is neither a random nor cryptographic
-/// source, and seed equality/bit width alone do not establish benchmark comparability.
-fn benchmark_magnitude(bits: usize, mut state: u64) -> BigUint {
-    let mut value = BigUint::ZERO;
-    for _ in 0..bits.div_ceil(64) {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        value = (value << 64_usize) + state;
+/// The controls for Toom-4 carry the reference label. Each other family
+/// has its own named control because equal bit counts can use different
+/// seeds. The fixture preparation and exact reference can be expensive
+/// even for a filtered run.
+fn bench_balanced_product(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    family: &str,
+    bits: usize,
+    seeds: [u64; 2],
+    multiply: impl Fn(&BigUint, &BigUint) -> BigUint,
+    selected: bool,
+) {
+    let [left, right] = seeds.map(|mut seed| generated_magnitude(bits, &mut seed));
+    let expected = &left * &right;
+    assert_eq!(multiply(&left, &right), expected);
+    if selected {
+        assert_eq!(
+            Rational::multiply_magnitudes_selected(&left, &right),
+            expected
+        );
     }
-    let mask = (BigUint::from(1_u8) << bits) - 1_u8;
-    (value & mask) | (BigUint::from(1_u8) << (bits - 1))
+    drop(expected);
+    group.bench_function(format!("mul_{family}_candidate_{bits}_bits"), |b| {
+        b.iter(|| black_box(multiply(black_box(&left), black_box(&right))))
+    });
+    let control = if family == "toom4" {
+        "reference"
+    } else {
+        family
+    };
+    group.bench_function(format!("mul_backend_{control}_{bits}_bits"), |b| {
+        b.iter(|| black_box(black_box(&left) * black_box(&right)))
+    });
+    if selected {
+        group.bench_function(format!("mul_selected_{bits}_bits"), |b| {
+            b.iter(|| {
+                black_box(Rational::multiply_magnitudes_selected(
+                    black_box(&left),
+                    black_box(&right),
+                ))
+            })
+        });
+    }
 }
 
 /// Compute a nonnegative integer GCD by descending full-width Euclidean remainders.
@@ -2026,15 +2111,15 @@ fn euclidean_magnitude_gcd(left: &BigUint, right: &BigUint) -> BigUint {
 /// Setup asserts non-dyadic 7/15, two rational orderings, eight equality cases,
 /// candidate products against BigUint, selected unbalanced products, selected GCDs
 /// against Euclid, half-GCD against Lehmer, and Barrett div/rem against backend
-/// results. Assertions and generated inputs execute even for filtered-out rows.
+/// results. Setup also checks the power classifications and seventh root.
+/// Assertions and generated inputs execute even for filtered-out rows.
 /// Timing results themselves are generally unchecked, and no dispatch counts are
 /// asserted. Limb-shaped fixtures depend on usize width; labels are not path proofs.
 ///
 /// Balanced products range from 4096 to 4194304 bits. Toom-4, Toom-6, Toom-8 and
-/// NTT use distinct seed pairs. Several later candidates reuse earlier named
-/// backend/selected baselines at the same width but with different operands; NTT
-/// has no same-seed timed baseline. The 131072-bit backend_reference row actually
-/// calls the production selector. Unbalanced selected/backend pairs do share inputs.
+/// NTT use distinct seed pairs. Each has a direct backend row for every
+/// balanced case. The selector also runs on selected balanced pairs
+/// and both unbalanced pairs. Candidate names do not predict its choice.
 ///
 /// GCD workloads use 128..4096-bit balanced values, constructed unbalanced dividends
 /// whose first remainder is smaller than the divisor, and 8192..1048576-bit
@@ -2185,135 +2270,33 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         });
     }
 
-    for (bits, candidate_name, backend_name) in [
-        (
-            4096,
-            "mul_toom4_candidate_4096_bits",
-            "mul_backend_reference_4096_bits",
-        ),
-        (
-            16_384,
-            "mul_toom4_candidate_16384_bits",
-            "mul_backend_reference_16384_bits",
-        ),
-        (
-            65_536,
-            "mul_toom4_candidate_65536_bits",
-            "mul_backend_reference_65536_bits",
-        ),
-        (
-            262_144,
-            "mul_toom4_candidate_262144_bits",
-            "mul_backend_reference_262144_bits",
-        ),
-        (
-            524_288,
-            "mul_toom4_candidate_524288_bits",
-            "mul_backend_reference_524288_bits",
-        ),
-        (
-            1_048_576,
-            "mul_toom4_candidate_1048576_bits",
-            "mul_backend_reference_1048576_bits",
-        ),
-        (
-            2_097_152,
-            "mul_toom4_candidate_2097152_bits",
-            "mul_backend_reference_2097152_bits",
-        ),
-    ] {
-        let left = benchmark_magnitude(bits, 0x6a09_e667_f3bc_c909);
-        let right = benchmark_magnitude(bits, 0xbb67_ae85_84ca_a73b);
-        assert_eq!(
-            Rational::multiply_magnitudes_toom4_candidate(&left, &right),
-            &left * &right
+    for bits in [4096, 16_384, 65_536, 262_144, 524_288, 1_048_576, 2_097_152] {
+        bench_balanced_product(
+            &mut group,
+            "toom4",
+            bits,
+            [0x6a09_e667_f3bc_c909, 0xbb67_ae85_84ca_a73b],
+            Rational::multiply_magnitudes_toom4_candidate,
+            bits >= 1_048_576,
         );
-        group.bench_function(candidate_name, |b| {
-            b.iter(|| {
-                black_box(Rational::multiply_magnitudes_toom4_candidate(
-                    black_box(&left),
-                    black_box(&right),
-                ))
-            })
-        });
-        group.bench_function(backend_name, |b| {
-            b.iter(|| black_box(black_box(&left) * black_box(&right)))
-        });
-        if bits >= 1_048_576 {
-            let selected_name = if bits == 1_048_576 {
-                "mul_selected_1048576_bits"
-            } else {
-                "mul_selected_2097152_bits"
-            };
-            group.bench_function(selected_name, |b| {
-                b.iter(|| {
-                    black_box(Rational::multiply_magnitudes_selected(
-                        black_box(&left),
-                        black_box(&right),
-                    ))
-                })
-            });
-        }
     }
 
-    for (bits, candidate_name, selected_name) in [
-        (
-            131_072,
-            "mul_toom6_candidate_131072_bits",
-            "mul_backend_reference_131072_bits",
-        ),
-        (
-            262_144,
-            "mul_toom6_candidate_262144_bits",
-            "mul_backend_reference_262144_bits",
-        ),
-        (
-            524_288,
-            "mul_toom6_candidate_524288_bits",
-            "mul_selected_524288_bits",
-        ),
-        (
-            1_048_576,
-            "mul_toom6_candidate_1048576_bits",
-            "mul_selected_1048576_bits",
-        ),
-        (
-            2_097_152,
-            "mul_toom6_candidate_2097152_bits",
-            "mul_selected_2097152_bits",
-        ),
-    ] {
-        // The first two selected baselines are already registered above.
-        let left = benchmark_magnitude(bits, 0x5be0_cd19_137e_2179);
-        let right = benchmark_magnitude(bits, 0x1f83_d9ab_fb41_bd6b);
-        assert_eq!(
-            Rational::multiply_magnitudes_toom6_candidate(&left, &right),
-            &left * &right
+    for bits in [131_072, 262_144, 524_288, 1_048_576, 2_097_152] {
+        bench_balanced_product(
+            &mut group,
+            "toom6",
+            bits,
+            [0x5be0_cd19_137e_2179, 0x1f83_d9ab_fb41_bd6b],
+            Rational::multiply_magnitudes_toom6_candidate,
+            matches!(bits, 131_072 | 524_288),
         );
-        group.bench_function(candidate_name, |b| {
-            b.iter(|| {
-                black_box(Rational::multiply_magnitudes_toom6_candidate(
-                    black_box(&left),
-                    black_box(&right),
-                ))
-            })
-        });
-        if bits == 131_072 || bits == 524_288 {
-            group.bench_function(selected_name, |b| {
-                b.iter(|| {
-                    black_box(Rational::multiply_magnitudes_selected(
-                        black_box(&left),
-                        black_box(&right),
-                    ))
-                })
-            });
-        }
     }
 
     let toom4_shorter_bits = 1_048_576;
     let toom4_longer_bits = toom4_shorter_bits + toom4_shorter_bits / 5;
-    let toom4_unbalanced_left = benchmark_magnitude(toom4_longer_bits, 0xa54f_f53a_5f1d_36f1);
-    let toom4_unbalanced_right = benchmark_magnitude(toom4_shorter_bits, 0x3c6e_f372_fe94_f82b);
+    let toom4_unbalanced_left = generated_magnitude(toom4_longer_bits, &mut 0xa54f_f53a_5f1d_36f1);
+    let toom4_unbalanced_right =
+        generated_magnitude(toom4_shorter_bits, &mut 0x3c6e_f372_fe94_f82b);
     assert!(
         Rational::multiply_magnitudes_selected(&toom4_unbalanced_left, &toom4_unbalanced_right)
             == &toom4_unbalanced_left * &toom4_unbalanced_right
@@ -2330,73 +2313,24 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         b.iter(|| black_box(black_box(&toom4_unbalanced_left) * black_box(&toom4_unbalanced_right)))
     });
 
-    for (bits, candidate_name, selected_name) in [
-        (
-            65_536,
-            "mul_toom8_candidate_65536_bits",
-            "mul_backend_reference_65536_bits",
-        ),
-        (
-            131_072,
-            "mul_toom8_candidate_131072_bits",
-            "mul_backend_reference_131072_bits",
-        ),
-        (
-            262_144,
-            "mul_toom8_candidate_262144_bits",
-            "mul_selected_262144_bits",
-        ),
-        (
-            524_288,
-            "mul_toom8_candidate_524288_bits",
-            "mul_selected_524288_bits",
-        ),
-        (
-            1_048_576,
-            "mul_toom8_candidate_1048576_bits",
-            "mul_selected_1048576_bits",
-        ),
-        (
-            2_097_152,
-            "mul_toom8_candidate_2097152_bits",
-            "mul_selected_2097152_bits",
-        ),
-        (
-            4_194_304,
-            "mul_toom8_candidate_4194304_bits",
-            "mul_selected_4194304_bits",
-        ),
+    for bits in [
+        65_536, 131_072, 262_144, 524_288, 1_048_576, 2_097_152, 4_194_304,
     ] {
-        let left = benchmark_magnitude(bits, 0xcbbb_9d5d_c105_9ed8);
-        let right = benchmark_magnitude(bits, 0x629a_292a_367c_d507);
-        assert_eq!(
-            Rational::multiply_magnitudes_toom8_candidate(&left, &right),
-            &left * &right
+        bench_balanced_product(
+            &mut group,
+            "toom8",
+            bits,
+            [0xcbbb_9d5d_c105_9ed8, 0x629a_292a_367c_d507],
+            Rational::multiply_magnitudes_toom8_candidate,
+            matches!(bits, 262_144 | 4_194_304),
         );
-        group.bench_function(candidate_name, |b| {
-            b.iter(|| {
-                black_box(Rational::multiply_magnitudes_toom8_candidate(
-                    black_box(&left),
-                    black_box(&right),
-                ))
-            })
-        });
-        if bits == 262_144 || bits == 4_194_304 {
-            group.bench_function(selected_name, |b| {
-                b.iter(|| {
-                    black_box(Rational::multiply_magnitudes_selected(
-                        black_box(&left),
-                        black_box(&right),
-                    ))
-                })
-            });
-        }
     }
 
     let toom6_shorter_bits = 524_288;
     let toom6_longer_bits = toom6_shorter_bits + toom6_shorter_bits / 7;
-    let toom6_unbalanced_left = benchmark_magnitude(toom6_longer_bits, 0x6c44_198c_4a47_5817);
-    let toom6_unbalanced_right = benchmark_magnitude(toom6_shorter_bits, 0x7f4a_7c15_f39c_c060);
+    let toom6_unbalanced_left = generated_magnitude(toom6_longer_bits, &mut 0x6c44_198c_4a47_5817);
+    let toom6_unbalanced_right =
+        generated_magnitude(toom6_shorter_bits, &mut 0x7f4a_7c15_f39c_c060);
     assert!(
         Rational::multiply_magnitudes_selected(&toom6_unbalanced_left, &toom6_unbalanced_right)
             == &toom6_unbalanced_left * &toom6_unbalanced_right
@@ -2413,28 +2347,15 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         b.iter(|| black_box(black_box(&toom6_unbalanced_left) * black_box(&toom6_unbalanced_right)))
     });
 
-    for (bits, candidate_name) in [
-        (262_144, "mul_ntt_candidate_262144_bits"),
-        (1_048_576, "mul_ntt_candidate_1048576_bits"),
-        (4_194_304, "mul_ntt_candidate_4194304_bits"),
-    ] {
-        let left = benchmark_magnitude(bits, 0x9159_015a_3070_dd17);
-        let right = benchmark_magnitude(bits, 0x152f_ecd8_f70e_5939);
-        assert_eq!(
-            Rational::multiply_magnitudes_ntt_candidate(&left, &right).unwrap(),
-            &left * &right
+    for bits in [262_144, 1_048_576, 4_194_304] {
+        bench_balanced_product(
+            &mut group,
+            "ntt",
+            bits,
+            [0x9159_015a_3070_dd17, 0x152f_ecd8_f70e_5939],
+            |left, right| Rational::multiply_magnitudes_ntt_candidate(left, right).unwrap(),
+            false,
         );
-        group.bench_function(candidate_name, |b| {
-            b.iter(|| {
-                black_box(
-                    Rational::multiply_magnitudes_ntt_candidate(
-                        black_box(&left),
-                        black_box(&right),
-                    )
-                    .unwrap(),
-                )
-            })
-        });
     }
 
     let single_limb_magnitude = (BigUint::from(1_u8) << (9 * usize::BITS as usize)) * 3_u8;
@@ -2482,8 +2403,8 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         )
     });
 
-    let fixed_512_left = benchmark_magnitude(512, 0x243f_6a88_85a3_08d3);
-    let fixed_512_right = benchmark_magnitude(512, 0xa409_3822_299f_31d0);
+    let fixed_512_left = generated_magnitude(512, &mut 0x243f_6a88_85a3_08d3);
+    let fixed_512_right = generated_magnitude(512, &mut 0xa409_3822_299f_31d0);
     group.bench_function("reduce_fixed_512_coprime_cold", |b| {
         b.iter_batched(
             || (fixed_512_left.clone(), fixed_512_right.clone()),
@@ -2505,7 +2426,7 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         b.iter(|| black_box(black_box(&remainder_rational).fract()))
     });
 
-    let small_quotient_divisor = benchmark_magnitude(8192, 0x510e_527f_ade6_82d1);
+    let small_quotient_divisor = generated_magnitude(8192, &mut 0x510e_527f_ade6_82d1);
     let small_quotient_dividend = &small_quotient_divisor - 1_u8;
     group.bench_function("division_trivial_small_quotient", |b| {
         b.iter(|| {
@@ -2520,8 +2441,8 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         (1024, "gcd_selected_1024_bits", "gcd_euclidean_1024_bits"),
         (4096, "gcd_selected_4096_bits", "gcd_euclidean_4096_bits"),
     ] {
-        let left = benchmark_magnitude(bits, 0x243f_6a88_85a3_08d3);
-        let right = benchmark_magnitude(bits, 0xa409_3822_299f_31d0);
+        let left = generated_magnitude(bits, &mut 0x243f_6a88_85a3_08d3);
+        let right = generated_magnitude(bits, &mut 0xa409_3822_299f_31d0);
         let (left, right) = if bits == 128 && left > right {
             (right, left)
         } else {
@@ -2571,8 +2492,8 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
             "gcd_euclidean_unbalanced_to_lehmer_4096_bits",
         ),
     ] {
-        let divisor = benchmark_magnitude(bits, 0x3c6e_f372_fe94_f82b);
-        let remainder = benchmark_magnitude(bits - 1, 0xbb67_ae85_84ca_a73b);
+        let divisor = generated_magnitude(bits, &mut 0x3c6e_f372_fe94_f82b);
+        let remainder = generated_magnitude(bits - 1, &mut 0xbb67_ae85_84ca_a73b);
         let dividend = &divisor * (BigUint::from(1_u8) << bits) + &remainder;
         assert!(remainder < divisor);
         assert_eq!(
@@ -2624,8 +2545,8 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
             "half_gcd_lehmer_1048576_bits",
         ),
     ] {
-        let left = benchmark_magnitude(bits, 0x1319_8a2e_0370_7344);
-        let right = benchmark_magnitude(bits, 0x082e_fa98_ec4e_6c89);
+        let left = generated_magnitude(bits, &mut 0x1319_8a2e_0370_7344);
+        let right = generated_magnitude(bits, &mut 0x082e_fa98_ec4e_6c89);
         assert_eq!(
             Rational::gcd_magnitudes_half_gcd_candidate(&left, &right),
             Rational::gcd_magnitudes_lehmer_baseline(&left, &right)
@@ -2648,8 +2569,8 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         });
     }
 
-    let barrett_divisor_1024 = benchmark_magnitude(1024, 0x3bd3_9e10_cb0e_f593);
-    let barrett_dividend_8192 = benchmark_magnitude(8192, 0xc0ac_29b7_c97c_50dd);
+    let barrett_divisor_1024 = generated_magnitude(1024, &mut 0x3bd3_9e10_cb0e_f593);
+    let barrett_dividend_8192 = generated_magnitude(8192, &mut 0xc0ac_29b7_c97c_50dd);
     assert_eq!(
         Rational::div_rem_magnitudes_barrett_candidate(
             &barrett_dividend_8192,
@@ -2689,12 +2610,12 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
             "backend_batch16_65536_by_4096",
         ),
     ] {
-        let divisor = benchmark_magnitude(divisor_bits, 0x9b05_688c_2b3e_6c1f);
+        let divisor = generated_magnitude(divisor_bits, &mut 0x9b05_688c_2b3e_6c1f);
         let dividends: Vec<_> = (0_u64..16)
             .map(|index| {
-                benchmark_magnitude(
+                generated_magnitude(
                     dividend_bits,
-                    0x1f83_d9ab_fb41_bd6b ^ index.wrapping_mul(0x9e37_79b9),
+                    &mut (0x1f83_d9ab_fb41_bd6b ^ index.wrapping_mul(0x9e37_79b9)),
                 )
             })
             .collect();
@@ -2729,6 +2650,13 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
     let perfect_power_reject = Rational::new(12);
     let perfect_power_seventh = Rational::fraction(101_i64.pow(7), 103_u64.pow(7)).unwrap();
     let perfect_power_mismatch = Rational::fraction(101_i64.pow(7), 103_u64.pow(5)).unwrap();
+    assert!(!perfect_power_reject.is_perfect_power());
+    assert!(perfect_power_seventh.is_perfect_power());
+    assert_eq!(
+        perfect_power_seventh.perfect_nth_root(7),
+        Some(rational(101, 103))
+    );
+    assert!(!perfect_power_mismatch.is_perfect_power());
     group.bench_function("perfect_power_factor_reject", |b| {
         b.iter(|| black_box(black_box(&perfect_power_reject).is_perfect_power()))
     });
@@ -2736,7 +2664,13 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         b.iter(|| black_box(black_box(&perfect_power_seventh).is_perfect_power()))
     });
     group.bench_function("perfect_power_fixed_seventh", |b| {
-        b.iter(|| black_box(black_box(&perfect_power_seventh).perfect_nth_root(7)))
+        b.iter(|| {
+            black_box(
+                black_box(&perfect_power_seventh)
+                    .perfect_nth_root(7)
+                    .expect("exact seventh power"),
+            )
+        })
     });
     group.bench_function("perfect_power_unfactored_reject", |b| {
         b.iter(|| black_box(black_box(&perfect_power_mismatch).is_perfect_power()))
@@ -3053,8 +2987,8 @@ fn bench_borrowed_op_overhead(c: &mut Criterion) {
 /// Symbolic sums use sqrt(n) for n=2..65 or 2..1025, including perfect squares.
 /// The rational sum alternates signs with numerator index mod 97+1 and denominator
 /// 1009+2*index over index=0..1023. Sequential folds and public aggregates construct
-/// results; rows ending to_f64 additionally request lossy approximation. Those names
-/// do not imply certified floating-point accuracy, and no equivalence is asserted.
+/// results. Rows ending to_f64 require finite lossy projections with no error bound.
+/// Setup checks the rational dot product against its reduced fraction.
 ///
 /// Large approximation rows rebuild children in batched setup, while other rows reuse
 /// prepared children. Fresh roots are not a global cache reset. Owned controls clone
@@ -3062,16 +2996,26 @@ fn bench_borrowed_op_overhead(c: &mut Criterion) {
 /// inside the routine. Follow the module's distinct ordinary/batched drop contracts.
 fn bench_dense_algebra(c: &mut Criterion) {
     let mut group = c.benchmark_group("dense_algebra");
-    let rational_left: Vec<_> = (1..=64).map(|n| rational(n, (n as u64 % 11) + 2)).collect();
-    let rational_right: Vec<_> = (65..=128)
-        .map(|n| rational(n, (n as u64 % 13) + 2))
-        .collect();
-    let real_left: Vec<_> = (1..=36)
-        .map(|n| Real::pi() * real(n, (n as u64 % 7) + 2))
-        .collect();
-    let real_right: Vec<_> = (37..=72)
-        .map(|n| Real::e() * real(n, (n as u64 % 5) + 2))
-        .collect();
+    let rational_left = std::array::from_fn(|i| {
+        let n = i as i64 + 1;
+        rational(n, n as u64 % 11 + 2)
+    });
+    let rational_right = std::array::from_fn(|i| {
+        let n = i as i64 + 65;
+        rational(n, n as u64 % 13 + 2)
+    });
+    let real_left = std::array::from_fn(|i| {
+        let n = i as i64 + 1;
+        Real::pi() * real(n, n as u64 % 7 + 2)
+    });
+    let real_right = std::array::from_fn(|i| {
+        let n = i as i64 + 37;
+        Real::e() * real(n, n as u64 % 5 + 2)
+    });
+    assert_eq!(
+        rational_dot(&rational_left, &rational_right),
+        rational(6_932_552_467, 1_081_080)
+    );
     let symbolic_sum: Vec<_> = (2..=65)
         .map(|n| Real::from(n).sqrt().expect("positive radicand"))
         .collect();
@@ -3120,7 +3064,7 @@ fn bench_dense_algebra(c: &mut Criterion) {
     group.bench_function("real_sum_refs_64_symbolic_to_f64", |b| {
         b.iter(|| {
             let sum = Real::sum_refs(black_box(symbolic_sum.iter()));
-            black_box(sum.to_f64_lossy())
+            black_box(finite_projection(&sum))
         })
     });
     group.bench_function("real_sum_refs_1024_symbolic_sequential", |b| {
@@ -3138,7 +3082,7 @@ fn bench_dense_algebra(c: &mut Criterion) {
             },
             |values| {
                 let sum = sequential_sum_refs(black_box(&values));
-                black_box(sum.to_f64_lossy())
+                black_box(finite_projection(&sum))
             },
             BatchSize::SmallInput,
         )
@@ -3152,7 +3096,7 @@ fn bench_dense_algebra(c: &mut Criterion) {
             },
             |values| {
                 let sum = Real::sum_refs(black_box(values.iter()));
-                black_box(sum.to_f64_lossy())
+                black_box(finite_projection(&sum))
             },
             BatchSize::SmallInput,
         )
@@ -3200,9 +3144,9 @@ fn sum_owned_with_former_per_value_clone(values: Vec<Real>) -> Real {
 /// The intended principal angles are pi/7, 5*pi/7 and -pi/7 respectively. Hyperbolics
 /// of ln(2) mathematically equal 3/4, 5/4 and 3/5.
 ///
-/// Batched clones exclude source preparation/output destruction. Success unwraps
-/// and one unwrap_err check only outcome polarity, not result values, error variant,
-/// representation or dispatch. atan2 results are only black-boxed, including the
+/// Batched clones exclude source preparation and output destruction. Setup
+/// requires the domain error for atanh(sqrt(2)). Timed unwraps check outcome
+/// polarity. The atan2 rows construct results, including the
 /// library's defined origin behavior. No numerical approximation is requested.
 fn bench_exact_transcendental_special_forms(c: &mut Criterion) {
     let mut group = c.benchmark_group("exact_transcendental_special_forms");
@@ -3269,6 +3213,10 @@ fn bench_exact_transcendental_special_forms(c: &mut Criterion) {
             BatchSize::SmallInput,
         )
     });
+    assert!(matches!(
+        atanh_sqrt_two_error.clone().atanh(),
+        Err(Problem::NotANumber)
+    ));
     group.bench_function("atanh_sqrt_two_error", |b| {
         b.iter_batched(
             || atanh_sqrt_two_error.clone(),
@@ -3677,17 +3625,14 @@ fn bench_symbolic_reductions(c: &mut Criterion) {
 /// Construct six exact determinant/cofactor workloads from prepared rational or symbolic data.
 ///
 /// Three six-term two-factor sums use signs +,-,+,+,-,+ with mixed denominators,
-/// a common denominator 15, or only the third term active. The first and sparse
-/// specialized calls return Options that are black-boxed without requiring Some;
-/// the known-shared-denominator call returns Real. The common-scale fixture sums
-/// to 392/225, and the sparse fixture is (37/41)*(43/47).
+/// a common denominator 15, or only the third term active. Setup checks their
+/// exact values and the rational 3-by-3 determinant against reduced fractions.
+/// The mixed determinant constructs a symbolic expression with pi, e, tau and
+/// sqrt(2) without requesting numerical evaluation.
 ///
-/// Two general signed-product sums expand 3-by-3 determinants, one rational and
-/// one with pi/e/tau/sqrt(2) and exact zero entries. A sparse three-plane fixture
-/// has third row (0,0,-41/8,0); its specialized cofactor Option is unwrapped, but
-/// neither the tuple nor its plane incidences is checked. These are exact expression
-/// outputs, not a general geometry validation. Ordinary timing includes construction
-/// and output destruction, reuses prepared factors, and makes no numeric query.
+/// For the planes with third row (0,0,-41/8,0), check all four signed cofactors
+/// including their common scale. Timed calls reuse prepared factors, require
+/// successful specialization where requested and include output destruction.
 fn bench_exact_product_sums(c: &mut Criterion) {
     let mut group = c.benchmark_group("exact_product_sums");
     let zero = Real::zero();
@@ -3718,20 +3663,32 @@ fn bench_exact_product_sums(c: &mut Criterion) {
         ],
     ];
 
+    let mixed_denominators = || {
+        Real::exact_rational_signed_product_sum(
+            [true, false, true, true, false, true],
+            [
+                [&terms[0][0], &terms[0][1]],
+                [&terms[1][0], &terms[1][1]],
+                [&terms[2][0], &terms[2][1]],
+                [&terms[3][0], &terms[3][1]],
+                [&terms[4][0], &terms[4][1]],
+                [&terms[5][0], &terms[5][1]],
+            ],
+        )
+        .expect("rational factors")
+    };
+    assert_eq!(
+        mixed_denominators(),
+        Real::new(
+            Rational::from_bigint_fraction(
+                BigInt::from(81_852_206_635_451_744_692_u128),
+                BigUint::from(61_482_225_130_249_493_009_u128)
+            )
+            .unwrap()
+        )
+    );
     group.bench_function("signed_product_sum_lcm_6x2", |b| {
-        b.iter(|| {
-            black_box(Real::exact_rational_signed_product_sum(
-                [true, false, true, true, false, true],
-                [
-                    [&terms[0][0], &terms[0][1]],
-                    [&terms[1][0], &terms[1][1]],
-                    [&terms[2][0], &terms[2][1]],
-                    [&terms[3][0], &terms[3][1]],
-                    [&terms[4][0], &terms[4][1]],
-                    [&terms[5][0], &terms[5][1]],
-                ],
-            ))
-        })
+        b.iter(|| black_box(mixed_denominators()))
     });
 
     let common_scale_terms = [
@@ -3742,38 +3699,41 @@ fn bench_exact_product_sums(c: &mut Criterion) {
         [real(2, 15), real(-8, 15)],
         [real(13, 15), real(11, 15)],
     ];
+    let common_denominator = || {
+        Real::exact_rational_signed_product_sum_known_shared_denominator(
+            [true, false, true, true, false, true],
+            [
+                [&common_scale_terms[0][0], &common_scale_terms[0][1]],
+                [&common_scale_terms[1][0], &common_scale_terms[1][1]],
+                [&common_scale_terms[2][0], &common_scale_terms[2][1]],
+                [&common_scale_terms[3][0], &common_scale_terms[3][1]],
+                [&common_scale_terms[4][0], &common_scale_terms[4][1]],
+                [&common_scale_terms[5][0], &common_scale_terms[5][1]],
+            ],
+        )
+    };
+    assert_eq!(common_denominator(), real(392, 225));
     group.bench_function("signed_product_sum_common_scale_6x2", |b| {
-        b.iter(|| {
-            black_box(
-                Real::exact_rational_signed_product_sum_known_shared_denominator(
-                    [true, false, true, true, false, true],
-                    [
-                        [&common_scale_terms[0][0], &common_scale_terms[0][1]],
-                        [&common_scale_terms[1][0], &common_scale_terms[1][1]],
-                        [&common_scale_terms[2][0], &common_scale_terms[2][1]],
-                        [&common_scale_terms[3][0], &common_scale_terms[3][1]],
-                        [&common_scale_terms[4][0], &common_scale_terms[4][1]],
-                        [&common_scale_terms[5][0], &common_scale_terms[5][1]],
-                    ],
-                ),
-            )
-        })
+        b.iter(|| black_box(common_denominator()))
     });
 
+    let single_term = || {
+        Real::exact_rational_signed_product_sum(
+            [true, false, true, true, false, true],
+            [
+                [&zero, &terms[0][1]],
+                [&terms[1][0], &zero],
+                [&terms[2][0], &terms[2][1]],
+                [&zero, &terms[3][1]],
+                [&terms[4][0], &zero],
+                [&zero, &terms[5][1]],
+            ],
+        )
+        .expect("rational factors")
+    };
+    assert_eq!(single_term(), real(1591, 1927));
     group.bench_function("signed_product_sum_sparse_single_6x2", |b| {
-        b.iter(|| {
-            black_box(Real::exact_rational_signed_product_sum(
-                [true, false, true, true, false, true],
-                [
-                    [&zero, &terms[0][1]],
-                    [&terms[1][0], &zero],
-                    [&terms[2][0], &terms[2][1]],
-                    [&zero, &terms[3][1]],
-                    [&terms[4][0], &zero],
-                    [&zero, &terms[5][1]],
-                ],
-            ))
-        })
+        b.iter(|| black_box(single_term()))
     });
 
     let det3 = [
@@ -3781,20 +3741,25 @@ fn bench_exact_product_sums(c: &mut Criterion) {
         [real(19, 23), real(29, 31), real(37, 41)],
         [real(43, 47), real(53, 59), real(61, 67)],
     ];
+    let rational_determinant = || {
+        Real::signed_product_sum(
+            [true, false, false, true, true, false],
+            [
+                [&det3[0][0], &det3[1][1], &det3[2][2]],
+                [&det3[0][0], &det3[1][2], &det3[2][1]],
+                [&det3[0][1], &det3[1][0], &det3[2][2]],
+                [&det3[0][1], &det3[1][2], &det3[2][0]],
+                [&det3[0][2], &det3[1][0], &det3[2][1]],
+                [&det3[0][2], &det3[1][1], &det3[2][0]],
+            ],
+        )
+    };
+    assert_eq!(
+        rational_determinant(),
+        real(-255_974_035_496, 7_109_477_848_627)
+    );
     group.bench_function("real_signed_product_sum_rational_det3", |b| {
-        b.iter(|| {
-            black_box(Real::signed_product_sum(
-                [true, false, false, true, true, false],
-                [
-                    [&det3[0][0], &det3[1][1], &det3[2][2]],
-                    [&det3[0][0], &det3[1][2], &det3[2][1]],
-                    [&det3[0][1], &det3[1][0], &det3[2][2]],
-                    [&det3[0][1], &det3[1][2], &det3[2][0]],
-                    [&det3[0][2], &det3[1][0], &det3[2][1]],
-                    [&det3[0][2], &det3[1][1], &det3[2][0]],
-                ],
-            ))
-        })
+        b.iter(|| black_box(rational_determinant()))
     });
 
     let symbolic = [
@@ -3832,6 +3797,15 @@ fn bench_exact_product_sums(c: &mut Criterion) {
         [Real::zero(), Real::zero(), real(-41, 8), Real::zero()],
     ];
     let sparse_plane_refs = sparse_planes.each_ref().map(|row| row.each_ref());
+    assert_eq!(
+        Real::exact_rational_sparse_homogeneous_plane_intersection3(sparse_plane_refs),
+        Some([
+            real(369, 2048),
+            real(1517, 4096),
+            Real::zero(),
+            real(287, 1024)
+        ])
+    );
     group.bench_function(
         "exact_rational_sparse_homogeneous_plane_intersection3",
         |b| {

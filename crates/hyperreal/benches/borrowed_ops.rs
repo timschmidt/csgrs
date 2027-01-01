@@ -1,17 +1,18 @@
 //! Criterion comparison of owned and borrowed exact arithmetic on fixed operands.
 //!
-//! Three groups exercise rational, rational-backed `Real`, and symbolic square-root
-//! operands. Owned cases clone in `iter_batched` setup, outside the measured
-//! interval, and drop collected outputs afterward. Borrowed `iter` cases include
-//! output destruction in the measured loop. Batching/collection overhead also
-//! differs, so these are not identical complete-lifetime workloads. Operands are
-//! reused and may share warmed internal evidence; no cold-cache guarantee is made.
+//! Rational, rational-backed `Real` and square-root groups each have three
+//! timings per operation. Compare `owned` with `refs_batched` for matching
+//! setup and output destruction boundaries. Both use Criterion small batches.
+//! Setup supplies owned clones or references. The timed routine consumes
+//! those inputs, so it can still include destruction of owned operands.
+//! Output collection can contribute overhead. The separate `refs` control
+//! uses ordinary iteration and includes output destruction.
 //!
-//! Results are black-boxed without an independent equality, evaluation or certainty
-//! assertion. These timings alone establish neither general correctness nor a
-//! resource/completion envelope. Criterion settings control sampling.
+//! Operands can share warmed internal evidence. Results are black-boxed
+//! without an independent equality, evaluation or certainty assertion.
+//! These timings supply no general resource or completion guarantee.
 
-use criterion::{BatchSize, Criterion, black_box};
+use criterion::{BatchSize, BenchmarkGroup, Criterion, black_box, measurement::WallTime};
 use hyperreal::{Rational, Real};
 
 /// Authored per-binary catalogue writer; reads existing estimates and logs write failures.
@@ -23,46 +24,62 @@ mod benchmark_report;
 
 use bench_docs::{BenchDoc, BenchGroupDoc};
 
-/// Eight shared catalogue rows for add/subtract/multiply/divide in two ownership forms.
+/// Twelve shared catalogue rows for add/subtract/multiply/divide in two ownership forms.
 ///
 /// The owned descriptions refer to cloned inputs, but cloning occurs outside the
 /// measured interval. These strings do not register or validate benchmark cases.
 const OWNED_REF_BENCHES: &[BenchDoc] = &[
     BenchDoc {
         name: "add_owned",
-        description: "Adds cloned owned operands.",
+        description: "Adds owned operands with cloning and output destruction outside timing.",
     },
     BenchDoc {
         name: "add_refs",
-        description: "Adds borrowed operands without cloning both inputs.",
+        description: "Adds borrowed operands including output destruction.",
+    },
+    BenchDoc {
+        name: "add_refs_batched",
+        description: "Adds borrowed operands in batches with output destruction outside timing.",
     },
     BenchDoc {
         name: "sub_owned",
-        description: "Subtracts cloned owned operands.",
+        description: "Subtracts owned operands with cloning and output destruction outside timing.",
     },
     BenchDoc {
         name: "sub_refs",
-        description: "Subtracts borrowed operands.",
+        description: "Subtracts borrowed operands including output destruction.",
+    },
+    BenchDoc {
+        name: "sub_refs_batched",
+        description: "Subtracts borrowed operands in batches with output destruction outside timing.",
     },
     BenchDoc {
         name: "mul_owned",
-        description: "Multiplies cloned owned operands.",
+        description: "Multiplies owned operands with cloning and output destruction outside timing.",
     },
     BenchDoc {
         name: "mul_refs",
-        description: "Multiplies borrowed operands.",
+        description: "Multiplies borrowed operands including output destruction.",
+    },
+    BenchDoc {
+        name: "mul_refs_batched",
+        description: "Multiplies borrowed operands in batches with output destruction outside timing.",
     },
     BenchDoc {
         name: "div_owned",
-        description: "Divides cloned owned operands.",
+        description: "Divides owned operands with cloning and output destruction outside timing.",
     },
     BenchDoc {
         name: "div_refs",
-        description: "Divides borrowed operands.",
+        description: "Divides borrowed operands including output destruction.",
+    },
+    BenchDoc {
+        name: "div_refs_batched",
+        description: "Divides borrowed operands in batches with output destruction outside timing.",
     },
 ];
 
-/// Catalogue order and labels for the three eight-case arithmetic groups.
+/// Catalogue order and labels for the three twelve-case arithmetic groups.
 ///
 /// Each group reuses the same row metadata; labels do not assert equivalent total
 /// work across ownership forms or scalar representations.
@@ -100,17 +117,48 @@ fn real(n: i64, d: u64) -> Real {
     Real::new(rational(n, d))
 }
 
-/// Register eight rational operations on 123456789/987654321 and its reciprocal.
+/// Register one operation with identical batch settings for the ownership pair.
+///
+/// Supply the same operands to the ordinary borrowed control. All three rows
+/// black-box the result. Any panic in the supplied operation fails the run.
+fn bench_operation<T: Clone>(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    name: &str,
+    lhs: &T,
+    rhs: &T,
+    owned: impl Fn(T, T) -> T,
+    borrowed: impl Fn(&T, &T) -> T,
+) {
+    group.bench_function(format!("{name}_owned"), |b| {
+        b.iter_batched(
+            || (lhs.clone(), rhs.clone()),
+            |(a, b)| black_box(owned(a, b)),
+            BatchSize::SmallInput,
+        )
+    });
+    group.bench_function(format!("{name}_refs"), |b| {
+        b.iter(|| black_box(borrowed(black_box(lhs), black_box(rhs))))
+    });
+    group.bench_function(format!("{name}_refs_batched"), |b| {
+        b.iter_batched(
+            || (lhs, rhs),
+            |(a, b)| black_box(borrowed(a, b)),
+            BatchSize::SmallInput,
+        )
+    });
+}
+
+/// Register twelve rational operations on 123456789/987654321 and its reciprocal.
 ///
 /// Refreshes catalogue text from stored estimates before registering the group.
 /// Both operands are nonzero, so the fixed division input is valid. Owned setup
-/// clones and deferred output drops are outside measurement; borrowed output drops
-/// are inside it. Results are consumed by `black_box`, not checked for equality.
+/// clones and both batched output drops occur outside measurement. Ordinary
+/// borrowed iterations include output destruction.
 fn bench_rational(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "borrowed_ops",
-        "Compares owned arithmetic with borrowed arithmetic for exact and irrational values.",
+        "Compare owned with refs_batched to exclude setup and output destruction. The refs rows include output destruction.",
         BORROWED_OP_GROUPS,
     );
 
@@ -118,54 +166,15 @@ fn bench_rational(c: &mut Criterion) {
     let lhs = rational(123_456_789, 987_654_321);
     let rhs = rational(987_654_321, 123_456_789);
 
-    group.bench_function("add_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box(lhs + rhs),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("add_refs", |b| {
-        b.iter(|| black_box(black_box(&lhs) + black_box(&rhs)))
-    });
-
-    group.bench_function("sub_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box(lhs - rhs),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("sub_refs", |b| {
-        b.iter(|| black_box(black_box(&lhs) - black_box(&rhs)))
-    });
-
-    group.bench_function("mul_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box(lhs * rhs),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("mul_refs", |b| {
-        b.iter(|| black_box(black_box(&lhs) * black_box(&rhs)))
-    });
-
-    group.bench_function("div_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box(lhs / rhs),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("div_refs", |b| {
-        b.iter(|| black_box(black_box(&lhs) / black_box(&rhs)))
-    });
+    bench_operation(&mut group, "add", &lhs, &rhs, |a, b| a + b, |a, b| a + b);
+    bench_operation(&mut group, "sub", &lhs, &rhs, |a, b| a - b, |a, b| a - b);
+    bench_operation(&mut group, "mul", &lhs, &rhs, |a, b| a * b, |a, b| a * b);
+    bench_operation(&mut group, "div", &lhs, &rhs, |a, b| a / b, |a, b| a / b);
 
     group.finish();
 }
 
-/// Register the same eight ownership cases with rational-backed `Real` operands.
+/// Register the same twelve ownership cases with rational-backed `Real` operands.
 ///
 /// The reciprocal setup fractions are constructed before timing. Division results
 /// are unwrapped inside the timed routine and would panic on failure. The fixed
@@ -176,54 +185,22 @@ fn bench_real(c: &mut Criterion) {
     let lhs = real(123_456_789, 987_654_321);
     let rhs = real(987_654_321, 123_456_789);
 
-    group.bench_function("add_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box(lhs + rhs),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("add_refs", |b| {
-        b.iter(|| black_box(black_box(&lhs) + black_box(&rhs)))
-    });
-
-    group.bench_function("sub_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box(lhs - rhs),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("sub_refs", |b| {
-        b.iter(|| black_box(black_box(&lhs) - black_box(&rhs)))
-    });
-
-    group.bench_function("mul_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box(lhs * rhs),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("mul_refs", |b| {
-        b.iter(|| black_box(black_box(&lhs) * black_box(&rhs)))
-    });
-
-    group.bench_function("div_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box((lhs / rhs).unwrap()),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("div_refs", |b| {
-        b.iter(|| black_box((black_box(&lhs) / black_box(&rhs)).unwrap()))
-    });
+    bench_operation(&mut group, "add", &lhs, &rhs, |a, b| a + b, |a, b| a + b);
+    bench_operation(&mut group, "sub", &lhs, &rhs, |a, b| a - b, |a, b| a - b);
+    bench_operation(&mut group, "mul", &lhs, &rhs, |a, b| a * b, |a, b| a * b);
+    bench_operation(
+        &mut group,
+        "div",
+        &lhs,
+        &rhs,
+        |a, b| (a / b).unwrap(),
+        |a, b| (a / b).unwrap(),
+    );
 
     group.finish();
 }
 
-/// Register eight ownership cases using the positive square roots of two and three.
+/// Register twelve ownership cases using the positive square roots of two and three.
 ///
 /// Square-root construction and its unwraps occur before timing. Division is
 /// unwrapped within the timed routine. Shared operands can retain internal work
@@ -234,49 +211,17 @@ fn bench_real_irrational(c: &mut Criterion) {
     let lhs = Real::new(Rational::new(2)).sqrt().unwrap();
     let rhs = Real::new(Rational::new(3)).sqrt().unwrap();
 
-    group.bench_function("add_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box(lhs + rhs),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("add_refs", |b| {
-        b.iter(|| black_box(black_box(&lhs) + black_box(&rhs)))
-    });
-
-    group.bench_function("sub_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box(lhs - rhs),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("sub_refs", |b| {
-        b.iter(|| black_box(black_box(&lhs) - black_box(&rhs)))
-    });
-
-    group.bench_function("mul_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box(lhs * rhs),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("mul_refs", |b| {
-        b.iter(|| black_box(black_box(&lhs) * black_box(&rhs)))
-    });
-
-    group.bench_function("div_owned", |b| {
-        b.iter_batched(
-            || (lhs.clone(), rhs.clone()),
-            |(lhs, rhs)| black_box((lhs / rhs).unwrap()),
-            BatchSize::SmallInput,
-        )
-    });
-    group.bench_function("div_refs", |b| {
-        b.iter(|| black_box((black_box(&lhs) / black_box(&rhs)).unwrap()))
-    });
+    bench_operation(&mut group, "add", &lhs, &rhs, |a, b| a + b, |a, b| a + b);
+    bench_operation(&mut group, "sub", &lhs, &rhs, |a, b| a - b, |a, b| a - b);
+    bench_operation(&mut group, "mul", &lhs, &rhs, |a, b| a * b, |a, b| a * b);
+    bench_operation(
+        &mut group,
+        "div",
+        &lhs,
+        &rhs,
+        |a, b| (a / b).unwrap(),
+        |a, b| (a / b).unwrap(),
+    );
 
     group.finish();
 }
@@ -291,7 +236,7 @@ fn finish_benchmark_report(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
         "borrowed_ops",
-        "Compares owned arithmetic with borrowed arithmetic for exact and irrational values.",
+        "Compare owned with refs_batched to exclude setup and output destruction. The refs rows include output destruction.",
         BORROWED_OP_GROUPS,
     );
     benchmark_report::finish_benchmark_report(c);

@@ -218,6 +218,9 @@ The Burnikel–Ziegler rows and 32- and 64-limb formatting rows
 use the [29 December 2026 measurements](../../docs/research/feature-tradeoffs.md#single-digit-storage-and-wide-quotients-29-december-2026)
 with num-bigint 0.4.8. Other timings are historical. The complete
 report below retains the old Knuth labels and measurements.
+The historical `mul_backend_reference_131072_bits` row timed the
+production selector. Its replacement `mul_selected_131072_bits` and
+the new direct backend controls have no recorded estimates.
 
 ### `construction_speed`
 
@@ -399,28 +402,43 @@ Measures arithmetic candidates and selectors on fixed inputs. Equal bit widths n
 | `rational_algorithm_dispatch_speed/mul_selected_1048576_bits` | 10.775 ms | 10.746 ms - 10.807 ms | Calls the production multiplication selector on the 1,048,576-bit Toom-4 fixture. |
 | `rational_algorithm_dispatch_speed/mul_selected_2097152_bits` | 28.229 ms | 28.116 ms - 28.363 ms | Calls the production multiplication selector on the 2,097,152-bit Toom-4 fixture. |
 | `rational_algorithm_dispatch_speed/mul_toom6_candidate_1048576_bits` | 10.924 ms | 10.890 ms - 10.967 ms | Runs Hyperreal's eleven-product Rust-native Toom-6 candidate above its crossover. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom6_1048576_bits` | no estimate | - | Multiplies the 1,048,576-bit Toom-6 candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_toom6_candidate_131072_bits` | 595.264 us | 594.525 us - 596.063 us | Runs Hyperreal's Rust-native Toom-6 candidate on balanced 131,072-bit operands. |
-| `rational_algorithm_dispatch_speed/mul_backend_reference_131072_bits` | 593.866 us | 591.529 us - 596.592 us | Calls the production multiplication selector on the 131,072-bit Toom-6 fixture. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom6_131072_bits` | no estimate | - | Multiplies the 131,072-bit Toom-6 candidate operands directly with BigUint. |
+| `rational_algorithm_dispatch_speed/mul_selected_131072_bits` | no estimate | - | Calls the production multiplication selector on the 131,072-bit Toom-6 fixture. |
 | `rational_algorithm_dispatch_speed/mul_toom6_candidate_262144_bits` | 1.586 ms | 1.581 ms - 1.592 ms | Runs Hyperreal's Rust-native Toom-6 candidate on balanced 262,144-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom6_262144_bits` | no estimate | - | Multiplies the 262,144-bit Toom-6 candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_toom6_candidate_524288_bits` | 4.143 ms | 4.132 ms - 4.156 ms | Runs Hyperreal's Rust-native Toom-6 candidate on balanced 524,288-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom6_524288_bits` | no estimate | - | Multiplies the 524,288-bit Toom-6 candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_selected_524288_bits` | 4.005 ms | 3.990 ms - 4.022 ms | Calls the production multiplication selector on the 524,288-bit Toom-6 fixture. |
 | `rational_algorithm_dispatch_speed/mul_toom6_candidate_2097152_bits` | 30.664 ms | 30.508 ms - 30.833 ms | Runs Hyperreal's Rust-native Toom-6 candidate on balanced 2,097,152-bit operands. |
-| `rational_algorithm_dispatch_speed/mul_selected_toom4_unbalanced_1258291_by_1048576` | 14.997 ms | 14.952 ms - 15.050 ms | Runs retained Toom-4 on a 6:5 operand pair outside Toom-6's balance band. |
-| `rational_algorithm_dispatch_speed/mul_backend_unbalanced_1258291_by_1048576` | 16.312 ms | 16.252 ms - 16.380 ms | Runs the native backend on the same 6:5 operand pair. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom6_2097152_bits` | no estimate | - | Multiplies the 2,097,152-bit Toom-6 candidate operands directly with BigUint. |
+| `rational_algorithm_dispatch_speed/mul_selected_toom4_unbalanced_1258291_by_1048576` | 14.997 ms | 14.952 ms - 15.050 ms | Calls the selector on a roughly 6:5 pair outside Toom-6's balance band. |
+| `rational_algorithm_dispatch_speed/mul_backend_unbalanced_1258291_by_1048576` | 16.312 ms | 16.252 ms - 16.380 ms | Runs the native backend on the same roughly 6:5 operand pair. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_262144_bits` | 1.521 ms | 1.517 ms - 1.526 ms | Runs Hyperreal's fifteen-product Rust-native Toom-8 candidate on balanced 262,144-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom8_262144_bits` | no estimate | - | Multiplies the 262,144-bit Toom-8 candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_selected_262144_bits` | 1.524 ms | 1.520 ms - 1.528 ms | Calls the production multiplication selector on the 262,144-bit Toom-8 fixture. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_65536_bits` | 258.966 us | 257.922 us - 260.121 us | Runs Hyperreal's Rust-native Toom-8 candidate on balanced 65,536-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom8_65536_bits` | no estimate | - | Multiplies the 65,536-bit Toom-8 candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_131072_bits` | 603.414 us | 602.105 us - 604.917 us | Runs Hyperreal's Rust-native Toom-8 candidate on balanced 131,072-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom8_131072_bits` | no estimate | - | Multiplies the 131,072-bit Toom-8 candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_524288_bits` | 4.004 ms | 3.989 ms - 4.022 ms | Runs Hyperreal's Rust-native Toom-8 candidate at the Toom-6 crossover. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom8_524288_bits` | no estimate | - | Multiplies the 524,288-bit Toom-8 candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_1048576_bits` | 10.765 ms | 10.739 ms - 10.794 ms | Runs Hyperreal's Rust-native Toom-8 candidate on balanced 1,048,576-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom8_1048576_bits` | no estimate | - | Multiplies the 1,048,576-bit Toom-8 candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_2097152_bits` | 28.297 ms | 28.199 ms - 28.407 ms | Runs Hyperreal's Rust-native Toom-8 candidate on balanced 2,097,152-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom8_2097152_bits` | no estimate | - | Multiplies the 2,097,152-bit Toom-8 candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_4194304_bits` | 74.186 ms | 74.018 ms - 74.376 ms | Runs Hyperreal's Rust-native Toom-8 candidate on balanced 4,194,304-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_toom8_4194304_bits` | no estimate | - | Multiplies the 4,194,304-bit Toom-8 candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_selected_4194304_bits` | 73.811 ms | 73.707 ms - 73.933 ms | Calls the production multiplication selector on the 4,194,304-bit Toom-8 fixture. |
-| `rational_algorithm_dispatch_speed/mul_selected_toom6_unbalanced_599186_by_524288` | 4.814 ms | 4.797 ms - 4.835 ms | Runs retained Toom-6 on an 8:7 operand pair outside Toom-8's balance band. |
-| `rational_algorithm_dispatch_speed/mul_backend_unbalanced_599186_by_524288` | 5.364 ms | 5.347 ms - 5.383 ms | Runs the native backend on the same 8:7 operand pair. |
+| `rational_algorithm_dispatch_speed/mul_selected_toom6_unbalanced_599186_by_524288` | 4.814 ms | 4.797 ms - 4.835 ms | Calls the selector on a roughly 8:7 pair outside Toom-8's balance band. |
+| `rational_algorithm_dispatch_speed/mul_backend_unbalanced_599186_by_524288` | 5.364 ms | 5.347 ms - 5.383 ms | Runs the native backend on the same roughly 8:7 operand pair. |
 | `rational_algorithm_dispatch_speed/mul_ntt_candidate_262144_bits` | 16.200 ms | 16.152 ms - 16.257 ms | Runs Hyperreal's exact two-prime Rust-native NTT/CRT candidate on balanced 262,144-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_ntt_262144_bits` | no estimate | - | Multiplies the 262,144-bit NTT candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_ntt_candidate_1048576_bits` | 73.253 ms | 73.092 ms - 73.431 ms | Runs the Rust-native NTT/CRT candidate on balanced 1,048,576-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_ntt_1048576_bits` | no estimate | - | Multiplies the 1,048,576-bit NTT candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/mul_ntt_candidate_4194304_bits` | 328.426 ms | 327.815 ms - 329.071 ms | Runs the Rust-native NTT/CRT candidate on balanced 4,194,304-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_ntt_4194304_bits` | no estimate | - | Multiplies the 4,194,304-bit NTT candidate operands directly with BigUint. |
 | `rational_algorithm_dispatch_speed/reduce_backend_single_limb_cold` | 136.07 ns | 135.69 ns - 136.56 ns | Reduces a fresh wide fraction by a single-limb exact divisor. |
 | `rational_algorithm_dispatch_speed/reduce_backend_knuth_cold` | 755.92 ns | 752.29 ns - 759.89 ns | Reduces a fresh wide fraction through normalized Knuth basecase division. |
 | `rational_algorithm_dispatch_speed/reduce_backend_burnikel_ziegler_cold` | 27.958 us | 27.945 us - 27.973 us | Reduces a fresh 129-limb numerator by a 65-limb exact divisor through Burnikel–Ziegler division. |
@@ -468,8 +486,8 @@ Measures arithmetic candidates and selectors on fixed inputs. Equal bit widths n
 | `rational_algorithm_dispatch_speed/perfect_power_fixed_seventh` | 208.53 ns | 207.88 ns - 209.30 ns | Checks the same value when the seventh-root degree is already known. |
 | `rational_algorithm_dispatch_speed/perfect_power_unfactored_reject` | 3.273 us | 3.264 us - 3.283 us | Rejects mismatched seventh- and fifth-power rational components beyond the trial table. |
 | `rational_algorithm_dispatch_speed/radix_format_small_integer` | 948.97 ns | 941.01 ns - 958.28 ns | Formats a 16-limb integer using repeated single-limb radix division. |
-| `rational_algorithm_dispatch_speed/radix_format_large_integer` | 17.835 us | 16.854 us - 18.787 us | Formats a 32-limb integer at the locked backend’s large-base threshold. |
-| `rational_algorithm_dispatch_speed/radix_format_64_limbs` | 32.813 us | 32.701 us - 33.010 us | Formats a 64-limb integer above the locked backend’s large-base threshold. |
+| `rational_algorithm_dispatch_speed/radix_format_large_integer` | 17.835 us | 16.854 us - 18.787 us | Formats a 32-limb integer at the locked backend's large-base threshold. |
+| `rational_algorithm_dispatch_speed/radix_format_64_limbs` | 32.813 us | 32.701 us - 33.010 us | Formats a 64-limb integer above the locked backend's large-base threshold. |
 | `rational_algorithm_dispatch_speed/radix_parse_short_decimal` | 81.78 ns | 81.55 ns - 82.05 ns | Parses a short exact decimal through the checked word-sized path. |
 | `rational_algorithm_dispatch_speed/radix_parse_short_scientific` | 75.44 ns | 75.35 ns - 75.54 ns | Parses a representative file-I/O scientific literal through the checked word-sized path. |
 | `rational_algorithm_dispatch_speed/radix_parse_wide_scientific` | 42.858 us | 42.796 us - 42.966 us | Parses a 5,120-digit significand with a negative decimal exponent exactly. |
@@ -1046,52 +1064,64 @@ Public `Real` construction shortcuts and domain checks for the same transcendent
 <!-- BEGIN borrowed_ops -->
 ## `borrowed_ops`
 
-Compares owned arithmetic with borrowed arithmetic for exact and irrational values.
+Compare owned with refs_batched to exclude setup and output destruction. The refs rows include output destruction. All recorded timings predate the new batched comparisons.
 
 ### `rational_ops`
 
 Owned versus borrowed arithmetic for exact `Rational` values.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
-| `rational_ops/add_owned` | 10.78 ns | 10.73 ns - 10.84 ns | Adds cloned owned operands. |
-| `rational_ops/add_refs` | 9.33 ns | 9.25 ns - 9.42 ns | Adds borrowed operands without cloning both inputs. |
-| `rational_ops/sub_owned` | 10.56 ns | 10.52 ns - 10.60 ns | Subtracts cloned owned operands. |
-| `rational_ops/sub_refs` | 9.04 ns | 9.01 ns - 9.06 ns | Subtracts borrowed operands. |
-| `rational_ops/mul_owned` | 24.44 ns | 24.38 ns - 24.52 ns | Multiplies cloned owned operands. |
-| `rational_ops/mul_refs` | 23.06 ns | 22.95 ns - 23.18 ns | Multiplies borrowed operands. |
-| `rational_ops/div_owned` | 182.78 ns | 181.90 ns - 183.76 ns | Divides cloned owned operands. |
-| `rational_ops/div_refs` | 163.44 ns | 162.91 ns - 164.03 ns | Divides borrowed operands. |
+| `rational_ops/add_owned` | 10.78 ns | 10.73 ns - 10.84 ns | Adds owned operands with cloning and output destruction outside timing. |
+| `rational_ops/add_refs` | 9.33 ns | 9.25 ns - 9.42 ns | Adds borrowed operands including output destruction. |
+| `rational_ops/add_refs_batched` | no estimate | - | Adds borrowed operands in batches with output destruction outside timing. |
+| `rational_ops/sub_owned` | 10.56 ns | 10.52 ns - 10.60 ns | Subtracts owned operands with cloning and output destruction outside timing. |
+| `rational_ops/sub_refs` | 9.04 ns | 9.01 ns - 9.06 ns | Subtracts borrowed operands including output destruction. |
+| `rational_ops/sub_refs_batched` | no estimate | - | Subtracts borrowed operands in batches with output destruction outside timing. |
+| `rational_ops/mul_owned` | 24.44 ns | 24.38 ns - 24.52 ns | Multiplies owned operands with cloning and output destruction outside timing. |
+| `rational_ops/mul_refs` | 23.06 ns | 22.95 ns - 23.18 ns | Multiplies borrowed operands including output destruction. |
+| `rational_ops/mul_refs_batched` | no estimate | - | Multiplies borrowed operands in batches with output destruction outside timing. |
+| `rational_ops/div_owned` | 182.78 ns | 181.90 ns - 183.76 ns | Divides owned operands with cloning and output destruction outside timing. |
+| `rational_ops/div_refs` | 163.44 ns | 162.91 ns - 164.03 ns | Divides borrowed operands including output destruction. |
+| `rational_ops/div_refs_batched` | no estimate | - | Divides borrowed operands in batches with output destruction outside timing. |
 
 ### `real_ops`
 
 Owned versus borrowed arithmetic for exact rational-backed `Real` values.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
-| `real_ops/add_owned` | 20.69 ns | 20.62 ns - 20.76 ns | Adds cloned owned operands. |
-| `real_ops/add_refs` | 17.78 ns | 17.75 ns - 17.81 ns | Adds borrowed operands without cloning both inputs. |
-| `real_ops/sub_owned` | 23.03 ns | 22.97 ns - 23.12 ns | Subtracts cloned owned operands. |
-| `real_ops/sub_refs` | 17.94 ns | 17.86 ns - 18.05 ns | Subtracts borrowed operands. |
-| `real_ops/mul_owned` | 34.19 ns | 33.99 ns - 34.40 ns | Multiplies cloned owned operands. |
-| `real_ops/mul_refs` | 31.11 ns | 30.89 ns - 31.35 ns | Multiplies borrowed operands. |
-| `real_ops/div_owned` | 193.04 ns | 192.28 ns - 193.97 ns | Divides cloned owned operands. |
-| `real_ops/div_refs` | 183.46 ns | 183.26 ns - 183.67 ns | Divides borrowed operands. |
+| `real_ops/add_owned` | 20.69 ns | 20.62 ns - 20.76 ns | Adds owned operands with cloning and output destruction outside timing. |
+| `real_ops/add_refs` | 17.78 ns | 17.75 ns - 17.81 ns | Adds borrowed operands including output destruction. |
+| `real_ops/add_refs_batched` | no estimate | - | Adds borrowed operands in batches with output destruction outside timing. |
+| `real_ops/sub_owned` | 23.03 ns | 22.97 ns - 23.12 ns | Subtracts owned operands with cloning and output destruction outside timing. |
+| `real_ops/sub_refs` | 17.94 ns | 17.86 ns - 18.05 ns | Subtracts borrowed operands including output destruction. |
+| `real_ops/sub_refs_batched` | no estimate | - | Subtracts borrowed operands in batches with output destruction outside timing. |
+| `real_ops/mul_owned` | 34.19 ns | 33.99 ns - 34.40 ns | Multiplies owned operands with cloning and output destruction outside timing. |
+| `real_ops/mul_refs` | 31.11 ns | 30.89 ns - 31.35 ns | Multiplies borrowed operands including output destruction. |
+| `real_ops/mul_refs_batched` | no estimate | - | Multiplies borrowed operands in batches with output destruction outside timing. |
+| `real_ops/div_owned` | 193.04 ns | 192.28 ns - 193.97 ns | Divides owned operands with cloning and output destruction outside timing. |
+| `real_ops/div_refs` | 183.46 ns | 183.26 ns - 183.67 ns | Divides borrowed operands including output destruction. |
+| `real_ops/div_refs_batched` | no estimate | - | Divides borrowed operands in batches with output destruction outside timing. |
 
 ### `real_irrational_ops`
 
 Owned versus borrowed arithmetic for symbolic irrational `Real` values.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
-| `real_irrational_ops/add_owned` | 67.05 ns | 66.31 ns - 67.85 ns | Adds cloned owned operands. |
-| `real_irrational_ops/add_refs` | 57.81 ns | 57.53 ns - 58.20 ns | Adds borrowed operands without cloning both inputs. |
-| `real_irrational_ops/sub_owned` | 106.58 ns | 106.01 ns - 107.19 ns | Subtracts cloned owned operands. |
-| `real_irrational_ops/sub_refs` | 96.00 ns | 95.74 ns - 96.35 ns | Subtracts borrowed operands. |
-| `real_irrational_ops/mul_owned` | 253.08 ns | 252.30 ns - 254.21 ns | Multiplies cloned owned operands. |
-| `real_irrational_ops/mul_refs` | 223.71 ns | 222.80 ns - 224.75 ns | Multiplies borrowed operands. |
-| `real_irrational_ops/div_owned` | 48.20 ns | 48.01 ns - 48.41 ns | Divides cloned owned operands. |
-| `real_irrational_ops/div_refs` | 41.73 ns | 41.69 ns - 41.78 ns | Divides borrowed operands. |
+| `real_irrational_ops/add_owned` | 67.05 ns | 66.31 ns - 67.85 ns | Adds owned operands with cloning and output destruction outside timing. |
+| `real_irrational_ops/add_refs` | 57.81 ns | 57.53 ns - 58.20 ns | Adds borrowed operands including output destruction. |
+| `real_irrational_ops/add_refs_batched` | no estimate | - | Adds borrowed operands in batches with output destruction outside timing. |
+| `real_irrational_ops/sub_owned` | 106.58 ns | 106.01 ns - 107.19 ns | Subtracts owned operands with cloning and output destruction outside timing. |
+| `real_irrational_ops/sub_refs` | 96.00 ns | 95.74 ns - 96.35 ns | Subtracts borrowed operands including output destruction. |
+| `real_irrational_ops/sub_refs_batched` | no estimate | - | Subtracts borrowed operands in batches with output destruction outside timing. |
+| `real_irrational_ops/mul_owned` | 253.08 ns | 252.30 ns - 254.21 ns | Multiplies owned operands with cloning and output destruction outside timing. |
+| `real_irrational_ops/mul_refs` | 223.71 ns | 222.80 ns - 224.75 ns | Multiplies borrowed operands including output destruction. |
+| `real_irrational_ops/mul_refs_batched` | no estimate | - | Multiplies borrowed operands in batches with output destruction outside timing. |
+| `real_irrational_ops/div_owned` | 48.20 ns | 48.01 ns - 48.41 ns | Divides owned operands with cloning and output destruction outside timing. |
+| `real_irrational_ops/div_refs` | 41.73 ns | 41.69 ns - 41.78 ns | Divides borrowed operands including output destruction. |
+| `real_irrational_ops/div_refs_batched` | no estimate | - | Divides borrowed operands in batches with output destruction outside timing. |
 
 <!-- END borrowed_ops -->
 

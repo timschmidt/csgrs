@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,758 Rust files match explicit versions and 1,968
+At this checkpoint 1,762 Rust files match explicit versions and 1,965
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66895,9 +66895,12 @@ covers the rational reducer and dynamic product lengths. The
 covers rational conversions, checked decimal output and the allocation
 profile. The [magnitude review](rustdoc-audit.part-6.md#magnitude-division-and-multiplication-1-january-2027)
 covers the integer multiplication and division candidates and their
-extracted unit tests. Check the remaining arithmetic tests, the rest
-of scalar_micro, repeated input validation costs and the fine-grid
-cost of deferred non-dyadics.
+extracted unit tests. The [scalar benchmark review](rustdoc-audit.part-6.md#scalar-benchmark-inputs-1-january-2027)
+covers scalar_micro, float_convert and borrowed_ops. Check the remaining
+arithmetic tests, repeated input validation costs and the fine-grid
+cost of deferred non-dyadics. Review the panicking Real::atan2 wrapper
+and its checked counterpart across callers, including unresolved signs
+at the branch cut.
 Continue with represented-root suites and the tensor storage corpus.
 Revisit CORE reduction storage separately from grid construction.
 Check repeated tangent norm queries and the

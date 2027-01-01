@@ -1522,23 +1522,31 @@ mod tests {
         BigUint::one() << ((limbs - 1) * usize::BITS as usize)
     }
 
-    /// Build a positive BigUint of exactly bits bits from a deterministic wrapping state.
-    ///
-    /// Concatenates ceil(bits/64) state words, masks to the requested width and
-    /// forces its high bit. Requires bits > 0 and practical shift/allocation sizes;
-    /// zero underflows bits-1 and is outside the caller's corpus. Updates the shared
-    /// seed across operands. This test generator does not sample uniformly or
-    /// establish coverage of every coefficient/carry pattern.
-    fn generated_magnitude(bits: usize, state: &mut u64) -> BigUint {
-        let mut value = BigUint::ZERO;
-        for _ in 0..bits.div_ceil(64) {
-            *state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            value = (value << 64_usize) + *state;
+    use super::magnitude::generated_magnitude;
+
+    /// Pin word order, forced high bits and generator advancement on
+    /// both sides of 32-bit and 64-bit boundaries. Build the expected
+    /// stream from the first three known words, independent of limb packing.
+    #[test]
+    fn generated_magnitudes_preserve_the_seed_stream() {
+        let words = [
+            0x1405_7b7e_f767_814f_u64,
+            0x1a08_ee11_84ba_6d32_u64,
+            0x9af6_7822_2e72_8119_u64,
+        ];
+        for bits in [
+            1_usize, 31, 32, 33, 63, 64, 65, 95, 96, 97, 127, 128, 129, 192,
+        ] {
+            let count = bits.div_ceil(64);
+            let mut state = 0;
+            let actual = generated_magnitude(bits, &mut state);
+            let stream = words[..count]
+                .iter()
+                .fold(BigUint::ZERO, |n, word| (n << 64_usize) + *word);
+            let high = BigUint::one() << (bits - 1);
+            assert_eq!(actual, &high + (stream % &high));
+            assert_eq!(state, words[count - 1]);
         }
-        let mask = (BigUint::one() << bits) - 1_u8;
-        (value & mask) | (BigUint::one() << (bits - 1))
     }
 
     include!("magnitude_tests.rs");
@@ -2608,27 +2616,9 @@ mod tests {
     /// each remainder, nor a universal recursion/resource proof.
     #[test]
     fn recursive_half_gcd_preserves_matrix_and_stop_invariants() {
-        /// Build one positive exact-width magnitude from a by-value deterministic seed.
-        ///
-        /// Concatenates wrapping 64-bit states, masks to bits and forces the high bit.
-        /// Requires positive, practically allocatable bit widths. The caller's seed is
-        /// not mutated, so each supplied width/seed pair reproduces its own fixture;
-        /// this is not a random or exhaustive family of balanced operands.
-        fn generated_magnitude(bits: usize, mut state: u64) -> BigUint {
-            let mut value = BigUint::ZERO;
-            for _ in 0..bits.div_ceil(64) {
-                state = state
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1_442_695_040_888_963_407);
-                value = (value << 64_usize) + state;
-            }
-            let mask = (BigUint::one() << bits) - 1_u8;
-            (value & mask) | (BigUint::one() << (bits - 1))
-        }
-
         for bits in [1024, 1025, 2048, 4096] {
-            let left = generated_magnitude(bits, 0x243f_6a88_85a3_08d3);
-            let right = generated_magnitude(bits, 0xa409_3822_299f_31d0);
+            let left = generated_magnitude(bits, &mut 0x243f_6a88_85a3_08d3);
+            let right = generated_magnitude(bits, &mut 0xa409_3822_299f_31d0);
             let reduction = Rational::half_gcd_reduce(&left, &right)
                 .unwrap_or_else(|| panic!("half-GCD failed for {bits}-bit operands"));
             let matrix = &reduction.matrix;
@@ -2669,27 +2659,9 @@ mod tests {
     /// recursion ran in every call. It supplies no timing or resource assertion.
     #[test]
     fn half_gcd_candidate_matches_lehmer_baseline() {
-        /// Construct a reproducible positive BigUint of exactly bits bits from a local seed.
-        ///
-        /// Concatenates wrapping state words, masks excess high bits and sets bit bits-1.
-        /// Requires bits > 0 and feasible allocation. State is passed by value and reset
-        /// per call; differing seeded operands exercise this candidate comparison without
-        /// promising exhaustive balance, common-factor or recursion coverage.
-        fn generated_magnitude(bits: usize, mut state: u64) -> BigUint {
-            let mut value = BigUint::ZERO;
-            for _ in 0..bits.div_ceil(64) {
-                state = state
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1_442_695_040_888_963_407);
-                value = (value << 64_usize) + state;
-            }
-            let mask = (BigUint::one() << bits) - 1_u8;
-            (value & mask) | (BigUint::one() << (bits - 1))
-        }
-
         for (bits, seed) in [(16_384, 1_u64), (16_391, 2), (32_768, 3)] {
-            let left = generated_magnitude(bits, 0x243f_6a88_85a3_08d3 ^ seed);
-            let right = generated_magnitude(bits, 0xa409_3822_299f_31d0 ^ seed);
+            let left = generated_magnitude(bits, &mut (0x243f_6a88_85a3_08d3 ^ seed));
+            let right = generated_magnitude(bits, &mut (0xa409_3822_299f_31d0 ^ seed));
             assert_eq!(
                 Rational::gcd_magnitudes_half_gcd_candidate(&left, &right),
                 Rational::gcd_magnitudes_lehmer_baseline(&left, &right),
@@ -2709,18 +2681,8 @@ mod tests {
     #[test]
     fn recursive_half_gcd_path_is_traced() {
         let bits = usize::try_from(Rational::HALF_GCD_THRESHOLD_BITS).unwrap();
-        let generated_magnitude = |mut state: u64| {
-            let mut value = BigUint::ZERO;
-            for _ in 0..bits.div_ceil(64) {
-                state = state
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1_442_695_040_888_963_407);
-                value = (value << 64_usize) + state;
-            }
-            value | (BigUint::one() << (bits - 1))
-        };
-        let left = generated_magnitude(0x243f_6a88_85a3_08d3);
-        let right = generated_magnitude(0xa409_3822_299f_31d0);
+        let left = generated_magnitude(bits, &mut 0x243f_6a88_85a3_08d3);
+        let right = generated_magnitude(bits, &mut 0xa409_3822_299f_31d0);
         let expected = Rational::gcd_magnitudes_lehmer_baseline(&left, &right);
 
         crate::dispatch_trace::reset();

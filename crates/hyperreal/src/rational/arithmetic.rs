@@ -36,6 +36,11 @@ include!("arithmetic/as_ref.rs");
 include!("arithmetic/format_parse.rs");
 include!("arithmetic/ops.rs");
 include!("arithmetic/comparison.rs");
+/// Generate the same exact-width inputs as the scalar benchmark.
+#[cfg(test)]
+#[path = "../../tests/support/magnitude.rs"]
+mod magnitude;
+
 include!("arithmetic/tests.rs");
 
 /// Integration witnesses for retained arithmetic layouts and source lifetimes.
