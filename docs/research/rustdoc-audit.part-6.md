@@ -23868,3 +23868,101 @@ digest `eb081eaebb47a6137899c85d63e07dc5898a4c648978e3dc635449ab1ac19aa3`).
 - Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/bezier.rs` `7bd1cd2a0cb8923518bc68df2c2ba1d47faf772576c9922027228ba4876644a9`
 - Whole-file SHA-256 `crates/hyperpath/examples/perf_atlas.rs` `faa5e7017708f315a9e65ae4d13812c805252317cfc72e58929a296f20e7ddaf`
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/bezier_arrangement.rs` `5c48729cdeedabb45bfab95b6e5c7781ae5694833faa2368666ebcd841286fef`
+
+## Directed offsets and circle contact (31 December 2026)
+
+Reviewed Hyperpath's circular carriers, circle predicates, arc benchmark,
+three line and arc arrangement drivers and line/arc contact tests against
+`2775c25e8d6ad648e068edc9def1f3f5a4526c7d`. Rechecked the offset
+and conic changes, keepout trace and offset fixtures against their
+recorded versions. Traced coordinate ordering in segment construction,
+detour routing, tangent evaluation and the changed primitive assertion.
+The large primitive suite remains a partial source review. Hyperpath
+owns the geometry and error classification. Hyperlimit decides scalar
+orders and Hyperreal owns division (P4–P6, P8–P11, P30, P35–P37).
+See [the migration](../MIGRATIONS.md#directed-offsets-and-circle-contact-2026-12-31).
+
+The parent passed 124 selected tests. Three additional cases failed.
+
+- For positive radii, `d² = (r₀ − r₁)²` includes coincident circles.
+  Write z for the residual in the sine addition formula at e and 1.
+  The unit circle at the origin and the circle of radius 1 + z centered
+  at (−z, 0) coincide because z is exactly zero. The parent reported
+  internal tangency after the common support comparison was undecided.
+  On that tie, try the radius difference against zero and then the
+  squared center distance if necessary. Either zero implies coincidence,
+  either nonzero proves distinct supports. When neither decides, both
+  policies now return `Unknown` in both operand orders through the
+  tangent, intersection and arrangement queries without publishing a
+  point. Ordinary internal tangency still gives (5, 0) and three face
+  walks with doubled signed areas −50π, 42π and 8π.
+- A point segment triggered another endpoint comparison and a report
+  of unknown direction. Construction already certified both ties.
+  At positive distance return `DegenerateSegment`, also through
+  `MeanderError::Offset`. At zero keep the source. Use the stored order
+  to choose the signed normal for positive motion. Rebuild the translated
+  segment and check its bounds. The keepout route dropped from 321 to
+  318 comparisons, with three fewer dispatch, reducer, predicate and
+  sign events in each recorded state. The test now requires those
+  counts and retains the rational and certainty assertions.
+- An inward zero step on one cardinal and one explicit arc performed
+  five comparisons. Both directions and sides now use only the two
+  distance signs, with no division or endpoint replay. An explicit arc
+  still needs certified incidence and chord decisions even at zero.
+  The new docs describe qualified sweeps and the distinction between a
+  shared endpoint list and a full overlap report.
+
+Arc scale and rational quadratic coordinate divisions now retain their
+scalar cause. Tests inject `UnknownZero` at the error boundary and
+downcast both sources. This checks transport, without claiming the
+positive denominators triggered that error. An invalid reconstructed
+arc also exposes its construction error. Traces for positive rational
+arc offsets, collapse, conic evaluation and differentiation matched the
+parent under both policies. See [measurements](feature-tradeoffs.md#directed-offsets-and-circle-contact-31-december-2026).
+
+An external consumer checked 1,200 line cases and 800 pairs of cardinal
+and explicit offsets including inverse steps and collapse. A separate
+integer oracle classified 22,050 supporting-circle pairs under both
+policies. All six decided relations occurred. The 160 internal and
+280 external contacts satisfied both circle equations and supplied the
+unique clipped witness. The symbolic coincidence case remains undecided.
+
+Passed 816 all-feature Hyperpath tests including doctests, 187 selected
+default tests, 202 each on Rust 1.95 and WASI, formatting, all-target
+Hyperpath Clippy, stable private docs, 196 benchmark smoke cases,
+README tests, basic and schedule examples, ten Hypercircuit layout and
+42 HyperDRC tests. Four drivers passed Clippy and replayed 256 inputs
+of 18 bytes each. These ordinary debug executables reported missing
+sanitizer hooks. No sanitizer or coverage-guided result is claimed.
+Full workflows were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived observations. No new upstream run or finding.
+
+Nightly checked 1,388 private and 602 public pages, 1,313 fields,
+1,270 private and 1,095 public derived methods. Expanded docs covered
+25 unit, 449 primitive, three routing replay, 26 offset, 16 line/arc,
+six segment endpoint, 85 Bézier cell, one keepout, twelve PH, eleven
+axis, sixteen feed, fourteen jerk, one depth, two representation,
+five tangent, four G1 and five atlas tests, the benchmark and schedule
+example. Checked 22 fuzz binaries. The raw hidden unit pages still lack
+direct prose for 69 compiler-generated Eq checks, including the check
+on the conic error payload. Verified separate notes for all 69.
+Of 106,995 parsed declarations, 104,988 had literal docs, 2,004 resolved
+to inner modules and three to included READMEs. All 1,303 block-local
+declarations and 115 integration digests passed. Whole-file records
+cover 97 of 120 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-directed-20261231` at
+`b799f89c2629d49ff23d132cf8c50adeef2d0b18` retains
+`docs/evidence/2026-12-31-directed` (129 files, 577,012 bytes,
+digest `b960d92596e3fa936c01416c70c88b38e65f9dd49115cd3bd071ccfa8ed09411`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/offset.rs` `7ecf9828ffff73dae8177a9bc15b22fd45c941fb42cff1ed470cffbbdecbd986`
+- Whole-file SHA-256 `crates/hyperpath/tests/offset_domain.rs` `14e1806dd544d165834526428f601a535550ffd2a3cb835e624bc77dc391022f`
+- Whole-file SHA-256 `crates/hyperpath/src/bezier.rs` `efbd0ccca3329b7dc4256bcf6cce5ff6e57946704417c746a0ef43ba7eb4cfa5`
+- Whole-file SHA-256 `crates/hyperpath/src/arc.rs` `ee7957ef666fbfe30b99ee66fe412ed33bf931d9df7cf9ccb4ca8f44bbb50c52`
+- Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/arcs.rs` `dadcabe6d8ec22b2b41b7fae2899d8cdd6ecf4ad4f6f77510bf871b7162a9c87`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/line_arc_arrangement.rs` `51467c3efadbd432dd574abec7da6f59e4a009f89bdc1ba18c0aeca59a1e25e7`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/explicit_arc_arrangement.rs` `ef22dfbb67439abe5b514317e623f8f4c04c34e7fe55550ac8a1df93cfa70468`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/line_arrangement.rs` `e818f6825cbd35ae91e51099d544f22b732b6d1770be18545c9832aa1263ddc7`
+- Whole-file SHA-256 `crates/hyperpath/tests/line_arc_contact.rs` `ea3d0b886793be062792527397304c2331c75065536e6c78c73a3b4966602d7e`
+- Whole-file SHA-256 `crates/hyperpath/tests/keepout_dispatch.rs` `daac4e4247f30e1d0cad154630ada6d81e787d4384a2423f9849f382bcd3293e`

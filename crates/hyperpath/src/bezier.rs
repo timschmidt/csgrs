@@ -27,7 +27,7 @@
 //! ```
 
 use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign};
-use hyperreal::{Rational, Real, RealExactSetFacts};
+use hyperreal::{Problem, Rational, Real, RealExactSetFacts};
 
 /// Exact rational Bézier parameter in the closed interval `[0, 1]`.
 ///
@@ -246,10 +246,36 @@ pub enum HigherOrderBezierError {
 pub enum RationalQuadraticBezierError {
     /// The middle weight has a certified negative sign.
     NegativeWeight,
-    /// Homogeneous denominator could not be divided through exactly.
-    DenominatorFailure,
+    /// A coordinate division by the positive weight polynomial or its square failed.
+    DenominatorFailure(
+        /// Scalar refusal from the first failed coordinate, in x then y order.
+        Problem,
+    ),
     /// The selected predicate policy could not certify the weight sign.
     PredicateUnresolved,
+}
+
+impl std::fmt::Display for RationalQuadraticBezierError {
+    /// Distinguish weight admission from a failed evaluation or derivative.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NegativeWeight => f.write_str("the middle weight is negative"),
+            Self::PredicateUnresolved => f.write_str("the middle weight sign is unresolved"),
+            Self::DenominatorFailure(source) => {
+                write!(f, "cannot divide a homogeneous coordinate: {source}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RationalQuadraticBezierError {
+    /// Expose the division error without inferring a pole from a scalar refusal.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::DenominatorFailure(source) => Some(source),
+            Self::NegativeWeight | Self::PredicateUnresolved => None,
+        }
+    }
 }
 
 impl CubicBezier {
@@ -622,9 +648,8 @@ impl RationalQuadraticBezier {
             + self.control.y.clone() * control_weight
             + self.end.y.clone() * end_weight;
         Ok(Point2::new(
-            (x / denominator.clone())
-                .map_err(|_| RationalQuadraticBezierError::DenominatorFailure)?,
-            (y / denominator).map_err(|_| RationalQuadraticBezierError::DenominatorFailure)?,
+            (x / denominator.clone()).map_err(RationalQuadraticBezierError::DenominatorFailure)?,
+            (y / denominator).map_err(RationalQuadraticBezierError::DenominatorFailure)?,
         ))
     }
 
@@ -663,9 +688,9 @@ impl RationalQuadraticBezier {
 
         Ok(Point2::new(
             ((dnx * w.clone() - nx * dw.clone()) / denominator.clone())
-                .map_err(|_| RationalQuadraticBezierError::DenominatorFailure)?,
+                .map_err(RationalQuadraticBezierError::DenominatorFailure)?,
             ((dny * w - ny * dw) / denominator)
-                .map_err(|_| RationalQuadraticBezierError::DenominatorFailure)?,
+                .map_err(RationalQuadraticBezierError::DenominatorFailure)?,
         ))
     }
 

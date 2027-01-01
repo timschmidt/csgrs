@@ -98,7 +98,7 @@ fn stationary_line_offset_is_an_identity_only_at_zero() {
             assert_eq!(identity.distance, Real::zero());
             assert_eq!(
                 offset_axis_aligned_segment(&identity.segment, 1.into(), side, policy).unwrap_err(),
-                LineOffsetError::UnknownDirection
+                LineOffsetError::DegenerateSegment
             );
         }
     }
@@ -756,4 +756,134 @@ fn higher_degree_construction_uses_the_control_count() {
             );
         }
     }
+}
+
+/// A certified point segment has no direction. Its stored coordinate
+/// orders already prove collapse before any normal can be chosen.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn collapsed_offset_uses_the_endpoint_certificate() {
+    use hyperreal::dispatch_trace;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let p = Point2::new(Real::pi(), hidden_positive());
+        let source = LinePathSegment::new(p.clone(), p, policy).unwrap();
+        assert_eq!(
+            source.facts().endpoint_order,
+            [std::cmp::Ordering::Equal; 2]
+        );
+        for side in [OffsetSide::Left, OffsetSide::Right] {
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(|| {
+                offset_axis_aligned_segment(&source, Real::one(), side, policy)
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(result.unwrap_err(), LineOffsetError::DegenerateSegment);
+            assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), 0);
+            assert_eq!(trace.correlation_summary().approximation_events, 0);
+        }
+    }
+}
+
+/// Identity preserves the authored endpoints and all admission receipts.
+/// Neither traversal needs a new radius proof or endpoint comparison.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn circular_identity_retains_the_original_certificate() {
+    use hyperreal::dispatch_trace;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for direction in [ArcDirection::Ccw, ArcDirection::Cw] {
+            let center = point(2, -3);
+            let cardinal = CircularArc::cardinal(
+                center.clone(),
+                5.into(),
+                CardinalPoint::West,
+                CardinalPoint::West,
+                direction,
+                policy,
+            )
+            .unwrap();
+            let explicit = ExplicitCircularArc::new(
+                center,
+                5.into(),
+                point(5, 1),
+                point(-2, 0),
+                direction,
+                policy,
+            )
+            .unwrap();
+            for side in [OffsetSide::Left, OffsetSide::Right] {
+                dispatch_trace::reset();
+                let (a, b) = dispatch_trace::with_recording(|| {
+                    (
+                        offset_cardinal_arc(&cardinal, Real::zero(), side, policy).unwrap(),
+                        offset_explicit_arc(&explicit, Real::zero(), side, policy).unwrap(),
+                    )
+                });
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(a.arc, cardinal);
+                assert_eq!(b.arc, explicit);
+                assert_eq!((a.side, b.side), (side, side));
+                assert_eq!((a.distance, b.distance), (Real::zero(), Real::zero()));
+                assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), 0);
+                assert_eq!(
+                    trace.operation_count("hyperlimit", "resolve_real_sign_direct"),
+                    2
+                );
+                assert_eq!(trace.operation_count("real", "div"), 0);
+                assert_eq!(trace.correlation_summary().approximation_events, 0);
+            }
+        }
+    }
+}
+
+/// Positive extra length needs a parallel run. A point cannot supply
+/// its normal, and the routing layer must preserve that cause.
+#[test]
+fn point_meander_preserves_the_offset_failure() {
+    use hyperpath::{MeanderError, single_detour_meander};
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let source = LinePathSegment::new(point(3, 5), point(3, 5), policy).unwrap();
+        for side in [OffsetSide::Left, OffsetSide::Right] {
+            assert_eq!(
+                single_detour_meander(&source, Real::one(), side, policy).unwrap_err(),
+                MeanderError::Offset(LineOffsetError::DegenerateSegment)
+            );
+        }
+    }
+}
+
+/// Check error transport directly. A refusal to divide does not imply
+/// that either of the positive denominators is mathematically zero.
+#[test]
+fn scalar_refusals_remain_inspectable_after_wrapping() {
+    use hyperpath::RationalQuadraticBezierError;
+    use hyperreal::Problem;
+    use std::error::Error;
+    let arc = ArcOffsetError::EndpointScaleFailed(Problem::UnknownZero);
+    let curve = RationalQuadraticBezierError::DenominatorFailure(Problem::UnknownZero);
+    for error in [&arc as &dyn Error, &curve] {
+        assert_eq!(
+            error.source().unwrap().downcast_ref::<Problem>(),
+            Some(&Problem::UnknownZero)
+        );
+        assert!(
+            error
+                .to_string()
+                .contains(&Problem::UnknownZero.to_string())
+        );
+    }
+    let cause = CircularArcError::PredicateUnresolved;
+    assert_eq!(
+        ArcOffsetError::InvalidArc(cause)
+            .source()
+            .unwrap()
+            .downcast_ref::<CircularArcError>(),
+        Some(&cause)
+    );
+    assert!(ArcOffsetError::RadiusWouldCollapse.source().is_none());
+    assert!(
+        RationalQuadraticBezierError::NegativeWeight
+            .source()
+            .is_none()
+    );
 }

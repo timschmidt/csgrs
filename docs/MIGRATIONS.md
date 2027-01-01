@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Directed offsets and circle contact (2026-12-31)
+
+Match `LineOffsetError::DegenerateSegment` in place of `UnknownDirection`
+for a positive offset of a point, including inside `MeanderError::Offset`.
+The endpoints are certified equal. A missing sign or bounds decision
+still gives `PredicateUnresolved`.
+
+Match `ArcOffsetError::EndpointScaleFailed(problem)` and
+`RationalQuadraticBezierError::DenominatorFailure(problem)` with their
+`hyperreal::Problem` payloads. Both expose the cause through
+`Error::source()`. A failed division alone does not prove a pole.
+
+When the squared center distance equals the squared radius difference,
+coincidence is possible. Handle `ExplicitCircleRelationClass::Unknown`
+if the support comparison cannot distinguish that case from internal
+tangency. No tangent witness is available on that path.
+
 ## Bézier controls and offset samples (2026-12-31)
 
 Use `HigherOrderBezier::new(controls)` in place of `try_new`. Five or

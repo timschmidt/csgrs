@@ -541,6 +541,12 @@ fn tangent_circles_order_same_side_departures_by_radius() {
                 ExplicitCircularArc::new(p(x, 0), r.into(), p(5, 0), p(5, 0), turn, policy).unwrap()
             });
             for _ in 0..2 {
+                let relation = arcs[0].classify_circle_relation(&arcs[1], policy);
+                assert_eq!(
+                    relation.class,
+                    hyperpath::ExplicitCircleRelationClass::InternallyTangent
+                );
+                assert_eq!(relation.tangent_point, Some(p(5, 0)));
                 let graph = hyperpath::arrange_explicit_arcs(&arcs, policy)
                     .unwrap()
                     .cell_graph;
@@ -587,6 +593,50 @@ fn tangent_segment_stays_outside_the_disk() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Equal squared distances alone cannot separate concentric equal circles
+/// from internal contact. Here both centers coincide by the sine addition law.
+#[test]
+fn unresolved_common_support_cannot_prove_internal_tangency() {
+    use hyperpath::{ExplicitArcTangentClass, ExplicitCircleRelationClass};
+    use hyperreal::Real;
+    let zero = hidden_positive() - Real::from(2).powi_i64(-2048).unwrap();
+    let radius = Real::one() + zero;
+    let x = Real::one() - radius.clone();
+    let full = |x: Real, r: Real| {
+        let top = Point2::new(x.clone(), r.clone());
+        ExplicitCircularArc::new(
+            Point2::new(x, Real::zero()),
+            r,
+            top.clone(),
+            top,
+            ArcDirection::Ccw,
+            PredicatePolicy::STRICT,
+        )
+        .unwrap()
+    };
+    let a = full(Real::zero(), Real::one());
+    let b = full(x, radius);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (a, b) in [(&a, &b), (&b, &a)] {
+            let report = a.classify_circle_relation(b, policy);
+            assert_eq!(report.class, ExplicitCircleRelationClass::Unknown);
+            assert!(report.tangent_point.is_none());
+            assert_eq!(
+                a.classify_tangent_intersection(b, policy).class,
+                ExplicitArcTangentClass::Unknown
+            );
+            let hit = a.intersect_arc(b, policy);
+            assert_eq!(hit.class, hyperpath::ExplicitArcIntersectionClass::Unknown);
+            assert_eq!(hit.circle_relation, ExplicitCircleRelationClass::Unknown);
+            assert!(hit.points.is_empty());
+            assert_eq!(
+                a.arrange_with(b, policy).class,
+                hyperpath::ExplicitArcArrangementClass::Unknown
+            );
         }
     }
 }

@@ -8308,7 +8308,7 @@ fn line_offset_rejects_invalid_candidates() {
     assert_eq!(
         offset_axis_aligned_segment(&degenerate, r(1), OffsetSide::Left, PredicatePolicy::STRICT)
             .unwrap_err(),
-        LineOffsetError::UnknownDirection
+        LineOffsetError::DegenerateSegment
     );
     assert_eq!(
         offset_axis_aligned_segment(

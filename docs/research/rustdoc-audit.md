@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,588 Rust files match explicit versions and 2,092
+At this checkpoint 1,594 Rust files match explicit versions and 2,086
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66849,14 +66849,13 @@ continue Hypertri shape and certainty handling through location, flips
 and edits. Trace the proofs supplied to the collinearity index from
 surface arrangement. Check closest-point constructions, SDF cell
 composition and how predicate-only reports project scalar failures.
-After [Bézier offset normalization](rustdoc-audit.part-6.md#bézier-offset-normalization-31-december-2026),
+After [directed offsets and circle contact](rustdoc-audit.part-6.md#directed-offsets-and-circle-contact-31-december-2026),
 check where missing input signs hide independent rejection proofs in
 feed and schedule APIs. Trace any other deep, input-sized expression
-sums through the end of their lifetimes. Check whether repeated bounds
-and direction decisions can reuse existing certificates, including in
-line offsets. Distinguish a collapsed directed segment from a missing
-order proof. Check the division diagnostics for arc endpoint scaling
-and conic evaluation. Review the curve cell norm and division blockers,
+sums through the end of their lifetimes. Follow remaining sweep length, tangency and secant arithmetic
+failures through the arrangement reports. Check point segments in
+the line and circle classifiers against certified endpoint orders.
+Review the curve cell norm and division blockers,
 the mixed curve and Bézier arrangement callers, and the remaining
 segment bound refusals and the evidence available for unknown PCB spacing.
 Check whether board line and arc clearance can prove a violation

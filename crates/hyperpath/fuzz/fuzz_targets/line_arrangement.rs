@@ -1,6 +1,6 @@
 #![no_main]
 //! Interpret the first twelve bytes as three signed-coordinate segments.
-//! Check source attribution on their fragments, then use the last four bytes
+//! Check source attribution on their fragments, then use bytes 12 through 15
 //! for an axis crossing with a known intersection. The fixed square must
 //! have four edges and a bounded face of doubled signed area 32.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]

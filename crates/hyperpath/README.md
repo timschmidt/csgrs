@@ -125,9 +125,11 @@ them carry no import provenance.
   compare_points_along}` covers directed straight paths. Use `same_endpoints`
   to compare the endpoints in either direction. Check its certainty before
   treating a match as proof. An approximate tie can hide distinct sites.
-- `CircularArc` covers cardinal-center arcs; `ExplicitCircularArc` covers
-  exact endpoints, center, direction, sweep, classification, intersections,
-  overlap, and tangent reports.
+- `CircularArc` starts and ends on cardinal rays. For authored endpoints,
+  use `ExplicitCircularArc` and check `facts().has_certified_endpoints()`
+  before relying on the selected sweep. Supporting-circle relations use
+  the centers and radii alone. Internal tangency requires proof that
+  the circles are distinct.
 - `BezierParameter::new` creates an exact rational parameter.
   `QuadraticBezier`, `CubicBezier`, `HigherOrderBezier`, and
   `RationalQuadraticBezier` expose construction, facts, evaluation,
@@ -147,7 +149,9 @@ them carry no import provenance.
   quadratic, cubic, or all supported Bézier families.
 - `offset_axis_aligned_segment`, `offset_cardinal_arc`,
   `offset_explicit_arc`, and the `offset_*_bezier_sample` functions return
-  local candidates. A Bézier sample retains its source point, velocity
+  local candidates. At zero distance an admitted line or arc retains
+  its source facts. A point segment has no normal for a positive step.
+  A Bézier sample retains its source point, velocity
   and oriented normal. Check `sample.offset_point` for the displaced
   point or a scalar error. Zero distance preserves a stationary point.
   A positive distance requires a provably nonzero velocity. Joining and

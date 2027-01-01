@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Directed offsets and circle contact (31 December 2026)
+
+Keep [the support check and offset changes](rustdoc-audit.part-6.md#directed-offsets-and-circle-contact-31-december-2026).
+At the internal tangency threshold, an unresolved common support can
+require up to two extra comparisons. They prevent a false tangency on
+coincident circles. A point segment now has a distinct rejection.
+The keepout route used 318 endpoint and other scalar comparisons,
+down from 321 on `2775c25e8`. Two zero arc offsets required no radial
+or incidence comparisons after checking the distance signs.
+
+On Linux x86-64 the scalar cause increased `ArcOffsetError` from one
+byte to two. The explicit offset result stayed at 704 bytes and the
+conic point result at 96. Four alternating debug process pairs on
+the 1,200 line and 800 paired arc cases took 154.46–155.62 ms before
+and 129.45–130.77 ms after. Peak RSS reached 7,848 KiB on each.
+The test executable gained 7,664 bytes, including 3,648 bytes in
+`.text` and 734 additional disassembled instruction lines. Library
+source grew by 71 lines. The timing fixture exercises offsets and
+their inverses. It does not measure contact classification or establish
+a shipped size or general speed improvement.
+
 ### Bézier offset normalization (31 December 2026)
 
 Keep [the component proof and scalar result](rustdoc-audit.part-6.md#bézier-offset-normalization-31-december-2026).

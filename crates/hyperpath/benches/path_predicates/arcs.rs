@@ -191,6 +191,11 @@ pub(super) fn register(c: &mut impl Cases) {
                 PredicatePolicy::STRICT,
             )
         },
-        |v| assert_eq!(v.arc.radius(), &r(10)),
+        |v| {
+            assert_eq!(v.arc.radius(), &r(10));
+            assert_eq!(v.arc.start(), &p(6, 8));
+            assert_eq!(v.arc.end(), &p(-6, 8));
+            assert!(v.arc.facts().has_certified_endpoints());
+        },
     );
 }

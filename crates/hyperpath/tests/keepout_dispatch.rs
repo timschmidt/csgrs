@@ -60,13 +60,15 @@ fn orthogonal_keepout_integer_dispatch() {
             ] {
                 assert_eq!(trace.path_count("rational", op, path), count, "{op}/{path}");
             }
+            // All three offsets use the certified endpoint order of the source.
+            assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), 318);
             let rational = 217 + 2 * pending;
             assert_eq!(trace.layer_count("rational"), rational);
             assert_eq!(observed.rational_temporaries, 469 + 2 * pending);
-            assert_eq!(observed.dispatch_events, 2430 + rational);
-            assert_eq!(observed.exact_reducer_events, 1295 + rational);
-            assert_eq!(observed.predicate_events, 715);
-            assert_eq!(observed.sign_or_zero_query_events, 674);
+            assert_eq!(observed.dispatch_events, 2427 + rational);
+            assert_eq!(observed.exact_reducer_events, 1292 + rational);
+            assert_eq!(observed.predicate_events, 712);
+            assert_eq!(observed.sign_or_zero_query_events, 671);
             assert_eq!(observed.approximation_events, 0);
             assert_eq!(observed.unknown_fact_events, 0);
         }

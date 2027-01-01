@@ -38,35 +38,27 @@ pub enum CardinalPoint {
     South,
 }
 
-/// Exact sweep classification for an explicit circular arc.
-///
-/// This is deliberately a topological fact, not a numeric angle. It is derived
-/// from exact radial-vector cross products, following Yap's predicate-first
-/// exact geometry model and the circular-arc orientation tests used by exact
-/// arrangement kernels.
+/// Directed sweep inferred from the chord comparison and structural cross sign.
+/// Check [`ExplicitCircularArcFacts::has_certified_endpoints`] before treating
+/// this as a geometric fact. Approximate admission can select a candidate full
+/// turn even when the two endpoint coordinates differ.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExplicitArcSweepClass {
-    /// Start and end are the same retained point, representing a full circle.
+    /// The chord comparison selected coincident endpoints and one full turn.
     FullCircle,
-    /// Directed sweep is certified less than a half turn.
+    /// The directed radial cross is positive.
     LessThanHalfTurn,
-    /// Start and end are certified antipodal.
+    /// The chord is classified as nonzero and the radial cross vanishes.
     HalfTurn,
-    /// Directed sweep is certified greater than a half turn.
+    /// The directed radial cross is negative.
     GreaterThanHalfTurn,
     /// The retained facts did not certify the sweep class.
     Unknown,
 }
 
-/// Exact point-membership classification for an explicit circular arc.
-///
-/// This is an arrangement predicate result, not a sampled curve query. The
-/// point is first checked against the retained circle equation, then directed
-/// radial cross products decide whether the point lies inside the certified
-/// sweep. The construction follows Yap's exact-geometric-computation split
-/// and the circular-arc predicate style used by exact arrangement kernels such
-/// as CGAL: topology is certified from retained algebraic structure, not from
-/// approximate angles.
+/// Membership in the closed sweep after checking the supporting circle.
+/// Either policy requires certified endpoint and chord evidence. An
+/// unresolved sweep can still exclude a point proved off the circle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExplicitArcPointClassification {
     /// The point is certified on the retained arc sweep.
@@ -144,14 +136,10 @@ pub struct ExplicitArcOverlapReport {
     pub shared_endpoints: Vec<Point2>,
 }
 
-/// Exact relation between two retained explicit-arc circles.
-///
-/// This is a circle-level arrangement predicate, not an arc witness
-/// constructor. It uses squared center distance and squared radius sums/
-/// differences, so tangent and secant decisions are made without square-root
-/// normalization. That follows Yap's exact predicate discipline and matches
-/// the first relation stage used by exact circular-arc arrangement kernels
-/// such as CGAL before they materialize algebraic intersection points.
+/// Relation of two supporting circles, independent of their trims.
+/// The classifier compares squared center distance with the squared
+/// sum and difference of the positive radii. Internal tangency requires
+/// distinct circles even when the squared difference comparison ties.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExplicitCircleRelationClass {
     /// Centers and radii are certified equal.
@@ -229,7 +217,7 @@ pub struct ExplicitArcTangentReport {
 pub enum ExplicitArcIntersectionClass {
     /// The arcs lie on the same retained circle; use same-circle overlap instead.
     SameCircle,
-    /// The retained circles/arcs are certified disjoint.
+    /// The supporting circles are separate or strictly nested.
     Disjoint,
     /// Exactly one retained intersection point lies on both arc sweeps.
     OnePoint,
@@ -248,7 +236,9 @@ pub struct ExplicitArcIntersectionReport {
     pub class: ExplicitArcIntersectionClass,
     /// Underlying retained circle relation.
     pub circle_relation: ExplicitCircleRelationClass,
-    /// Certified point witnesses that lie on both arc sweeps.
+    /// For distinct circles, isolated common points after clipping. On a common
+    /// circle only shared authored endpoints are listed. An empty list on that
+    /// path does not prove disjoint sweeps. Unknown reports publish no points.
     pub points: Vec<Point2>,
 }
 
@@ -293,7 +283,8 @@ pub struct ExplicitArcArrangementReport {
     pub class: ExplicitArcArrangementClass,
     /// Same-circle overlap report when the retained circles are equal.
     pub overlap: Option<ExplicitArcOverlapReport>,
-    /// Different-circle point-intersection report when retained circles differ.
+    /// Point-intersection report when common support was not established
+    /// or the list of shared endpoints could not be certified.
     pub intersection: Option<ExplicitArcIntersectionReport>,
 }
 
@@ -430,9 +421,9 @@ pub enum CircularArcError {
     NegativeRadius,
     /// Radius has certified zero sign.
     DegenerateRadius,
-    /// Start endpoint is not exactly on the retained circle.
+    /// The selected policy rejected the start incidence.
     StartPointOffCircle,
-    /// End endpoint is not exactly on the retained circle.
+    /// The selected policy rejected the end incidence.
     EndPointOffCircle,
     /// The selected predicate policy could not certify a required construction decision.
     PredicateUnresolved,
@@ -575,7 +566,8 @@ impl CircularArc {
 impl ExplicitCircularArc {
     /// Require a certified positive radius, then compare each squared endpoint
     /// radius with its square. Equal endpoints select one full turn. Under
-    /// `APPROXIMATE_512` these three comparisons can use a terminal decision.
+    /// `APPROXIMATE_512` either incidence test and the squared chord
+    /// comparison may use a terminal decision. The radius sign always needs proof.
     /// Inspect the retained receipts before consuming the sweep as exact.
     pub fn new(
         center: Point2,
@@ -770,11 +762,12 @@ impl ExplicitCircularArc {
         }
     }
 
-    /// Classify a point against this exact arc sweep.
+    /// Classify a point against the closed sweep using only certified decisions.
     ///
     /// No trigonometric angle is evaluated. For minor arcs the point must lie
-    /// to the directed left of the start radial and to the directed left of
-    /// the point-to-end radial. For major arcs the complementary minor wedge is
+    /// on or inside both directed half-planes. The cross products from
+    /// start to point and point to end must be nonnegative after reversing
+    /// their signs for clockwise traversal. For major arcs the complementary minor wedge is
     /// rejected instead. Half-turns use the directed start radial as the exact
     /// separating line. This gives later line/arc and arc/arc arrangement code
     /// a Yap-style predicate boundary before any export or flattening stage.
@@ -1094,11 +1087,11 @@ impl ExplicitCircularArc {
 
     /// Classify this arc's retained circle against another retained circle.
     ///
-    /// The result intentionally stops at the relation class. Secant witness
-    /// construction can require algebraic coordinates not yet representable as
-    /// ordinary `Point2` values in all cases, so this predicate provides the
-    /// exact topological dispatch needed before a later witness kernel. Equal
-    /// circles should be handled by [`Self::classify_same_circle_overlap`].
+    /// Only the centers and certified radii participate. A tangent result
+    /// includes the center-line witness if the scalar divisions succeed.
+    /// If coincidence and internal contact cannot be separated, the relation
+    /// remains [`ExplicitCircleRelationClass::Unknown`] under either policy.
+    /// Use [`Self::intersect_arc`] for secant witnesses and sweep clipping.
     pub fn classify_circle_relation(
         &self,
         other: &ExplicitCircularArc,
@@ -1109,12 +1102,13 @@ impl ExplicitCircularArc {
         let radius_sum = self.radius.clone() + other.radius.clone();
         let radius_sum_squared = radius_sum.clone() * radius_sum;
         let radius_difference = self.radius.clone() - other.radius.clone();
-        let radius_difference_squared = radius_difference.clone() * radius_difference;
+        let radius_difference_squared = &radius_difference * &radius_difference;
 
         let class = classify_circle_relation_from_squares(
             &center_distance_squared,
             &radius_sum_squared,
             &radius_difference_squared,
+            &radius_difference,
             same_circle(self, other, policy),
             policy,
         );
@@ -1432,7 +1426,8 @@ fn real_between_closed(
     )
 }
 
-/// Append the candidate unless both coordinates match an earlier point under the supplied comparisons.
+/// Drop a proven duplicate. Callers supply distinct simple roots or a
+/// single repeated root, so unresolved equality alone never merges roots.
 fn push_unique_point(points: &mut Vec<Point2>, candidate: Point2, policy: PredicatePolicy) {
     if points.iter().any(|point| {
         compare_reals(&point.x, &candidate.x, policy).value() == Some(Ordering::Equal)
@@ -1614,11 +1609,14 @@ fn arc_overlap_unknown_report() -> ExplicitArcOverlapReport {
     }
 }
 
-/// Compare squared center distance with the squared radius sum and difference after checking common support.
+/// Compare squared center distance against both tangency thresholds.
+/// A tie at the lower threshold requires a second proof when support
+/// identity is unresolved. Equal radii then imply a common center.
 fn classify_circle_relation_from_squares(
     center_distance_squared: &Real,
     radius_sum_squared: &Real,
     radius_difference_squared: &Real,
+    radius_difference: &Real,
     same_circle: Option<bool>,
     policy: PredicatePolicy,
 ) -> ExplicitCircleRelationClass {
@@ -1641,6 +1639,19 @@ fn classify_circle_relation_from_squares(
             };
             match diff_ordering {
                 Ordering::Greater => ExplicitCircleRelationClass::Secant,
+                Ordering::Equal if same_circle.is_none() => {
+                    // d² = (r₀ - r₁)² includes d = 0. Try the unsquared
+                    // difference first to avoid losing a tiny separation.
+                    match compare_reals(radius_difference, &Real::zero(), policy)
+                        .value()
+                        .or_else(|| {
+                            compare_reals(center_distance_squared, &Real::zero(), policy).value()
+                        }) {
+                        Some(Ordering::Equal) => ExplicitCircleRelationClass::SameCircle,
+                        Some(_) => ExplicitCircleRelationClass::InternallyTangent,
+                        None => ExplicitCircleRelationClass::Unknown,
+                    }
+                }
                 Ordering::Equal => ExplicitCircleRelationClass::InternallyTangent,
                 Ordering::Less => ExplicitCircleRelationClass::Contained,
             }

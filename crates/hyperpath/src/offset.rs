@@ -40,10 +40,10 @@ pub struct LineOffsetCandidate {
 /// Errors while constructing an exact offset candidate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineOffsetError {
-    /// The source segment was not certified axis-aligned.
+    /// The segment changes in both coordinates, even if the distance is zero.
     NotAxisAligned,
-    /// The source segment direction could not be certified.
-    UnknownDirection,
+    /// A positive offset requires a normal, but both endpoint coordinates tie.
+    DegenerateSegment,
     /// The distance has certified negative sign.
     NegativeDistance,
     /// The distance sign or the reconstructed segment could not be decided.
@@ -79,8 +79,11 @@ pub enum ArcOffsetError {
     NegativeDistance,
     /// Inward offset would make the radius zero or negative.
     RadiusWouldCollapse,
-    /// Exact endpoint radial scaling failed.
-    EndpointScaleFailed,
+    /// Computing the ratio of the positive radii failed.
+    EndpointScaleFailed(
+        /// Scalar error from dividing the new radius by the source radius.
+        Problem,
+    ),
     /// The resulting arc failed ordinary arc construction validation.
     InvalidArc(
         /// Validation failure reported by the reconstructed arc.
@@ -88,6 +91,30 @@ pub enum ArcOffsetError {
     ),
     /// The distance, remaining radius or source endpoint evidence lacks a certificate.
     PredicateUnresolved,
+}
+
+impl std::fmt::Display for ArcOffsetError {
+    /// Identify the failed distance, radial construction or certification step.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NegativeDistance => f.write_str("the arc offset distance is negative"),
+            Self::RadiusWouldCollapse => f.write_str("the remaining radius would be nonpositive"),
+            Self::EndpointScaleFailed(source) => write!(f, "cannot scale arc endpoints: {source}"),
+            Self::InvalidArc(source) => write!(f, "cannot construct the offset arc: {source}"),
+            Self::PredicateUnresolved => f.write_str("the arc offset lacks a required certificate"),
+        }
+    }
+}
+
+impl std::error::Error for ArcOffsetError {
+    /// Expose the original division or construction error when available.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::EndpointScaleFailed(source) => Some(source),
+            Self::InvalidArc(source) => Some(source),
+            Self::NegativeDistance | Self::RadiusWouldCollapse | Self::PredicateUnresolved => None,
+        }
+    }
 }
 
 /// Exact differential data and the result of displacing one Bézier point.
@@ -154,7 +181,9 @@ pub enum BezierOffsetError {
 /// Offset a certified axis-aligned line segment by an exact distance.
 ///
 /// Zero distance retains an axis-aligned source, including a point segment.
-/// Positive distance requires an ordered direction to select the normal.
+/// For positive distance, the certified endpoint orders select the normal.
+/// A tie on both axes returns [`LineOffsetError::DegenerateSegment`].
+/// The translated segment must independently pass bounds construction.
 /// Winding, gouge and clearance predicates are separate contour-level checks.
 pub fn offset_axis_aligned_segment(
     segment: &LinePathSegment,
@@ -180,8 +209,12 @@ pub fn offset_axis_aligned_segment(
             segment: segment.clone(),
         });
     }
-    let direction = segment_direction(segment, axis, policy)?;
-    let (dx, dy) = normal_delta(axis, direction, side, distance.clone());
+    let [x, y] = segment.facts().endpoint_order;
+    let direction = match axis {
+        Axis::X => x,
+        Axis::Y => y,
+    };
+    let (dx, dy) = normal_delta(axis, direction, side, distance.clone())?;
     let start = Point2::new(
         segment.start().x.clone() + dx.clone(),
         segment.start().y.clone() + dy.clone(),
@@ -201,6 +234,7 @@ pub fn offset_axis_aligned_segment(
 /// This decreases the radius on counter-clockwise arcs and increases it on
 /// clockwise arcs. Inward offsets require a positive remaining radius.
 /// The returned arc retains its center, traversal and cardinal directions.
+/// Certified zero distance preserves the original arc and its cached facts.
 pub fn offset_cardinal_arc(
     arc: &CircularArc,
     distance: Real,
@@ -209,15 +243,19 @@ pub fn offset_cardinal_arc(
 ) -> Result<ArcOffsetCandidate, ArcOffsetError> {
     let policy = policy.certified_only();
     let radius = offset_radius(arc.radius(), arc.direction(), &distance, side, policy)?;
-    let offset_arc = CircularArc::cardinal(
-        arc.center().clone(),
-        radius,
-        arc.start_cardinal(),
-        arc.end_cardinal(),
-        arc.direction(),
-        policy,
-    )
-    .map_err(ArcOffsetError::InvalidArc)?;
+    let offset_arc = if let Some(radius) = radius {
+        CircularArc::cardinal(
+            arc.center().clone(),
+            radius,
+            arc.start_cardinal(),
+            arc.end_cardinal(),
+            arc.direction(),
+            policy,
+        )
+        .map_err(ArcOffsetError::InvalidArc)?
+    } else {
+        arc.clone()
+    };
     Ok(ArcOffsetCandidate {
         side,
         distance,
@@ -227,7 +265,8 @@ pub fn offset_cardinal_arc(
 
 /// Offset an explicit circular arc by an exact distance.
 ///
-/// The new arc keeps the same center and angular endpoint directions. Endpoint
+/// Certified zero distance preserves the source and its admission receipts.
+/// For positive distance the center and angular directions stay fixed. Endpoint
 /// coordinates are rebuilt by scaling each retained radial vector by
 /// `new_radius / old_radius`, then the explicit arc constructor replays the
 /// circle equation under the supplied policy. The side convention and
@@ -244,19 +283,23 @@ pub fn offset_explicit_arc(
     if !arc.facts().has_certified_endpoints() {
         return Err(ArcOffsetError::PredicateUnresolved);
     }
-    let scale =
-        (radius.clone() / arc.radius().clone()).map_err(|_| ArcOffsetError::EndpointScaleFailed)?;
-    let start = scaled_radial_point(arc.center(), arc.start(), &scale);
-    let end = scaled_radial_point(arc.center(), arc.end(), &scale);
-    let offset_arc = ExplicitCircularArc::new(
-        arc.center().clone(),
-        radius,
-        start,
-        end,
-        arc.direction(),
-        policy,
-    )
-    .map_err(ArcOffsetError::InvalidArc)?;
+    let offset_arc = if let Some(radius) = radius {
+        let scale =
+            (radius.clone() / arc.radius().clone()).map_err(ArcOffsetError::EndpointScaleFailed)?;
+        let start = scaled_radial_point(arc.center(), arc.start(), &scale);
+        let end = scaled_radial_point(arc.center(), arc.end(), &scale);
+        ExplicitCircularArc::new(
+            arc.center().clone(),
+            radius,
+            start,
+            end,
+            arc.direction(),
+            policy,
+        )
+        .map_err(ArcOffsetError::InvalidArc)?
+    } else {
+        arc.clone()
+    };
     Ok(ExplicitArcOffsetCandidate {
         side,
         distance,
@@ -319,46 +362,32 @@ pub fn offset_higher_order_bezier_sample(
 }
 
 /// Compute the concentric radius selected by the oriented Euclidean normal.
-/// Inward collapse and an undecided comparison have distinct outcomes.
+/// Return `Ok(None)` only for certified zero distance. A nonzero step
+/// supplies a new radius or fails before any endpoint is displaced.
 fn offset_radius(
     radius: &Real,
     direction: ArcDirection,
     distance: &Real,
     side: OffsetSide,
     policy: PredicatePolicy,
-) -> Result<Real, ArcOffsetError> {
+) -> Result<Option<Real>, ArcOffsetError> {
     match classify_real_sign(distance, policy).value() {
         Some(Sign::Negative) => return Err(ArcOffsetError::NegativeDistance),
-        Some(Sign::Zero | Sign::Positive) => {}
+        Some(Sign::Zero) => return Ok(None),
+        Some(Sign::Positive) => {}
         None => return Err(ArcOffsetError::PredicateUnresolved),
     }
     if matches!(
         (direction, side),
         (ArcDirection::Ccw, OffsetSide::Right) | (ArcDirection::Cw, OffsetSide::Left)
     ) {
-        return Ok(radius + distance);
+        return Ok(Some(radius + distance));
     }
     let remaining = radius - distance;
     match compare_reals(&remaining, &Real::zero(), policy).value() {
-        Some(Ordering::Greater) => Ok(remaining),
+        Some(Ordering::Greater) => Ok(Some(remaining)),
         Some(Ordering::Equal | Ordering::Less) => Err(ArcOffsetError::RadiusWouldCollapse),
         None => Err(ArcOffsetError::PredicateUnresolved),
-    }
-}
-
-/// Order the directed endpoints on the varying axis before choosing a normal.
-fn segment_direction(
-    segment: &LinePathSegment,
-    axis: Axis,
-    policy: PredicatePolicy,
-) -> Result<Ordering, LineOffsetError> {
-    let ordering = match axis {
-        Axis::X => compare_reals(&segment.start().x, &segment.end().x, policy).value(),
-        Axis::Y => compare_reals(&segment.start().y, &segment.end().y, policy).value(),
-    };
-    match ordering {
-        Some(direction @ (Ordering::Less | Ordering::Greater)) => Ok(direction),
-        Some(Ordering::Equal) | None => Err(LineOffsetError::UnknownDirection),
     }
 }
 
@@ -498,10 +527,16 @@ fn scaled_radial_point(center: &Point2, point: &Point2, scale: &Real) -> Point2 
     )
 }
 
-/// Signed translation for a horizontal or vertical segment with ordered endpoints.
-fn normal_delta(axis: Axis, direction: Ordering, side: OffsetSide, distance: Real) -> (Real, Real) {
+/// Rotate the certified traversal by a quarter turn and scale by the
+/// positive distance. A point has no distinguished side.
+fn normal_delta(
+    axis: Axis,
+    direction: Ordering,
+    side: OffsetSide,
+    distance: Real,
+) -> Result<(Real, Real), LineOffsetError> {
     let zero = Real::zero();
-    match (axis, direction, side) {
+    Ok(match (axis, direction, side) {
         (Axis::X, Ordering::Less, OffsetSide::Left)
         | (Axis::X, Ordering::Greater, OffsetSide::Right) => (zero, distance),
         (Axis::X, Ordering::Less, OffsetSide::Right)
@@ -510,6 +545,6 @@ fn normal_delta(axis: Axis, direction: Ordering, side: OffsetSide, distance: Rea
         | (Axis::Y, Ordering::Greater, OffsetSide::Right) => (-distance, zero),
         (Axis::Y, Ordering::Less, OffsetSide::Right)
         | (Axis::Y, Ordering::Greater, OffsetSide::Left) => (distance, zero),
-        (_, Ordering::Equal, _) => (zero, distance),
-    }
+        (_, Ordering::Equal, _) => return Err(LineOffsetError::DegenerateSegment),
+    })
 }

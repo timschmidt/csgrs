@@ -1,7 +1,9 @@
 #![no_main]
 //! Check a full circle against an arbitrary integer segment and two axis-aligned
-//! secants that meet at the disk center. Inputs of at least twelve bytes exercise strict incidence, per-source
-//! breakpoints, half-edges and the area of the circle-only bounded face.
+//! secants that meet at the disk center. The driver accepts at least twelve
+//! bytes and reads the first eight for center, radius, segment and padding.
+//! Verify strict incidence, source breakpoints, half-edges and the area of
+//! the circle-only bounded face.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 

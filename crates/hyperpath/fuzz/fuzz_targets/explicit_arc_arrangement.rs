@@ -1,7 +1,8 @@
 #![no_main]
 //! Vary exact integer translations and scales of overlapping semicircle and
-//! quarter-circle supports, a pair of 3–4–5 circle intersections, and a full
-//! turn. Eight input bytes select the fixtures under strict predicates.
+//! quarter-circle sweeps, a pair of 3–4–5 circle intersections, and a full
+//! turn. The first eight bytes select the strict fixtures. Check both secant
+//! witnesses, the overlap split and the area of the full disk.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 
