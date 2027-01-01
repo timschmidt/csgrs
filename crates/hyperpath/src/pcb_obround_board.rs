@@ -8,15 +8,21 @@
 //! path-domain copper objects fit inside the retained board with exact
 //! clearance evidence.
 
-use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign};
+use std::cmp::Ordering;
+
+use hyperlimit::{Point2, PredicatePolicy, compare_reals};
 use hyperreal::{Real, RealExactSetFacts};
 
+use crate::pcb::squared_distance_points;
 use crate::pcb::{
     ClearanceStatus, PadBoardClearanceReport, PcbCircularPad, PcbTrace, TraceClearanceReport,
     TraceWidthClass,
 };
-use crate::pcb_shared::{classify_radial_containment, point_segment_distance_squared};
+use crate::pcb_shared::{
+    classify_radial_containment, edge_cross, point_segment_distance_squared, within_radial_limit,
+};
 use crate::segment::LinePathSegment;
+use crate::swept::DimensionError;
 
 /// Cached facts for an exact obround PCB board outline.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,18 +64,13 @@ impl PcbObroundBoardOutline {
     /// Retain a certified nonnegative diameter. Zero width gives the spine itself and
     /// coincident endpoints give a disk. Negative and unresolved diameters return
     /// distinct errors under either policy.
+    /// [`DimensionError::Unresolved`] retains the requested refinement and stage.
     pub fn new(
         spine: LinePathSegment,
         diameter: Real,
         policy: PredicatePolicy,
-    ) -> Result<Self, &'static str> {
-        let policy = policy.certified_only();
-        let diameter_class = match classify_real_sign(&diameter, policy).value() {
-            Some(Sign::Negative) => return Err("obround board diameter must be nonnegative"),
-            Some(Sign::Zero) => TraceWidthClass::Zero,
-            Some(Sign::Positive) => TraceWidthClass::Positive,
-            None => return Err("obround board diameter sign is unresolved"),
-        };
+    ) -> Result<Self, DimensionError> {
+        let diameter_class = TraceWidthClass::from_dimension(&diameter, policy)?;
         let facts = PcbObroundBoardOutlineFacts {
             exact: Real::exact_set_facts([
                 &spine.start().x,
@@ -114,7 +115,10 @@ impl PcbObroundBoardOutline {
 /// above the squared limit proves failure even if the sign is unresolved.
 /// Supply a nonnegative clearance.
 /// Either endpoint can establish a violation even if the other is unresolved.
-/// The report leaves the gap and centerline intersection unspecified.
+/// If the closest point is unresolved, either end disk can prove containment.
+/// A point too far from the supporting line or the certified spine box
+/// proves a violation. Remaining uncertainty yields an unknown status.
+/// The report omits the gap and intersection witnesses.
 pub fn check_trace_obround_board_clearance(
     trace: &PcbTrace,
     board: &PcbObroundBoardOutline,
@@ -148,7 +152,9 @@ pub fn check_trace_obround_board_clearance(
 /// capsule without triangulating the board arcs. Supply a nonnegative clearance.
 /// Tangency satisfies the rule. A negative remaining diameter or a failed
 /// squared distance test proves a violation. Both comparisons must pass to
-/// certify containment. The report carries the status without a radial gap.
+/// certify containment. As in [`check_trace_obround_board_clearance`], an
+/// endpoint disk, supporting line or spine box can settle an ambiguous projection.
+/// The report carries the status without a radial gap.
 pub fn check_circular_pad_obround_board_clearance(
     pad: &PcbCircularPad,
     board: &PcbObroundBoardOutline,
@@ -177,11 +183,56 @@ fn classify_points_inside_eroded_obround_board<'a>(
     policy: PredicatePolicy,
 ) -> ClearanceStatus {
     let allowable_doubled = board.diameter().clone() - required_doubled.clone();
-    classify_radial_containment(
-        allowable_doubled,
-        points
-            .into_iter()
-            .map(|point| point_segment_distance_squared(point, board.spine(), policy)),
-        policy,
-    )
+    classify_radial_containment(allowable_doubled, points, policy, |point, limit, policy| {
+        within_spine_radius(point, board.spine(), limit, policy)
+    })
+}
+
+/// Test the nearest point first. If it cannot be located or compared,
+/// either endpoint supplies an upper bound on the minimum distance.
+/// The supporting line supplies a lower bound. For spine vector `v`
+/// and point displacement `w`, strict exclusion follows from
+/// `4 cross(v,w)² > limit_squared * |v|²`. This inequality cannot
+/// hold on a point spine. Equality alone does not prove containment
+/// because the perpendicular foot might lie beyond a cap.
+/// If that comparison is inconclusive, a positive coordinate gap to
+/// the spine box bounds the distance from below. The caller checks
+/// the remaining diameter sign separately under a certified-only policy.
+fn within_spine_radius(
+    point: &Point2,
+    spine: &LinePathSegment,
+    limit_squared: &Real,
+    policy: PredicatePolicy,
+) -> Option<bool> {
+    if let Some(inside) = point_segment_distance_squared(point, spine, policy)
+        .and_then(|distance| within_radial_limit(distance, limit_squared, policy))
+    {
+        return Some(inside);
+    }
+    for end in [spine.start(), spine.end()] {
+        if within_radial_limit(squared_distance_points(point, end), limit_squared, policy)
+            == Some(true)
+        {
+            return Some(true);
+        }
+    }
+    let area = edge_cross(spine.start(), spine.end(), point);
+    let bound = limit_squared * spine.length_squared();
+    if within_radial_limit(&area * &area, &bound, policy) == Some(false) {
+        return Some(false);
+    }
+    // A short spine can make both sides of the strip test too small
+    // to order. Each side of its certified box gives another lower bound.
+    let lo = spine.bounds_min();
+    let hi = spine.bounds_max();
+    for (lower, value, upper) in [(&lo.x, &point.x, &hi.x), (&lo.y, &point.y, &hi.y)] {
+        for gap in [lower - value, value - upper] {
+            if compare_reals(&gap, &Real::zero(), policy).value() == Some(Ordering::Greater)
+                && within_radial_limit(&gap * &gap, limit_squared, policy) == Some(false)
+            {
+                return Some(false);
+            }
+        }
+    }
+    None
 }

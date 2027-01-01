@@ -1,4 +1,6 @@
 //! Check capsule containment and the circular limit of a point spine.
+//! The first 18 bytes determine the spine, width, rule and trace, then a
+//! disk with a horizontal trace. Shorter inputs leave both cases untested.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]

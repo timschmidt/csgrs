@@ -45,6 +45,8 @@ fn trace(net: u32, start: Point2, end: Point2) -> PcbTrace {
 
 /// Check both shorted and clear copper under strict predicates. A report
 /// can be valid even when the fabrication rules reject the via.
+/// Circular and obround board checks use the same oblique trace.
+/// Their status certifies fit without materializing a radial gap.
 pub(super) fn register(c: &mut impl Cases) {
     let first = trace(1, p(0, 0), p(1000, 0));
     let second = trace(2, p(0, 6), p(1000, 6));
@@ -351,7 +353,11 @@ pub(super) fn register(c: &mut impl Cases) {
                 PredicatePolicy::STRICT,
             )
         },
-        |report| assert_eq!(report.status, ClearanceStatus::CertifiedClear),
+        |report| {
+            assert_eq!(report.status, ClearanceStatus::CertifiedClear);
+            assert!(report.axis_gap.is_none());
+            assert!(report.centerline_intersection.is_none());
+        },
     );
     c.case(
         "via_drill_board_edge_clearance_exact",
@@ -373,7 +379,10 @@ pub(super) fn register(c: &mut impl Cases) {
                 PredicatePolicy::STRICT,
             )
         },
-        |report| assert_eq!(report.status, ClearanceStatus::CertifiedClear),
+        |report| {
+            assert_eq!(report.status, ClearanceStatus::CertifiedClear);
+            assert!(report.copper_gap.is_none());
+        },
     );
 
     let obround_board =
@@ -388,7 +397,11 @@ pub(super) fn register(c: &mut impl Cases) {
                 PredicatePolicy::STRICT,
             )
         },
-        |report| assert_eq!(report.status, ClearanceStatus::CertifiedClear),
+        |report| {
+            assert_eq!(report.status, ClearanceStatus::CertifiedClear);
+            assert!(report.axis_gap.is_none());
+            assert!(report.centerline_intersection.is_none());
+        },
     );
     c.case(
         "circular_pad_obround_board_edge_clearance_exact",
@@ -400,7 +413,10 @@ pub(super) fn register(c: &mut impl Cases) {
                 PredicatePolicy::STRICT,
             )
         },
-        |report| assert_eq!(report.status, ClearanceStatus::CertifiedClear),
+        |report| {
+            assert_eq!(report.status, ClearanceStatus::CertifiedClear);
+            assert!(report.copper_gap.is_none());
+        },
     );
     c.case(
         "rect_pad_board_edge_clearance_exact",

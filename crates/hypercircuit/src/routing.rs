@@ -302,7 +302,7 @@ pub enum RoutingAdapterError {
         /// Source route whose conversion failed.
         RouteId,
         /// Failure to certify the common wire width.
-        hyperpath::DiameterError,
+        hyperpath::DimensionError,
     ),
     /// Existing semantic via could not become an exact hyperpath via.
     InvalidExistingVia(

@@ -1136,7 +1136,7 @@ impl PcbRoute {
     pub fn to_hyperpath(
         &self,
         net: RoutingNetId,
-    ) -> Result<SpecctraRoute, hyperpath::DiameterError> {
+    ) -> Result<SpecctraRoute, hyperpath::DimensionError> {
         let width = WireWidth::new(self.width.clone(), crate::PREDICATE_POLICY)?;
         let mut traces = Vec::new();
         let mut arcs = Vec::new();

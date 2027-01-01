@@ -57,17 +57,16 @@ pub(crate) fn pad_margin_report(
     }
 }
 
-/// Test the closed radial limit for a disk or capsule using certified comparisons.
-/// A negative remaining diameter makes containment impossible. Otherwise every
-/// supplied squared distance must satisfy `4*d² <= remaining_diameter²`. A
-/// missing distance or unresolved comparison leaves the result unknown unless
-/// another distance proves a violation. Even with an unresolved sign,
-/// `2*d > |remaining_diameter|` proves failure. A passing square alone
-/// cannot establish containment. Callers supply at least one center.
-pub(crate) fn classify_radial_containment(
+/// Test a closed radial limit against at least one center or squared distance.
+/// Check the remaining diameter before calling `within` with its square.
+/// A failed square test proves a violation even when the sign is unknown.
+/// Success requires a certified nonnegative sign and every test to pass.
+/// An unresolved test cannot hide a later violation.
+pub(crate) fn classify_radial_containment<T>(
     remaining_diameter: Real,
-    distances_squared: impl IntoIterator<Item = Option<Real>>,
+    candidates: impl IntoIterator<Item = T>,
     policy: PredicatePolicy,
+    within: impl Fn(T, &Real, PredicatePolicy) -> Option<bool>,
 ) -> ClearanceStatus {
     let mut status = match compare_reals(&remaining_diameter, &Real::zero(), policy).value() {
         Some(Ordering::Less) => return ClearanceStatus::ClearanceViolation,
@@ -75,16 +74,27 @@ pub(crate) fn classify_radial_containment(
         None => ClearanceStatus::Unknown,
     };
     let limit_squared = remaining_diameter.clone() * remaining_diameter;
-    for distance in distances_squared {
-        let order = distance
-            .and_then(|d| compare_reals(&(d * Real::from(4)), &limit_squared, policy).value());
-        match order {
-            Some(Ordering::Greater) => return ClearanceStatus::ClearanceViolation,
-            Some(Ordering::Less | Ordering::Equal) => {}
+    for candidate in candidates {
+        match within(candidate, &limit_squared, policy) {
+            Some(false) => return ClearanceStatus::ClearanceViolation,
+            Some(true) => {}
             None => status = ClearanceStatus::Unknown,
         }
     }
     status
+}
+
+/// Compare a squared distance to a squared diameter in common units.
+/// Equality satisfies the closed board constraint. An undecided comparison
+/// supplies no evidence for either side.
+pub(crate) fn within_radial_limit(
+    distance_squared: Real,
+    limit_squared: &Real,
+    policy: PredicatePolicy,
+) -> Option<bool> {
+    compare_reals(&(distance_squared * Real::from(4)), limit_squared, policy)
+        .value()
+        .map(|order| order != Ordering::Greater)
 }
 
 /// Compare four times the squared distance to the squared sum of sweep diameters.

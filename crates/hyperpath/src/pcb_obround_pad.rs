@@ -7,7 +7,7 @@
 
 use std::cmp::Ordering;
 
-use hyperlimit::{PredicatePolicy, Sign, classify_real_sign, compare_reals};
+use hyperlimit::{PredicatePolicy, compare_reals};
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::pcb::real_max;
@@ -18,6 +18,7 @@ use crate::pcb::{
 };
 use crate::pcb_shared::{PadSpacing, pad_margin_report, unknown_pad_board_report};
 use crate::segment::LinePathSegment;
+use crate::swept::DimensionError;
 
 /// Cached facts for an exact obround PCB pad.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,20 +60,15 @@ impl PcbObroundPad {
     /// Sweep a disk along the closed spine. Zero diameter retains the spine.
     /// Reject a negative or unresolved diameter with distinct errors even
     /// when the caller permits terminal approximation.
+    /// [`DimensionError::Unresolved`] retains the requested refinement and stage.
     pub fn new(
         net: crate::pcb::NetId,
         layer: crate::pcb::TraceLayer,
         spine: LinePathSegment,
         diameter: Real,
         policy: PredicatePolicy,
-    ) -> Result<Self, &'static str> {
-        let policy = policy.certified_only();
-        let diameter_class = match classify_real_sign(&diameter, policy).value() {
-            Some(Sign::Negative) => return Err("obround pad diameter must be nonnegative"),
-            Some(Sign::Zero) => TraceWidthClass::Zero,
-            Some(Sign::Positive) => TraceWidthClass::Positive,
-            None => return Err("obround pad diameter sign is unresolved"),
-        };
+    ) -> Result<Self, DimensionError> {
+        let diameter_class = TraceWidthClass::from_dimension(&diameter, policy)?;
         let facts = PcbObroundPadFacts {
             exact: Real::exact_set_facts([
                 &spine.start().x,

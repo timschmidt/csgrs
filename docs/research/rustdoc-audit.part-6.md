@@ -23966,3 +23966,115 @@ digest `b960d92596e3fa936c01416c70c88b38e65f9dd49115cd3bd071ccfa8ed09411`).
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/line_arrangement.rs` `e818f6825cbd35ae91e51099d544f22b732b6d1770be18545c9832aa1263ddc7`
 - Whole-file SHA-256 `crates/hyperpath/tests/line_arc_contact.rs` `ea3d0b886793be062792527397304c2331c75065536e6c78c73a3b4966602d7e`
 - Whole-file SHA-256 `crates/hyperpath/tests/keepout_dispatch.rs` `daac4e4247f30e1d0cad154630ada6d81e787d4384a2423f9849f382bcd3293e`
+
+## Capsule board containment (31 December 2026)
+
+Reviewed Hyperpath's PCB benchmark, disk and capsule board fuzz drivers,
+their integer oracle and the five pad drivers on
+`f325a83960fa26bb0fde8484d3281ad5d5c38e25`. Checked length guards,
+admission, comparison units, strict decision assertions and the test
+helpers those drivers invoke. Rechecked the changed shared predicates,
+constructors and tests against their recorded versions. Verified eleven
+identifier-only edits by byte comparison after substitution. In the
+large primitive, layout, autoroute and tscircuit sources this covers
+only the changed callers. Hyperpath owns dimension admission and board
+containment. Hyperlimit supplies the sign evidence. Specctra and
+Hypercircuit carry failures through conversion (P4, P6, P8–P11,
+P30, P35–P37). See [the migration](../MIGRATIONS.md#radial-dimensions-and-capsule-clearance-2026-12-31).
+
+The parent passed 91 selected tests. For a capsule from (0, 0) to
+(2, 0) with two units of radius remaining, the projection of a center
+with x coordinate 2⁻²⁰⁴⁸ hidden by the sine addition identity was
+unresolved. The parent returned unknown both at y = 1 and y = 3.
+
+- Keep the nearest-point query first. An endpoint distance bounds the
+  minimum from above. The first cap proves containment at y = 1.
+  Distance to the supporting line bounds the minimum from below.
+  At y = 3 this proves exclusion. Compare four times the squared
+  determinant to the product of the squared remaining diameter and
+  squared spine length, avoiding a division. Strip equality cannot
+  prove containment outside the finite spine. The negative hidden x
+  case at y = 2 remains undecided. A positive coordinate gap to the
+  spine box also supplies a lower bound. The sign check on the
+  remaining diameter is independent of all these square comparisons.
+- The first tiny diagonal fixture incorrectly expected the squared
+  length proof to be unavailable after construction. Keep the
+  collinear exclusion and test the box separately on a horizontal
+  spine of length 2⁻³⁵⁰. A point near (0, 4) has a provably excessive
+  vertical gap even though the strip comparison remains unresolved.
+  The parent returned unknown for that case. Both traversals, both
+  signs of the hidden shift, pad centers and trace endpoints are
+  covered across the fixtures.
+- `DimensionError` replaces `DiameterError` and the string errors from
+  circular and obround boards and obround pads. All these scalar guards
+  use one certified sign decision. Tests distinguish negative dimensions
+  from the refinement request and escalation stage for a hidden sign.
+  The direct interior pad case takes five comparisons. A negative
+  remaining diameter stops at one. The ordinary rational probe retained
+  the full dispatch table under both policies.
+
+An external integer oracle checked 7,744 pad and trace pairs with
+horizontal, diagonal, reversed and point spines and four rules. A point
+spine also agreed with disk reports. A further 384 symbolic decisions
+used integer normals of length five, shifted along the spine by
+±2⁻²⁰⁴⁸ times its direction vector. Radius six admits each center and
+radius four excludes it. Both decisions held through strict, permissive
+and strict replay. See [the cost record](feature-tradeoffs.md#capsule-board-containment-31-december-2026).
+
+Passed 821 all-feature Hyperpath tests including doctests, 254 selected
+default tests and 276 each on Rust 1.95 and WASI. Passed formatting,
+Hyperpath all-target Clippy, private docs, README tests, basic and
+schedule examples, 196 benchmark smoke cases, 156 Hypercircuit layout,
+autoroute and routing corpus tests, affected Hypercircuit Clippy and
+private docs, and 42 HyperDRC tests. Eight PCB drivers passed Clippy
+and replayed 256 fixed inputs each. The two board drivers also replayed
+356 disk and 548 capsule inputs. Debug drivers reported unavailable
+sanitizer hooks. These runs have no sanitizer or coverage-guided claim.
+Full workflows were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived observations. No new upstream run or finding.
+
+Nightly Hyperpath checks covered 1,390 private and 602 public pages,
+1,313 fields, 1,270 private and 1,095 public derived methods. Expanded
+checks covered 750 unit and integration tests including 34 clearance,
+eleven PCB replay, five via fabrication, 18 Specctra and four diagonal
+tests. Also checked five atlas tests, the benchmark, schedule example
+and 22 fuzz binaries. The 69 hidden compiler-generated Eq checks still
+lack direct prose. Their supplementary notes were verified separately.
+For Hypercircuit layout with dispatch tracing, checked 599 root
+re-exports, 3,526 fields, 1,267 private and 667 public pages, and
+2,118 private and 1,967 public derived methods. Both views exposed
+the new type on the four affected public route and error pages.
+Of 106,999 parsed declarations, 104,990 had literal docs, 2,006 resolved
+to inner modules and three to included READMEs. All 1,303 block-local
+declarations and 115 integration digests passed. Whole-file records
+cover 106 of 120 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-capsule-20261231` at
+`1decfd204e5d91e7d6b0bd66741e8945d954f509` retains
+`docs/evidence/2026-12-31-capsule` (138 files, 715,576 bytes,
+digest `a75844cb01f1b6129dc516ba3505ce660e93ed02c9e3afaeca91963298b6688f`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_circular_board.rs` `32ae8b6d17428a221e83edd3a5aa83eb26174433b7544ea29605b9b209e27679`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_obround_board.rs` `e5082904caff67954b12acdf32e2e9b381892a2601d5d512d6ed8577a1103c5c`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_shared.rs` `5def7e0e7095b1345c093ed86e13c6ba2115b2f20b6ec61382d0fb547807c90c`
+- Whole-file SHA-256 `crates/hyperpath/tests/pcb_clearance_certainty.rs` `e9d3e2ca5fd5457fa7dba84596829bda69266eb98d5390b779ccc7645ee6023f`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_obround_pad.rs` `92d1252c2f399f99596f44f98fb8a1df4e45710c1db5b130e4227e20e7d164da`
+- Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/pcb.rs` `f3ed3988fcbb282dc7c598b4bfd3f742cb307b8da0775bceae6abec56331b755`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/pcb_obround_pad.rs` `2f2b471ac7e39af2eb37b40fc0aa59e587522fe4c3001b831f1f42fae12ec6a0`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/support/pcb_board.rs` `f5b8fc8b1db29971f916e0f1552d1cd640e3eccc97770ef3e4234dd727d2e89b`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/pcb_circular_board.rs` `e7e631ea27a42f560f2a3abd0ba72d54d896d48f082c6d3e7a9e11deff9217d6`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/pcb_obround_board.rs` `9ca420e7114b439a5845d073e9569b0cee2bdb8aa5ba2e8bdecff69c1de988b1`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/pcb_convex_pad.rs` `e4aaae2d2f73abf1eb1ed032730b86cc879db3c2b665512508cd1f350957bea5`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/pcb_obround_pad.rs` `e45f143363b4d93cdcf0e698419566fe087749f097c6fbadf9e202bbcacc2606`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/pcb_oriented_rect_pad.rs` `e6c3aa4860c373d48d919d5aafcb0218f5ce512b6598c71cf0d2e4a55aa26009`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/pcb_orthogonal_pad.rs` `51b817059f4e7adccdfb277863634ce233b12a049e0edd933084b86ffc34598b`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/pcb_rounded_rect_pad.rs` `6cd534eecc27e3165f16ad9a1848e38ab5ff703186c08db50f2c279ae4d85852`
+- Whole-file SHA-256 `crates/hyperpath/src/lib.rs` `73ed716fa0c0610a8cda88897addeaf9c1323ef00bd1a0e681415fd7c953b2b5`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb.rs` `928d259f34c7541485f64adad560066334c43f6c65944550f8e77afddee8188d`
+- Whole-file SHA-256 `crates/hyperpath/src/specctra.rs` `97cea052008c140fee451b85224e1662b1a341506d07fae59cecb27e29ef8c8b`
+- Whole-file SHA-256 `crates/hyperpath/src/specctra/rule_audit.rs` `79fa630dd4c80be31fbc000d9ef95360b823c501e789c017d2168035fd2f9600`
+- Whole-file SHA-256 `crates/hyperpath/src/swept.rs` `7a5413f5d74c52a10c3ba99bc043c73284dbdee669b3036d698feda38bebf649`
+- Whole-file SHA-256 `crates/hyperpath/tests/specctra_interchange.rs` `a937d5d8b89e7eed156e02550b537e692adb22000cfdf35e40cb32204a03eec1`
+- Whole-file SHA-256 `crates/hyperpath/tests/via_fabrication_certainty.rs` `7117a46aac0cb2ed4355109361bc47bb9a239133bafe08e722d85120f4446e3c`
+- Whole-file SHA-256 `crates/hypercircuit/src/routing.rs` `c28e39dd3c9546da2a79dce31534f92f898bc3d163b87712549bdef3ab298f29`
+- Whole-file SHA-256 `crates/hypercircuit/tests/support/route_handoff.rs` `c887b8c1d19a74afd36a5cf5cb11d2fa1bfd2f070e4aa8802ea3b0e5ec68fbf4`

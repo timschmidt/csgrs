@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Capsule board containment (31 December 2026)
+
+Keep [the independent bounds and dimension errors](rustdoc-audit.part-6.md#capsule-board-containment-31-december-2026).
+On `f325a8396` a missing projection could block a proved board decision.
+Only after an undecided distance or threshold does Hyperpath check the
+end disks, supporting line and box. These checks add at most eleven
+scalar comparisons per unresolved center. The ordinary integer probe
+retained the same dispatch rows under both policies.
+
+On Linux x86-64 the three constructor errors shrank from 16 bytes
+each to two. Inline results stayed at 248 bytes for the disk board,
+656 for the capsule board and 664 for the capsule pad. Both report
+types stayed at 56. Four alternating debug process pairs on the 7,744
+integer pad and trace cases took 374.25–380.32 ms before and
+368.21–372.15 ms after. Peak RSS reached 8,092 KiB on both.
+The development executable gained 2,760 bytes. Its `.text` grew by
+3,568 bytes and disassembly by 692 instruction lines. Hyperpath
+library source grew by 69 lines. The timings cover decided projections.
+They establish neither general performance nor shipped artifact size.
+
 ### Directed offsets and circle contact (31 December 2026)
 
 Keep [the support check and offset changes](rustdoc-audit.part-6.md#directed-offsets-and-circle-contact-31-december-2026).

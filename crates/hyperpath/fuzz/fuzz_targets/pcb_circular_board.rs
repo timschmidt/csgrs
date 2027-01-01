@@ -9,29 +9,17 @@
 mod pcb_board;
 use pcb_board::{coordinates, expected_status};
 
-use hyperlimit::{Point2, PredicatePolicy};
+use hyperlimit::PredicatePolicy;
 use hyperpath::{
     ClearanceStatus, LinePathSegment, NetId, PcbCircularBoardOutline, PcbCircularPad, PcbTrace,
     SweptLineSegment, TraceLayer, check_circular_pad_circular_board_clearance,
     check_trace_circular_board_clearance,
 };
-use hyperreal::{Rational, Real};
 use libfuzzer_sys::fuzz_target;
 
-/// Lift a signed fixture integer to an exact rational length or coordinate.
-fn r(value: i64) -> Real {
-    Real::new(Rational::new(value))
-}
-
-/// Construct a board-space point from two exact integer coordinates.
-fn p(x: i64, y: i64) -> Point2 {
-    Point2::new(r(x), r(y))
-}
-
-/// Interpret a fuzz byte as a signed coordinate in the inclusive range −128 to 127.
-fn signed(byte: u8) -> i64 {
-    i64::from(i8::from_ne_bytes([byte]))
-}
+#[path = "../../tests/support/routing_inputs.rs"]
+pub mod routing_inputs;
+use routing_inputs::{p, r, signed};
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 15 {
@@ -47,7 +35,7 @@ fuzz_target!(|data: &[u8]| {
     .unwrap();
     assert_eq!(
         PcbCircularBoardOutline::new(p(0, 0), r(-1), PredicatePolicy::STRICT).unwrap_err(),
-        "circular board radius must be nonnegative"
+        hyperpath::DimensionError::Negative
     );
 
     let trace = PcbTrace::new(

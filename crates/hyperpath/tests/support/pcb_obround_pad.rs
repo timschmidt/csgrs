@@ -32,7 +32,7 @@ pub(super) fn check(data: &[u8]) {
         PredicatePolicy::STRICT,
     )
     .unwrap();
-    assert!(
+    assert_eq!(
         PcbObroundPad::new(
             NetId(2),
             TraceLayer(0),
@@ -41,7 +41,8 @@ pub(super) fn check(data: &[u8]) {
             r(-1),
             PredicatePolicy::STRICT
         )
-        .is_err()
+        .unwrap_err(),
+        hyperpath::DimensionError::Negative
     );
 
     let layer = trace_layer(pad.layer(), data[6]);

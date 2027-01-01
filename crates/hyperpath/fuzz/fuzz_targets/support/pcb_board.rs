@@ -10,8 +10,12 @@ pub(super) fn coordinates(data: &[u8], offset: usize) -> [i64; 2] {
 /// Minimize the squared distance to the spine over its closed parameter interval.
 /// Coincident spine endpoints define a disk. Compare four times the minimum to
 /// the squared remaining diameter by clearing the positive interior denominator.
-/// Coordinates fit signed bytes and remaining diameters have magnitude below 256,
-/// so products of two squared lengths (at most 130050 each) fit in i64.
+/// An endpoint or pad center may touch the eroded capsule. A negative
+/// remaining diameter always fails, even when its square would pass.
+/// Signed bytes give coordinate differences at most 255 in magnitude.
+/// Squared lengths and absolute dot products are at most 130050.
+/// With remaining diameters below 256 in magnitude, even four times
+/// a squared dot product fits in i64.
 pub(super) fn expected_status(
     start: [i64; 2],
     end: [i64; 2],

@@ -343,7 +343,7 @@ fn strict_policy_rejects_unresolved_scalar_construction_guards() {
             undecidable_zero.clone(),
         )
         .unwrap_err(),
-        hyperpath::DiameterError::Unresolved {
+        hyperpath::DimensionError::Unresolved {
             needed: hyperlimit::RefinementNeed::RealRefinement,
             stage: hyperlimit::Escalation::Undecided
         }
@@ -370,7 +370,10 @@ fn strict_policy_rejects_unresolved_scalar_construction_guards() {
     );
     assert_eq!(
         strict_new!(PcbCircularBoardOutline; p(0, 0), undecidable_zero.clone()).unwrap_err(),
-        "circular board radius sign is unresolved"
+        hyperpath::DimensionError::Unresolved {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided
+        }
     );
     assert_eq!(
         single_detour_meander(
@@ -6611,7 +6614,7 @@ fn pcb_trace_pad_clearance_reports_copper_overlap() {
 fn pcb_pad_rejects_negative_diameter() {
     let error = strict_new!(PcbCircularPad; NetId(1), TraceLayer(0), p(0, 0), r(-1))
         .expect_err("negative pad diameter must be rejected");
-    assert_eq!(error, hyperpath::DiameterError::Negative);
+    assert_eq!(error, hyperpath::DimensionError::Negative);
 }
 
 /// Apply the via land gap only when the trace layer belongs to the inclusive span.
@@ -6858,7 +6861,7 @@ fn pcb_via_annular_ring_reports_missing_and_invalid_inputs() {
     );
     assert_eq!(
         negative_drill,
-        hyperpath::ViaError::Drill(hyperpath::DiameterError::Negative)
+        hyperpath::ViaError::Drill(hyperpath::DimensionError::Negative)
     );
 }
 
@@ -7270,7 +7273,7 @@ fn pcb_obround_pad_rejects_negative_diameter() {
         r(-1),
     )
     .expect_err("negative obround pad diameter must be rejected");
-    assert_eq!(error, "obround pad diameter must be nonnegative");
+    assert_eq!(error, hyperpath::DimensionError::Negative);
 }
 
 /// Preserve a clockwise diamond. Distinguish insufficient vertices, collinearity and a
@@ -7840,7 +7843,7 @@ fn pcb_trace_board_clearance_certifies_inside_gap_and_edge_violation() {
 fn pcb_circular_board_outline_rejects_negative_radius() {
     let error = strict_new!(PcbCircularBoardOutline; p(0, 0), r(-1))
         .expect_err("negative circular board radius must be rejected");
-    assert_eq!(error, "circular board radius must be nonnegative");
+    assert_eq!(error, hyperpath::DimensionError::Negative);
 }
 
 /// Both diagonal endpoints lie at radius five. A width-two trace inside radius ten
@@ -7895,7 +7898,7 @@ fn pcb_obround_board_outline_rejects_negative_diameter_and_retains_facts() {
     let spine = strict_segment!(p(0, 0), p(20, 0));
     let error = strict_new!(PcbObroundBoardOutline; spine.clone(), r(-1))
         .expect_err("negative obround board diameter must be rejected");
-    assert_eq!(error, "obround board diameter must be nonnegative");
+    assert_eq!(error, hyperpath::DimensionError::Negative);
 
     let board = strict_new!(PcbObroundBoardOutline; spine, r(10)).unwrap();
     assert_eq!(board.spine().start(), &p(0, 0));
@@ -8249,7 +8252,7 @@ fn pcb_oriented_rect_pad_board_clearance_uses_rotated_corner_extrema() {
 fn swept_segment_rejects_negative_width() {
     let error = strict_new!(SweptLineSegment; strict_segment!(p(0, 0), p(1, 0)), r(-1))
         .expect_err("negative trace/cutter width must be rejected");
-    assert_eq!(error, hyperpath::DiameterError::Negative);
+    assert_eq!(error, hyperpath::DimensionError::Negative);
 }
 
 /// A distance of three moves the eastward segment to y = 3 on the left and y = −3 on the
@@ -11541,7 +11544,7 @@ fn specctra_route_import_rejects_invalid_grid_and_negative_width() {
     assert_eq!(invalid_grid, SpecctraImportError::InvalidGrid);
     assert_eq!(
         negative_width,
-        SpecctraImportError::Width(hyperpath::DiameterError::Negative)
+        SpecctraImportError::Width(hyperpath::DimensionError::Negative)
     );
 }
 
@@ -11620,7 +11623,7 @@ fn specctra_grid_via_import_rejects_invalid_geometry() {
     assert_eq!(
         negative_drill,
         SpecctraImportError::Via(hyperpath::ViaError::Drill(
-            hyperpath::DiameterError::Negative
+            hyperpath::DimensionError::Negative
         ))
     );
 }
@@ -12310,7 +12313,7 @@ fn specctra_trace_rule_clearance_audit_reports_unruled_same_net_and_bad_inputs()
         SpecctraRouteRuleAuditError::RouteWidth {
             item_kind: SpecctraRouteRuleItemKind::Trace,
             item_index: 0,
-            error: hyperpath::DiameterError::Negative
+            error: hyperpath::DimensionError::Negative
         }
     );
 }
@@ -12470,7 +12473,7 @@ fn specctra_grid_route_text_rejects_malformed_and_invalid_routes() {
             PredicatePolicy::STRICT,
         )
         .unwrap_err(),
-        SpecctraParseError::Width(hyperpath::DiameterError::Negative)
+        SpecctraParseError::Width(hyperpath::DimensionError::Negative)
     );
     assert_eq!(
         import_specctra_text_route(
@@ -12487,7 +12490,7 @@ fn specctra_grid_route_text_rejects_malformed_and_invalid_routes() {
         )
         .unwrap_err(),
         SpecctraParseError::Via(hyperpath::ViaError::Drill(
-            hyperpath::DiameterError::Negative
+            hyperpath::DimensionError::Negative
         ))
     );
     assert_eq!(
@@ -12567,7 +12570,7 @@ fn specctra_grid_route_text_rejects_malformed_and_invalid_routes() {
             PredicatePolicy::STRICT,
         )
         .unwrap_err(),
-        SpecctraParseError::Width(hyperpath::DiameterError::Negative)
+        SpecctraParseError::Width(hyperpath::DimensionError::Negative)
     );
     assert_eq!(
         parse_specctra_grid_route_records("(routes (keepout (circle 0 0 1) (grid 0)))")

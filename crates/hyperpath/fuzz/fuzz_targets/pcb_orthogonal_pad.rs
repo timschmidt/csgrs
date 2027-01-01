@@ -1,4 +1,6 @@
 //! Check notched-pad clearance and compare exact rectangle placements on odd and even grids.
+//! The first 16 bytes select an L-shaped loop, trace and spacing rule.
+//! Shorter inputs return before the invalid diagonal and gap checks.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]

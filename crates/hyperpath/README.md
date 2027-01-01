@@ -179,6 +179,10 @@ them carry no import provenance.
   carriers. Pad types include rectangular, cardinal rectangular, oriented
   rectangular, rounded rectangular, orthogonal, convex, obround, and circular
   geometry.
+- Disk radii, capsule diameters and wire widths require a certified sign.
+  Match `DimensionError::Negative` for an invalid size and
+  `DimensionError::Unresolved { needed, stage }` for a missing proof.
+  Zero radius gives a point board. Zero capsule diameter retains the spine.
 - Rectangular pad constructors report `RectPadError::Invalid` for a
   disproved constraint and `RectPadError::Unresolved` for a missing proof.
   Check the named local dimension, corner fit or unit direction before
@@ -205,7 +209,11 @@ them carry no import provenance.
   distinct endpoints must stay strictly inside, even at a notch vertex.
 - Circular and obround boards require a nonnegative radius after allowing
   for copper and clearance. Exceeding its squared limit proves a violation
-  even when the remaining radius has unresolved sign.
+  even when the remaining radius has unresolved sign. For an obround
+  board, a center inside an end disk fits even if its closest spine
+  point is unknown. The supporting line or spine bounds can also prove
+  that the center lies too far away. A point on the edge of the strip
+  still needs proof that it fits within the finite capsule.
 
 ### CAM and additive planning
 
@@ -303,7 +311,7 @@ the planner or certifier with the original geometry and intended limits.
   `import_specctra_text_route` returns traces, vias and circular arcs
   with numeric identifiers and exact coordinates. It validates keepout
   geometry but does not check the route against keepouts or apply rules.
-- When a wire or via fails admission, inspect `Width(DiameterError)` or
+- When a wire or via fails admission, inspect `Width(DimensionError)` or
   `Via(ViaError)` on the import or parse error. A via checks the layer
   order first, then the copper land and finally the drill. Zero is a
   valid diameter. Check board fit with `classify_layer_transition` and

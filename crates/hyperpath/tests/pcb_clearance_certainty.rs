@@ -31,7 +31,7 @@ fn swept_width_requires_proof() {
     for policy in POLICIES {
         assert_eq!(
             SweptLineSegment::new(horizontal(0), width.clone(), policy).unwrap_err(),
-            hyperpath::DiameterError::Unresolved {
+            hyperpath::DimensionError::Unresolved {
                 needed: hyperlimit::RefinementNeed::RealRefinement,
                 stage: hyperlimit::Escalation::Undecided
             }
@@ -327,18 +327,30 @@ fn specialty_shapes_require_certified_construction() {
     };
     let tiny = hidden_positive();
     for policy in POLICIES {
-        assert!(PcbCircularBoardOutline::new(point(0, 0), -tiny.clone(), policy).is_err());
-        assert!(PcbObroundBoardOutline::new(horizontal(0), -tiny.clone(), policy).is_err());
-        assert!(
-            PcbObroundPad::new(
-                NetId(1),
-                TraceLayer(0),
-                horizontal(0),
+        for (input, expected) in [
+            (
                 -tiny.clone(),
-                policy
-            )
-            .is_err()
-        );
+                hyperpath::DimensionError::Unresolved {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided,
+                },
+            ),
+            (-Real::one(), hyperpath::DimensionError::Negative),
+        ] {
+            assert_eq!(
+                PcbCircularBoardOutline::new(point(0, 0), input.clone(), policy).unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                PcbObroundBoardOutline::new(horizontal(0), input.clone(), policy).unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                PcbObroundPad::new(NetId(1), TraceLayer(0), horizontal(0), input, policy)
+                    .unwrap_err(),
+                expected
+            );
+        }
         let almost_unit = Point2::new(Real::one() + tiny.clone(), Real::zero());
         assert!(
             PcbOrientedRectPad::new(
@@ -1196,6 +1208,176 @@ fn radial_limits_retain_violations_when_the_sign_is_unknown() {
                     assert_eq!(status, expected);
                 }
             }
+        }
+    }
+}
+
+/// Projection onto the spine is undecided within 2^-2048 of its endpoint.
+/// An endpoint disk still contains the point with y=1. The entire supporting
+/// strip excludes y=3, even if the nearest cap cannot be chosen.
+#[test]
+fn capsule_limits_survive_unresolved_projection() {
+    use hyperpath::{
+        PcbCircularPad, PcbObroundBoardOutline, check_circular_pad_obround_board_clearance,
+        check_trace_obround_board_clearance,
+    };
+    for policy in POLICIES {
+        for (a, b) in [(point(0, 0), point(2, 0)), (point(2, 0), point(0, 0))] {
+            let spine = LinePathSegment::new(a, b, policy).unwrap();
+            let board = PcbObroundBoardOutline::new(spine, 8.into(), policy).unwrap();
+            for x in [hidden_positive(), -hidden_positive()] {
+                for (y, expected) in [
+                    (1, ClearanceStatus::CertifiedClear),
+                    (3, ClearanceStatus::ClearanceViolation),
+                ] {
+                    let p = Point2::new(x.clone(), Real::from(y));
+                    let pad =
+                        PcbCircularPad::new(NetId(1), TraceLayer(0), p.clone(), 2.into(), policy)
+                            .unwrap();
+                    assert_eq!(
+                        check_circular_pad_obround_board_clearance(
+                            &pad,
+                            &board,
+                            &Real::one(),
+                            policy
+                        )
+                        .status,
+                        expected
+                    );
+                    for (start, end) in [(p.clone(), point(1, 0)), (point(1, 0), p)] {
+                        let trace = board_test_trace(start, end, policy);
+                        assert_eq!(
+                            check_trace_obround_board_clearance(
+                                &trace,
+                                &board,
+                                &Real::from(2),
+                                policy
+                            )
+                            .status,
+                            expected
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// At the start of the (3,4) spine the normal (4,-3) has length five.
+/// A subterminal shift along x hides the projection sign. Both endpoints
+/// are outside radius four and the line itself stays more than four away.
+/// For radius six the first cap suffices in either traversal.
+#[test]
+fn oblique_capsule_uses_independent_bounds() {
+    use hyperpath::{
+        PcbCircularPad, PcbObroundBoardOutline, check_circular_pad_obround_board_clearance,
+    };
+    for policy in POLICIES {
+        let center = Point2::new(Real::from(4) + hidden_positive(), Real::from(-3));
+        let pad =
+            PcbCircularPad::new(NetId(2), TraceLayer(1), center, Real::zero(), policy).unwrap();
+        for (a, b) in [(point(0, 0), point(3, 4)), (point(3, 4), point(0, 0))] {
+            let spine = LinePathSegment::new(a, b, policy).unwrap();
+            for (diameter, status) in [
+                (8, ClearanceStatus::ClearanceViolation),
+                (12, ClearanceStatus::CertifiedClear),
+            ] {
+                let board =
+                    PcbObroundBoardOutline::new(spine.clone(), diameter.into(), policy).unwrap();
+                let report =
+                    check_circular_pad_obround_board_clearance(&pad, &board, &Real::zero(), policy);
+                assert_eq!(report.status, status);
+                assert!(report.copper_gap.is_none());
+            }
+        }
+    }
+}
+
+/// The first point lies above the endpoint of a tiny horizontal spine.
+/// The projection and squared strip comparison cannot settle containment.
+/// A second case retains the collinear point beyond a tiny diagonal spine.
+#[test]
+fn short_spine_box_can_prove_exclusion() {
+    use hyperpath::{PcbObroundBoardOutline, check_trace_obround_board_clearance};
+    for policy in POLICIES {
+        let h = Real::from(2).powi_i64(-350).unwrap();
+        let y = Real::from(4) + hidden_positive();
+        let area = &h * &y;
+        let bound = Real::from(4) * (&h * &h);
+        assert!(
+            hyperlimit::compare_reals(
+                &(Real::from(4) * (&area * &area)),
+                &bound,
+                PredicatePolicy::STRICT
+            )
+            .value()
+            .is_none()
+        );
+        let diagonal = h.clone() + hidden_positive();
+        for (end, probe) in [
+            (
+                Point2::new(h, Real::zero()),
+                Point2::new(hidden_positive(), y),
+            ),
+            (Point2::new(diagonal.clone(), diagonal), point(4, 4)),
+        ] {
+            let spine = LinePathSegment::new(point(0, 0), end, policy).unwrap();
+            let board = PcbObroundBoardOutline::new(spine, 2.into(), policy).unwrap();
+            let trace = board_test_trace(probe.clone(), probe, policy);
+            let report = check_trace_obround_board_clearance(&trace, &board, &Real::zero(), policy);
+            assert_eq!(report.status, ClearanceStatus::ClearanceViolation);
+        }
+    }
+}
+
+/// At strip equality the nearest perpendicular foot might fall beyond
+/// the spine. The displacement to the cap is strictly greater than two,
+/// but too small to resolve. Never turn the strip test into acceptance.
+#[test]
+fn strip_equality_does_not_admit_an_unproved_cap() {
+    use hyperpath::{
+        PcbCircularPad, PcbObroundBoardOutline, check_circular_pad_obround_board_clearance,
+    };
+    for policy in POLICIES {
+        let center = Point2::new(-hidden_positive(), Real::from(2));
+        let pad =
+            PcbCircularPad::new(NetId(2), TraceLayer(1), center, Real::zero(), policy).unwrap();
+        let board = PcbObroundBoardOutline::new(horizontal(0), 4.into(), policy).unwrap();
+        assert_eq!(
+            check_circular_pad_obround_board_clearance(&pad, &board, &Real::zero(), policy).status,
+            ClearanceStatus::Unknown
+        );
+    }
+}
+
+/// Check that a decided interior projection does not evaluate fallback
+/// bounds. Negative eroded diameter rejects before any projection work.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn capsule_dispatch_stops_at_a_decisive_comparison() {
+    use hyperpath::{
+        PcbCircularPad, PcbObroundBoardOutline, check_circular_pad_obround_board_clearance,
+    };
+    use hyperreal::dispatch_trace;
+    for policy in POLICIES {
+        let board = PcbObroundBoardOutline::new(horizontal(0), 4.into(), policy).unwrap();
+        let pad =
+            PcbCircularPad::new(NetId(2), TraceLayer(1), point(1, 1), 2.into(), policy).unwrap();
+        for (rule, comparisons, status) in [
+            (0, 5, ClearanceStatus::CertifiedClear),
+            (2, 1, ClearanceStatus::ClearanceViolation),
+        ] {
+            dispatch_trace::reset();
+            let report = dispatch_trace::with_recording(|| {
+                check_circular_pad_obround_board_clearance(&pad, &board, &Real::from(rule), policy)
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(report.status, status);
+            assert_eq!(
+                trace.operation_count("hyperlimit", "compare_reals"),
+                comparisons
+            );
+            assert_eq!(trace.correlation_summary().approximation_events, 0);
         }
     }
 }

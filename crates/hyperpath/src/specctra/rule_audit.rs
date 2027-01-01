@@ -16,7 +16,7 @@ use crate::specctra::{
     SpecctraArcWireRecord, SpecctraImportError, SpecctraRouteRuleRecord, SpecctraRuleField,
     SpecctraTraceRecord, import_specctra_trace_record,
 };
-use crate::swept::{DiameterError, diameter_is_zero};
+use crate::swept::{DimensionError, dimension_is_zero};
 
 /// Kind of route item audited against retained Specctra route rules.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -224,7 +224,7 @@ pub enum SpecctraRouteRuleAuditError {
         /// Position within the selected slice.
         item_index: usize,
         /// Negative diameter or outstanding sign proof.
-        error: DiameterError,
+        error: DimensionError,
     },
     /// A negative minimum invalidates the rule set even if the rule matches no wire.
     NegativeRuleValue {
@@ -459,7 +459,7 @@ fn audit_item(
     rules: &[SpecctraRouteRuleRecord],
     policy: PredicatePolicy,
 ) -> Result<SpecctraRouteRuleItemAudit, SpecctraRouteRuleAuditError> {
-    diameter_is_zero(&width, policy).map_err(|error| SpecctraRouteRuleAuditError::RouteWidth {
+    dimension_is_zero(&width, policy).map_err(|error| SpecctraRouteRuleAuditError::RouteWidth {
         item_kind,
         item_index,
         error,

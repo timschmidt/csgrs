@@ -20,7 +20,7 @@ use crate::pcb::{NetId, PcbTrace, PcbViaStack, TraceLayer, ViaDrillIntent, ViaEr
 use crate::routing::{MeanderError, MeanderKeepout, MeanderObstacle, validate_meander_keepouts};
 use crate::segment::LinePathSegment;
 use crate::specctra_syntax::{Token, tokenize, write_atom};
-use crate::swept::{DiameterError, SweptLineSegment, WireWidth};
+use crate::swept::{DimensionError, SweptLineSegment, WireWidth};
 
 mod rule_audit;
 
@@ -480,7 +480,7 @@ pub enum SpecctraImportError {
     /// The full width of a straight or circular wire failed admission.
     Width(
         /// Certified negativity or an outstanding sign proof.
-        DiameterError,
+        DimensionError,
     ),
     /// The via failed a layer or diameter check.
     Via(
@@ -516,7 +516,7 @@ pub enum SpecctraParseError {
     /// The full width of a straight or circular wire failed admission.
     Width(
         /// Certified negativity or an outstanding sign proof.
-        DiameterError,
+        DimensionError,
     ),
     /// The via failed a layer or diameter check.
     Via(

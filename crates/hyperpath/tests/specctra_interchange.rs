@@ -85,7 +85,7 @@ fn arc_import_requires_a_certified_width_sign() {
             (
                 -hidden_positive(),
                 Some(SpecctraImportError::Width(
-                    hyperpath::DiameterError::Unresolved {
+                    hyperpath::DimensionError::Unresolved {
                         needed: hyperlimit::RefinementNeed::RealRefinement,
                         stage: hyperlimit::Escalation::Undecided,
                     },
@@ -94,7 +94,7 @@ fn arc_import_requires_a_certified_width_sign() {
             (
                 Real::from(-1),
                 Some(SpecctraImportError::Width(
-                    hyperpath::DiameterError::Negative,
+                    hyperpath::DimensionError::Negative,
                 )),
             ),
             (Real::zero(), None),
@@ -422,13 +422,13 @@ fn via_import_identifies_the_rejected_dimension() {
         assert_eq!(
             land,
             SpecctraImportError::Via(hyperpath::ViaError::Land(
-                hyperpath::DiameterError::Negative
+                hyperpath::DimensionError::Negative
             ))
         );
         assert_eq!(
             drill,
             SpecctraImportError::Via(hyperpath::ViaError::Drill(
-                hyperpath::DiameterError::Negative
+                hyperpath::DimensionError::Negative
             ))
         );
         assert_ne!(
@@ -595,7 +595,7 @@ fn rational_via_and_rule_dispatch() {
 #[test]
 fn admitted_width_survives_every_route_family() {
     use hyperpath::{
-        CubicBezier, DiameterError, LinePathSegment, PcbTrace, SpecctraRouteArc,
+        CubicBezier, DimensionError, LinePathSegment, PcbTrace, SpecctraRouteArc,
         SpecctraRouteBezier, WireWidth,
     };
     let tiny = -hidden_positive();
@@ -606,14 +606,14 @@ fn admitted_width_survives_every_route_family() {
     for policy in POLICIES {
         assert_eq!(
             WireWidth::new(tiny.clone(), policy),
-            Err(DiameterError::Unresolved {
+            Err(DimensionError::Unresolved {
                 needed: hyperlimit::RefinementNeed::RealRefinement,
                 stage: hyperlimit::Escalation::Undecided
             })
         );
         assert_eq!(
             WireWidth::new(-Real::one(), policy),
-            Err(DiameterError::Negative)
+            Err(DimensionError::Negative)
         );
         let net = NetId(3);
         let layer = TraceLayer(2);
@@ -733,7 +733,7 @@ fn rule_sign_location() {
 #[test]
 fn route_width_location() {
     use hyperpath::{
-        DiameterError, SpecctraRouteRuleAuditError, SpecctraRouteRuleItemKind,
+        DimensionError, SpecctraRouteRuleAuditError, SpecctraRouteRuleItemKind,
         audit_specctra_route_rule_widths,
     };
     for policy in POLICIES {
@@ -746,10 +746,10 @@ fn route_width_location() {
                 width: Real::one(),
             });
             for (value, error) in [
-                (-Real::one(), DiameterError::Negative),
+                (-Real::one(), DimensionError::Negative),
                 (
                     hidden_positive(),
-                    DiameterError::Unresolved {
+                    DimensionError::Unresolved {
                         needed: hyperlimit::RefinementNeed::RealRefinement,
                         stage: hyperlimit::Escalation::Undecided,
                     },

@@ -157,7 +157,7 @@ pub enum NegotiatedRouterError {
     /// The full width of a straight wire failed admission.
     WireWidth(
         /// Original sweep diameter failure.
-        hyperpath::DiameterError,
+        hyperpath::DimensionError,
     ),
     /// A via failed its layer or diameter checks.
     Via(

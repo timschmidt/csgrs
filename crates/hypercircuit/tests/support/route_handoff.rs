@@ -9,7 +9,7 @@ use hypercircuit::{
 use hyperlattice::Point2;
 use hyperlimit::{Escalation, PredicatePolicy, RefinementNeed};
 use hyperpath::{
-    ArcDirection, CubicBezier, DiameterError, ExplicitCircularArc, NetId, SpecctraRoute,
+    ArcDirection, CubicBezier, DimensionError, ExplicitCircularArc, NetId, SpecctraRoute,
 };
 
 /// A directed quarter circle and a cubic that share the point (2, 1).
@@ -38,10 +38,10 @@ fn curve_width_admission() {
     for segments in [vec![arc.clone()], vec![cubic.clone()], vec![arc, cubic]] {
         layout.routes[0].segments = segments;
         for (width, expected) in [
-            (-Real::one(), DiameterError::Negative),
+            (-Real::one(), DimensionError::Negative),
             (
                 symbolic_zero(),
-                DiameterError::Unresolved {
+                DimensionError::Unresolved {
                     needed: RefinementNeed::RealRefinement,
                     stage: Escalation::Undecided,
                 },
@@ -256,7 +256,7 @@ fn empty_route_checks_its_width_before_lowering() {
         SpecctraRoute::default()
     );
     route.width = -Real::one();
-    assert_eq!(route.to_hyperpath(NetId(7)), Err(DiameterError::Negative));
+    assert_eq!(route.to_hyperpath(NetId(7)), Err(DimensionError::Negative));
 }
 
 /// A path of many curved segments requires one certified width check.

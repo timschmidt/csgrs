@@ -1,4 +1,6 @@
 //! Check rounded footprints, sharp corners and exact disk limits.
+//! The first 18 bytes determine a valid rounding radius, an axial trace and
+//! disk controls. Shorter inputs return before any comparison.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]

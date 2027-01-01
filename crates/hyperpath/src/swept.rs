@@ -12,9 +12,11 @@ use hyperreal::{Real, RealExactSetFacts};
 
 use crate::segment::LinePathSegment;
 
-/// Failure to certify a disk diameter, including the full width of a swept path.
+/// Failure to certify a nonnegative length such as a board radius, drill
+/// diameter or full wire width. Zero is a valid dimension. Neither policy
+/// may admit a value on the strength of an approximate sign.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DiameterError {
+pub enum DimensionError {
     /// The value is strictly below zero.
     Negative,
     /// A sign proof is still required, even when terminal approximation is enabled.
@@ -26,31 +28,31 @@ pub enum DiameterError {
     },
 }
 
-impl std::fmt::Display for DiameterError {
+impl std::fmt::Display for DimensionError {
     /// Explain the failed guard without treating uncertainty as a negative value.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Negative => "diameter must be nonnegative",
-            Self::Unresolved { .. } => "diameter sign is unresolved",
+            Self::Negative => "dimension must be nonnegative",
+            Self::Unresolved { .. } => "dimension sign is unresolved",
         })
     }
 }
 
-impl std::error::Error for DiameterError {}
+impl std::error::Error for DimensionError {}
 
-/// Reject negative or undecided diameters and distinguish the zero limit from a positive disk.
-pub(crate) fn diameter_is_zero(
+/// Require a certified sign and distinguish zero from a positive radial dimension.
+pub(crate) fn dimension_is_zero(
     value: &Real,
     policy: PredicatePolicy,
-) -> Result<bool, DiameterError> {
+) -> Result<bool, DimensionError> {
     match classify_real_sign(value, policy.certified_only()) {
         PredicateOutcome::Decided {
             value: Sign::Negative,
             ..
-        } => Err(DiameterError::Negative),
+        } => Err(DimensionError::Negative),
         PredicateOutcome::Decided { value, .. } => Ok(value == Sign::Zero),
         PredicateOutcome::Unknown { needed, stage } => {
-            Err(DiameterError::Unresolved { needed, stage })
+            Err(DimensionError::Unresolved { needed, stage })
         }
     }
 }
@@ -69,8 +71,8 @@ pub struct WireWidth(
 impl WireWidth {
     /// Reject a negative or unproved diameter. Both policies require a
     /// certified sign, even when a terminal estimate would give zero.
-    pub fn new(value: Real, policy: PredicatePolicy) -> Result<Self, DiameterError> {
-        diameter_is_zero(&value, policy)?;
+    pub fn new(value: Real, policy: PredicatePolicy) -> Result<Self, DimensionError> {
+        dimension_is_zero(&value, policy)?;
         Ok(Self(value))
     }
 
@@ -129,7 +131,7 @@ impl SweptLineSegment {
         centerline: LinePathSegment,
         width: Real,
         policy: PredicatePolicy,
-    ) -> Result<Self, DiameterError> {
+    ) -> Result<Self, DimensionError> {
         Ok(WireWidth::new(width, policy)?.sweep(centerline))
     }
 

@@ -102,7 +102,7 @@ fn via_diameters_require_certified_nonnegative_values() {
                 policy,
             )
         };
-        let error = hyperpath::DiameterError::Unresolved {
+        let error = hyperpath::DimensionError::Unresolved {
             needed: hyperlimit::RefinementNeed::RealRefinement,
             stage: hyperlimit::Escalation::Undecided,
         };

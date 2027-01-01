@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Radial dimensions and capsule clearance (2026-12-31)
+
+Use `hyperpath::DimensionError` in place of `DiameterError` for sweep
+widths, circular pads, wire and via failures, Specctra and Hypercircuit
+route conversion. The same type now covers the radius passed to
+`PcbCircularBoardOutline::new` and the diameters passed to
+`PcbObroundBoardOutline::new` and `PcbObroundPad::new`. Replace string
+checks with `Negative` or `Unresolved { needed, stage }`. The latter
+retains the predicate's request for refinement and the stage it reached.
+
+An obround board check can now settle clearance when the closest point
+on the spine is undecided. An end disk can prove containment. A strict
+lower bound from the supporting line or spine box can prove a violation.
+Keep handling `ClearanceStatus::Unknown` when neither bound suffices.
+
 ## Directed offsets and circle contact (2026-12-31)
 
 Match `LineOffsetError::DegenerateSegment` in place of `UnknownDirection`

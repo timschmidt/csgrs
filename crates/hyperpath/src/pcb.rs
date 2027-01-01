@@ -26,7 +26,7 @@ use crate::pcb_shared::{
     segment_segment_distance_squared, update_minimum_distance,
 };
 use crate::segment::{Axis, LinePathSegment, real_sign_with_policy};
-use crate::swept::{DiameterError, SweptLineSegment, diameter_is_zero};
+use crate::swept::{DimensionError, SweptLineSegment, dimension_is_zero};
 
 mod drill_policy;
 mod rect_validation;
@@ -204,7 +204,8 @@ pub struct ViaDrillPolicyReport {
     pub annular_ring: Option<ViaAnnularRingReport>,
 }
 
-/// Coarse trace width class for routing schedule decisions.
+/// Sign class for a trace width or a retained PCB dimension.
+/// Disk and capsule constructors admit only certified zero or positive sizes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TraceWidthClass {
     /// Width is exactly zero.
@@ -213,6 +214,21 @@ pub enum TraceWidthClass {
     Positive,
     /// The classifier could not certify a sign within the supplied policy.
     Unknown,
+}
+
+impl TraceWidthClass {
+    /// Retain the certified class of a disk radius or diameter, including a
+    /// zero-size cross section. Preserve the sign failure for the constructor.
+    pub(crate) fn from_dimension(
+        value: &Real,
+        policy: PredicatePolicy,
+    ) -> Result<Self, DimensionError> {
+        Ok(if dimension_is_zero(value, policy)? {
+            Self::Zero
+        } else {
+            Self::Positive
+        })
+    }
 }
 
 /// Cached facts for one trace segment.
@@ -842,12 +858,12 @@ pub enum ViaError {
     /// The copper land could not be admitted.
     Land(
         /// Sign outcome for the full copper diameter.
-        DiameterError,
+        DimensionError,
     ),
     /// The hole could not be admitted, regardless of plating intent.
     Drill(
         /// Sign outcome for the full drill diameter.
-        DiameterError,
+        DimensionError,
     ),
 }
 
@@ -959,7 +975,7 @@ impl PcbViaStack {
         policy: PredicatePolicy,
     ) -> Result<Self, ViaError> {
         let mut via = Self::new(net, start_layer, end_layer, center, land_diameter, policy)?;
-        diameter_is_zero(&drill_diameter, policy).map_err(ViaError::Drill)?;
+        dimension_is_zero(&drill_diameter, policy).map_err(ViaError::Drill)?;
         via.drill_diameter = Some(drill_diameter);
         via.drill_intent = drill_intent;
         Ok(via)
@@ -1196,12 +1212,8 @@ impl PcbCircularPad {
         center: Point2,
         diameter: Real,
         policy: PredicatePolicy,
-    ) -> Result<Self, DiameterError> {
-        let diameter_class = if diameter_is_zero(&diameter, policy)? {
-            TraceWidthClass::Zero
-        } else {
-            TraceWidthClass::Positive
-        };
+    ) -> Result<Self, DimensionError> {
+        let diameter_class = TraceWidthClass::from_dimension(&diameter, policy)?;
         let facts = PcbPadFacts {
             exact: Real::exact_set_facts([&center.x, &center.y, &diameter]),
             diameter_class,

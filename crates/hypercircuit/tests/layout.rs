@@ -235,7 +235,7 @@ fn representative_board_validates_and_lowers_routes_to_hyperpath() {
 #[test]
 fn route_and_via_lowering_retain_the_constructor_failure() {
     use hypercircuit::{NegotiatedRouterError, RoutingAdapterError, TscircuitRoutingError};
-    use hyperpath::{DiameterError, ViaError};
+    use hyperpath::{DimensionError, ViaError};
     use std::error::Error;
 
     let (_, mut layout) = fixture();
@@ -243,11 +243,11 @@ fn route_and_via_lowering_retain_the_constructor_failure() {
     let route = &mut layout.routes[0];
     route.width = Real::from(-1);
     let width = route.to_hyperpath(alias).unwrap_err();
-    assert_eq!(width, DiameterError::Negative);
+    assert_eq!(width, DimensionError::Negative);
     let via = &mut layout.vias[0];
     via.drill_diameter = Real::from(-1);
     let hole = via.to_hyperpath(alias).unwrap_err();
-    assert_eq!(hole, ViaError::Drill(DiameterError::Negative));
+    assert_eq!(hole, ViaError::Drill(DimensionError::Negative));
 
     let route_error = RoutingAdapterError::InvalidExistingRoute(route.id.clone(), width);
     let via_error = RoutingAdapterError::InvalidExistingVia(via.id.clone(), hole);
@@ -257,7 +257,7 @@ fn route_and_via_lowering_retain_the_constructor_failure() {
         &TscircuitRoutingError::WireWidth(width),
     ] {
         assert_eq!(
-            error.source().unwrap().downcast_ref::<DiameterError>(),
+            error.source().unwrap().downcast_ref::<DimensionError>(),
             Some(&width)
         );
     }
@@ -269,8 +269,8 @@ fn route_and_via_lowering_retain_the_constructor_failure() {
         let source = error.source().unwrap();
         assert_eq!(source.downcast_ref::<ViaError>(), Some(&hole));
         assert_eq!(
-            source.source().unwrap().downcast_ref::<DiameterError>(),
-            Some(&DiameterError::Negative)
+            source.source().unwrap().downcast_ref::<DimensionError>(),
+            Some(&DimensionError::Negative)
         );
     }
 }

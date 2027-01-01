@@ -8,14 +8,15 @@
 
 use std::cmp::Ordering;
 
-use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign, compare_reals};
+use hyperlimit::{Point2, PredicatePolicy, compare_reals};
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::pcb::{
     PadBoardClearanceReport, PcbCircularPad, PcbTrace, TraceClearanceReport, TraceWidthClass,
 };
+use crate::swept::DimensionError;
 
-use crate::pcb_shared::classify_radial_containment;
+use crate::pcb_shared::{classify_radial_containment, within_radial_limit};
 
 /// Cached facts for an exact circular PCB board outline.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,18 +49,13 @@ pub struct PcbCircularBoardOutline {
 impl PcbCircularBoardOutline {
     /// Admit a point board at zero radius and a closed disk at positive radius.
     /// Negative and unresolved radii return distinct errors under either policy.
+    /// [`DimensionError::Unresolved`] retains the requested refinement and stage.
     pub fn new(
         center: Point2,
         radius: Real,
         policy: PredicatePolicy,
-    ) -> Result<Self, &'static str> {
-        let policy = policy.certified_only();
-        let radius_class = match classify_real_sign(&radius, policy).value() {
-            Some(Sign::Negative) => return Err("circular board radius must be nonnegative"),
-            Some(Sign::Zero) => TraceWidthClass::Zero,
-            Some(Sign::Positive) => TraceWidthClass::Positive,
-            None => return Err("circular board radius sign is unresolved"),
-        };
+    ) -> Result<Self, DimensionError> {
+        let radius_class = TraceWidthClass::from_dimension(&radius, policy)?;
         let facts = PcbCircularBoardOutlineFacts {
             exact: Real::exact_set_facts([&center.x, &center.y, &radius]),
             radius_class,
@@ -116,8 +112,9 @@ pub fn check_trace_circular_board_clearance(
         trace.swept().width().clone() + required_clearance.clone() * Real::from(2);
     let status = classify_radial_containment(
         board.radius().clone() * Real::from(2) - required_doubled,
-        std::iter::once(first).chain(second).map(Some),
+        std::iter::once(first).chain(second),
         policy,
+        within_radial_limit,
     );
     TraceClearanceReport {
         status,
@@ -144,8 +141,9 @@ pub fn check_circular_pad_circular_board_clearance(
     let required_doubled = pad.diameter().clone() + required_clearance.clone() * Real::from(2);
     let status = classify_radial_containment(
         board.radius().clone() * Real::from(2) - required_doubled,
-        [Some(center_distance_squared)],
+        [center_distance_squared],
         policy,
+        within_radial_limit,
     );
     PadBoardClearanceReport {
         status,

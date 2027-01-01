@@ -1,4 +1,6 @@
 //! Check exact rotated footprints and their axis-aligned specialization.
+//! An 18-byte prefix selects one of eight exact unit directions, a trace
+//! and a rectangle. Shorter inputs return before geometry construction.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
