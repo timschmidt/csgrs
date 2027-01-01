@@ -319,6 +319,7 @@ pub struct ExplicitCircularArcFacts {
     /// Comparison of the squared chord with zero used to distinguish a full turn.
     pub chord_order: PredicateOutcome<Ordering>,
     /// Sweep selected from the chord decision and the structural radial cross sign.
+    /// Membership and length can refine an unknown sign without modifying this snapshot.
     pub sweep_class: ExplicitArcSweepClass,
     /// Whether the chord comparison selected coincident endpoints under the construction policy.
     pub known_full_circle: bool,
@@ -612,7 +613,11 @@ impl ExplicitCircularArc {
             None => return Err(CircularArcError::PredicateUnresolved),
         };
         let (radial_dot, radial_cross) = radial_dot_cross(&center, &start, &end);
-        let sweep_class = classify_explicit_sweep(&radial_cross, known_full_circle, direction);
+        let sweep_class = if known_full_circle {
+            ExplicitArcSweepClass::FullCircle
+        } else {
+            classify_explicit_sweep(radial_cross.structural_facts().sign, direction)
+        };
         let facts = ExplicitCircularArcFacts {
             exact: Real::exact_set_facts([
                 &center.x, &center.y, &radius, &start.x, &start.y, &end.x, &end.y,
@@ -732,21 +737,40 @@ impl ExplicitCircularArc {
         ))
     }
 
-    /// Return the arc length when the endpoints and sweep are certified and the scalar expression is available.
+    /// Resolve the turn of a certified arc on demand. Only a missing
+    /// structural sign needs a predicate on the retained radial cross.
+    /// The caller must first check the endpoint and chord decisions.
+    /// Neither policy permits an approximate sign for sweep selection.
+    pub(crate) fn resolved_sweep_class(&self, policy: PredicatePolicy) -> ExplicitArcSweepClass {
+        if self.facts.sweep_class != ExplicitArcSweepClass::Unknown {
+            return self.facts.sweep_class;
+        }
+        let sign = classify_real_sign(&self.facts.radial_cross, policy.certified_only())
+            .value()
+            .map(|sign| match sign {
+                Sign::Positive => RealSign::Positive,
+                Sign::Negative => RealSign::Negative,
+                Sign::Zero => RealSign::Zero,
+            });
+        classify_explicit_sweep(sign, self.direction)
+    }
+
+    /// Return the exact arc length if the endpoints and chord were certified,
+    /// strict sweep selection succeeds and the scalar expression is available.
+    /// A missing structural sign triggers a certified radial cross test.
     ///
     /// Full circles and half turns have exact symbolic lengths `2*pi*r` and
     /// `pi*r`. Minor and major non-cardinal arcs use the retained radial dot
     /// product to build the analytic central angle `acos(dot / r^2)` or its
-    /// complement `2*pi - acos(dot / r^2)`. The angle remains a symbolic
-    /// `Real`, not an approximate primitive float. This follows Yap's exact
-    /// construction discipline: preserve the curve equation and certify the
-    /// metric expression from retained facts, reporting `None` if the exact
-    /// division or inverse-trig domain cannot be represented.
+    /// complement `2*pi - acos(dot / r^2)`. If the arccosine exhausts
+    /// refinement, try the same principal angle as `atan2(|cross|, dot)`.
+    /// Both products use the retained radial vectors. Return `None` when
+    /// the required division, angle or sweep decision remains unavailable.
     pub fn certified_sweep_length(&self) -> Option<Real> {
         if !self.facts.has_certified_endpoints() {
             return None;
         }
-        match self.facts.sweep_class {
+        match self.resolved_sweep_class(PredicatePolicy::STRICT) {
             ExplicitArcSweepClass::FullCircle => {
                 Some(self.radius.clone() * Real::pi() * Real::from(2))
             }
@@ -764,7 +788,9 @@ impl ExplicitCircularArc {
 
     /// Classify a point against the closed sweep using only certified decisions.
     ///
-    /// No trigonometric angle is evaluated. For minor arcs the point must lie
+    /// After circle incidence, refine a missing radial cross sign under
+    /// the certified part of the supplied policy. An unresolved turn
+    /// leaves membership unknown. For minor arcs the point must lie
     /// on or inside both directed half-planes. The cross products from
     /// start to point and point to end must be nonnegative after reversing
     /// their signs for clockwise traversal. For major arcs the complementary minor wedge is
@@ -794,7 +820,7 @@ impl ExplicitCircularArc {
             None => return ExplicitArcPointClassification::Unknown,
         }
 
-        match self.facts.sweep_class {
+        match self.resolved_sweep_class(policy) {
             ExplicitArcSweepClass::FullCircle => ExplicitArcPointClassification::OnArc,
             ExplicitArcSweepClass::Unknown => ExplicitArcPointClassification::Unknown,
             ExplicitArcSweepClass::LessThanHalfTurn => {
@@ -1724,12 +1750,22 @@ fn radial_dot_cross(center: &Point2, start: &Point2, end: &Point2) -> (Real, Rea
     (dot, cross)
 }
 
-/// Form the principal central angle as the arccosine of the radial dot product divided by the squared radius.
+/// Use the normalized dot first. Near a half turn its distance from
+/// −1 can be quadratic in the angular gap. If that domain check exhausts
+/// refinement, the unsigned determinant and dot still select the same
+/// principal angle in [0, π] without squaring the gap.
 fn explicit_arc_minor_angle(arc: &ExplicitCircularArc) -> Option<Real> {
-    (arc.facts.radial_dot.clone() / arc.facts.radius_squared.clone())
-        .ok()?
-        .acos()
-        .ok()
+    let cosine = (arc.facts.radial_dot.clone() / arc.facts.radius_squared.clone()).ok()?;
+    match cosine.acos() {
+        Ok(angle) => Some(angle),
+        Err(hyperreal::Problem::Exhausted) => arc
+            .facts
+            .radial_cross
+            .abs()
+            .try_atan2(arc.facts.radial_dot.clone())
+            .ok(),
+        Err(_) => None,
+    }
 }
 
 /// Order two radial vectors by their determinant sign adjusted for traversal direction.
@@ -1762,16 +1798,13 @@ fn is_positive(ordering: Ordering) -> bool {
     ordering == Ordering::Greater
 }
 
-/// Select a full turn for coincident ends. Otherwise classify the oriented structural cross sign, leaving an unavailable sign unresolved.
+/// Classify a nonzero chord from the structural or certified sign of
+/// the radial determinant. Clockwise traversal reverses its orientation.
 fn classify_explicit_sweep(
-    radial_cross: &Real,
-    known_full_circle: bool,
+    sign: Option<RealSign>,
     direction: ArcDirection,
 ) -> ExplicitArcSweepClass {
-    if known_full_circle {
-        return ExplicitArcSweepClass::FullCircle;
-    }
-    match (radial_cross.structural_facts().sign, direction) {
+    match (sign, direction) {
         (Some(RealSign::Zero), _) => ExplicitArcSweepClass::HalfTurn,
         (Some(RealSign::Positive), ArcDirection::Ccw)
         | (Some(RealSign::Negative), ArcDirection::Cw) => ExplicitArcSweepClass::LessThanHalfTurn,

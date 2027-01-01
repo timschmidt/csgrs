@@ -2080,7 +2080,9 @@ fn midpoint_between(left: &Point2, right: &Point2) -> Option<Point2> {
 
 /// Construct an exact interior witness for an explicit circular-arc fragment.
 ///
-/// Half-turns use an exact radial quarter-turn. Minor and major arcs use the
+/// Resolve any missing radial sign before selecting a bisector. An
+/// unresolved sweep gives no witness. Half-turns use an exact radial
+/// quarter-turn. Minor and major arcs use the
 /// symbolic radial bisector `r * (u + v) / |u + v|`, with major arcs taking the
 /// antipodal bisector of the complementary minor sweep. The candidate is still
 /// accepted only after [`ExplicitCircularArc::classify_point`] replays the
@@ -2091,7 +2093,8 @@ fn arc_midpoint_candidate(
     policy: PredicatePolicy,
 ) -> Option<Point2> {
     let arc = &fragment.arc;
-    match arc.facts().sweep_class {
+    let sweep = arc.resolved_sweep_class(policy);
+    match sweep {
         ExplicitArcSweepClass::FullCircle => {}
         ExplicitArcSweepClass::HalfTurn => {
             let radial_x = arc.start().x.clone() - arc.center().x.clone();
@@ -2125,7 +2128,7 @@ fn arc_midpoint_candidate(
             let norm_squared = sum_x.clone() * sum_x.clone() + sum_y.clone() * sum_y.clone();
             let norm = norm_squared.sqrt().ok()?;
             let scale = (arc.radius().clone() / norm).ok()?;
-            let sign = match arc.facts().sweep_class {
+            let sign = match sweep {
                 ExplicitArcSweepClass::LessThanHalfTurn => Real::one(),
                 ExplicitArcSweepClass::GreaterThanHalfTurn => -Real::one(),
                 ExplicitArcSweepClass::FullCircle

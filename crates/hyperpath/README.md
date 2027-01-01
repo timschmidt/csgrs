@@ -141,7 +141,11 @@ them carry no import provenance.
 
 - `arrange_line_segments`, `arrange_explicit_arcs`, and
   `arrange_line_segments_with_explicit_arcs` produce retained event,
-  breakpoint, fragment, half-edge, and cell-graph reports.
+  breakpoint, fragment, half-edge, and cell-graph reports. For explicit
+  arcs, membership and length can resolve a missing structural turn sign.
+  These three schedulers require signed area decisions for face walks.
+  A failed split reports the source and constructor error
+  when segment bounds or an arc cannot be reconstructed.
 - Line/Bézier intersection functions cover quadratic, cubic, and rational
   quadratic carriers, including axis-aligned specialized routes and algebraic
   breakpoint evidence.

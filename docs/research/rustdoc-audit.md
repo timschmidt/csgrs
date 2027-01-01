@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,603 Rust files match explicit versions and 2,077
+At this checkpoint 1,607 Rust files match explicit versions and 2,073
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66849,7 +66849,7 @@ continue Hypertri shape and certainty handling through location, flips
 and edits. Trace the proofs supplied to the collinearity index from
 surface arrangement. Check closest-point constructions, SDF cell
 composition and how predicate-only reports project scalar failures.
-After [capsule board containment](rustdoc-audit.part-6.md#capsule-board-containment-31-december-2026),
+After [arc incidence and split diagnostics](rustdoc-audit.part-6.md#arc-incidence-and-split-diagnostics-31-december-2026),
 check where missing input signs hide independent rejection proofs in
 feed and schedule APIs. Trace any other deep, input-sized expression
 sums through the end of their lifetimes. Follow remaining sweep length,

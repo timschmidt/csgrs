@@ -640,3 +640,112 @@ fn unresolved_common_support_cannot_prove_internal_tangency() {
         }
     }
 }
+
+/// The radius-five rays have cross product 4√7 − 3√18 < 0 since
+/// 112 < 162. The short clockwise sweep stays in the first quadrant.
+/// Its complement contains the west pole. Both include both endpoints.
+#[test]
+fn algebraic_sweep_incidence_survives_missing_structural_sign() {
+    use hyperpath::{ExplicitArcPointClassification as Location, ExplicitArcSweepClass};
+    use hyperreal::Real;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let arcs = [ArcDirection::Cw, ArcDirection::Ccw].map(|direction| {
+            ExplicitCircularArc::new(
+                p(0, 0),
+                5.into(),
+                Point2::new(
+                    Real::from(7).sqrt().unwrap(),
+                    Real::from(18).sqrt().unwrap(),
+                ),
+                p(3, 4),
+                direction,
+                policy,
+            )
+            .unwrap()
+        });
+        for arc in &arcs {
+            assert!(arc.facts().has_certified_endpoints());
+            assert_eq!(arc.facts().sweep_class, ExplicitArcSweepClass::Unknown);
+            assert_eq!(arc.classify_point(arc.start(), policy), Location::OnArc);
+            assert_eq!(arc.classify_point(arc.end(), policy), Location::OnArc);
+            assert_eq!(arc.classify_point(&p(0, 0), policy), Location::OffCircle);
+            assert_eq!(
+                arc.classify_point(&p(-5, 0), policy),
+                if arc.direction() == ArcDirection::Cw {
+                    Location::OnCircleOutsideSweep
+                } else {
+                    Location::OnArc
+                }
+            );
+            assert!(arc.certified_sweep_length().is_some());
+        }
+        let report = hyperpath::arrange_explicit_arcs(&arcs, policy).unwrap();
+        assert_eq!(report.fragments.len(), 2);
+        assert_eq!(report.cell_graph.vertices.len(), 2);
+        assert_eq!(report.cell_graph.edges.len(), 2);
+        assert_eq!(report.cell_graph.faces.len(), 2);
+        assert!(report.cell_graph.unresolved_walks.is_empty());
+        for face in &report.cell_graph.faces {
+            assert_eq!(face.half_edges.len(), 2);
+        }
+        assert_eq!(report.events[0].points.len(), 2);
+        assert_eq!(report.events[0].points[0], *arcs[0].start());
+        assert_eq!(report.events[0].points[1], *arcs[0].end());
+        let replay = report
+            .fragments
+            .into_iter()
+            .map(|f| f.arc)
+            .collect::<Vec<_>>();
+        let mixed = arrange_line_segments_with_explicit_arcs(&[], &replay, policy).unwrap();
+        assert_eq!(mixed.cell_graph, report.cell_graph);
+    }
+}
+
+/// Moving a first-quadrant unit radial to larger x² decreases its angle.
+/// Negating it puts the new ray just short of a counterclockwise half turn.
+/// The angular gap is first order in 2⁻²⁰⁴⁸ while the cosine gap is quadratic.
+#[test]
+fn nearly_antipodal_lengths_straddle_pi() {
+    use hyperpath::{ExplicitArcPointClassification as Location, ExplicitArcSweepClass};
+    use hyperreal::Real;
+    use std::cmp::Ordering;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (direction, order, west) in [
+            (ArcDirection::Ccw, Ordering::Less, Location::OnArc),
+            (
+                ArcDirection::Cw,
+                Ordering::Greater,
+                Location::OnCircleOutsideSweep,
+            ),
+        ] {
+            let unit = |x2: Real| {
+                Point2::new(
+                    x2.clone().sqrt().unwrap(),
+                    (Real::one() - x2).sqrt().unwrap(),
+                )
+            };
+            let x2: Real = "0.500001".parse().unwrap();
+            let near = unit(x2.clone() + Real::from(2).powi_i64(-2048).unwrap());
+            let arc = ExplicitCircularArc::new(
+                p(0, 0),
+                1.into(),
+                unit(x2),
+                Point2::new(-near.x, -near.y),
+                direction,
+                policy,
+            )
+            .unwrap();
+            assert!(arc.facts().has_certified_endpoints());
+            assert_eq!(arc.facts().sweep_class, ExplicitArcSweepClass::Unknown);
+            let length = arc.certified_sweep_length().unwrap();
+            assert_eq!(
+                hyperlimit::compare_reals(&length, &Real::pi(), policy.certified_only()).value(),
+                Some(order)
+            );
+            assert_eq!(arc.classify_point(&p(0, 0), policy), Location::OffCircle);
+            assert_eq!(arc.classify_point(&p(-1, 0), policy), west);
+            assert_eq!(arc.classify_point(arc.start(), policy), Location::OnArc);
+            assert_eq!(arc.classify_point(arc.end(), policy), Location::OnArc);
+        }
+    }
+}

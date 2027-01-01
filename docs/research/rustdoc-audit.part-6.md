@@ -24078,3 +24078,100 @@ digest `a75844cb01f1b6129dc516ba3505ce660e93ed02c9e3afaeca91963298b6688f`).
 - Whole-file SHA-256 `crates/hyperpath/tests/via_fabrication_certainty.rs` `7117a46aac0cb2ed4355109361bc47bb9a239133bafe08e722d85120f4446e3c`
 - Whole-file SHA-256 `crates/hypercircuit/src/routing.rs` `c28e39dd3c9546da2a79dce31534f92f898bc3d163b87712549bdef3ab298f29`
 - Whole-file SHA-256 `crates/hypercircuit/tests/support/route_handoff.rs` `c887b8c1d19a74afd36a5cf5cb11d2fa1bfd2f070e4aa8802ea3b0e5ec68fbf4`
+
+## Arc incidence and split diagnostics (31 December 2026)
+
+Reviewed Hyperpath's line and explicit arc arrangements, their private
+breakpoint tests, the contact allocation harness and the isolated
+quadratic dispatch test. Refreshed the circular carrier and line/arc
+contact records from [directed offsets](#directed-offsets-and-circle-contact-31-december-2026)
+against their changes. Checked the midpoint, walk modes and area
+consumers in `curve_cell.rs`. That file still needs a full review.
+Hyperpath owns the closed sweep, splitting and cell contracts.
+Hyperlimit owns sign decisions and Hyperreal owns angle construction
+(P4, P6, P8–P11, P30, P35–P37). See [the migration](../MIGRATIONS.md#hyperpath-arc-sweeps-and-split-errors-2026-12-31).
+
+At `9e24cc353` an arc from (√7, √18) to (3, 4) on the origin's
+radius-five circle could not classify its own start. Both endpoints
+and their distinctness were certified. The determinant is negative
+because 16 × 7 < 9 × 18. The structural sign was missing.
+
+- Keep construction's structural snapshot. Membership after circle
+  incidence, length and the cell bisector can refine an unknown turn
+  with a certified sign. Terminal endpoint evidence remains ineligible.
+  The two directed sweeps agree at the endpoints and disagree at the
+  west pole. They form two edges and two directed face walks. The
+  fragments replay through the mixed scheduler with the same graph.
+- For unit rays with x² = 0.500001 and 0.500001 + 2⁻²⁰⁴⁸, negating
+  the second ray puts its CCW angle just below π. The parent returned
+  no length. When arccosine exhausts refinement, use the checked
+  angle of (dot, |cross|). Both components share a positive radius
+  squared factor. The principal angle lies in [0, π]. Taking its
+  complement for the long sweep puts the two lengths on opposite
+  sides of π under both policies. The separate dispatch probe saw one
+  atan2 path and no approximation events per direction and policy.
+- Private reconstruction tests supplied distinct points with one
+  unresolved coordinate order and a deliberately invalid arc cut.
+  The parent reported point identity or a bare fragment failure.
+  Segment bounds now retain the overlap pair or split source. Prefix,
+  adjacent and closing arcs retain the input arc. Both schedules
+  expose the constructor cause. These injected rows test propagation
+  independently of whether public predicates can produce them.
+- Checked positive projection denominators, overlap direction, seam
+  sorting, split provenance, angular order, twin linking and walk
+  cancellation. The line and circular entry points require area
+  decisions. The mixed conic option to retain undecided walks does
+  not apply here. Checked allocation refusals and retry for source,
+  visit, graph, inverse and solver tables, including equal-order
+  blockers and preservation of root indices. Matching layouts can
+  coincide, so the allocator alone cannot identify a call site.
+- The unit-weight conic and polynomial have x = 16t − 8 and
+  y = 32t(1 − t). Both reports must retain visits at 0 and 1 on
+  the chord and 1/4 and 3/4 at y = 6, in curve order against the
+  reversed line. Witness checks follow the original dispatch counts
+  of 179/143 and 218/174. The separate line and circle probe retained
+  its complete dispatch tables under both policies.
+
+An external caller checked 120 unit arcs at three initial x² values,
+five perturbations, both signs, directions and policies. All lengths,
+endpoint and west-pole checks succeeded. The initial probe expected
+every comparison with π to decide at the standard floor. For the 24
+cases at 2⁻⁵¹² it remained undecided. The follow-up recorded those
+outcomes and independently required the expected sign of length minus
+π to a floor of −4,200 on all cases. No policy changed. See
+[the measurements](feature-tradeoffs.md#arc-incidence-and-split-diagnostics-31-december-2026).
+
+Passed 825 all-feature Hyperpath tests including doctests, 278 selected
+default tests and 303 each on Rust 1.95 and WASI. Passed formatting,
+Hyperpath all-target Clippy, private docs, README tests, basic and
+schedule examples and 196 benchmark smoke cases. After the face-walk
+prose correction repeated 73 affected tests, 14 doctests, Clippy and
+private docs. Passed 181 Hypercircuit tests including curved routing
+and preview, affected Clippy and private docs, and 42 HyperDRC tests.
+Four arrangement fuzz binaries passed Clippy and replayed 256 fixed
+inputs each. Debug drivers reported missing sanitizer hooks. No
+sanitizer or coverage-guided claim. Full workflows were waived.
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived observations. No new upstream run or finding.
+
+Nightly checks covered 1,390 private and 602 public Hyperpath pages,
+1,322 fields, 1,270 private and 1,095 public derived methods, 779
+expanded unit and integration tests, five atlas tests, the benchmark,
+schedule example and 22 fuzz binaries. The hidden unit build still has
+69 generated Eq methods without direct prose. Verified the supplementary
+notes separately. Of 107,017 parsed declarations, 105,008 had literal
+docs, 2,006 resolved to inner modules and three to included READMEs.
+All 1,303 block-local declarations and 115 integration digests passed.
+Whole-file records cover 110 of 120 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-incidence-20261231` at
+`e1484631593e1f23c8c63fb7be6ac257d2bbc127` retains
+`docs/evidence/2026-12-31-incidence` (135 files, 650,518 bytes,
+digest `8c1dbac5c4703f24ec5ae194f4a311403348b56a4e02e83e7750434069582caf`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/arrangement.rs` `06aa45542924128651ce4d186068f2cc5f75cc26b80a6b429a538ffd958f97da`
+- Whole-file SHA-256 `crates/hyperpath/src/arrangement/tests.rs` `faf4fe5f04d3fa6c3742f037a5459ae01bfa1461d7e0ec8eed084b9b08379e3a`
+- Whole-file SHA-256 `crates/hyperpath/tests/contact_storage.rs` `d298c2684c50a19c410fa0f4e912bb906f74a924aecd7f0450fe02aa35b8ebca`
+- Whole-file SHA-256 `crates/hyperpath/tests/quadratic_dispatch.rs` `c083cc2d9dc45ad457442c5cfb10bc4161269f306b7360205e723ef4d45385a8`
+- Whole-file SHA-256 `crates/hyperpath/src/arc.rs` `2adac4728ff347477d98e1fe90dbea2364c6c7b32a40680d915685166f42e879`
+- Whole-file SHA-256 `crates/hyperpath/tests/line_arc_contact.rs` `6c77339ce3dab695cfca6fcc28c9fdb059beb5e91742996621c8313a1a9db93c`

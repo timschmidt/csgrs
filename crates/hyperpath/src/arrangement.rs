@@ -1,4 +1,4 @@
-//! Retained exact arrangement cleanup for line path sets.
+//! Retained exact arrangement for line segments and directed circular arcs.
 //!
 //! Split closed line segments and directed circular arcs at their pairwise
 //! intersections. Each fragment retains its input index and endpoint
@@ -8,7 +8,8 @@
 //! Each entry point visits every relevant unordered same-family pair. The
 //! mixed entry point also visits every line/arc pair. Both policies require
 //! certified pair classification and witness ordering before publishing a
-//! graph. Pair enumeration takes quadratic work before splitting. Output
+//! graph. A missing face integral or undecided area sign stops the schedule.
+//! Pair enumeration takes quadratic work before splitting. Output
 //! storage includes an event even for each disjoint pair, plus the split
 //! witnesses, fragments and graph.
 
@@ -22,7 +23,7 @@ use hyperlimit::{
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::arc::{
-    ArcDirection, ExplicitArcArrangementClass, ExplicitArcArrangementReport,
+    ArcDirection, CircularArcError, ExplicitArcArrangementClass, ExplicitArcArrangementReport,
     ExplicitArcIntersectionClass, ExplicitArcPointClassification, ExplicitCircularArc,
     LineExplicitArcIntersectionClass,
 };
@@ -31,7 +32,7 @@ use crate::curve_cell::{
     build_explicit_arc_cell_graph, build_line_arc_cell_graph, fragment_buffer,
     push_arrangement_entry, retain_sources,
 };
-use crate::segment::LinePathSegment;
+use crate::segment::{LinePathSegment, LinePathSegmentError};
 
 /// Errors that prevent line arrangement cleanup from producing trusted splits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -129,8 +130,29 @@ pub enum LineArrangementError {
         /// Index of an edge on the affected face walk.
         edge: usize,
     },
-    /// A retained explicit sub-arc could not be reconstructed from certified endpoints.
-    ArcFragmentConstruction,
+    /// The endpoints of a positive overlap could not be ordered in both coordinates.
+    OverlapConstruction {
+        /// Segment whose traversal orients the shared interval.
+        first: usize,
+        /// Other segment covering the interval.
+        second: usize,
+        /// Failed construction of the overlap segment's bounds.
+        source: LinePathSegmentError,
+    },
+    /// A split interval passed parameter ordering but failed segment construction.
+    LineFragmentConstruction {
+        /// Input segment containing the interval.
+        segment: usize,
+        /// Failed construction of the fragment's coordinate bounds.
+        source: LinePathSegmentError,
+    },
+    /// A prefix used for split ordering or a retained sub-arc failed construction.
+    ArcFragmentConstruction {
+        /// Input arc containing the proposed sweep.
+        arc: usize,
+        /// Radius, incidence or chord decision that blocked construction.
+        source: CircularArcError,
+    },
     /// A line or line/arc arrangement could not reserve storage for sources,
     /// visits, events, fragments or the cell graph. Includes layout overflow.
     /// Retry the original inputs with more storage.
@@ -186,18 +208,33 @@ impl std::fmt::Display for LineArrangementError {
             Self::UndecidableCellArea { edge } => {
                 write!(f, "undecided area of face at edge {edge}")
             }
-            Self::ArcFragmentConstruction => f.write_str("could not reconstruct an arc fragment"),
+            Self::OverlapConstruction {
+                first,
+                second,
+                source,
+            } => {
+                write!(f, "overlap of segments {first}, {second}: {source}")
+            }
+            Self::LineFragmentConstruction { segment, source } => {
+                write!(f, "fragment of segment {segment}: {source}")
+            }
+            Self::ArcFragmentConstruction { arc, source } => {
+                write!(f, "fragment of arc {arc}: {source}")
+            }
             Self::StorageUnavailable => f.write_str("arrangement storage unavailable"),
         }
     }
 }
 
 impl std::error::Error for LineArrangementError {
-    /// Expose an unresolved line-pair predicate or a crossing's arithmetic failure.
+    /// Expose the original line-pair predicate, scalar or constructor failure.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::UndecidableLinePair { refinement, .. } => Some(refinement),
             Self::LineIntersectionScalar { source, .. } => Some(source),
+            Self::OverlapConstruction { source, .. }
+            | Self::LineFragmentConstruction { source, .. } => Some(source),
+            Self::ArcFragmentConstruction { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -245,11 +282,33 @@ pub enum ExplicitArcArrangementError {
         /// Index of an edge on the affected face walk.
         edge: usize,
     },
-    /// A retained explicit sub-arc could not be reconstructed from certified endpoints.
-    FragmentConstruction,
+    /// A directed prefix or output fragment failed reconstruction.
+    FragmentConstruction {
+        /// Index in the original arc slice, including the closing interval of a full turn.
+        arc: usize,
+        /// Original failure from the circular arc constructor.
+        source: CircularArcError,
+    },
     /// An arc subdivision or curved cell graph buffer could not be reserved.
     /// Retry the original inputs with more storage.
     StorageUnavailable,
+}
+
+impl std::fmt::Display for ExplicitArcArrangementError {
+    /// Use the same source indices and diagnostics as the mixed scheduler.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&line_arc_error_from_arc_error(*self), f)
+    }
+}
+
+impl std::error::Error for ExplicitArcArrangementError {
+    /// Return the constructor failure for a prefix or retained fragment.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::FragmentConstruction { source, .. } => Some(source),
+            _ => None,
+        }
+    }
 }
 
 /// Exact event class for one retained line segment against one explicit arc.
@@ -520,15 +579,12 @@ pub struct LineArcArrangementReport {
 /// scheduler. Different-circle tangent/secant events contribute exact point
 /// witnesses from the retained radical-axis/tangent construction. Same-circle
 /// positive overlaps contribute the endpoints that delimit the shared sweep.
-/// Breakpoint ordering is accepted only for non-full explicit arcs and is
-/// certified by exact sub-arc containment predicates. Full circles use their
-/// retained start point as a branch cut and sort by exact oriented half-turn
-/// and cross-product predicates, rather than by sampled angles. The cell graph
-/// then orders half-edges from exact tangents and computes nonzero face walks
-/// by Green-integral circular-arc area terms. This follows Yap, "Towards Exact
-/// Geometric Computation," *Computational Geometry* 7.1-2 (1997), and the CGAL
-/// circular-arc arrangement split between exact curve objects and exact
-/// topology predicates.
+/// Non-full arcs order visits by endpoint identity and directed prefix
+/// containment. Full circles use the retained start point as a branch
+/// cut and sort by directed half-turn and cross-product predicates.
+/// The cell graph orders outgoing branches and requires a signed area
+/// decision for every nontrivial walk. Zero-area walks add no face.
+/// Loop containment can still be uncertain after the areas are known.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExplicitArcSetArrangementReport {
     /// Retained input explicit arcs.
@@ -557,7 +613,8 @@ pub struct ExplicitArcSetArrangementReport {
 /// A proved zero length, failed incidence or unresolved pair, ordering,
 /// equality or area decision stops the arrangement. A line-pair classification
 /// or determinant refusal retains the kernel request. A failed scalar operation
-/// or missing witness has its own diagnostic. A refused reservation
+/// or missing witness has its own diagnostic. Overlap and fragment bounds
+/// failures retain the source indices and constructor error. A refused reservation
 /// for sources, events, splits or graph lists returns
 /// [`LineArrangementError::StorageUnavailable`] without a partial report.
 /// This does not bound total memory or cover stable sort scratch, scalar
@@ -609,7 +666,10 @@ pub fn arrange_line_segments(
 /// fragments use exact segment parameters; arc fragments use the same exact
 /// sweep-order predicates as [`arrange_explicit_arcs`], including retained
 /// branch-cut ordering for full circles. A failed pair decision returns both
-/// input indices in the corresponding arrangement error.
+/// input indices in the corresponding arrangement error. Construction
+/// errors retain the source index or overlap pair and the constructor's
+/// diagnostic. An unavailable area integral or unresolved area sign returns
+/// [`LineArrangementError::UndecidableCellArea`].
 /// Refused reservations for either family's splits, pair events,
 /// retained sources or the curved graph return
 /// [`LineArrangementError::StorageUnavailable`]. The same limitations
@@ -698,6 +758,9 @@ pub fn arrange_line_segments_with_explicit_arcs(
 /// Full-circle arcs use the retained coincident start/end point as a branch
 /// cut. Non-full arcs keep their authored direction and all arcs are split
 /// only at exact witnesses certified by existing arc/arc predicates.
+/// A prefix or fragment construction failure identifies the input arc
+/// and retains its constructor error. An unavailable integral or unresolved
+/// area sign returns [`ExplicitArcArrangementError::UndecidableCellArea`].
 /// A failed subdivision or graph reservation returns
 /// [`ExplicitArcArrangementError::StorageUnavailable`] without
 /// publishing a subset of the arcs. Predicate internals and scalar
@@ -909,8 +972,8 @@ fn line_arc_error_from_arc_error(error: ExplicitArcArrangementError) -> LineArra
             LineArrangementError::UndecidableCellArea { edge }
         }
         ExplicitArcArrangementError::StorageUnavailable => LineArrangementError::StorageUnavailable,
-        ExplicitArcArrangementError::FragmentConstruction => {
-            LineArrangementError::ArcFragmentConstruction
+        ExplicitArcArrangementError::FragmentConstruction { arc, source } => {
+            LineArrangementError::ArcFragmentConstruction { arc, source }
         }
     }
 }
@@ -1025,8 +1088,13 @@ fn classify_line_arrangement_event(
             add_breakpoint(breakpoints, first, a, end.clone(), policy)?;
             add_breakpoint(breakpoints, second, b, start.clone(), policy)?;
             add_breakpoint(breakpoints, second, b, end.clone(), policy)?;
-            let overlap = LinePathSegment::new(start, end, policy)
-                .map_err(|_| LineArrangementError::UndecidablePointEquality)?;
+            let overlap = LinePathSegment::new(start, end, policy).map_err(|source| {
+                LineArrangementError::OverlapConstruction {
+                    first,
+                    second,
+                    source,
+                }
+            })?;
             (None, Some(overlap))
         }
     };
@@ -1182,7 +1250,10 @@ fn compare_arc_breakpoints(
         arc.direction(),
         policy,
     )
-    .map_err(|_| ExplicitArcArrangementError::FragmentConstruction)?;
+    .map_err(|source| ExplicitArcArrangementError::FragmentConstruction {
+        arc: right.arc,
+        source,
+    })?;
     match prefix.classify_point(&left.point, policy) {
         ExplicitArcPointClassification::OnArc => Ok(Ordering::Less),
         ExplicitArcPointClassification::OnCircleOutsideSweep => Ok(Ordering::Greater),
@@ -1308,7 +1379,10 @@ fn build_arc_fragments(
                 source.direction(),
                 policy,
             )
-            .map_err(|_| ExplicitArcArrangementError::FragmentConstruction)?;
+            .map_err(|source| ExplicitArcArrangementError::FragmentConstruction {
+                arc: window[0].arc,
+                source,
+            })?;
             fragments.push(ExplicitArcArrangementFragment {
                 source_arc: window[0].arc,
                 start: window[0].clone(),
@@ -1328,7 +1402,10 @@ fn build_arc_fragments(
                 source.direction(),
                 policy,
             )
-            .map_err(|_| ExplicitArcArrangementError::FragmentConstruction)?;
+            .map_err(|source| ExplicitArcArrangementError::FragmentConstruction {
+                arc: first.arc,
+                source,
+            })?;
             fragments.push(ExplicitArcArrangementFragment {
                 source_arc: first.arc,
                 start: last.clone(),
@@ -1552,7 +1629,12 @@ fn build_fragments(
                     window[1].point.clone(),
                     policy,
                 )
-                .map_err(|_| LineArrangementError::UndecidablePointEquality)?,
+                .map_err(|source| {
+                    LineArrangementError::LineFragmentConstruction {
+                        segment: window[0].segment,
+                        source,
+                    }
+                })?,
             });
         }
     }

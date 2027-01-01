@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath arc sweeps and split errors (2026-12-31)
+
+Match `ExplicitArcArrangementError::FragmentConstruction { arc, source }`
+and `LineArrangementError::ArcFragmentConstruction { arc, source }` for
+failed prefix and fragment construction. Both expose the original
+`CircularArcError` through `Error::source`. Handle
+`LineArrangementError::OverlapConstruction { first, second, source }`
+and `LineFragmentConstruction { segment, source }` for failed segment
+bounds. These preserve `LinePathSegmentError`. Reserve
+`UndecidablePointEquality` for unresolved point identity.
+
+Use `classify_point` and `certified_sweep_length` to query explicit arcs.
+A cached `ExplicitArcSweepClass::Unknown` can still admit a certified
+decision when the radial determinant is refined. Terminal endpoint or
+chord decisions remain ineligible for exact arrangements.
+
 ## Radial dimensions and capsule clearance (2026-12-31)
 
 Use `hyperpath::DimensionError` in place of `DiameterError` for sweep

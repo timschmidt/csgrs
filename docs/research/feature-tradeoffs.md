@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Arc incidence and split diagnostics (31 December 2026)
+
+Keep [the certified sweep fallback and construction causes](rustdoc-audit.part-6.md#arc-incidence-and-split-diagnostics-31-december-2026).
+A missing structural sign now costs a certified cross sign query on
+demand. If arccosine exhausts refinement, the unsigned determinant
+and dot product provide another exact angle construction. The 120
+directed arcs in the external check took 1.82–2.02 s per debug process
+including certified comparisons down to a precision floor of −4,200.
+The parent failed on the original incidence and length examples.
+
+Ordinary splits of overlapping lines, a circle and a quadrant retained
+the dispatch rows of `9e24cc353` under both policies. Four alternating
+process pairs on Linux x86-64 took 104.90–107.20 ms before and
+103.75–104.55 ms after for ten repetitions per policy. Peak RSS was
+7,780 KiB on both revisions. Both error types remained 24 bytes.
+The line, arc and mixed results stayed at 384, 336 and 552 bytes.
+Library source grew by 118 lines, excluding tests. The development
+executable grew by 18,064 bytes, its `.text` by 11,648 bytes and the
+disassembly by 2,430 instruction lines. These observations do not
+establish a general speed change or a shipped artifact size.
+
 ### Capsule board containment (31 December 2026)
 
 Keep [the independent bounds and dimension errors](rustdoc-audit.part-6.md#capsule-board-containment-31-december-2026).

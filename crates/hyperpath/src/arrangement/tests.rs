@@ -108,3 +108,73 @@ fn unresolved_face_area_reports_the_edge() {
         Err(LineArrangementError::UndecidableCellArea { edge: 0 })
     );
 }
+
+/// Even with distinct endpoints, a segment needs both coordinate
+/// orders for its bounds. Keep the failing input row and constructor.
+#[test]
+fn fragment_error_preserves_line_bounds_cause() {
+    let cuts = vec![
+        LineArrangementBreakpoint {
+            segment: 7,
+            point: Point2::new(0.into(), 0.into()),
+            parameter_numerator: Real::zero(),
+            parameter_denominator: Real::one(),
+        },
+        LineArrangementBreakpoint {
+            segment: 7,
+            point: Point2::new(hidden_positive(), 1.into()),
+            parameter_numerator: Real::one(),
+            parameter_denominator: Real::one(),
+        },
+    ];
+    let error = build_fragments(&[cuts], PredicatePolicy::STRICT).unwrap_err();
+    let source = LinePathSegmentError::PredicateUnresolved;
+    assert_eq!(
+        error,
+        LineArrangementError::LineFragmentConstruction { segment: 7, source }
+    );
+    assert_eq!(
+        std::error::Error::source(&error).unwrap().downcast_ref(),
+        Some(&source)
+    );
+    assert!(error.to_string().contains("segment 7"));
+}
+
+/// Exercise the reconstruction boundary with an invalid cut. The arc
+/// constructor can disprove incidence and identify which endpoint failed.
+#[test]
+fn fragment_error_preserves_arc_incidence_cause() {
+    let seam = Point2::new(1.into(), 0.into());
+    let origin = Point2::new(0.into(), 0.into());
+    let circle = ExplicitCircularArc::new(
+        origin.clone(),
+        1.into(),
+        seam.clone(),
+        seam.clone(),
+        ArcDirection::Ccw,
+        PredicatePolicy::STRICT,
+    )
+    .unwrap();
+    let cuts = [seam, origin].map(|point| ExplicitArcArrangementBreakpoint { arc: 1, point });
+    let error = build_arc_fragments(
+        &[circle.clone(), circle],
+        &[cuts.to_vec()],
+        PredicatePolicy::STRICT,
+    )
+    .unwrap_err();
+    let mixed = line_arc_error_from_arc_error(error);
+    let source = CircularArcError::EndPointOffCircle;
+    assert_eq!(
+        error,
+        ExplicitArcArrangementError::FragmentConstruction { arc: 1, source }
+    );
+    assert_eq!(
+        mixed,
+        LineArrangementError::ArcFragmentConstruction { arc: 1, source }
+    );
+    assert_eq!(error.to_string(), mixed.to_string());
+    assert!(error.to_string().contains("arc 1"));
+    for diagnostic in [&error as &dyn std::error::Error, &mixed] {
+        assert_eq!(diagnostic.source().unwrap().downcast_ref(), Some(&source));
+    }
+}
