@@ -24685,3 +24685,78 @@ digest `4eaa04967ff0c64fe9b0be4ed144953507b4b68f0138578caa86b6ad52d4ed6a`).
 - Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/cubic.rs` `ce7fde203981c69ad72efb3cf535d0f9e503a464c84d74861e6d7261804f1acd`
 - Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/conic.rs` `8c60b08bb30853c3274d5884f003e81456561d365858266ca8e8a2b18ec0e5b0`
 - Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/mixed.rs` `3176e518ceaa090b19b196ba18f9fbcf80bfa6080312e4eb68d3b803d275c00c`
+
+## Tangents, speed and directed offsets (31 December 2026)
+
+Reviewed lines 193–1931 of `crates/hyperpath/tests/path_primitives.rs`
+on `df34a8848`, its shared fixtures and all five resulting modules.
+Hyperpath owns the curve values, directed joins, offsets and inverse
+length proposals. Hyperlimit supplies the comparison decisions and
+Hypersolve normalizes and certifies the residuals (P6, P8–P11, P35–P37).
+
+Moved 55 tests within one integration target. Exact libtest filters for
+these cases now need module prefixes. Compared all 450 original names,
+341 ordinary function bodies, fixture macros, generated block and saved
+seed at the split. After the split, reviewed nine strengthened bodies
+and two new tests. Production code and the generated case path stayed
+unchanged.
+
+- Check endpoint rejection before alignment, cross residual 15 and
+  the four G1 rows individually. The strict lower bound on the dot
+  product gives normalized residual −50 for aligned vectors and 50
+  for reversal.
+- At t = 1/3 check both coordinates and derivatives of ((1 − t)ⁿ, tⁿ)
+  for n = 4 and 5. Reversing the control polygon keeps the position
+  and negates the velocity at 2/3.
+- Check both inverse-length scales and retained targets. For the
+  generator (1 + t²) + i(t + t²), integrate the squared generator
+  and its squared norm separately. The endpoint is (5/6, 77/30).
+  Lengths at 1/2 and 1 are 107/160 and 29/10. The original 2/4 pair
+  survives replay at all three target lengths. A change of ±1/60
+  produces residual ±1. Both policies accept the span between the
+  horizontal and vertical segments. A separate rational calculation
+  checked the Bézier and PH constants.
+- Bound the major sweep using 0 < 7/25 < 1/2 for the cosine. Check
+  both secant points, the shared seam and empty contact evidence.
+  Consume both explicit offsets again and check the recovered midpoint.
+  At zero speed distinguish a zero-distance sample from a positive
+  offset requiring a direction.
+
+Disposable reports with a negated cubic residual, changed quintic target,
+missing secant point and wrong offset side all passed the original tests.
+Each revised test rejected its corrupted report at the expected assertion.
+No such production defect was observed.
+
+Passed 452 path tests with default and all features and 452 each with
+all features on Rust 1.95 and WASI. All 844 Hyperpath all-feature tests
+including doctests passed. Formatting, all-target Clippy, private docs
+and 15 inventory tests passed. Full workflows were waived. The development
+test executable grew from 31,705,760 to 31,784,768 bytes and its text
+section from 14,192,567 to 14,225,047. No shipped size or speed claim.
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) matched
+the archived observations. No new upstream run or finding.
+
+Nightly checked 1,392 private and 602 public pages, 1,325 fields,
+1,268 private and 1,095 public derived methods and 798 expanded tests.
+Both nightly listings matched all 452 path descriptors. Matched all
+57 test comments in the five modules against expansion and a separate
+Rustdoc Markdown render. Verified supplementary notes for 69 hidden
+Eq methods in the unit build and two in the solver fixture without
+direct prose. The inventory found 105,030 literal docs among 107,052
+parsed declarations, 2,019 inner module docs and three included READMEs.
+All 1,303 block-local declarations and 115 integration digests passed.
+
+Whole-file records cover 131 of 132 Hyperpath Rust files. The remaining
+10,425-line path test root still needs review from PCB clearance at
+line 203 through the generated properties starting at line 6304.
+
+Local evidence branch `rustdoc-tangents-20261231` at
+`d410bba6832d6dc4f2b86fa8d64f5042ae341012` retains
+`docs/evidence/2026-12-31-tangents` (100 files, 785,749 bytes,
+digest `a21726f6eee4245d398da6ac08e2e1bbc427025ac693ee6e5456c78431a73e73`).
+
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/tangents.rs` `e7a0c829f9e5f5f276c8f6e9ae2341bb2f86fb7763147e70f97c4a046f6f1bf8`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/evaluation.rs` `7532f0c5b752d0d44ba4d1dd753971e137dc5dfc68b8e13e9f116cda60b17d0b`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/ph.rs` `b4c3d7d9bd02543775002cc6a9ebb881e69ab31974135702ea5fead6c396b5c3`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/sweeps.rs` `e9a607339d849bbdc5dc4972cd1ff9cc859ca814a5bc1ae69a692322fb35f055`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/offsets.rs` `24dfc0a71ec5a013a66aacbf05fefcc0afcf756863b9620bda92b502d1d2031b`

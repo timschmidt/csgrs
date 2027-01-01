@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,623 Rust files match explicit versions and 2,064
+At this checkpoint 1,628 Rust files match explicit versions and 2,064
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66849,7 +66849,7 @@ continue Hypertri shape and certainty handling through location, flips
 and edits. Trace the proofs supplied to the collinearity index from
 surface arrangement. Check closest-point constructions, SDF cell
 composition and how predicate-only reports project scalar failures.
-After [path arrangement tests and root selection](rustdoc-audit.part-6.md#path-arrangement-tests-and-root-selection-31-december-2026),
+After [tangents, speed and directed offsets](rustdoc-audit.part-6.md#tangents-speed-and-directed-offsets-31-december-2026),
 check where missing input signs hide independent rejection proofs in
 feed and schedule APIs. Trace any other deep, input-sized expression
 sums through the end of their lifetimes. Follow remaining sweep length,
@@ -66866,7 +66866,7 @@ cached facts and dispatch obligations.
 Check optional extrema for polygonal board margins, axial and rounded rectangle gaps
 and ambiguous projections in trace-to-pad spacing. Check whether the
 new capsule bounds can also settle contact without losing short precedence.
-Review the rest of `path_primitives.rs` from tangent alignment through the
+Review the rest of `path_primitives.rs` from PCB clearance through the
 generated properties. Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check solver diagnostics for
 area refusals, point snapshot allocation and nested polygon copies. Continue polygon, surface
