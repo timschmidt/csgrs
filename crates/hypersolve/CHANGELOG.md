@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve cancellation and earlier work denials in direct rational
+  root searches, bivariate square roots and bilinear reconstruction.
+  Use the checked linear quotient writer for known roots. See the
+  [migration notes](../../docs/MIGRATIONS.md#factor-search-receipts-and-linear-quotients-2027-01-01).
+
 - Check rational scale storage before normalizing tensor images and
   tagged projections. Reuse the coefficient row and retain the number
   of completed eliminations on failure. A refused diagnostic buffer

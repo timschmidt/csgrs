@@ -745,7 +745,8 @@ fn univariate_reparameterization_division_and_bernstein_conversion() {
     let cofactor = [r(1), r(-2), r(5)];
     let root = q(3, 2);
     let dividend = mul1(&[-root.clone(), r(1)], &cofactor);
-    let quotient = divide_by_linear_root(&dividend, &root);
+    let mut slots = [Real::zero(), Real::zero(), Real::zero()];
+    let quotient = write_linear_quotient(&dividend, &root, &mut slots).unwrap();
     assert_eq!(quotient.len(), cofactor.len());
     for (found, expected) in quotient.iter().zip(&cofactor) {
         assert_equal(found, expected);

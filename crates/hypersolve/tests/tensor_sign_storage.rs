@@ -11272,3 +11272,7 @@ mod sparse_replay;
 /// Tensor scale restoration, diagnostic storage and exact retries.
 #[path = "tensor_sign_storage/tensor_resultant.rs"]
 mod tensor_resultant;
+
+/// Interruption and exact retry of the public polynomial factor searches.
+#[path = "tensor_sign_storage/exact_factor.rs"]
+mod exact_factor;

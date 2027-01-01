@@ -30108,3 +30108,94 @@ digest `78d15daeff350a4bed4e8b04dba7ec1be5bb5ccfaecd656e44b1ed1e570396b6`).
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic_tensor_image.rs` `d1df762462b14fd4c9befe8b4fc0e524b9783a79d15ddef097fc783b20941521`
 - Whole-file SHA-256 `crates/hypersolve/src/tensor_resultant.rs` `026089f328f00727bf9966be8dcc32312988fe734387896fb22096c447f37be1`
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/compaction.rs` `0ae6f22cc6a6a8558dd076854b00b34b8367172aee7bdfa0dda835822d5e9bde`
+
+## Polynomial factor search receipts (1 January 2027)
+
+Reviewed [exact factors](../../crates/hypersolve/src/exact_factor.rs),
+[allocation interruptions](../../crates/hypersolve/tests/tensor_sign_storage/exact_factor.rs),
+[dispatch counts](../../crates/hypersolve/tests/exact_factor_dispatch.rs)
+and [HyperBrep root proposals](../../crates/hyperbrep/src/geometry/root_candidates.rs).
+Verified the parent digests and reviewed the changes to the factor
+integration tests, moment tests and selected fiber tests. The storage
+harness and the fiber sign implementation remain open for full review.
+
+For P6, P9, P11, P20 and P35–P37, followed ascending coefficients
+through primitive integer normalization and the rational root test.
+The search needs nonzero primitive constant and leading magnitudes
+at most one billion. It tries coprime divisor ratios, positive first
+for each pair, and evaluates the original polynomial. A miss can also
+mean that an input lies outside the search domain. The checked linear
+quotient writer needs one slot per nonconstant coefficient. Callers
+must establish divisibility separately. Removed the allocating wrapper
+and migrated its only caller, which constructs a known factor at 3/2.
+
+For a nonzero square the leading term selects the positive root.
+Success requires complete cancellation of the residual including cross
+terms. In bilinear reconstruction, the signed minors of three rows
+[1, y, x, xy] give a null vector. Equal roots can instead give x−r.
+The bounded search tries triples, checks the remaining fiber including
+degree drops and requires exact division. Followed content in y,
+multi-affine lifts, linear and quadratic elimination, power restriction
+and binomial bounds. A proposal alone does not certify a common factor.
+
+HyperBrep strips zero factors and peels rational roots before its
+radical cases. For larger inputs the bounded quadratic search uses
+signed divisors at 0, 1 and −1 and verifies the quotient. A candidate
+from a boundary or a critical projection still needs geometric checks.
+The scalar point conversion can decline a representation. A work
+denial propagates with its receipt. The separate HyperBrep divisor
+loops have no internal cancellation poll.
+
+On `cfca10f41` cancellation at a proof allocation still returned
+`Ok(Some(...))` in all three direct searches. They now check work
+before starting and before returning any proposal or miss. The
+rational search also checks between stages, every 256 trial divisors
+and per ratio pair. Square reconstruction checks between terms.
+An earlier denial wins even on an empty input. Reserving a row can
+independently fail with `StorageUnavailable`. These checks bound
+neither a single scalar operation nor total memory.
+
+Interrupted each observed allocation in the three successful examples,
+a rational miss, a nonsquare and a zero square. Retried the same
+inputs and checked the coefficients and reconstructed product.
+Hypercurve now carries denial through repeated incidence reduction.
+Both policies exercised both branches and retried the signs.
+Moment tests kept the multiplicity of (1+t)¹² on retry.
+
+Four completed queries and traces and twelve dispatch summaries
+matched the parent. A shared integer cache changed the first count
+in the allocation suite. A separate process now asserts both cold
+and warm counts. The [release probes](feature-tradeoffs.md#polynomial-factor-search-receipts-1-january-2027)
+compare six completed calls including bounded factorization with
+and without an active work scope.
+
+With all features and without defaults respectively, passed 787/773
+solver units, 459/404 storage tests, 124/116 other integration tests,
+44 doctests and 40 certification cases each, 374/360 Hypercurve
+units and 20/19 HyperBrep units. WASI passed 47 units, nine storage,
+20 factor and 23 trivariate cases. Formatting, affected Clippy,
+private docs, lockfile checks and 115 integration digests passed.
+The owner waived the full workflow sweep.
+
+Checked 2,378 solver fields, links on 1,114 public and 2,525 private
+pages, and 1,360/1,695 derived methods. Verified separate annotations
+for 100 hidden generated equality methods on expanded unit pages.
+Checked documentation on 787 solver units, 459 storage, 20 factor,
+one dispatch and 24 trivariate tests, 3,955 Hypercurve units and
+833 HyperBrep units. All 1,296 block-local declarations and 105,612
+of 107,698 parsed items had literal documentation. Resolved the
+remainder to 2,082 inner module docs and four README inclusions.
+Only the following versions receive manual credit.
+
+Local evidence branch `rustdoc-exact-factor-20270101` at
+`00ca1bd56d749db6a98902aa4c432651f721cf9e` retains
+`docs/evidence/2027-01-01-exact-factor` (80 files, 328,999 bytes,
+digest `bcafba5e2c27ad0ccfe572ac3d43a41df62174f39b2f9ddf37a06b604a5f440c`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/exact_factor.rs` `e17d4881626911b36caae2bdaf75942f12e71045105d7992478d546601c9bf77`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/exact_factor.rs` `f431a0c63dc26bcbdce65e3f790f7e16c3fa92db729f5451907be45d50f092ee`
+- Whole-file SHA-256 `crates/hypersolve/tests/exact_factor_dispatch.rs` `4d3aeda2312578bc940621d28b0c64837ad0ddfbde99bda79a1772b734593a97`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/root_candidates.rs` `72035e0d467618874ced5889c6d88d52fc800a630a5534d36e78349bf650ce96`
+- Whole-file SHA-256 `crates/hypersolve/tests/exact_factoring.rs` `7a11b2e5b60b8ab897d056a002b2f93071afd951922d3926eafc0bf185b4a14c`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/fiber_sign/tests.rs` `4d0082775e7ec10566fae47f581c7aae509abe071385003afd564741d9c294d1`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment.rs` `a348a9cbbec481d464f5d0bb29def1dd9ea8083768754e472f946cbbc28e01d5`

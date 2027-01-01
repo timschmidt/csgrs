@@ -944,7 +944,8 @@ fn paired_selected_roots_stop_after_a_denied_strict_pass() {
 }
 
 /// Peeling the squared incidence must stop on refusal of either the
-/// initial copy or the residual. Retry on both branches and check that
+/// initial copy or the residual, or on cancellation during the copy.
+/// Retry on both branches and check that
 /// the simple root still obeys the original fourth-degree identity.
 #[test]
 fn axis_division_storage_selected_square() {
@@ -959,6 +960,30 @@ fn axis_division_storage_selected_square() {
                     Classification::Uncertain(UncertaintyReason::StorageUnavailable)
                 ));
             }
+            let token = crate::CancellationToken::new();
+            let stopped = crate::evaluate_with_cancellable_budget(
+                policy.predicate_policy(),
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    // Cancel while copying the squared incidence, before
+                    // the first square proof can publish a smaller equation.
+                    let result = crate::storage::interrupt_workspace_for::<Real, _>(
+                        5,
+                        0,
+                        Some(token.clone()),
+                        simplify,
+                    );
+                    assert!(matches!(
+                        result,
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    ));
+                },
+            );
+            assert_eq!(
+                stopped.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
             let Classification::Decided(simple) = simplify() else {
                 panic!("the squared incidence must simplify");
             };

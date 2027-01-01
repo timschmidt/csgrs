@@ -6,7 +6,10 @@
 //! add an outer axis whose coefficients are these bivariate grids.
 //! Unless stated otherwise a failed search or undecided strict sign
 //! leaves the proposed identity open. Proposal counts bound only the
-//! indicated search loops. Exact scalar operations and ordinary vector
+//! indicated search loops. The three direct factor searches observe
+//! the enclosing work scope without charging a promotion. Cancellation
+//! or an earlier work denial precludes both a factor and a search miss.
+//! Exact scalar operations and ordinary vector
 //! allocations have no module-wide work or memory budget.
 
 use hyperreal::{Real, RealSign};
@@ -23,92 +26,116 @@ use crate::real_interval::strict_real_sign;
 use crate::root_isolation::{copy_row, gcd_for_proof};
 use crate::work_budget::check_work;
 
+/// Poll before touching the coefficients and after the final proof step.
+/// A recorded denial takes precedence even if the proposal was declined
+/// or a scratch reservation failed before the next poll.
+fn checked_factor<T>(
+    propose: impl FnOnce() -> Result<Option<T>, PolynomialProofError>,
+) -> Result<Option<T>, PolynomialProofError> {
+    check_work()?;
+    let result = propose();
+    check_work()?;
+    result
+}
+
 /// Search for a nonzero rational root using divisors of the primitive integer
 /// coefficients. Supply ascending powers with a nonzero constant and leading
 /// coefficient. Each of those two magnitudes must be at most one billion after
-/// clearing denominators and content. A missing result can also mean that the
-/// input or candidate search was outside these limits. A refused
-/// rational, integer or divisor table returns an error. This does not
-/// bound the cost of individual scalar operations or integer limbs.
+/// clearing denominators and content. Try coprime ratios in ascending
+/// numerator then denominator order, positive before negative. Test each
+/// against the original polynomial. `Ok(None)` also covers a coefficient
+/// without a stored rational value or an input outside these limits.
+///
+/// A refused rational, integer or divisor table gives
+/// [`PolynomialProofError::StorageUnavailable`]. Poll the enclosing
+/// work scope between stages, during trial division and between ratio
+/// pairs. This does not bound one evaluation or an integer operation.
 pub fn exact_rational_polynomial_root(
     polynomial: &[Real],
-) -> Result<Option<Real>, TryReserveError> {
-    /// Largest primitive constant or leading magnitude admitted to trial divisor enumeration.
-    const MAX_RATIONAL_ROOT_FACTOR: u64 = 1_000_000_000;
+) -> Result<Option<Real>, PolynomialProofError> {
+    checked_factor(|| {
+        /// Largest primitive constant or leading magnitude admitted to trial divisor enumeration.
+        const MAX_RATIONAL_ROOT_FACTOR: u64 = 1_000_000_000;
 
-    if polynomial.len() < 2 {
-        return Ok(None);
-    }
-    let mut coefficients = reserved_row(polynomial.len())?;
-    for term in polynomial {
-        let Some(value) = term.exact_rational() else {
+        if polynomial.len() < 2 {
             return Ok(None);
-        };
-        coefficients.push(value);
-    }
-    let common_denominator = coefficients
-        .iter()
-        .fold(BigUint::one(), |common, coefficient| {
-            common.lcm(coefficient.denominator())
-        });
-    let mut integer_coefficients = reserved_row(coefficients.len())?;
-    integer_coefficients.extend(coefficients.iter().map(|coefficient| {
-        let scale = &common_denominator / coefficient.denominator();
-        let magnitude = BigInt::from(coefficient.numerator().clone()) * BigInt::from(scale);
-        if coefficient.is_negative() {
-            -magnitude
-        } else {
-            magnitude
         }
-    }));
-    let content = integer_coefficients
-        .iter()
-        .fold(BigInt::from(0_i8), |content, coefficient| {
-            content.gcd(coefficient)
-        })
-        .abs();
-    if content != BigInt::from(0_i8) && content != BigInt::from(1_i8) {
-        for coefficient in &mut integer_coefficients {
-            *coefficient /= &content;
-        }
-    }
-    let (Some(constant), Some(leading)) = (
-        integer_coefficients[0].abs().to_u64(),
-        integer_coefficients[polynomial.len() - 1].abs().to_u64(),
-    ) else {
-        return Ok(None);
-    };
-    if constant == 0
-        || leading == 0
-        || constant > MAX_RATIONAL_ROOT_FACTOR
-        || leading > MAX_RATIONAL_ROOT_FACTOR
-    {
-        return Ok(None);
-    }
-    let numerators = positive_divisors(constant)?;
-    let denominators = positive_divisors(leading)?;
-    for numerator in numerators {
-        for factor_denominator in &denominators {
-            if numerator.gcd(factor_denominator) != 1 {
-                continue;
-            }
-            let Ok(numerator) = i64::try_from(numerator) else {
+        let mut coefficients = reserved_row(polynomial.len())?;
+        for term in polynomial {
+            let Some(value) = term.exact_rational() else {
                 return Ok(None);
             };
-            for signed_numerator in [numerator, -numerator] {
-                let Ok(ratio) =
-                    hyperreal::Rational::fraction(signed_numerator, *factor_denominator)
-                else {
+            coefficients.push(value);
+        }
+        check_work()?;
+        let common_denominator = coefficients
+            .iter()
+            .fold(BigUint::one(), |common, coefficient| {
+                common.lcm(coefficient.denominator())
+            });
+        check_work()?;
+        let mut integer_coefficients = reserved_row(coefficients.len())?;
+        integer_coefficients.extend(coefficients.iter().map(|coefficient| {
+            let scale = &common_denominator / coefficient.denominator();
+            let magnitude = BigInt::from(coefficient.numerator().clone()) * BigInt::from(scale);
+            if coefficient.is_negative() {
+                -magnitude
+            } else {
+                magnitude
+            }
+        }));
+        check_work()?;
+        let content = integer_coefficients
+            .iter()
+            .fold(BigInt::from(0_i8), |content, coefficient| {
+                content.gcd(coefficient)
+            })
+            .abs();
+        if content != BigInt::from(0_i8) && content != BigInt::from(1_i8) {
+            for coefficient in &mut integer_coefficients {
+                *coefficient /= &content;
+            }
+        }
+        let (Some(constant), Some(leading)) = (
+            integer_coefficients[0].abs().to_u64(),
+            integer_coefficients[polynomial.len() - 1].abs().to_u64(),
+        ) else {
+            return Ok(None);
+        };
+        if constant == 0
+            || leading == 0
+            || constant > MAX_RATIONAL_ROOT_FACTOR
+            || leading > MAX_RATIONAL_ROOT_FACTOR
+        {
+            return Ok(None);
+        }
+        check_work()?;
+        let numerators = positive_divisors(constant)?;
+        let denominators = positive_divisors(leading)?;
+        for numerator in numerators {
+            for factor_denominator in &denominators {
+                check_work()?;
+                if numerator.gcd(factor_denominator) != 1 {
+                    continue;
+                }
+                let Ok(numerator) = i64::try_from(numerator) else {
                     return Ok(None);
                 };
-                let candidate = Real::new(ratio);
-                if Real::eval_poly(polynomial, &candidate).definitely_zero() {
-                    return Ok(Some(candidate));
+                for signed_numerator in [numerator, -numerator] {
+                    let Ok(ratio) =
+                        hyperreal::Rational::fraction(signed_numerator, *factor_denominator)
+                    else {
+                        return Ok(None);
+                    };
+                    let candidate = Real::new(ratio);
+                    if Real::eval_poly(polynomial, &candidate).definitely_zero() {
+                        return Ok(Some(candidate));
+                    }
                 }
             }
         }
-    }
-    Ok(None)
+        Ok(None)
+    })
 }
 
 /// Exact support of a nonzero bivariate polynomial: its degree in each
@@ -185,55 +212,63 @@ fn bivariate_square_root_add_term(
 /// Each step cancels the leading residual term. Success requires the
 /// entire residual to vanish under strict sign checks. Odd degrees,
 /// failed scalar operations and unresolved signs give `Ok(None)`. This is
-/// a sufficient square test. A refused residual or root grid stops the
-/// proof with an error, including for the constant zero result.
+/// a sufficient square test. A refused residual or root grid returns
+/// [`PolynomialProofError::StorageUnavailable`], including for zero.
+/// Check shared work before and after the search and between recovered
+/// terms. A single support scan still visits the entire stored grid.
 #[cold]
 #[inline(never)]
 pub fn bivariate_exact_square_root(
     polynomial: &BivariatePolynomial,
-) -> Result<Option<BivariatePolynomial>, std::collections::TryReserveError> {
-    let Some(metadata) = bivariate_exact_nonzero_metadata(polynomial) else {
-        return Ok(None);
-    };
-    let Some((first_degree, second_degree, leading_first, leading_second, leading_square)) =
-        metadata
-    else {
-        return Ok(Some(BivariatePolynomial::new(independent_zero_grid(1, 1)?)));
-    };
-    if !first_degree.is_multiple_of(2)
-        || !second_degree.is_multiple_of(2)
-        || !leading_first.is_multiple_of(2)
-        || !leading_second.is_multiple_of(2)
-    {
-        return Ok(None);
-    }
-    let root_first_count = first_degree / 2 + 1;
-    let root_second_count = second_degree / 2 + 1;
-    let mut residual =
-        BivariatePolynomial::new(independent_zero_grid(first_degree + 1, second_degree + 1)?);
-    for (target, source) in residual
-        .coefficients
-        .iter_mut()
-        .zip(&polynomial.coefficients)
-    {
-        for (target, source) in target.iter_mut().zip(source) {
-            *target = source.clone();
+) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
+    checked_factor(|| {
+        let Some(metadata) = bivariate_exact_nonzero_metadata(polynomial) else {
+            return Ok(None);
+        };
+        let Some((first_degree, second_degree, leading_first, leading_second, leading_square)) =
+            metadata
+        else {
+            return Ok(Some(BivariatePolynomial::new(independent_zero_grid(1, 1)?)));
+        };
+        if !first_degree.is_multiple_of(2)
+            || !second_degree.is_multiple_of(2)
+            || !leading_first.is_multiple_of(2)
+            || !leading_second.is_multiple_of(2)
+        {
+            return Ok(None);
         }
-    }
-    let root =
-        BivariatePolynomial::new(independent_zero_grid(root_first_count, root_second_count)?);
-    Ok(cancel_square_terms(
-        residual,
-        root,
-        leading_first,
-        leading_second,
-        leading_square,
-    ))
+        check_work()?;
+        let root_first_count = first_degree / 2 + 1;
+        let root_second_count = second_degree / 2 + 1;
+        let mut residual =
+            BivariatePolynomial::new(independent_zero_grid(first_degree + 1, second_degree + 1)?);
+        for (target, source) in residual
+            .coefficients
+            .iter_mut()
+            .zip(&polynomial.coefficients)
+        {
+            for (target, source) in target.iter_mut().zip(source) {
+                *target = source.clone();
+            }
+        }
+        check_work()?;
+        let root =
+            BivariatePolynomial::new(independent_zero_grid(root_first_count, root_second_count)?);
+        Ok(cancel_square_terms(
+            residual,
+            root,
+            leading_first,
+            leading_second,
+            leading_square,
+        ))
+    })
 }
 
 /// Cancel the square from its leading term down in the preallocated
 /// grids. Each new term consumes a distinct root slot. Reject an
 /// unproved scalar operation, a repeated slot or any nonzero remainder.
+/// A stopped iteration also exits here. The enclosing `checked_factor`
+/// reads the recorded denial before interpreting the optional result.
 fn cancel_square_terms(
     mut residual: BivariatePolynomial,
     mut root: BivariatePolynomial,
@@ -258,6 +293,7 @@ fn cancel_square_terms(
     )?;
     let twice_leading = Real::from(2_i8) * &leading;
     for _ in 1..root_first_count.checked_mul(root_second_count)? {
+        check_work().ok()?;
         let Some((_, _, residual_first, residual_second, residual_coefficient)) =
             bivariate_exact_nonzero_metadata(&residual)?
         else {
@@ -433,65 +469,68 @@ pub fn bivariate_trim_exact(mut polynomial: BivariatePolynomial) -> Option<Bivar
 /// If no minor is proved nonzero, three provably equal roots still give
 /// the factor `x - roots[0]`. Otherwise a missing pivot, failed division
 /// or unproved dependence on x can prevent reconstruction. A refused
-/// proposal grid returns an error before the factor can be tested.
+/// proposal grid gives [`PolynomialProofError::StorageUnavailable`].
+/// Poll shared work before the minors and before returning any outcome.
 pub fn bivariate_bilinear_factor_from_roots(
     samples: [&Real; 3],
     roots: [&Real; 3],
-) -> Result<Option<BivariatePolynomial>, TryReserveError> {
-    let rows: [[Real; 4]; 3] = std::array::from_fn(|index| {
-        [
-            Real::one(),
-            samples[index].clone(),
-            roots[index].clone(),
-            roots[index] * samples[index],
-        ]
-    });
-    let coefficients: [Real; 4] = std::array::from_fn(|column| {
-        let minor = three_by_three_minor(&rows, column);
-        if column.is_multiple_of(2) {
-            minor
-        } else {
-            -minor
-        }
-    });
-    let pivot = coefficients.iter().find(|coefficient| {
-        matches!(
-            strict_real_sign(coefficient),
-            Some(RealSign::Negative | RealSign::Positive)
-        )
-    });
-    let mut grid = reserved_row(2)?;
-    let Some(pivot) = pivot else {
-        let repeated = roots[1..]
-            .iter()
-            .all(|root| strict_real_sign(&(*root - roots[0])) == Some(RealSign::Zero));
-        if !repeated {
-            return Ok(None);
-        }
-        grid.push(copy_row(&[-roots[0].clone(), Real::zero()])?);
-        grid.push(copy_row(&[Real::one(), Real::zero()])?);
-        return Ok(bivariate_trim_exact(BivariatePolynomial::new(grid)));
-    };
-    let mut constant = reserved_row(2)?;
-    let mut linear = reserved_row(2)?;
-    for (index, coefficient) in coefficients.iter().enumerate() {
-        let Ok(value) = coefficient / pivot else {
-            return Ok(None);
+) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
+    checked_factor(|| {
+        let rows: [[Real; 4]; 3] = std::array::from_fn(|index| {
+            [
+                Real::one(),
+                samples[index].clone(),
+                roots[index].clone(),
+                roots[index] * samples[index],
+            ]
+        });
+        let coefficients: [Real; 4] = std::array::from_fn(|column| {
+            let minor = three_by_three_minor(&rows, column);
+            if column.is_multiple_of(2) {
+                minor
+            } else {
+                -minor
+            }
+        });
+        let pivot = coefficients.iter().find(|coefficient| {
+            matches!(
+                strict_real_sign(coefficient),
+                Some(RealSign::Negative | RealSign::Positive)
+            )
+        });
+        let mut grid = reserved_row(2)?;
+        let Some(pivot) = pivot else {
+            let repeated = roots[1..]
+                .iter()
+                .all(|root| strict_real_sign(&(*root - roots[0])) == Some(RealSign::Zero));
+            if !repeated {
+                return Ok(None);
+            }
+            grid.push(copy_row(&[-roots[0].clone(), Real::zero()])?);
+            grid.push(copy_row(&[Real::one(), Real::zero()])?);
+            return Ok(bivariate_trim_exact(BivariatePolynomial::new(grid)));
         };
-        if index < 2 {
-            constant.push(value);
-        } else {
-            linear.push(value);
+        let mut constant = reserved_row(2)?;
+        let mut linear = reserved_row(2)?;
+        for (index, coefficient) in coefficients.iter().enumerate() {
+            let Ok(value) = coefficient / pivot else {
+                return Ok(None);
+            };
+            if index < 2 {
+                constant.push(value);
+            } else {
+                linear.push(value);
+            }
         }
-    }
-    // Check x dependence before restoring the constant row.
-    grid.push(linear);
-    let mut factor = BivariatePolynomial::new(grid);
-    if !matches!(bivariate_exact_nonzero_metadata(&factor), Some(Some(_))) {
-        return Ok(None);
-    }
-    factor.coefficients.insert(0, constant);
-    Ok(bivariate_trim_exact(factor))
+        // Check x dependence before restoring the constant row.
+        grid.push(linear);
+        let mut factor = BivariatePolynomial::new(grid);
+        if !matches!(bivariate_exact_nonzero_metadata(&factor), Some(Some(_))) {
+            return Ok(None);
+        }
+        factor.coefficients.insert(0, constant);
+        Ok(bivariate_trim_exact(factor))
+    })
 }
 
 /// Reject a proposed linear factor only when its defined root differs from
@@ -943,26 +982,6 @@ pub fn write_linear_quotient<'a>(
     Some(quotient)
 }
 
-/// Allocate the ascending quotient by `x - root` for a known root.
-///
-/// The caller establishes the zero remainder. This convenience function
-/// uses ordinary vector allocation. Use [`write_linear_quotient`] with
-/// fixed or fallibly reserved storage to control the quotient buffer.
-///
-/// # Panics
-///
-/// Panics if fewer than two ascending coefficients are supplied.
-pub fn divide_by_linear_root(coefficients: &[Real], root: &Real) -> Vec<Real> {
-    assert!(
-        coefficients.len() >= 2,
-        "linear division requires at least two coefficients"
-    );
-    let mut quotient = vec![Real::zero(); coefficients.len() - 1];
-    write_linear_quotient(coefficients, root, &mut quotient)
-        .expect("one quotient slot per nonconstant coefficient");
-    quotient
-}
-
 /// Converts quadratic Bernstein controls to ascending power coefficients.
 /// The shared basis change keeps exact coefficient expressions identical
 /// across every consumer.
@@ -978,11 +997,15 @@ pub fn quadratic_bernstein_to_power([start, control, end]: [&Real; 3]) -> [Real;
 /// Enumerate a positive integer’s divisors in ascending order, counting its square root once.
 /// The rational-root search limits the input before this trial-division scan.
 /// A refused low or high half discards the complete enumeration.
-fn positive_divisors(value: u64) -> Result<Vec<u64>, TryReserveError> {
+/// Poll shared work once per block of 256 possible divisors.
+fn positive_divisors(value: u64) -> Result<Vec<u64>, PolynomialProofError> {
     let mut low = Vec::new();
     let mut high = Vec::new();
     let mut divisor = 1_u64;
     while divisor <= value / divisor {
+        if (divisor - 1).is_multiple_of(256) {
+            check_work()?;
+        }
         if value.is_multiple_of(divisor) {
             low.try_reserve(1)?;
             low.push(divisor);

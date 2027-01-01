@@ -2790,7 +2790,8 @@ mod tests {
     }
 
     /// Recover the multiplicity of the sole root of (1+t)¹². Neither
-    /// policy may try a quadratic decomposition on a refused root table.
+    /// policy may try a quadratic decomposition on a refused root table
+    /// or an earlier promotion denial.
     #[test]
     fn bilinear_storage_weight_factor_retry() {
         use crate::bezier_offset::refuse_matching_row;
@@ -2801,6 +2802,20 @@ mod tests {
                 refuse_matching_row::<hyperreal::Rational, _>(13, 0, factor),
                 Err(CurveError::StorageUnavailable)
             ));
+            let denied = hypersolve::work_budget::with_budget(crate::WorkBudget::ZERO, || {
+                hypersolve::work_budget::consume(crate::WorkKind::AlgebraicPromotion, 1)
+                    .unwrap_err();
+                assert!(matches!(
+                    factor(),
+                    Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: crate::UncertaintyReason::BudgetExhausted
+                    })
+                ));
+            });
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                crate::WorkKind::AlgebraicPromotion
+            );
             let factors = factor().unwrap().unwrap();
             assert!(
                 matches!(factors.as_slice(), [ExactPolynomialFactor::Linear {root, multiplicity:12}] if *root == Real::from(-1))

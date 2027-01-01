@@ -2620,6 +2620,7 @@ pub(super) fn selected_fiber_rebind_incidence(
 /// STRICT because this equation becomes construction evidence for a later
 /// product-box proof.
 /// A refused incidence copy or square-root grid stops deflation.
+/// A stopped square proof returns `BudgetExhausted` before differentiation.
 pub(super) fn selected_fiber_simple_parameter(
     parameter: &BezierAlgebraicSelectedFiberParameter2,
     policy: &CurveContext,
@@ -2633,7 +2634,7 @@ pub(super) fn selected_fiber_simple_parameter(
     // bivariate square preserves the complete root set and avoids asking the
     // local Sturm engine to rediscover that structural multiplicity.
     while let Some(square_root) = decided!(
-        coefficient_storage(bivariate_exact_square_root(&incidence)),
+        polynomial_proof(bivariate_exact_square_root(&incidence)),
         Ok
     ) {
         let old_count = incidence

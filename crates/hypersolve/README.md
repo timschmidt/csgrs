@@ -636,6 +636,13 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   not itself certify filled regions or general surface intersections; consumers
   retain their own admission and image requirements. The diagnostic graph
   records used in tests are not a native BRep archive format.
+- The rational root, bivariate square root and bilinear reconstruction
+  searches in `exact_factor` return `Ok(None)` when a proposal is
+  unavailable. For example, the rational search skips a primitive leading
+  magnitude above one billion. A miss cannot prove that the polynomial
+  has no rational roots. Check for a work denial or storage failure
+  before choosing another proof. A reconstructed bilinear factor still
+  needs exact division against the original polynomial.
 - Univariate, typed trivariate/quadrivariate, and rank-independent tensor
   resultants use the requested coefficient-refinement bound as their fast
   path, then continue unresolved exact degree, trimming, zero, normalization,

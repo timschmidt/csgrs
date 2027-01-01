@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Factor search receipts and linear quotients (2027-01-01)
+
+In `hypersolve::exact_factor`, handle `PolynomialProofError` from
+`exact_rational_polynomial_root`, `bivariate_exact_square_root` and
+`bivariate_bilinear_factor_from_roots`. Match `StorageUnavailable` for a
+refused proof buffer. Keep the receipt in `BudgetExceeded` when shared
+work stops. Only `Ok(None)` allows treating a proposal as inconclusive.
+A successful bilinear reconstruction still requires division of the
+original polynomial before accepting the factor.
+
+Replace `divide_by_linear_root` with `write_linear_quotient`. Supply a
+mutable slice with one slot per nonconstant coefficient and use the
+returned prefix. A constant or empty dividend or insufficient space
+gives `None` without changing the buffer. The writer does not test the
+remainder. To remove a factor, first establish that the proposed root
+satisfies the dividend.
+
 ## Proposal preprocessing evidence (2027-01-01)
 
 Replace `report.preprocessing.completed` with

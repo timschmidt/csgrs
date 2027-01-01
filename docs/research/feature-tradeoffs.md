@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Polynomial factor search receipts (1 January 2027)
+
+Keep the [work checks](rustdoc-audit.part-6.md#polynomial-factor-search-receipts-1-january-2027)
+so a cancellation during a search cannot publish a proposed factor
+or authorize fallback. The checks add work even on a successful call.
+
+| Completed query | During builds, ns | After builds, ns | Requested bytes per call | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Rational root 2/3 | 6,082 → 4,132 | 4,543 → 4,527 | 1,368 → 1,368 | 504 → 504 |
+| Rational miss on x²−2 | 2,543 → 1,614 | 1,755 → 1,790 | 632 → 632 | 288 → 288 |
+| Square root 1+2y+3x | 4,376 → 2,926 | 3,045 → 3,166 | 744 → 744 | 744 → 744 |
+| Bilinear reconstruction | 4,481 → 3,046 | 3,202 → 3,352 | 240 → 240 | 240 → 240 |
+| Four factor pairs | 210,585 → 155,107 | 169,610 → 171,369 | 24,760 → 24,760 | 5,736 → 5,736 |
+| Same pairs in an unlimited work scope | 155,899 → 158,292 | 171,502 → 173,672 | 24,760 → 24,760 | 5,736 → 5,736 |
+
+Arrows compare `cfca10f41` to the revised release probe. Each timed
+call includes materialization and drop. All six reports matched.
+Each median uses six samples per version during validation and ten
+afterwards, alternating order on one logical CPU. The concurrent builds
+made the first series noisy. In the second series the change ranged
+from −0.3% for a rational hit to +4.7% for bilinear reconstruction.
+The bounded search on (x−1)(x+3)(y−2) took 1.0% longer outside a
+work scope and 1.3% longer inside one. Separate 32-call epochs had
+identical allocation counts and zero net live byte change.
+
+The development executable grew from 7,452,136 to 7,462,880 bytes
+and the solver rlib from 21,554,336 to 21,585,192 bytes. These
+measurements exclude shipped binaries, stack and total process memory.
+Recheck polling costs and time to observe cancellation on long divisor
+searches and large square grids at phase close.
+
 ### Rational tensor scales and failure diagnostics (1 January 2027)
 
 Keep [checked normalization](rustdoc-audit.part-6.md#rational-tensor-scales-and-failure-diagnostics-1-january-2027).

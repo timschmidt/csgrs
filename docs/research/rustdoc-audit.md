@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,972 Rust files match explicit versions and 1,795
+At this checkpoint 1,976 Rust files match explicit versions and 1,793
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66979,9 +66979,11 @@ covers local arithmetic, checked storage, refinement, diagonal deflation
 and rational reduction. The [signed root and tensor image review](rustdoc-audit.part-6.md#signed-square-roots-and-low-degree-witnesses-1-january-2027)
 covers witness search and its field consumers. The [tensor scale review](rustdoc-audit.part-6.md#rational-tensor-scales-and-failure-diagnostics-1-january-2027)
 covers integer interpolation, tagged projection, modular factor
-cancellation and nested diagnostics. Continue with exact factorization,
-curve substitution and curve resultants. Trace work denial through
-integer GCD and inverse reconstruction before changing their schedules.
+cancellation and nested diagnostics. The [factor review](rustdoc-audit.part-6.md#polynomial-factor-search-receipts-1-january-2027)
+covers direct searches, checked linear quotients and HyperBrep root
+proposals. Continue with curve substitution and curve resultants.
+Trace work denial through integer GCD, inverse reconstruction and
+the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
 and certification driver.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
