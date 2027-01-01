@@ -1071,10 +1071,10 @@ pub use interval::IntervalBoxCertificationReport;
 /// Distinguishes whole-box evidence, an inconclusive replay and a typed failure.
 ///
 pub use interval::IntervalBoxCertificationStatus;
-/// Preserves radius, center binding and work failures for interval proofs.
+/// Preserves radius, center binding, storage and work failures for interval proofs.
 ///
 pub use interval::IntervalBoxError;
-/// Preserves pivot evidence, scalar failure or work denial for square box proofs.
+/// Identifies duplicate columns, pivot diagnostics and resource failures in square proofs.
 ///
 pub use interval::KrawczykSystemError;
 /// Retains contraction and enclosure evidence for a square quadratic system.

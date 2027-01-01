@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,984 Rust files match explicit versions and 1,789
+At this checkpoint 1,987 Rust files match explicit versions and 1,788
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66986,7 +66986,9 @@ covers the four conversion reports, scalar basis expansion, the original
 knot basis and surface consumers. The [curve resultant review](rustdoc-audit.part-6.md#curve-resultants-and-primitive-fiber-reduction-1-january-2027)
 covers primitive fibers, component discovery, tensor specialization,
 projection, parameter lifts, the corresponding unit fixtures and the
-selected polynomial join retention tests.
+selected polynomial join retention tests. The [interval review](rustdoc-audit.part-6.md#independent-krawczyk-columns-and-interval-proof-storage-1-january-2027)
+covers variable boxes, square and scalar proofs, coordinate identity
+and checked replay storage.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness

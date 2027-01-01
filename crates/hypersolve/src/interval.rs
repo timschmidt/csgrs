@@ -1,5 +1,14 @@
 //! Interval-box certification for solver candidates.
 //!
+//! Residual enclosures describe values on a box. Individual scalar
+//! root proofs can select different points. Only a successful square
+//! system proof establishes a common unique root here. Its columns must
+//! name distinct symbols even when two candidate values coincide.
+//!
+//! Box and system tables use checked reservations. A reservation failure
+//! says nothing about the solution set. The work scope polls for denial
+//! between stages and does not bound allocations inside scalar operations.
+//!
 //! This module is the first variable-box proof stage for `hypersolve`. For an
 //! affine residual `c + a*x + b*y`, a box around the candidate maps to an exact
 //! residual ball with radius `|a|*rx + |b|*ry`. For quadratic row forms,
@@ -12,17 +21,18 @@
 //! tradition and the Taylor-model/Krawczyk validation lineage, while the
 //! exact/candidate separation follows the exact-geometric-computation model.
 
+use crate::bivariate_arithmetic::zero_power_row;
+use crate::integer_interpolation::{collect_row, reserved_row};
+use crate::root_isolation::copy_row;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, TryReserveError};
 
 use crate::work_budget::{BudgetExceeded, check_work};
 use hyperlimit::{PredicateOutcome, PredicatePolicy, PredicateRefinement, compare_reals};
 use hyperreal::{Rational, Real, RealSign};
 
 use crate::analysis::ProblemAnalysis;
-use crate::certification::{
-    CandidateResidualBall, certify_candidate, certify_candidate_with_residual_balls,
-};
+use crate::certification::{CandidateResidualBall, replay_interval_balls};
 use crate::classification::certified_ordering;
 use crate::eval::EvaluationContext;
 use crate::polynomial::QuadraticResidual;
@@ -81,12 +91,16 @@ pub(crate) fn rational_interval_product(
     (lower, upper)
 }
 
-/// Exact radius around one solver variable.
+/// Request a symmetric closed interval about the candidate binding.
+/// Every supplied radius needs a nonnegative sign proof, including unused
+/// symbols and earlier requests for the same symbol. The last request wins.
+/// Square proofs require all coordinates. Row enclosures fix omitted
+/// coordinates at the center.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VariableBall {
     /// Solver symbol.
     pub symbol: SymbolId,
-    /// Exact nonnegative radius.
+    /// Exact radius to validate.
     pub radius: Real,
 }
 
@@ -95,9 +109,9 @@ pub struct VariableBall {
 pub enum IntervalBoxCertificationPackage {
     /// Use retained affine residual enclosures only.
     Affine,
-    /// Use retained univariate quadratic Taylor enclosures.
+    /// Combine affine bounds with retained univariate quadratic Taylor enclosures.
     UnivariateQuadratic,
-    /// Use retained multivariate quadratic Taylor enclosures.
+    /// Combine affine bounds with retained multivariate quadratic Taylor enclosures.
     MultivariateQuadratic,
 }
 
@@ -167,11 +181,12 @@ impl IntervalBoxCertificationReport {
 /// Input, storage or work failure during interval replay or Krawczyk certification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IntervalBoxError {
-    /// A center evaluation could not store an operand, binding table or label.
-    /// Retry with sufficient space. This says nothing about the row degree.
+    /// A box table, diagnostic label or center evaluation could not obtain storage.
+    /// Retry with sufficient space. Scalar arithmetic can still allocate independently.
     StorageUnavailable {
-        /// Source constraint index, including inactive rows in the numbering.
-        constraint_index: usize,
+        /// Source index (including inactive rows) for a failed Krawczyk
+        /// center evaluation. Shared box and replay storage has no such index.
+        constraint_index: Option<usize>,
     },
     /// The active scope cancelled or denied work before publication.
     WorkDenied(
@@ -207,7 +222,12 @@ impl std::fmt::Display for IntervalBoxError {
     /// Identify the input, storage failure or work scope that stopped the attempt.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::StorageUnavailable { constraint_index } => {
+            Self::StorageUnavailable {
+                constraint_index: None,
+            } => f.write_str("storage unavailable for interval box replay"),
+            Self::StorageUnavailable {
+                constraint_index: Some(constraint_index),
+            } => {
                 write!(
                     f,
                     "storage unavailable while evaluating constraint {constraint_index}"
@@ -249,6 +269,18 @@ impl std::error::Error for IntervalBoxError {
 /// existence and uniqueness of a nonlinear root open.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum KrawczykSystemError {
+    /// Two problem columns would treat one binding as independent coordinates.
+    DuplicateSymbol {
+        /// Reused binding in the first collision in problem order.
+        symbol: SymbolId,
+        /// Zero-based position of the original variable.
+        first_column: usize,
+        /// Zero-based position of its first repetition.
+        repeated_column: usize,
+    },
+    /// Column indexing, system assembly, elimination or result storage failed.
+    /// No partial matrix or proof is published. Scalar internals may still allocate.
+    StorageUnavailable,
     /// Every remaining entry of the reduced column was certified zero.
     Singular {
         /// Zero-based column at which the center matrix proved singular.
@@ -303,12 +335,12 @@ pub enum AffineKrawczykStatus {
         /// Source constraint index.
         constraint_index: usize,
     },
-    /// A center or radius was missing, a radius was invalid or center evaluation ran out of storage.
+    /// A center or radius was missing, radius validation failed or box storage was unavailable.
     BoxError(
         /// Original box diagnostic. Work denial uses the system error.
         IntervalBoxError,
     ),
-    /// Work was denied or the center matrix could not be reduced.
+    /// Duplicate symbols, storage failure, work denial or a failed matrix reduction stopped the proof.
     SystemError(
         /// Failure retained from the square-system proof.
         KrawczykSystemError,
@@ -560,12 +592,12 @@ pub enum MultivariateQuadraticKrawczykStatus {
         /// Source constraint index.
         constraint_index: usize,
     },
-    /// A center or radius was missing, a radius was invalid or center evaluation ran out of storage.
+    /// A center or radius was missing, radius validation failed or box storage was unavailable.
     BoxError(
         /// Original box diagnostic. Work denial uses the system error.
         IntervalBoxError,
     ),
-    /// Work was denied or the center matrix could not be reduced.
+    /// Duplicate symbols, storage failure, work denial or a failed matrix reduction stopped the proof.
     SystemError(
         /// Failure retained from the square-system proof.
         KrawczykSystemError,
@@ -749,17 +781,14 @@ fn affine_interval_rows(
         }
         if let Some(affine) = &analysis.affine_residuals()[constraint_index] {
             let radius = affine_box_radius(analysis, affine, radius_by_symbol);
+            residual_balls.try_reserve(1).map_err(box_storage)?;
             residual_balls.push(CandidateResidualBall { active_row, radius });
         }
         active_row += 1;
     }
 
-    let report = if residual_balls.is_empty() {
-        certify_candidate(analysis, context)
-    } else {
-        certify_candidate_with_residual_balls(analysis, context, &residual_balls, policy)
-            .expect("ball ordinals come from the same active constraint traversal")
-    };
+    let report =
+        replay_interval_balls(analysis, context, &residual_balls, policy).map_err(box_storage)?;
     check_work().map_err(IntervalBoxError::WorkDenied)?;
     Ok(report)
 }
@@ -935,7 +964,8 @@ fn interval_box_status(
 /// all problem variables. Fixed flags and lower or upper solver update
 /// limits do not restrict this box. With no variables and no active rows
 /// the box contains exactly the empty tuple. Supplied radii still require
-/// validation.
+/// validation. Each symbol must identify exactly one problem column.
+/// Repeated radius requests for that column are allowed.
 ///
 /// A denied scope takes precedence at entry and report construction.
 /// Cancellation is cooperative. Polls between radii and rows do not interrupt scalar
@@ -951,6 +981,14 @@ pub fn certify_affine_krawczyk_box(
     if let Err(receipt) = check_work() {
         return AffineKrawczykReport::denied(receipt, variable_count, 0);
     }
+    let failed = |error, count| {
+        affine_krawczyk_report(
+            AffineKrawczykStatus::SystemError(error),
+            variable_count,
+            count,
+            Vec::new(),
+        )
+    };
     let mut matrix = Vec::new();
     let mut rhs = Vec::new();
 
@@ -986,7 +1024,7 @@ pub fn certify_affine_krawczyk_box(
                 let status = match error {
                     ExprEvalError::StorageUnavailable => {
                         AffineKrawczykStatus::BoxError(IntervalBoxError::StorageUnavailable {
-                            constraint_index,
+                            constraint_index: Some(constraint_index),
                         })
                     }
                     ExprEvalError::UnboundSymbol(symbol) => {
@@ -1003,11 +1041,21 @@ pub fn certify_affine_krawczyk_box(
         };
         // Reserve only after accepting a row. The solved right-hand side
         // stays live through containment, so avoid spare capacity there.
-        if matrix.is_empty() && analysis.facts().active_constraint_count == variable_count {
-            matrix.reserve_exact(variable_count);
-            rhs.reserve_exact(variable_count);
+        let reserve =
+            if matrix.is_empty() && analysis.facts().active_constraint_count == variable_count {
+                matrix
+                    .try_reserve_exact(variable_count)
+                    .and_then(|()| rhs.try_reserve_exact(variable_count))
+            } else {
+                matrix.try_reserve(1).and_then(|()| rhs.try_reserve(1))
+            };
+        if reserve.is_err() {
+            return failed(KrawczykSystemError::StorageUnavailable, matrix.len());
         }
-        matrix.push(affine.coefficients().to_vec());
+        let Ok(row) = copy_row(affine.coefficients()) else {
+            return failed(KrawczykSystemError::StorageUnavailable, matrix.len());
+        };
+        matrix.push(row);
         rhs.push(-residual);
     }
 
@@ -1037,19 +1085,17 @@ pub fn certify_affine_krawczyk_box(
             );
         }
     };
+    if let Err(error) = SystemColumns::new(&analysis.problem().variables) {
+        return failed(error, variable_count);
+    }
     let step = match solve_exact_linear_system(matrix, rhs, policy) {
         Ok(step) => step,
-        Err(error) => {
-            return affine_krawczyk_report(
-                AffineKrawczykStatus::SystemError(error),
-                variable_count,
-                variable_count,
-                Vec::new(),
-            );
-        }
+        Err(error) => return failed(error, variable_count),
     };
 
-    let mut steps = Vec::with_capacity(variable_count);
+    let Ok(mut steps) = reserved_row(variable_count) else {
+        return failed(KrawczykSystemError::StorageUnavailable, variable_count);
+    };
     for (variable, step) in analysis.problem().variables.iter().zip(step) {
         if let Err(receipt) = check_work() {
             return AffineKrawczykReport::denied(receipt, variable_count, variable_count);
@@ -1135,7 +1181,9 @@ pub fn certify_affine_krawczyk_box(
 /// Every supplied radius must have a certified nonnegative sign. A negative or
 /// undecided radius returns an [`IntervalBoxError`] before row examination.
 /// Every occurrence is checked. The last radius per symbol applies.
-/// With valid radii, each active constraint receives its own result in source order.
+/// A completed report gives each active constraint its own result in source order.
+/// If the radius index or report table cannot be stored, the call returns
+/// [`IntervalBoxError::StorageUnavailable`] without a partial report.
 /// A failed Newton step preserves both point measurements. Separate successful
 /// rows may enclose different roots.
 ///
@@ -1171,7 +1219,7 @@ pub fn certify_univariate_quadratic_krawczyk_box(
 ) -> Result<QuadraticKrawczykReport, IntervalBoxError> {
     check_work().map_err(IntervalBoxError::WorkDenied)?;
     let radius_by_symbol = validate_krawczyk_variable_balls(variable_balls, policy)?;
-    let mut rows = Vec::with_capacity(analysis.facts().active_constraint_count);
+    let mut rows = reserved_row(analysis.facts().active_constraint_count).map_err(box_storage)?;
 
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
         check_work().map_err(IntervalBoxError::WorkDenied)?;
@@ -1269,7 +1317,8 @@ pub fn certify_univariate_quadratic_krawczyk_box(
 /// all problem variables. Fixed flags and lower or upper solver update
 /// limits do not restrict this box. With no variables and no active rows
 /// the box contains exactly the empty tuple. Supplied radii still require
-/// validation.
+/// validation. Each symbol must identify exactly one problem column.
+/// Repeated radius requests for that column are allowed.
 ///
 /// A denied scope takes precedence at entry and report construction.
 /// Cancellation is cooperative. Polls between radii and rows do not interrupt scalar
@@ -1299,6 +1348,15 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
                 Vec::new(),
             );
         }
+    };
+    let failed = |error, count| {
+        multivariate_quadratic_krawczyk_report(
+            MultivariateQuadraticKrawczykStatus::SystemError(error),
+            variable_count,
+            count,
+            Vec::new(),
+            Vec::new(),
+        )
     };
     let mut rows = Vec::new();
 
@@ -1332,6 +1390,9 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
                 Vec::new(),
                 Vec::new(),
             );
+        }
+        if rows.try_reserve(1).is_err() {
+            return failed(KrawczykSystemError::StorageUnavailable, rows.len());
         }
         rows.push(constraint_index);
     }
@@ -1378,10 +1439,20 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
         }
     }
 
-    let columns = &analysis.problem().variables;
-    let mut residual_payloads = Vec::with_capacity(variable_count);
-    let mut jacobian = Vec::with_capacity(variable_count);
-    let mut derivative_variation = Vec::with_capacity(variable_count);
+    let columns = match SystemColumns::new(&analysis.problem().variables) {
+        Ok(columns) => columns,
+        Err(error) => return failed(error, rows.len()),
+    };
+    let storage = || failed(KrawczykSystemError::StorageUnavailable, rows.len());
+    let Ok(mut residual_payloads) = reserved_row(variable_count) else {
+        return storage();
+    };
+    let Ok(mut jacobian) = reserved_row(variable_count) else {
+        return storage();
+    };
+    let Ok(mut derivative_variation) = reserved_row(variable_count) else {
+        return storage();
+    };
     for &constraint_index in &rows {
         if let Err(receipt) = check_work() {
             return MultivariateQuadraticKrawczykReport::denied(
@@ -1395,7 +1466,9 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
             Err(crate::EvalError::Expr(crate::ExprEvalError::StorageUnavailable)) => {
                 return multivariate_quadratic_krawczyk_report(
                     MultivariateQuadraticKrawczykStatus::BoxError(
-                        IntervalBoxError::StorageUnavailable { constraint_index },
+                        IntervalBoxError::StorageUnavailable {
+                            constraint_index: Some(constraint_index),
+                        },
                     ),
                     variable_count,
                     rows.len(),
@@ -1426,19 +1499,26 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
         };
         let remainder_radius =
             if let Some(quadratic) = &analysis.quadratic_residuals()[constraint_index] {
-                jacobian.push(quadratic_gradient(quadratic, columns, context));
+                let Ok(gradient) = quadratic_gradient(quadratic, &columns, context) else {
+                    return storage();
+                };
+                jacobian.push(gradient);
                 let radius = add_quadratic_remainder(Real::zero(), quadratic, &radius_by_symbol);
-                derivative_variation.push(quadratic_derivative_variation(
-                    quadratic,
-                    columns,
-                    &radius_by_symbol,
-                ));
+                let Ok(variation) =
+                    quadratic_derivative_variation(quadratic, &columns, &radius_by_symbol)
+                else {
+                    return storage();
+                };
+                derivative_variation.push(variation);
                 radius
             } else {
                 let affine = analysis.affine_residuals()[constraint_index]
                     .as_ref()
                     .expect("row admission requires an affine or quadratic form");
-                jacobian.push(affine.coefficients().to_vec());
+                let Ok(row) = copy_row(affine.coefficients()) else {
+                    return storage();
+                };
+                jacobian.push(row);
                 // No varying partial derivatives for this row.
                 derivative_variation.push(Vec::new());
                 Real::zero()
@@ -1450,19 +1530,14 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
         });
     }
 
+    drop(columns);
     let inverse = match invert_exact_matrix(jacobian, policy) {
         Ok(inverse) => inverse,
-        Err(error) => {
-            return multivariate_quadratic_krawczyk_report(
-                MultivariateQuadraticKrawczykStatus::SystemError(error),
-                variable_count,
-                rows.len(),
-                Vec::new(),
-                Vec::new(),
-            );
-        }
+        Err(error) => return failed(error, rows.len()),
     };
-    let mut variables = Vec::with_capacity(variable_count);
+    let Ok(mut variables) = reserved_row(variable_count) else {
+        return storage();
+    };
     for (variable_index, variable) in analysis.problem().variables.iter().enumerate() {
         if let Err(receipt) = check_work() {
             return MultivariateQuadraticKrawczykReport::denied(
@@ -1619,6 +1694,7 @@ fn quadratic_interval_rows(
             let quadratic_abs = abs_real(quadratic.quadratic());
             let radius = derivative_abs * variable_radius.clone()
                 + quadratic_abs * variable_radius.clone() * variable_radius;
+            residual_balls.try_reserve(1).map_err(box_storage)?;
             residual_balls.push(CandidateResidualBall { active_row, radius });
         }
         active_row += 1;
@@ -1677,6 +1753,7 @@ fn multivariate_quadratic_interval_rows(
         if let Some(radius) =
             multivariate_quadratic_radius(analysis, constraint_index, context, radius_by_symbol)?
         {
+            residual_balls.try_reserve(1).map_err(box_storage)?;
             residual_balls.push(CandidateResidualBall { active_row, radius });
         }
         active_row += 1;
@@ -1709,16 +1786,18 @@ fn multivariate_quadratic_radius(
     let terms = quadratic.quadratic_terms();
     let mut gradients: Vec<(SymbolId, Option<Real>)> =
         if dependencies.len() <= linear.len() + 2 * terms.len() {
-            dependencies.iter().map(|&id| (id, None)).collect()
+            collect_row(dependencies.iter().map(|&id| (id, None))).map_err(box_storage)?
         } else {
-            let mut ids = linear
-                .iter()
-                .map(|t| t.symbol)
-                .chain(terms.iter().flat_map(|t| [t.first, t.second]))
-                .collect::<Vec<_>>();
+            let mut ids = reserved_row(linear.len() + 2 * terms.len()).map_err(box_storage)?;
+            ids.extend(
+                linear
+                    .iter()
+                    .map(|t| t.symbol)
+                    .chain(terms.iter().flat_map(|t| [t.first, t.second])),
+            );
             ids.sort_unstable();
             ids.dedup();
-            ids.into_iter().map(|id| (id, None)).collect()
+            collect_row(ids.into_iter().map(|id| (id, None))).map_err(box_storage)?
         };
     let position = |entries: &[(SymbolId, Option<Real>)], symbol| {
         entries
@@ -1796,12 +1875,8 @@ fn certify_mixed_degree_balls(
     radii: &HashMap<SymbolId, &Real>,
     policy: PredicatePolicy,
 ) -> Result<crate::CandidateCertificationReport, IntervalBoxError> {
-    let mut report = if quadratic_balls.is_empty() {
-        certify_candidate(analysis, context)
-    } else {
-        certify_candidate_with_residual_balls(analysis, context, quadratic_balls, policy)
-            .expect("quadratic ball ordinals index the same active constraint traversal")
-    };
+    let mut report =
+        replay_interval_balls(analysis, context, quadratic_balls, policy).map_err(box_storage)?;
     if !radii.is_empty()
         && analysis.facts().affine_form_active_rows != 0
         && analysis.facts().structural_jacobian_nonzeros != 0
@@ -1861,16 +1936,34 @@ fn validated_radii(
         check_work().map_err(IntervalBoxError::WorkDenied)?;
         let symbol = ball.symbol;
         match sign(&ball.radius) {
-            Ok(Ordering::Less) => return Err(IntervalBoxError::NegativeVariableRadius { symbol }),
+            Ok(Ordering::Less) => {
+                check_work().map_err(IntervalBoxError::WorkDenied)?;
+                return Err(IntervalBoxError::NegativeVariableRadius { symbol });
+            }
             Ok(Ordering::Equal | Ordering::Greater) => {
+                if radii.len() == radii.capacity() && !radii.contains_key(&symbol) {
+                    radii.try_reserve(1).map_err(box_storage)?;
+                }
                 radii.insert(symbol, &ball.radius);
             }
             Err(reason) => {
+                check_work().map_err(IntervalBoxError::WorkDenied)?;
                 return Err(IntervalBoxError::UnknownVariableRadiusSign { symbol, reason });
             }
         }
     }
     Ok(radii)
+}
+
+/// Shared table failures yield to the first work denial, even if the
+/// allocator triggered cancellation before returning the failure.
+fn box_storage(_: TryReserveError) -> IntervalBoxError {
+    match check_work() {
+        Err(receipt) => IntervalBoxError::WorkDenied(receipt),
+        Ok(()) => IntervalBoxError::StorageUnavailable {
+            constraint_index: None,
+        },
+    }
 }
 
 /// Validate all Krawczyk radii using only the certified stages of this policy.
@@ -1887,31 +1980,73 @@ fn validate_krawczyk_variable_balls(
     })
 }
 
+/// One independent coordinate per symbol. Quadratic extraction admits
+/// only problem symbols, so every retained term has a column here.
+struct SystemColumns {
+    /// Number of entries in each dense derivative row.
+    width: usize,
+    /// Omitted for the consecutive IDs assigned in original problem order.
+    remapped: Option<HashMap<SymbolId, usize>>,
+}
+
+impl SystemColumns {
+    /// Reject aliased coordinates before combining positional affine
+    /// coefficients with derivatives addressed by symbol.
+    fn new(variables: &[crate::model::Variable]) -> Result<Self, KrawczykSystemError> {
+        let width = variables.len();
+        if variables
+            .iter()
+            .enumerate()
+            .all(|(i, v)| v.symbol.0 as usize == i)
+        {
+            return Ok(Self {
+                width,
+                remapped: None,
+            });
+        }
+        let mut indices = HashMap::new();
+        indices
+            .try_reserve(width)
+            .map_err(|_| KrawczykSystemError::StorageUnavailable)?;
+        for (repeated_column, variable) in variables.iter().enumerate() {
+            let symbol = variable.symbol;
+            if let Some(first_column) = indices.insert(symbol, repeated_column) {
+                return Err(KrawczykSystemError::DuplicateSymbol {
+                    symbol,
+                    first_column,
+                    repeated_column,
+                });
+            }
+        }
+        Ok(Self {
+            width,
+            remapped: Some(indices),
+        })
+    }
+
+    /// Locate a retained term in the same problem order as the affine rows.
+    fn index(&self, symbol: SymbolId) -> usize {
+        self.remapped
+            .as_ref()
+            .map_or(symbol.0 as usize, |indices| indices[&symbol])
+    }
+}
+
 /// Evaluate the gradient in variable-column order at prevalidated bindings, counting square terms
 /// twice.
 fn quadratic_gradient(
     quadratic: &QuadraticResidual,
-    variables: &[crate::model::Variable],
+    columns: &SystemColumns,
     context: &EvaluationContext,
-) -> Vec<Real> {
-    let mut gradient = vec![Real::zero(); variables.len()];
-    let symbol_to_column = variables
-        .iter()
-        .enumerate()
-        .map(|(column, variable)| (variable.symbol, column))
-        .collect::<HashMap<_, _>>();
+) -> Result<Vec<Real>, TryReserveError> {
+    let mut gradient = zero_power_row(columns.width)?;
     for term in quadratic.linear_terms() {
-        if let Some(column) = symbol_to_column.get(&term.symbol) {
-            gradient[*column] = gradient[*column].clone() + term.coefficient.clone();
-        }
+        let column = columns.index(term.symbol);
+        gradient[column] = gradient[column].clone() + term.coefficient.clone();
     }
     for term in quadratic.quadratic_terms() {
-        let Some(first_column) = symbol_to_column.get(&term.first).copied() else {
-            continue;
-        };
-        let Some(second_column) = symbol_to_column.get(&term.second).copied() else {
-            continue;
-        };
+        let first_column = columns.index(term.first);
+        let second_column = columns.index(term.second);
         let first_value = context
             .bindings()
             .get(&term.first)
@@ -1930,7 +2065,7 @@ fn quadratic_gradient(
                 gradient[second_column].clone() + term.coefficient.clone() * first_value.clone();
         }
     }
-    gradient
+    Ok(gradient)
 }
 
 /// Append each |aᵢⱼ| rᵢ rⱼ to the current bound, treating an omitted radius as
@@ -1960,23 +2095,14 @@ fn add_quadratic_remainder(
 /// column.
 fn quadratic_derivative_variation(
     quadratic: &QuadraticResidual,
-    variables: &[crate::model::Variable],
+    columns: &SystemColumns,
     radius_by_symbol: &HashMap<SymbolId, &Real>,
-) -> Vec<Real> {
-    let mut variation = vec![Real::zero(); variables.len()];
-    let symbol_to_column = variables
-        .iter()
-        .enumerate()
-        .map(|(column, variable)| (variable.symbol, column))
-        .collect::<HashMap<_, _>>();
+) -> Result<Vec<Real>, TryReserveError> {
+    let mut variation = zero_power_row(columns.width)?;
     for term in quadratic.quadratic_terms() {
         let coefficient_abs = abs_real(&term.coefficient);
-        let Some(first_column) = symbol_to_column.get(&term.first).copied() else {
-            continue;
-        };
-        let Some(second_column) = symbol_to_column.get(&term.second).copied() else {
-            continue;
-        };
+        let first_column = columns.index(term.first);
+        let second_column = columns.index(term.second);
         let first_radius = radius_by_symbol
             .get(&term.first)
             .copied()
@@ -1997,7 +2123,7 @@ fn quadratic_derivative_variation(
                 variation[second_column].clone() + coefficient_abs * first_radius;
         }
     }
-    variation
+    Ok(variation)
 }
 
 /// Accumulate one coordinate of −C f from a row of the inverse center Jacobian and the residual
@@ -2298,7 +2424,8 @@ fn invert_exact_matrix(
     // single solve. Repeating the elimination for each column costs O(n^4).
     for (row_index, row) in matrix.iter_mut().enumerate() {
         check_work().map_err(KrawczykSystemError::WorkDenied)?;
-        row.reserve_exact(n);
+        row.try_reserve_exact(n)
+            .map_err(|_| KrawczykSystemError::StorageUnavailable)?;
         row.extend((0..n).map(|column| {
             if row_index == column {
                 Real::one()
@@ -2308,7 +2435,12 @@ fn invert_exact_matrix(
         }));
     }
     gauss_jordan::<false>(&mut matrix, &mut [], policy)?;
-    Ok(matrix.into_iter().map(|mut row| row.split_off(n)).collect())
+    for row in &mut matrix {
+        let mut inverse = reserved_row(n).map_err(|_| KrawczykSystemError::StorageUnavailable)?;
+        inverse.extend(row.drain(n..));
+        *row = inverse;
+    }
+    Ok(matrix)
 }
 
 // A scalar RHS stays separate for the affine solve; inverse columns live in
@@ -2377,23 +2509,23 @@ fn gauss_jordan<const SCALAR_RHS: bool>(
                 }
             }
         }
-        let pivot_tail = matrix[pivot][pivot..].to_vec();
+        let (above, rest) = matrix.split_at_mut(pivot);
+        let (normalized, below) = rest.split_first_mut().expect("pivot is a matrix row");
+        let pivot_tail = &normalized[pivot..];
         let pivot_rhs = if SCALAR_RHS {
             rhs[pivot].clone()
         } else {
             Real::zero()
         };
 
-        for row in 0..n {
-            if row == pivot {
-                continue;
-            }
+        let targets = above.iter_mut().enumerate().chain((pivot + 1..).zip(below));
+        for (row, target) in targets {
             check_work().map_err(KrawczykSystemError::WorkDenied)?;
-            let factor = matrix[row][pivot].clone();
+            let factor = target[pivot].clone();
             if compare_reals(&factor, &Real::zero(), policy).value() == Some(Ordering::Equal) {
                 continue;
             }
-            for (value, pivot_value) in matrix[row].iter_mut().skip(pivot).zip(&pivot_tail) {
+            for (value, pivot_value) in target.iter_mut().skip(pivot).zip(pivot_tail) {
                 *value = value.clone() - factor.clone() * pivot_value.clone();
             }
             if SCALAR_RHS {
@@ -2497,7 +2629,8 @@ mod tests {
 
     /// For 2x + xy + x² at (2, −3), the gradient is (3, 2).
     /// Box radii (1, 2) give the bound 3 + 4 + 2 + 1 = 10.
-    /// Canceled source variables require neither bindings nor summands.
+    /// A canceled term needs no binding for this radius calculation.
+    /// Replaying the center can still require the original source bindings.
     #[test]
     fn multivariate_interval_radius_ignores_cancelled_dependencies() {
         use crate::{Constraint, Expr, Problem};

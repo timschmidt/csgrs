@@ -9,10 +9,12 @@
 use hyperlimit::{Certainty, PredicatePolicy, Sign, classify_ball_sign};
 use hyperreal::{CertifiedRealSign, Real, RealSign, RealSignCertificate};
 
-use crate::analysis::ProblemAnalysis;
+use crate::analysis::{AnalysisStorage, ProblemAnalysis};
 use crate::diagnostics::ProposalEngineKind;
 use crate::eval::{EvalError, EvaluationContext};
 use crate::model::ConstraintKind;
+use std::collections::TryReserveError;
+use std::convert::Infallible;
 
 /// Certification policy for replaying one candidate solution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -323,17 +325,19 @@ pub fn certify_candidate_with_config(
     context: &EvaluationContext,
     config: CandidateCertificationConfig,
 ) -> CandidateCertificationReport {
-    report_from_rows(replay_rows(analysis, context, config))
+    let Ok(rows) = replay_rows::<Infallible>(analysis, context, config);
+    report_from_rows(rows)
 }
 
 /// Evaluate unweighted residuals in active source order, retaining source indices and
 /// expression failures. Successful evaluations keep the normalized scalar and its decision.
-fn replay_rows(
+/// Interval proofs also check the storage for the row table and each owned name.
+fn replay_rows<E: AnalysisStorage>(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
     config: CandidateCertificationConfig,
-) -> Vec<CertifiedCandidateRow> {
-    let mut rows = Vec::with_capacity(analysis.facts().active_constraint_count);
+) -> Result<Vec<CertifiedCandidateRow>, E> {
+    let mut rows = E::table(analysis.facts().active_constraint_count)?;
 
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
         if !constraint.active {
@@ -346,7 +350,7 @@ fn replay_rows(
                 let status = classify_signed_residual(&signed, constraint.kind, config);
                 CertifiedCandidateRow {
                     constraint_index,
-                    name: constraint.name.as_str().into(),
+                    name: E::label(&constraint.name)?.into_boxed_str(),
                     kind: constraint.kind,
                     signed_residual: Some(signed),
                     status,
@@ -354,7 +358,7 @@ fn replay_rows(
             }
             Err(error) => CertifiedCandidateRow {
                 constraint_index,
-                name: constraint.name.as_str().into(),
+                name: E::label(&constraint.name)?.into_boxed_str(),
                 kind: constraint.kind,
                 signed_residual: None,
                 status: CertifiedCandidateStatus::ReplayFailure { error },
@@ -363,7 +367,7 @@ fn replay_rows(
         rows.push(row);
     }
 
-    rows
+    Ok(rows)
 }
 
 /// Build an explicit non-certificate for a numerical proposal-only candidate.
@@ -435,7 +439,32 @@ pub fn certify_candidate_with_residual_balls(
     balls: &[CandidateResidualBall],
     policy: PredicatePolicy,
 ) -> Result<CandidateCertificationReport, ResidualBallIndexError> {
-    let mut rows = replay_rows(analysis, context, CandidateCertificationConfig::default());
+    let Ok(rows) =
+        replay_rows::<Infallible>(analysis, context, CandidateCertificationConfig::default());
+    apply_residual_balls(rows, balls, policy)
+}
+
+/// Replay interval selectors constructed from this analysis in active row order.
+/// Table or label refusal discards the entire report. Expression failures
+/// remain attached to their original constraints.
+pub(crate) fn replay_interval_balls(
+    analysis: &ProblemAnalysis<'_>,
+    context: &EvaluationContext,
+    balls: &[CandidateResidualBall],
+    policy: PredicatePolicy,
+) -> Result<CandidateCertificationReport, TryReserveError> {
+    let rows =
+        replay_rows::<TryReserveError>(analysis, context, CandidateCertificationConfig::default())?;
+    Ok(apply_residual_balls(rows, balls, policy)
+        .expect("interval selectors use the same active constraint traversal"))
+}
+
+/// Replace point decisions in selector order and count only the final statuses.
+fn apply_residual_balls(
+    mut rows: Vec<CertifiedCandidateRow>,
+    balls: &[CandidateResidualBall],
+    policy: PredicatePolicy,
+) -> Result<CandidateCertificationReport, ResidualBallIndexError> {
     let active_row_count = rows.len();
     for (ball_index, ball) in balls.iter().enumerate() {
         let row = rows

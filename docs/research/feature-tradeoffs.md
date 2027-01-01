@@ -14,6 +14,42 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Independent Krawczyk columns and interval proof storage (1 January 2027)
+
+[Square proofs](rustdoc-audit.part-6.md#independent-krawczyk-columns-and-interval-proof-storage-1-january-2027)
+reject aliased variables before elimination. Separate storage failures
+cover shared box and square system tables. These checks address a false
+uniqueness claim and allocator aborts. Keep the checked reservations.
+
+| Completed query | During builds, ns | After builds, ns | Requested bytes per call | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Affine solve | 2,329 → 2,373 | 2,107 → 2,168 | 996 → 852 | 580 → 580 |
+| Mixed solve | 6,378 → 6,084 | 5,769 → 5,500 | 2,300 → 1,796 | 1,204 → 1,204 |
+| Mixed solve with sparse IDs | 6,369 → 6,316 | 5,774 → 5,680 | 2,300 → 1,880 | 1,204 → 1,204 |
+| Scalar rows | 1,376 → 1,424 | 1,225 → 1,282 | 916 → 916 | 916 → 916 |
+| Affine interval replay | 2,090 → 2,212 | 1,879 → 1,985 | 573 → 573 | 551 → 551 |
+| Mixed interval replay | 2,767 → 2,918 | 2,529 → 2,632 | 613 → 613 | 548 → 548 |
+
+Arrows compare `7c57c861a` with the revised solver. Each release
+probe uses center (2, 2), y=1 and either x=2 or x²=4. The last
+radius for y is one. The square solves exchange pivot rows.
+Medians include dropping the full result and use six samples during
+builds, then ten more in alternating order on one logical CPU.
+All six strict rational outputs matched, including their certainty.
+See the [evidence archive](rustdoc-audit.part-6.md#independent-krawczyk-columns-and-interval-proof-storage-1-january-2027)
+for ranges. The two mixed solve medians fell by 4.7% and 1.6%
+after the builds. The other four rose by 2.9% to 5.6%. These small
+cases do not establish performance on larger systems.
+
+Across 32 calls per case, allocations fell from 10 to 8 for the
+affine solve and from 16 to 12 or 13 for the mixed solves. The
+other counts held at 2, 7 and 7. Peak live bytes matched per case
+and no net growth remained. The development executable grew from
+7,826,488 to 7,843,232 bytes and the solver rlib from 21,647,596 to
+21,689,772 bytes. This excludes shipped binaries, stack and process
+memory. Recheck the cost of box replay on longer systems and
+algebraic centers at phase close.
+
 ### Curve resultants and primitive fiber reduction (1 January 2027)
 
 Keep the [work checks during primitive fiber reduction](rustdoc-audit.part-6.md#curve-resultants-and-primitive-fiber-reduction-1-january-2027).

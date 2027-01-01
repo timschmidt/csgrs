@@ -10649,6 +10649,10 @@ fn affine_column_refusal() {
     assert_eq!(eval(), Ok(Real::from(5)));
 }
 
+/// Box replay and square proof storage, cancellation and retry.
+#[path = "tensor_sign_storage/interval.rs"]
+mod interval;
+
 /// Losing a dense input table does not disprove an affine or quadratic
 /// shape. Both box proofs must retain the failing source index.
 #[test]
@@ -10677,7 +10681,7 @@ fn krawczyk_binding_table_refusal() {
         let a = refuse_row::<&Real, _>(1, affine);
         let q = refuse_row::<&Real, _>(1, quadratic);
         let error = hypersolve::IntervalBoxError::StorageUnavailable {
-            constraint_index: 1,
+            constraint_index: Some(1),
         };
         assert_eq!(a.status(), AffineKrawczykStatus::BoxError(error));
         assert_eq!(

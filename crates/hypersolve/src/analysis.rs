@@ -154,7 +154,7 @@ pub struct ProblemAnalysis<'a> {
 
 /// Share the analysis pass across the original allocating API and
 /// the checked conversion. Table growth, traversal storage and label copies follow the caller’s allocation contract.
-trait AnalysisStorage: Sized {
+pub(crate) trait AnalysisStorage: Sized {
     /// Collect dependency and degree evidence under this allocation contract.
     fn facts(source: &Expr) -> Result<ExprFacts, Self>;
     /// Allocate an empty table for a known row count.
@@ -209,10 +209,7 @@ impl AnalysisStorage for TryReserveError {
 
     /// Reserve the UTF-8 byte count before copying the name.
     fn label(name: &str) -> Result<String, Self> {
-        let mut label = String::new();
-        label.try_reserve_exact(name.len())?;
-        label.push_str(name);
-        Ok(label)
+        crate::symbolic::copy_diagnostic_label(name)
     }
 }
 

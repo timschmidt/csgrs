@@ -751,7 +751,10 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   `IntervalBoxError` and publishes no partial replay. In particular, a
   radius with an unresolved sign may be mathematically valid.
 - Affine and multivariate quadratic Krawczyk proofs concern a square
-  system of active equalities. The multivariate solver accepts retained
+  system of active equalities. Give each problem column its own symbol.
+  `KrawczykSystemError::DuplicateSymbol` identifies the first collision.
+  Several radius entries may still describe one coordinate.
+  The multivariate solver accepts retained
   affine and quadratic forms together. An affine row has zero remainder
   and constant gradient. The supplied box includes every variable,
   independently of fixed flags and solver update limits.
@@ -788,7 +791,11 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   `UndecidedContainment` preserves the unresolved comparison. The
   multivariate solver can also return `UndecidedContraction` after
   containment succeeds for that coordinate.
-- Both square solvers use `KrawczykSystemError` for work denial and
+- `IntervalBoxError::StorageUnavailable` carries `Some(index)` for a
+  Krawczyk center evaluation and `None` for shared box storage. Square
+  system tables use `KrawczykSystemError::StorageUnavailable`. Retry
+  from the original inputs. Scalar operations can allocate separately.
+- Both square solvers also use `KrawczykSystemError` for work denial and
   elimination failures. Only `Singular` proves a deficient center matrix.
   `UndecidedPivot` retains the first unresolved comparison in that column.
   `DivisionFailed` preserves the scalar cause. A cancelled or exhausted

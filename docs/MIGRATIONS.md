@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Interval proof columns and storage (2027-01-01)
+
+Give each Hypersolve problem variable a distinct symbol for a square
+Krawczyk proof. Handle `KrawczykSystemError::DuplicateSymbol` by fixing
+the indicated columns. If two equations constrain one unknown, use a
+single variable in both expressions. Repeating a radius request is
+allowed. The final radius applies after all occurrences pass validation.
+
+Handle `KrawczykSystemError::StorageUnavailable` for matrix and proof
+tables. Match `IntervalBoxError::StorageUnavailable { constraint_index }`
+with `Some(index)` for Krawczyk center evaluation or `None` for shared
+box storage. Both failures permit a fresh attempt. Neither determines
+rank or root count.
+
 ## Primitive fiber reduction (2027-01-01)
 
 Match `hypersolve::primitive_bivariate_fiber_component_exact` as

@@ -30410,3 +30410,91 @@ digest `caecf7c582ce281147af01f7bb4fa4dc3cf89109a0d508ef478def3e0743b826`).
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic_tensor_image.rs` `9222d88460b967e6cb0956a78db64e6e81c8389ccfb4874d063b761722d2752f`
 - Whole-file SHA-256 `crates/hypersolve/src/exact_factor.rs` `4e840896d36bb95674a8b65c687d7b535f4930488546dea327100c1b074b60a2`
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_resultant_contract.rs` `b6844c44e1f31e2412c698a6a1ee097203a8c22e039f0a1fdc93b9fdc892cdda`
+
+## Independent Krawczyk columns and interval proof storage (1 January 2027)
+
+Read [interval proofs](../../crates/hypersolve/src/interval.rs),
+[coordinate regressions](../../crates/hypersolve/tests/krawczyk_columns.rs)
+and [allocation controls](../../crates/hypersolve/tests/tensor_sign_storage/interval.rs).
+Reviewed the changes to analysis storage, replay and exports against
+their recorded parent digests. The shared storage harness still needs
+whole-file review.
+
+### Square systems
+
+P4, P6, P8, P9, P11 and P35–P37 apply to finite active equality
+systems and closed variable boxes. On `7c57c861a`, declare two
+columns for x, both centered at 2 with radius 1. The affine row
+x=1 used column zero. The quadratic row x²=4 used column one.
+Their Newton steps (−1, 0) fit the box and the largest contraction
+bound was 1/2. The solver certified a unique common root even
+though substituting 1 into x²=4 gives 1≠4.
+
+Require distinct columns before solving. Consecutive symbols need
+no lookup table. Other IDs share one checked index in problem order
+across all derivatives. Keep the scalar row proof independent. Validate
+every radius and retain the last per symbol. Tests exercise both
+policies, sparse IDs, equal centers, a pivot swap, exact coordinate
+steps, a superseded negative radius and an inactive source constraint.
+See the [migration notes](../MIGRATIONS.md#interval-proof-columns-and-storage-2027-01-01).
+
+### Failure and retry
+
+Isolated parent tests aborted on a 24-byte affine matrix table,
+an 84-byte radius index and a 416-byte scalar report. All four
+original failures passed on the revised solver. Checked box replay
+uses the existing analysis storage contract for names and row
+tables. A failed Krawczyk center evaluation still identifies its
+source row. Shared storage and square proof storage have separate
+diagnostics. Elimination borrows the normalized pivot tail and
+visits the other rows in their original order.
+
+Refused gradient, selector, label, replay, matrix, inverse and
+result storage. Cancelled at each observed allocation in four
+successful proof or replay calls, inspected the answer inside
+the work scope and repeated with fresh work admission. Ran all
+eight new tests 30 times natively. Scalar internals and ordinary
+point report allocation remain separate. Cooperative polls do
+not bound total work or interrupt a scalar operation.
+
+### Evidence
+
+The all-feature and no-default Hypersolve selections passed 1,606
+and 1,529 tests and doctests, plus nine certification benchmark
+cases each. The Hyperpath G1 boundary passed four tests in each mode.
+WASI passed 41 cases. The instrumented Krawczyk oracle completed
+512 runs seeded by seven retained packets. Both native feature sets
+passed Clippy for the solver library and tests with warnings denied.
+Workspace formatting and private solver documentation passed. The owner waived
+the full workflow sweep.
+
+Twelve existing dispatch summaries matched the parent. The six
+dedicated cases matched in complete debug reports and trace
+summaries under both policies, initially and after warmup.
+The [release measurements](feature-tradeoffs.md#independent-krawczyk-columns-and-interval-proof-storage-1-january-2027)
+cover six completed rational cases. Only four status comments
+changed in the solver after measurement.
+
+Public and private solver pages passed link and field checks
+(1,113 and 2,540 pages, 2,383 fields). Inspected the rendered
+column, storage and radius contracts. Derived checks covered
+1,357 public and 1,692 private methods. The expanded unit inventory
+covered 2,387 fields and 1,631 derived methods. The 100 hidden
+equality methods required separately verified annotations.
+Checked documentation for 787 unit, 476 storage and three column
+tests. All 1,296 local declarations and 105,671 of 107,757 parsed
+items had literal docs. The other declarations resolve to 2,082
+inner module docs and four README inclusions. Manual credit covers
+only these versions.
+
+Local evidence branch `rustdoc-solver-interval-20270101` at
+`57caea247b845cd9d19c17e6308cf1a0bcf8f1a3` retains
+`docs/evidence/2027-01-01-solver-interval` (90 files, 325,812 bytes,
+digest `b7a0b8eda897cd22b7e9fbe445f25a18781485f5cf5752441214fc7e2e077116`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/interval.rs` `2b77c94f799ef5e9c81919db8ce457c3107bf1fd1fce9a51e63ca423bb178aba`
+- Whole-file SHA-256 `crates/hypersolve/tests/krawczyk_columns.rs` `d785d3c543fc1fa15cc0f6c253fa8ad27aabd92610bf18a0c81e0011c9b66477`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/interval.rs` `e6fc0ee6c7f35c4de05b294a8cb2e44f84c5c82b20ee5b8bdc7340a3172de90c`
+- Whole-file SHA-256 `crates/hypersolve/src/lib.rs` `c5daee4315cca5a2d4dea883b53c46a080e59857b441a85cd8782b1122345287`
+- Whole-file SHA-256 `crates/hypersolve/src/analysis.rs` `0e38075b10b406a93411b3d3695bd4193592c798206269b084b6fce2a1fb0953`
+- Whole-file SHA-256 `crates/hypersolve/src/certification.rs` `24e6768802ffef8bfb5fc1b25812118a4fbf4b10ff675de00efef94656e54e18`

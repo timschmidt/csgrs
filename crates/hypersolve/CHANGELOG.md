@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Reject duplicate symbols in square Krawczyk proofs. Mixed affine
+  and quadratic rows could otherwise certify incompatible equations.
+  Report refused box and system tables. See the
+  [migration notes](../../docs/MIGRATIONS.md#interval-proof-columns-and-storage-2027-01-01).
+
 - Preserve the first work denial during primitive fiber reduction.
   See the [migration notes](../../docs/MIGRATIONS.md#primitive-fiber-reduction-2027-01-01)
   for the new result type and the effect on whole fibers.
