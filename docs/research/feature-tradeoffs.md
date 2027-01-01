@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Symbolic quadratic cuts and line departures (31 December 2026)
+
+Keep [the shared ordinates, unit weights and line orders](rustdoc-audit.part-6.md#symbolic-quadratic-cuts-and-line-departures-31-december-2026).
+At a symbolic cut a coordinate can require two structural comparisons.
+Unit weight recognition inspects the stored rational. The conic evaluator
+now forms both numerators even if the denominator check later fails.
+An unresolved line half-plane comparison can reuse two stored orders.
+Three Linux x86-64 debug processes ran 24 reflected schedules each
+in 1.26–1.32 s with peak RSS 7,796 KiB.
+
+Four ordinary schedules retained dispatch counts and full debug reports
+under both policies. Four alternating pairs of ten repetitions per policy
+took 119.31–120.47 ms on `110a9b1c9` and 120.34–121.16 ms after.
+Both peaked at 19,576 KiB RSS. The line, line fragment, envelope,
+separation and mixed report remained 504, 912, 416, 72 and 1,272
+bytes inline. The three library files grew by 52 lines. The development
+executable shrank by 96 bytes, its `.text` by 2,016 bytes and its
+disassembly by 153 instructions. Concurrent debug runs leave a small
+timing difference unresolved. They establish no general speed or
+shipped size result.
+
 ### Ordered line restrictions and mixed envelopes (31 December 2026)
 
 Keep [the inherited bounds and extremum proofs](rustdoc-audit.part-6.md#ordered-line-restrictions-and-mixed-envelopes-31-december-2026).

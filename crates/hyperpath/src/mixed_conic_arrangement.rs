@@ -19,7 +19,7 @@ use crate::bezier_arrangement::{
     LineRationalQuadraticBezierInverseBoundaryRoots,
     LineRationalQuadraticBezierInverseBoundarySource, LineRationalQuadraticBezierInverseRootDomain,
     LineRationalQuadraticBezierSupportOverlap, compare_contact_roots, homogeneous_derivative_real,
-    intersect_line_rational_quadratic_bezier,
+    homogeneous_eval_real, intersect_line_rational_quadratic_bezier,
 };
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, WalkMode, arrangement_buffer,
@@ -1695,24 +1695,6 @@ fn rational_quadratic_subcurve_real(
         start_control,
         control,
         end_control,
-    }
-}
-
-/// Evaluate all three Bernstein components without projecting the weight.
-fn homogeneous_eval_real(curve: &RationalQuadraticBezier, parameter: &Real) -> HomogeneousPoint2 {
-    let one_minus_t = Real::one() - parameter.clone();
-    let b0 = one_minus_t.clone() * one_minus_t.clone();
-    let b1 = Real::from(2) * one_minus_t * parameter.clone();
-    let b2 = parameter.clone() * parameter.clone();
-    let weighted_b1 = b1 * curve.control_weight().clone();
-    HomogeneousPoint2 {
-        x: curve.start().x.clone() * b0.clone()
-            + curve.control().x.clone() * weighted_b1.clone()
-            + curve.end().x.clone() * b2.clone(),
-        y: curve.start().y.clone() * b0.clone()
-            + curve.control().y.clone() * weighted_b1.clone()
-            + curve.end().y.clone() * b2.clone(),
-        w: b0 + weighted_b1 + b2,
     }
 }
 

@@ -71,7 +71,10 @@ pub enum CurveArrangementCellError {
 pub struct CurveArrangementCellVertex {
     /// Exact vertex coordinate.
     pub point: Point2,
-    /// Outgoing half-edge indices in angular order. Shared tangents use
+    /// Outgoing half-edge indices in angular order from the positive
+    /// x axis counterclockwise. A line can use the fragment’s certified
+    /// endpoint orders to distinguish the upper and lower half-planes.
+    /// Shared tangents use
     /// local branch order. Tied branches sort by destination index. For
     /// coincident spans between distinct vertices, edge order at the lower
     /// vertex index reverses at the other end.
@@ -1391,7 +1394,9 @@ fn sort_curve_outgoing_half_edges(
     Ok(())
 }
 
-/// Compare outgoing rays by half-plane and determinant. On a common ray,
+/// Compare outgoing rays by half-plane and determinant. For a line,
+/// a retained endpoint order can settle the half-plane even when
+/// subtraction obscures the sign of a small displacement. On a common ray,
 /// compare local graphs from the first coefficient where they differ.
 /// An unresolved comparison prevents publication of this vertex order.
 #[allow(clippy::too_many_arguments)]
@@ -1432,8 +1437,29 @@ fn compare_curve_half_edge_angle(
         conic_fragments,
         policy,
     )?;
-    let left_upper = direction_upper_half(&left_vector.x, &left_vector.y, policy)?;
-    let right_upper = direction_upper_half(&right_vector.x, &right_vector.y, policy)?;
+    let upper = |index: usize, vector: &Point2| {
+        direction_upper_half(&vector.x, &vector.y, policy).or_else(|| {
+            let half = &half_edges[index];
+            let edge = &edges[half.edge];
+            if edge.kind != CurveArrangementCellEdgeKind::Line {
+                return None;
+            }
+            // The first fragment defines the edge's forward traversal.
+            // Increasing y, then increasing x on a tie, selects the
+            // upper half. The twin reverses both coordinate orders.
+            let [x, y] = line_fragments[edge.fragments[0]]
+                .segment
+                .facts()
+                .endpoint_order;
+            match y.then(x) {
+                Ordering::Less => Some(index < half.twin),
+                Ordering::Greater => Some(index > half.twin),
+                Ordering::Equal => None,
+            }
+        })
+    };
+    let left_upper = upper(left, &left_vector)?;
+    let right_upper = upper(right, &right_vector)?;
     match (left_upper, right_upper) {
         (true, false) => return Some(Ordering::Less),
         (false, true) => return Some(Ordering::Greater),

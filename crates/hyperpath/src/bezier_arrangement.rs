@@ -76,7 +76,7 @@ pub enum LineQuadraticBezierIntersectionClass {
     Tangent,
     /// One distinct point on the segment, possibly visited twice by the curve.
     OnePoint,
-    /// The line crosses the curve at two certified points inside the segment bounds.
+    /// Two distinct certified points on the curve and the closed segment.
     TwoPoints,
     /// The segment and a monotone collinear quadratic Bezier overlap over a
     /// positive-length interval with exact inverse endpoint witnesses.
@@ -157,7 +157,7 @@ pub enum LineCubicBezierIntersectionClass {
     Tangent,
     /// One distinct point on the segment, possibly visited twice by the curve.
     OnePoint,
-    /// The line crosses the curve at two certified points inside the segment bounds.
+    /// Two distinct certified points on the curve and the closed segment.
     TwoPoints,
     /// Reserved for three certified contacts. The direct solver currently
     /// retains genuine cubic roots under `Unknown`.
@@ -342,7 +342,7 @@ pub enum LineRationalQuadraticBezierIntersectionClass {
     Tangent,
     /// One distinct point on the segment, possibly visited twice by the conic.
     OnePoint,
-    /// The line crosses the conic at two certified points inside the segment bounds.
+    /// Two distinct certified points on the conic and the closed segment.
     TwoPoints,
     /// The segment and a monotone rational-quadratic line image overlap over a
     /// positive-length interval with certified endpoint witnesses.
@@ -736,6 +736,9 @@ fn bezier_error_from_curve_cell_error(error: CurveArrangementCellError) -> Bezie
 /// and promotes only monotone image overlaps with exact inverse witnesses.
 /// A reversing quadratic can still be certified disjoint by proving
 /// strict separation from the nearer segment boundary over the whole curve.
+/// At symbolic roots a coordinate shared structurally by all three
+/// controls is retained verbatim. This preserves axis-aligned tangents
+/// when subsequent splits reuse the point.
 /// This is the Yap object/predicate separation from "Towards Exact Geometric
 /// Computation," *Computational Geometry* 7.1-2 (1997): discovered topology is
 /// carried by exact witnesses, while unsupported inverse or ordering evidence
@@ -1083,6 +1086,10 @@ fn intersect_axis_aligned_line_cubic_bezier_with_axis(
 /// are structural roots of a symbolic degree-two line residual, replay them
 /// directly, including the finite segment and denominator checks.
 /// A zero middle weight removes that control from the homogeneous sums.
+/// At a symbolic root, an exact rational unit middle weight gives
+/// `W = 1` and `W′ = 0` throughout the span. Evaluation and subdivision
+/// then use the polynomial quadratic formulas, preserving shared
+/// coordinates without needing to certify cancellation of basis terms.
 /// Projection onto the segment requires only its nonzero squared length.
 /// Refusal of an axial inverse proof gives
 /// [a contact failure](LineRationalQuadraticBezierIntersectionClass::ContactFailure).
@@ -1441,8 +1448,8 @@ fn rational_quadratic_subcurve(
     start: &BezierArrangementBreakpoint,
     end: &BezierArrangementBreakpoint,
 ) -> Result<RationalQuadraticBezierArrangementFragment, BezierArrangementError> {
-    let start_control = homogeneous_eval(curve, start.parameter);
-    let end_control = homogeneous_eval(curve, end.parameter);
+    let start_control = homogeneous_eval_real(curve, &start.parameter.to_real());
+    let end_control = homogeneous_eval_real(curve, &end.parameter.to_real());
     let delta = end.parameter.to_real() - start.parameter.to_real();
     let derivative = homogeneous_derivative_real(curve, &start.parameter.to_real());
     let half_dx = div_real(delta.clone() * derivative.x, Real::from(2))?;
@@ -1463,18 +1470,37 @@ fn rational_quadratic_subcurve(
     })
 }
 
-/// Evaluate (X,Y,W) at the supplied rational parameter without affine division.
-/// Endpoint weights are one and the middle weight multiplies the entire middle basis
-/// term.
-fn homogeneous_eval(
+/// Only a structurally unit middle weight gives this shortcut. Keep
+/// the ordinary rational parameter arithmetic, where all three basis
+/// terms and their sum are already exact rationals.
+fn unit_weight_at_symbolic_parameter(curve: &RationalQuadraticBezier, parameter: &Real) -> bool {
+    !parameter.is_rational()
+        && curve
+            .control_weight()
+            .exact_rational_ref()
+            .is_some_and(|w| w.is_one())
+}
+
+/// Evaluate (X,Y,W) without affine division. For unit weights the
+/// Bernstein basis sums to one even at a symbolic parameter. Preserve
+/// that identity for the derivative and the next restriction.
+pub(crate) fn homogeneous_eval_real(
     curve: &RationalQuadraticBezier,
-    parameter: BezierParameter,
+    parameter: &Real,
 ) -> HomogeneousPoint2 {
-    let t = parameter.to_real();
-    let one_minus_t = Real::one() - t.clone();
+    if unit_weight_at_symbolic_parameter(curve, parameter) {
+        let point =
+            polynomial_quadratic_point([curve.start(), curve.control(), curve.end()], parameter);
+        return HomogeneousPoint2 {
+            x: point.x,
+            y: point.y,
+            w: curve.control_weight().clone(),
+        };
+    }
+    let one_minus_t = Real::one() - parameter.clone();
     let b0 = one_minus_t.clone() * one_minus_t.clone();
-    let b1 = Real::from(2) * one_minus_t * t.clone();
-    let b2 = t.clone() * t;
+    let b1 = Real::from(2) * one_minus_t * parameter.clone();
+    let b2 = parameter.clone() * parameter.clone();
     let weighted_b1 = b1 * curve.control_weight().clone();
     HomogeneousPoint2 {
         x: curve.start().x.clone() * b0.clone()
@@ -1493,6 +1519,17 @@ pub(crate) fn homogeneous_derivative_real(
     curve: &RationalQuadraticBezier,
     parameter: &Real,
 ) -> HomogeneousPoint2 {
+    if unit_weight_at_symbolic_parameter(curve, parameter) {
+        let velocity = polynomial_quadratic_derivative(
+            [curve.start(), curve.control(), curve.end()],
+            parameter,
+        );
+        return HomogeneousPoint2 {
+            x: velocity.x,
+            y: velocity.y,
+            w: Real::zero(),
+        };
+    }
     let db0 = -Real::from(2) * (Real::one() - parameter.clone());
     let db1 = Real::from(2) * (Real::one() - Real::from(2) * parameter.clone());
     let db2 = Real::from(2) * parameter.clone();
@@ -2203,8 +2240,9 @@ fn quadratic_line_overlap_report(
 }
 
 /// Require three vanishing line determinants, then clip the monotone projected image
-/// to the unit segment. A reversal blocks classification. Each retained boundary
-/// needs a unique inverse.
+/// to the unit segment. Each retained boundary needs a unique inverse.
+/// A reversing projection can still prove a strict gap by the sign
+/// of its boundary residual. Otherwise the relation remains unknown.
 fn quadratic_general_line_overlap_report(
     segment: &LinePathSegment,
     curve: &QuadraticBezier,
@@ -3875,14 +3913,23 @@ fn point_from_line_parameter(segment: &LinePathSegment, parameter: Real) -> Poin
 
 /// Interpolate the two doubled control differences at the source parameter.
 pub(crate) fn derivative_quadratic_real(curve: &QuadraticBezier, parameter: &Real) -> Point2 {
+    polynomial_quadratic_derivative([curve.start(), curve.control(), curve.end()], parameter)
+}
+
+/// Interpolate the control differences of an ordinary quadratic or
+/// unit-weight conic. A constant coordinate has two zero differences.
+fn polynomial_quadratic_derivative(
+    [start, control, end]: [&Point2; 3],
+    parameter: &Real,
+) -> Point2 {
     let one_minus_t = Real::one() - parameter.clone();
     let start_weight = Real::from(2) * one_minus_t;
     let end_weight = Real::from(2) * parameter.clone();
     Point2::new(
-        (curve.control().x.clone() - curve.start().x.clone()) * start_weight.clone()
-            + (curve.end().x.clone() - curve.control().x.clone()) * end_weight.clone(),
-        (curve.control().y.clone() - curve.start().y.clone()) * start_weight
-            + (curve.end().y.clone() - curve.control().y.clone()) * end_weight,
+        (control.x.clone() - start.x.clone()) * start_weight.clone()
+            + (end.x.clone() - control.x.clone()) * end_weight.clone(),
+        (control.y.clone() - start.y.clone()) * start_weight
+            + (end.y.clone() - control.y.clone()) * end_weight,
     )
 }
 
@@ -4164,17 +4211,28 @@ fn sort_line_quadratic_intersections(
 /// Evaluate the Bernstein polynomial at a retained real parameter.
 /// Callers check the parameter domain and any segment restrictions.
 pub(crate) fn eval_quadratic_at_real(curve: &QuadraticBezier, parameter: &Real) -> Point2 {
+    polynomial_quadratic_point([curve.start(), curve.control(), curve.end()], parameter)
+}
+
+/// The Bernstein basis sums to one. Retain a structurally shared
+/// coordinate at symbolic cuts so expansion cannot hide a horizontal
+/// or vertical tangent. A failed structural match proves nothing about
+/// the values. Evaluate that coordinate with all three terms.
+fn polynomial_quadratic_point([start, control, end]: [&Point2; 3], parameter: &Real) -> Point2 {
     let one_minus_t = Real::one() - parameter.clone();
     let start_weight = one_minus_t.clone() * one_minus_t.clone();
     let control_weight = Real::from(2) * one_minus_t * parameter.clone();
     let end_weight = parameter.clone() * parameter.clone();
+    let coordinate = |a: &Real, b: &Real, c: &Real| {
+        if !parameter.is_rational() && a == b && b == c {
+            a.clone()
+        } else {
+            a * &start_weight + b * &control_weight + c * &end_weight
+        }
+    };
     Point2::new(
-        curve.start().x.clone() * start_weight.clone()
-            + curve.control().x.clone() * control_weight.clone()
-            + curve.end().x.clone() * end_weight.clone(),
-        curve.start().y.clone() * start_weight
-            + curve.control().y.clone() * control_weight
-            + curve.end().y.clone() * end_weight,
+        coordinate(&start.x, &control.x, &end.x),
+        coordinate(&start.y, &control.y, &end.y),
     )
 }
 
@@ -4205,25 +4263,11 @@ fn eval_rational_quadratic_at_real(
     parameter: &Real,
     policy: PredicatePolicy,
 ) -> Option<Point2> {
-    let one_minus_t = Real::one() - parameter.clone();
-    let b0 = one_minus_t.clone() * one_minus_t.clone();
-    let b1 = Real::from(2) * one_minus_t * parameter.clone();
-    let b2 = parameter.clone() * parameter.clone();
-    let weighted_b1 = b1 * curve.control_weight().clone();
-    let denominator = b0.clone() + weighted_b1.clone() + b2.clone();
-    if compare_reals(&denominator, &Real::zero(), policy).value()? == Ordering::Equal {
+    let HomogeneousPoint2 { x, y, w } = homogeneous_eval_real(curve, parameter);
+    if compare_reals(&w, &Real::zero(), policy).value()? == Ordering::Equal {
         return None;
     }
-    let x = curve.start().x.clone() * b0.clone()
-        + curve.control().x.clone() * weighted_b1.clone()
-        + curve.end().x.clone() * b2.clone();
-    let y = curve.start().y.clone() * b0
-        + curve.control().y.clone() * weighted_b1
-        + curve.end().y.clone() * b2;
-    Some(Point2::new(
-        (x / denominator.clone()).ok()?,
-        (y / denominator).ok()?,
-    ))
+    Some(Point2::new((x / w.clone()).ok()?, (y / w).ok()?))
 }
 
 /// Order conic visits by parameter after checking every pair. A failed comparison

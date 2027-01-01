@@ -153,12 +153,17 @@ them carry no import provenance.
   boundary’s `status`. Only `Represented` supplies isolated visits.
   `NoRealRoots` excludes a boundary value. `IdenticallyZero` means
   the entire parameter domain maps to it. An unresolved or rejected
-  equation supplies no cuts.
+  equation supplies no cuts. At symbolic cuts a polynomial quadratic
+  retains any coordinate shared structurally by all three controls.
+  A conic with exact rational middle weight one uses the same rule
+  and keeps unit homogeneous weights through subdivision. This lets
+  the cell graph recognize horizontal and vertical departures.
 - Mixed arrangement entry points combine lines with quadratic, rational
   quadratic, cubic, or all supported Bézier families. Two ordered
   contacts on one line inherit its coordinate orders even when a
-  direct comparison cannot resolve a small displacement. A matching
-  chord proves endpoint bounds. Curve envelopes also account for
+  direct comparison cannot resolve a small displacement. The graph
+  can reuse these orders to place a line ray in its angular half-plane.
+  A matching chord proves endpoint bounds. Curve envelopes also account for
   interior extrema. For complete subdivisions of simple, nested or
   disjoint loops, inspect `loop_roles`
   for containment depth and blockers. A horizontal Bézier edge contributes

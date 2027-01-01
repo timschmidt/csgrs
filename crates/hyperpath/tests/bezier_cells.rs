@@ -1792,8 +1792,8 @@ fn direct_point_segment_has_no_tangent_direction() {
 
 /// Read the target of each branch from the common origin, independent
 /// of input indices and the choice of forward half-edge.
-fn departures(graph: &CurveArrangementCellGraph) -> Vec<Point2> {
-    let origin = graph.vertices.iter().find(|v| v.point == p(0, 0)).unwrap();
+fn departures(graph: &CurveArrangementCellGraph, at: &Point2) -> Vec<Point2> {
+    let origin = graph.vertices.iter().find(|v| &v.point == at).unwrap();
     origin
         .outgoing_half_edges
         .iter()
@@ -1829,7 +1829,7 @@ fn cubic_departures_separate_beyond_curvature() {
                 let report =
                     arrange_cubic_beziers(&curves, &vec![vec![]; curves.len()], policy).unwrap();
                 assert_eq!(
-                    departures(&report.cell_graph),
+                    departures(&report.cell_graph, &p(0, 0)),
                     [p(3, -1), p(3, 2), p(4, 3), p(3, 3), p(3, 4), p(3, 1)]
                 );
                 curves.reverse();
@@ -1859,7 +1859,10 @@ fn conic_departures_separate_at_fourth_order() {
                     policy,
                 )
                 .unwrap();
-                assert_eq!(departures(&report.cell_graph), [p(0, 9), p(0, 4), p(0, 1)]);
+                assert_eq!(
+                    departures(&report.cell_graph, &p(0, 0)),
+                    [p(0, 9), p(0, 4), p(0, 1)]
+                );
                 curves.reverse();
             }
         }
@@ -1876,7 +1879,7 @@ fn quadratic_departures_account_for_parameter_speed() {
         let report =
             arrange_quadratic_beziers(&curves, &vec![vec![]; curves.len()], policy).unwrap();
         assert_eq!(
-            departures(&report.cell_graph),
+            departures(&report.cell_graph, &p(0, 0)),
             [p(2, -1), p(4, -3), p(4, 3), p(2, 1)]
         );
     }
@@ -1891,7 +1894,7 @@ fn same_side_cusps_use_both_terms_of_the_inverse_graph() {
             .map(|(x, y)| CubicBezier::new(p(0, 0), p(0, 0), p(1, 0), p(x, y)));
         let report = arrange_cubic_beziers(&curves, &vec![vec![]; curves.len()], policy).unwrap();
         assert_eq!(
-            departures(&report.cell_graph),
+            departures(&report.cell_graph, &p(0, 0)),
             [p(3, -2), p(3, -1), p(4, -1), p(4, 1), p(3, 1), p(3, 2)]
         );
     }
@@ -3497,7 +3500,7 @@ fn nonzero_departures_survive_an_unresolved_component() {
                     .unwrap()
                     .cell_graph,
             ] {
-                assert_eq!(departures(&graph), [p(2, 0), p(0, 2), p(-2, 0)]);
+                assert_eq!(departures(&graph, &p(0, 0)), [p(2, 0), p(0, 2), p(-2, 0)]);
                 assert_eq!(graph.edges.len(), 3);
                 assert!(graph.faces.is_empty());
                 assert!(graph.unresolved_walks.is_empty());
@@ -3859,5 +3862,188 @@ fn merged_line_between_separate_arches() {
             2
         );
         assert!(graph.unresolved_walks.is_empty());
+    }
+}
+
+/// Two horizontal degree elevations cross x = h y in increasing
+/// height order. The hidden term can enter through either the second
+/// ordinate or the slope. The graph is a tree with two four-way cuts.
+#[test]
+fn symbolic_quadratic_cuts_preserve_departures() {
+    for policy in POLICIES {
+        for n in [310, 350, 400] {
+            let h = r(2).powi_i64(-n).unwrap();
+            let half = rq(1, 2);
+            for (slope, upper) in [
+                (h.clone(), &half + &h + hidden_positive()),
+                (&h + hidden_positive(), &half + &h),
+            ] {
+                let heights = [half.clone(), upper];
+                let line = LinePathSegment::new(p(0, 0), Point2::new(slope, r(1)), policy).unwrap();
+                let lines = [line];
+                let at = |x, y: &Real| Point2::new(r(x), y.clone());
+                let curves = heights
+                    .each_ref()
+                    .map(|y| QuadraticBezier::new(at(-1, y), at(0, y), at(1, y)));
+                let conics = heights.each_ref().map(|y| {
+                    RationalQuadraticBezier::new(at(-1, y), at(0, y), at(1, y), r(1), policy)
+                        .unwrap()
+                });
+                let check = |middle: &LinePathSegment, graph: &CurveArrangementCellGraph| {
+                    assert_eq!(graph.vertices.len(), 8);
+                    assert_eq!(graph.edges.len(), 7);
+                    assert_eq!(graph.half_edges.len(), 14);
+                    assert!(graph.faces.is_empty());
+                    let [a, b] = [middle.start(), middle.end()];
+                    assert_eq!([&a.y, &b.y], heights.each_ref());
+                    for (cut, up, down) in [(a, b, lines[0].start()), (b, lines[0].end(), a)] {
+                        assert_eq!(
+                            departures(graph, cut),
+                            [at(1, &cut.y), up.clone(), at(-1, &cut.y), down.clone()]
+                        );
+                    }
+                };
+                let q =
+                    arrange_line_segments_with_quadratic_beziers(&lines, &curves, policy).unwrap();
+                assert_eq!(q.line_fragments.len(), 3);
+                check(&q.line_fragments[1].segment, &q.cell_graph);
+                assert_eq!(q.bezier_fragments.len(), 4);
+                for fragment in &q.bezier_fragments {
+                    let curve = &fragment.curve;
+                    for point in [curve.start(), curve.control(), curve.end()] {
+                        assert_eq!(point.y, heights[fragment.source_curve]);
+                    }
+                }
+                let w =
+                    arrange_line_segments_with_rational_quadratic_beziers(&lines, &conics, policy)
+                        .unwrap();
+                assert_eq!(w.line_fragments.len(), 3);
+                check(&w.line_fragments[1].segment, &w.cell_graph);
+                assert_eq!(w.conic_fragments.len(), 4);
+                for fragment in &w.conic_fragments {
+                    for point in [
+                        &fragment.start_control,
+                        &fragment.control,
+                        &fragment.end_control,
+                    ] {
+                        assert_eq!(point.w, r(1));
+                        assert_eq!(point.y, heights[fragment.source_curve]);
+                    }
+                }
+                let mixed = hyperpath::arrange_line_segments_with_mixed_beziers(
+                    &lines,
+                    &curves[..1],
+                    &[],
+                    &conics[1..],
+                    policy,
+                )
+                .unwrap();
+                assert_eq!(mixed.line_fragments.len(), 3);
+                check(&mixed.line_fragments[1].segment, &mixed.cell_graph);
+                assert_eq!(mixed.fragment_envelopes.len(), 4);
+                for bounds in &mixed.fragment_envelopes {
+                    assert_eq!(bounds.y_min, bounds.y_max);
+                }
+            }
+        }
+    }
+}
+
+/// With endpoints (−1,0),(1,0) and middle control (0,1), equal
+/// endpoint heights still give y = (1−x²)/2 at unit weight.
+/// At weight two, x = 1/2 gives 2t²+2t−3 = 0 and y = (4−√7)/3.
+#[test]
+fn symbolic_quadratic_cuts_keep_bowed_and_weighted_images() {
+    use hyperpath::intersect_line_rational_quadratic_bezier;
+    use std::cmp::Ordering::Equal;
+    for policy in POLICIES {
+        let vertical = |x: Real| {
+            LinePathSegment::new(Point2::new(x.clone(), r(-1)), Point2::new(x, r(1)), policy)
+                .unwrap()
+        };
+        let conic = |weight| {
+            RationalQuadraticBezier::new(p(-1, 0), p(0, 1), p(1, 0), r(weight), policy).unwrap()
+        };
+        let line = vertical(rq(1, 2) * r(2).sqrt().unwrap());
+        let q = intersect_line_quadratic_bezier(
+            &line,
+            &QuadraticBezier::new(p(-1, 0), p(0, 1), p(1, 0)),
+            policy,
+        );
+        let w = intersect_line_rational_quadratic_bezier(&line, &conic(1), policy);
+        assert_eq!(q.intersections.len(), 1);
+        assert_eq!(w.intersections.len(), 1);
+        for hit in [&q.intersections[0].point, &w.intersections[0].point] {
+            assert_eq!(real_order(&hit.y, &rq(1, 4)), Equal);
+        }
+        let weighted =
+            intersect_line_rational_quadratic_bezier(&vertical(rq(1, 2)), &conic(2), policy);
+        assert_eq!(weighted.intersections.len(), 1);
+        let hit = &weighted.intersections[0];
+        assert_eq!(
+            real_order(&hit.parameter, &(rq(1, 2) * (r(7).sqrt().unwrap() - r(1)))),
+            Equal
+        );
+        assert_eq!(
+            real_order(&hit.point.y, &(rq(1, 3) * (r(4) - r(7).sqrt().unwrap()))),
+            Equal
+        );
+    }
+}
+
+/// Reflect the horizontal fixture across y = x. A tiny vertical
+/// displacement now decides which half of the circle contains each
+/// line ray. Reversing the line must preserve the geometric order.
+#[test]
+fn symbolic_quadratic_cuts_use_both_line_directions() {
+    use hyperpath::arrange_line_segments_with_mixed_beziers;
+    for policy in POLICIES {
+        let h = r(2).powi_i64(-350).unwrap();
+        let left = rq(1, 2);
+        let right = &left + &h + hidden_positive();
+        let at = |x: &Real, y| Point2::new(x.clone(), r(y));
+        let q = QuadraticBezier::new(at(&left, 1), at(&left, 0), at(&left, -1));
+        let w = RationalQuadraticBezier::new(
+            at(&right, 1),
+            at(&right, 0),
+            at(&right, -1),
+            r(1),
+            policy,
+        )
+        .unwrap();
+        let start = p(0, 0);
+        let end = Point2::new(r(1), h);
+        for reverse in [false, true] {
+            let (from, to) = if reverse {
+                (&end, &start)
+            } else {
+                (&start, &end)
+            };
+            let lines = [LinePathSegment::new(from.clone(), to.clone(), policy).unwrap()];
+            let report = arrange_line_segments_with_mixed_beziers(
+                &lines,
+                std::slice::from_ref(&q),
+                &[],
+                std::slice::from_ref(&w),
+                policy,
+            )
+            .unwrap();
+            assert_eq!(report.line_fragments.len(), 3);
+            let middle = &report.line_fragments[1].segment;
+            let (a, b) = if reverse {
+                (middle.end(), middle.start())
+            } else {
+                (middle.start(), middle.end())
+            };
+            assert_eq!(a.x, left);
+            assert_eq!(b.x, right);
+            let graph = &report.cell_graph;
+            for (cut, east, west) in [(a, b, &start), (b, &end, a)] {
+                assert_eq!(
+                    departures(graph, cut),
+                    [east.clone(), at(&cut.x, 1), west.clone(), at(&cut.x, -1)]
+                );
+            }
+        }
     }
 }

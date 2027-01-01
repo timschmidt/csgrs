@@ -24435,3 +24435,87 @@ digest `a52904a7034f46d33d36009a37ac14d771ec13a5ee154f228cc349773236f191`).
 - Whole-file SHA-256 `crates/hyperpath/src/mixed_conic_arrangement.rs` `de2dee41964c9a67a9b39801b6dec878ac17f9e7431d5cebf0921080b958d6a1`
 - Whole-file SHA-256 `crates/hyperpath/src/mixed_cubic_arrangement.rs` `8d934568ca70be075c91d4436c7d761f4b4e3750e96a07685e22c74d615a9310`
 - Whole-file SHA-256 `crates/hyperpath/src/segment.rs` `ed280c589c6889ae8724816d85b05892033ea9b856530c0fcc7ef2d3a2405d73`
+
+## Symbolic quadratic cuts and line departures (31 December 2026)
+
+Reviewed the complete Bézier arrangement module. Refreshed the conic
+scheduler and cell graph against the shared evaluator and angular
+order changes. Traced both quadratic families through line incidence,
+restriction, mixed envelopes and outgoing order. Hyperpath owns those
+constructions. Hyperreal supplies structural equality and rational
+weight evidence. Hyperlimit supplies scalar decisions (P4, P6,
+P8–P11, P18–P19, P30, P35–P37).
+
+Replayed the [horizontal failures](#ordered-line-restrictions-and-mixed-envelopes-31-december-2026)
+on `110a9b1c9`. For h = 2⁻ⁿ at n = 310, 350 and 400, intersect
+x = h y with two horizontal degree elevations at 1/2 and 1/2 + h.
+Add a hidden 2⁻²⁰⁴⁸ to the second height or to the slope. Under both
+policies the quadratic, conic and mixed schedules failed at cell order.
+The cubic succeeded. The two graph regressions fail on that revision
+with `UndecidableCellOrder` and, after reflection, `UndecidablePointEquality`.
+
+- At a symbolic cut the three quadratic Bernstein terms can obscure
+  their sum of one. If the three coordinates agree structurally,
+  retain that coordinate. A failed match still uses all three terms.
+  For a stored rational unit weight, evaluate the conic with the same
+  polynomial point and control differences, W = 1 and W′ = 0.
+  Projection still checks the denominator. Each restricted homogeneous
+  middle control uses the scaled derivative, so its weight stays one.
+  The tests check retained controls, two four-way crossings and all
+  outgoing destinations. Equal endpoint heights alone leave a bowed
+  quadratic. A weight-two example checks the distinct parameter
+  (√7−1)/2 and projected height (4−√7)/3.
+- In the reflected case the first change alone reached a line against
+  line half-plane refusal. The intermediate trace is in `diagnostic.log`.
+  Keep direct direction tests first. On failure the first line fragment
+  supplies the forward edge order, with both comparisons reversed for
+  the twin. Increasing y places a ray in the upper half, with increasing
+  x breaking a tie. Two ties supply no direction. This proof cannot
+  decide a determinant or a curved branch order. The test reverses the
+  line and checks the same four geometric destinations at each cut.
+
+Checked rational cut validation, endpoint seeding, repeated visits,
+homogeneous restriction, support substitution, axial and projected
+overlap clipping, monotonicity, inverse and algebraic image evidence,
+root replay, tangent multiplicity and failure reporting. A reversing
+collinear quadratic can prove a strict gap. The predicate still
+withholds ambiguous inverse visits. A true cubic support equation can
+retain selected roots under an unknown direct class. Fixed-size
+coefficient and sign vectors remain for a separate storage review.
+
+All three tests recorded zero approximate events. The external caller
+checked 24 reflected schedules with reversed curve controls and both
+family assignments. Four ordinary schedules retained dispatch counts
+and complete debug output for both policies.
+See [the measurements](feature-tradeoffs.md#symbolic-quadratic-cuts-and-line-departures-31-december-2026).
+
+Passed 839 all-feature Hyperpath tests including doctests, 290 selected
+default tests and 344 each on Rust 1.95 and WASI. Passed formatting,
+all-target Hyperpath Clippy, private docs, README tests, basic and
+schedule examples and 196 benchmark smoke cases. Passed 181 Hypercircuit
+tests, affected Clippy and private docs, and 42 HyperDRC tests.
+Repeated the downstream suites after the line half-plane change.
+Four arrangement fuzz drivers passed Clippy and replayed 256 fixed
+inputs each without sanitizer or coverage guidance. Full workflows
+were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived observations. No new upstream run or finding.
+
+Nightly checks covered 1,397 private and 602 public Hyperpath pages,
+1,325 fields, 1,270 private and 1,095 public derived methods, 793
+expanded unit and integration tests, five atlas tests, the benchmark,
+schedule example and 22 fuzz binaries. The hidden unit build still has
+69 generated Eq methods without direct prose. Verified their supplementary
+notes separately. Of 107,043 parsed declarations, 105,034 had literal
+docs, 2,006 resolved to inner modules and three to included READMEs.
+All 1,303 block-local declarations and 115 integration digests passed.
+Whole-file records cover 118 of 120 Hyperpath Rust files. The cell and
+path primitive test files remain open.
+
+Local evidence branch `rustdoc-ordinates-20261231` at
+`ecc99cff2f4499168889a01b910b3a8e787bd728` retains
+`docs/evidence/2026-12-31-ordinates` (140 files, 621,918 bytes,
+digest `3d58c2aac83b4399b18447286cc4f720b37c346c33f39b01520d8d89019fa4f3`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/bezier_arrangement.rs` `3540c1294d4d94ba726a0465e64d110b82cbee1bcf7f7323622602513f3c557d`
+- Whole-file SHA-256 `crates/hyperpath/src/mixed_conic_arrangement.rs` `d984d0ceeeb55f738116f9e2e7e410be8f66f37aa3d98ad882c3aeb0dd4897e7`
+- Whole-file SHA-256 `crates/hyperpath/src/curve_cell.rs` `cd679a924915dfe720d787a8d908f5e8eb2cf6692e705557a0e4cf2a75c935c9`
