@@ -66865,10 +66865,9 @@ cached facts and dispatch obligations.
 Check optional extrema for polygonal board margins, axial and rounded rectangle gaps
 and ambiguous projections in trace-to-pad spacing. Check whether the
 new capsule bounds can also settle contact without losing short precedence.
-[Generated path properties](rustdoc-audit.part-6.md#generated-path-properties-31-december-2026)
-brings Hyperpath to 160 current Rust file records. Review its README,
-performance notes, illustration and resource list alongside the open
-implementation questions. Check repeated tangent norm queries and the
+After the [Hyperpath package guide](rustdoc-audit.part-6.md#hyperpath-package-guide-31-december-2026),
+resolve the yanked pin-project-lite 0.2.17 entry in ten tracked lockfiles
+and check the affected packages. Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check point snapshot allocation and nested polygon copies. Continue polygon, surface
 arrangement and mesh reviews. Reconcile generated solver members separately.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),

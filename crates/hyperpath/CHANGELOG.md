@@ -2,7 +2,7 @@
 
 ## [0.3.0] - Unreleased
 
-[Specctra audits](../../docs/MIGRATIONS.md#specctra-audit-reports-2026-12-31)
+[Specctra audits](https://github.com/timschmidt/csgrs/blob/main/docs/MIGRATIONS.md#specctra-audit-reports-2026-12-31)
 expose read-only width and spacing findings. They report a proved negative
 diameter even after an unresolved input and return typed errors for
 unaddressable or refused audit buffers.
@@ -20,7 +20,7 @@ in later jerk proposals. Both policies still require certified input signs.
 Large rectangular difference equations retain a logarithmic-depth
 solver expression. Failed rest-material area checks preserve their
 solver report and identify the affected cutter or final balance.
-See the [caller changes](../../docs/MIGRATIONS.md#hyperpath-area-replay-2026-12-31).
+See the [caller changes](https://github.com/timschmidt/csgrs/blob/main/docs/MIGRATIONS.md#hyperpath-area-replay-2026-12-31).
 
 Rectangular rest-material graphs release their area sums iteratively.
 Long sequences of cuts could previously overflow the stack while
@@ -45,7 +45,7 @@ Retry the same selections in a fresh scope.
 Read the contact class once from each line or line/arc event.
 Line pair errors distinguish an outstanding refinement request, a scalar
 failure and a missing witness for a decided contact. See the
-[arrangement migration](../../docs/MIGRATIONS.md#supporting-line-construction-and-arrangement-events-2026-12-26).
+[arrangement migration](https://github.com/timschmidt/csgrs/blob/main/docs/MIGRATIONS.md#supporting-line-construction-and-arrangement-events-2026-12-26).
 
 Cubic support and inverse contacts now report refused solver analysis
 tables and image matrices as storage failures. The cubic ray test keeps

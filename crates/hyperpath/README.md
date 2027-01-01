@@ -1,6 +1,6 @@
 <h1>
   Hyperpath
-  <img src="./doc/hyperpath.png" alt="Hyperpath logo" width="144" align="right">
+  <img src="https://raw.githubusercontent.com/timschmidt/csgrs/main/crates/hyperpath/doc/hyperpath.png" alt="Raccoon holding a drawing of toolpaths and circuit traces" width="144" align="right">
 </h1>
 
 Exact-aware path, routing, PCB, and CAM carriers for the Hyper ecosystem.
@@ -24,7 +24,7 @@ This README describes crate version `0.3.0`.
 | `QuadraticBezier`, `CubicBezier`, `HigherOrderBezier`, `RationalQuadraticBezier` | Exact-aware smooth path carriers |
 | `SweptLineSegment`, `PcbTrace` | Width-bearing path and PCB trace |
 | `PcbBoardOutline`, pad and via types | Board geometry and fabrication intent |
-| `RectangularPocket`, `RectangularRegion` | Supported exact CAM planning domains |
+| `RectangularPocket`, `RectangularRegion` | Checked pocket bounds and caller-ordered corners for scalar replay |
 | `TangentSpan`, `G1ChainCertificationReport` | Tangency and continuity evidence |
 | `AffineSpanAxisProjection`, `PlannedAxisProjectedMotionLimits` | Exact dense-axis velocity/acceleration/jerk projection plus bottleneck replay |
 | `LookaheadFeedPlanningLimits`, `PlannedLookaheadFeedSchedule` | Exact forward/reverse speed-node planning plus replay |
@@ -37,8 +37,8 @@ This README describes crate version `0.3.0`.
 
 Hyperpath 0.3.0 requires Rust 1.95 or newer. For the quick start, add
 `hyperpath`, `hyperlimit` and `hyperreal` as direct dependencies.
-The published package includes the schedule example. Run both examples
-from a [CSGRS source checkout](../../readme.md).
+The package includes the schedule example. Run both examples
+from a [CSGRS source checkout](https://github.com/timschmidt/csgrs).
 
 ```sh
 cargo run -p hyperpath --example basic
@@ -130,10 +130,14 @@ them carry no import provenance.
   before relying on the selected sweep. Supporting-circle relations use
   the centers and radii alone. Internal tangency requires proof that
   the circles are distinct.
-- `BezierParameter::new` creates an exact rational parameter.
+- `BezierParameter::new` accepts a fraction in `[0, 1]` with positive
+  denominator. The accessors retain the supplied pair. Use `to_real()`
+  to compare values such as 1/2 and 2/4.
   `QuadraticBezier`, `CubicBezier`, `HigherOrderBezier`, and
   `RationalQuadraticBezier` expose construction, facts, evaluation,
-  derivative, and squared speed.
+  derivative, and squared speed. `HigherOrderBezier` accepts only quartic
+  and quintic spans. A rational quadratic requires a certified
+  nonnegative middle weight. Zero removes the middle control's influence.
 - `SweptLineSegment::{new, centerline, width, facts, axis_centerline_length}`
   adds exact width to a line centerline.
 
@@ -149,7 +153,12 @@ them carry no import provenance.
 - Line/Bézier intersection functions cover quadratic, cubic, and rational
   quadratic carriers, including axis-aligned specialized routes and algebraic
   breakpoint evidence. For genuine cubic equations inspect
-  `algebraic_support_status`. For an axial overlap check each inverse
+  `algebraic_support_status`. A represented root can retain a visit
+  without producing a native split. For instance, the segment from
+  (0, −3/8) to (1, 5/8) meets (t, t³) at 1/2 and (√13 − 1)/4
+  on the unit interval. Only the rational visit splits the cubic in
+  this case. Check the intersection class and graph successors before
+  using any face walks. For an axial overlap check each inverse
   boundary’s `status`. Only `Represented` supplies isolated visits.
   `NoRealRoots` excludes a boundary value. `IdenticallyZero` means
   the entire parameter domain maps to it. An unresolved or rejected
@@ -243,6 +252,9 @@ them carry no import provenance.
 
 - `RectangularPocket::new` accepts closed bounds, including zero width or
   height. A proved reversal on either axis rejects the rectangle.
+  `RectangularRegion::new` stores the two corners as supplied. Check
+  both axes before using its area expression. Reversing both axes
+  still gives a positive product for a rectangle with nonzero extents.
 - `rectangular_pocket_rings` and `rectangular_pocket_link_graph` build offset
   rings and links with explicit stop/error status.
 - `rectangular_beads` and `rectangular_serpentine_infill_graph` build supported
@@ -338,8 +350,10 @@ the planner or certifier with the original geometry and intended limits.
 - When a wire or via fails admission, inspect `Width(DimensionError)` or
   `Via(ViaError)` on the import or parse error. A via checks the layer
   order first, then the copper land and finally the drill. Zero is a
-  valid diameter. Check board fit with `classify_layer_transition` and
-  process limits with `certify_via_fabrication_policy`.
+  valid diameter. `PcbViaStack::classify_layer_transition` checks layer
+  indices and classifies the span. Check drill clearance on a rectangular
+  board with `check_via_drill_board_clearance`, copper land clearance
+  separately and process limits with `certify_via_fabrication_policy`.
 - `PcbConstraintSet::push` and `ToolpathConstraintSet::push` retain
   domain-owned constraints.
 - Solver helpers cover center clearance, differential-pair skew, length
@@ -380,7 +394,42 @@ then call `audit_specctra_trace_rule_clearances`. The first and fifth
 wires give `ClearanceViolation`. The circular keepout lies on the first
 wire and needs its own check.
 
-Read `item_audits` for width findings even when every pair passes.
+Read `audit.widths().items()` for individual widths and `audit.pairs()`
+for spacing. In the five-wire example every width meets the minimum,
+but two pairs touch and two more fall short of the required spacing.
+A single trace has no pairs to check. Here the wire is half a model
+unit wide and the rule requires one unit.
+
+```rust
+use hyperlimit::PredicatePolicy;
+use hyperpath::{
+    SpecctraRouteRuleWidthStatus, audit_specctra_trace_rule_clearances,
+    parse_specctra_grid_route_records, specctra_grid_route_rule_record,
+    specctra_grid_trace_record,
+};
+
+let records = parse_specctra_grid_route_records(
+    "(routes
+       (wire (net 7) (path 3 1 0 0 10 0) (grid 2))
+       (rule (clearance 4) (width 2) (grid 2)))",
+).unwrap();
+let wires = [specctra_grid_trace_record(records.traces[0]).unwrap()];
+let rules = [specctra_grid_route_rule_record(records.rules[0]).unwrap()];
+let audit = audit_specctra_trace_rule_clearances(&wires, &rules, PredicatePolicy::STRICT)
+    .unwrap();
+
+assert!(audit.pairs().is_empty());
+assert!(audit.all_clearances_certified());
+assert!(!audit.widths().all_widths_certified());
+let wire = &audit.widths().items()[0];
+assert_eq!(wire.width_status, SpecctraRouteRuleWidthStatus::Violation);
+```
+
+Spacing checks require an applicable rule on each wire before testing
+net or layer exemptions. A missing rule gives `NoApplicableRule`.
+The report retains one row for every unordered pair, so storage grows
+quadratically with the trace count.
+
 The audit selects the most specific matching scope for each wire.
 Net and layer together take priority, followed by net, layer and
 global rules. Width and clearance can come from different rules at
@@ -417,6 +466,7 @@ full autorouting remain outside the current API.
 ```sh
 cargo fmt --all -- --check
 cargo test -p hyperpath --all-features --all-targets
+cargo test -p hyperpath --all-features --doc
 cargo clippy -p hyperpath --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc -p hyperpath --no-deps --all-features --document-private-items
 cargo check -p hyperpath --examples --benches --all-features
@@ -424,8 +474,9 @@ cargo check -p hyperpath --examples --benches --all-features
 
 The reference-to-implementation audit, benchmark definitions, measured
 results, and rejected optimization trials are in
-[PERFORMANCE.md](PERFORMANCE.md). Fuzz ownership is documented in
-[fuzz/README.md](fuzz/README.md).
+[PERFORMANCE.md](https://github.com/timschmidt/csgrs/blob/main/crates/hyperpath/PERFORMANCE.md).
+See the [fuzz guide](https://github.com/timschmidt/csgrs/blob/main/crates/hyperpath/fuzz/README.md)
+for driver ownership.
 
 ## References
 
@@ -475,6 +526,6 @@ strict Clippy.
 
 ## Extension protocol
 
-Extensions follow the stack-wide [admission protocol](../../docs/admission.md).
+Extensions follow the stack-wide [admission protocol](https://github.com/timschmidt/csgrs/blob/main/docs/admission.md).
 It defines the exactness, certainty, boundary, cache, validation, and evidence
 requirements shared by the Hyper crates.

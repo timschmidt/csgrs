@@ -120,8 +120,8 @@ and additive/subtractive toolpath planning where exact or precisely defined geom
     Computer Aided Geometric Design 13(7), 1996.
     DOI: 10.1016/0167-8396(95)00047-X
     Link: https://www.sciencedirect.com/science/article/pii/016783969500047X
-    Why useful: PH curves have polynomial arc length and rational offsets, making them unusually
-    compatible with exact toolpathing and controller interpolation.
+    Why useful: planar polynomial PH spans admit polynomial length and rational normal
+    offsets on regular intervals. See section 6 for the zero-speed qualification.
 
 16. Rida T. Farouki, "Pythagorean-Hodograph Curves in Practical Use", SIAM, 2011.
     DOI: 10.1137/1.9781611971668.ch1
@@ -160,9 +160,9 @@ and additive/subtractive toolpath planning where exact or precisely defined geom
 
 22. "Arrangement Computation for Planar Algebraic Curves", arXiv:1103.4697.
     Link: https://arxiv.org/abs/1103.4697
-    Why useful: exact symbolic-numeric arrangements for algebraic curves. Relevant if hyperpath
-    grows beyond line/circle arcs into conics, Beziers, PH curves, or NURBS-derived algebraic
-    predicates.
+    Why useful: exact symbolic-numeric arrangements for algebraic curves. Hyperpath
+    already retains selected roots for line contacts with conics and cubics. Converting
+    those selections into complete native subdivisions remains an open problem.
 
 
 3. Subtractive manufacturing and CNC toolpath generation
@@ -368,8 +368,8 @@ and additive/subtractive toolpath planning where exact or precisely defined geom
     DOI: 10.1109/TEC.1961.5219222
     Link: https://www.semanticscholar.org/paper/An-Algorithm-for-Path-Connections-and-Its-Applications-Lee/6b9cbd70349aac279cb69ffb6017ee6504a729b9
     Why useful: foundational wave-propagation maze router for wiring diagrams, PCBs, and grid
-    routing. It guarantees a shortest path when one exists, but its memory/runtime costs explain
-    why practical autorouters layer heuristics and rip-up/reroute on top.
+    routing. On a finite grid with equal step costs, a breadth-first search gives a
+    shortest route in steps when one exists. Turn and via penalties change the cost model.
 
 54. Frank Rubin, "The Lee Path Connection Algorithm", IEEE Transactions on Computers C-23(9),
     1974.
@@ -518,7 +518,7 @@ and additive/subtractive toolpath planning where exact or precisely defined geom
     PCB editor manual: https://docs.kicad.org/9.0/ja/pcbnew/pcbnew.pdf
     SPECCTRA_DB doxygen: https://docs.kicad.org/doxygen/classDSN_1_1SPECCTRA__DB.html
     Why useful: KiCad exports Specctra DSN for third-party autorouters and imports session files.
-    Hyperpath could use DSN/SES as an initial PCB-routing interchange layer.
+    Compare the files with the subset in README.md before relying on a round trip.
 
 75. FreeRouting user-interface docs for DSN/SES flow.
     Link: https://freerouting.org/freerouting/manual/user-interface
@@ -529,8 +529,8 @@ and additive/subtractive toolpath planning where exact or precisely defined geom
 6. Design implications for hyperpath
 ------------------------------------
 
-- Build the first serious core around exact 2.5D regions: arrangements of lines and circular arcs,
-  exact booleans, exact offset predicates, containment, winding, and graph traversal.
+- Use Hypercurve's CurveRegion2 for filled planar regions. Preserve path traversal,
+  source parameters and contact evidence at the boundary with Hyperpath.
 - Treat offsets as geometry, not as sampled polylines. For polygonal input and round tools/nozzles,
   the exact boundary is line segments plus circular arcs; preserve that.
 - Keep export tolerance explicit. Internal exact paths can later be lowered to G1/G2/G3, NURBS,
@@ -562,5 +562,5 @@ and additive/subtractive toolpath planning where exact or precisely defined geom
 - Preserve board constraints as structured facts: net class, width/spacing, via technology,
   impedance class, differential-pair coupling, length bounds, allowed layers, and manually fixed
   routes should all participate in routing decisions.
-- Consider DSN/SES import/export early. It gives hyperpath a practical path into KiCad/FreeRouting
-  workflows while the internal exact geometry model matures.
+- Keep the original grid records alongside imported routes. The supported DSN/SES-style
+  subset can preserve aliases, keepouts and rules that the lowered route omits.

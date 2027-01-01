@@ -37,6 +37,11 @@
 //! assert_eq!(report.intersections[0].point, point(0, 0));
 //! ```
 
+// Exercise the packaged guide against the same public API as an external caller.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme_examples {}
+
 pub mod arc;
 pub mod arrangement;
 pub mod bezier;

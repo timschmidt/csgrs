@@ -25533,3 +25533,81 @@ digest `6c00304654f96a84fe262a4ace724b2e23b0bcc9cfe6b632c6d65e423aa15b9c`).
 - Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/schedule_equivalence/rolling_reversal` `91dbfa80ba11ee3ddbf606f5af4f1acb6c83ebc1d0900338064331c771f51ac1`
 - Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/schedule_equivalence/single_braking_span` `ed3e99bd7b4d09c96a64558bb788f84e9dcdb01520092a2c5548e50836674bdb`
 - Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/schedule_equivalence/six_mixed_spans` `ae165f3435a404b7f72ff3177f6d46065f9f2bedba5f02e24487799d9e89d28a`
+
+## Hyperpath package guide (31 December 2026)
+
+At `6f456500e` all three guide tests passed. A separate caller reading
+`item_audits` as instructed failed with E0609. The width and pair reports
+already expose read-only accessors. Updated the caller and added the
+packaged README to Cargo's doctests under `cfg(doctest)`. This changes
+neither the library API nor its dispatch. The owning layers are the
+guide, re-exports and test harness under P9 and P35–P37.
+
+The packaged example checks the case of one wire with diameter 1/2
+and minimum width 1. There are no pairs. The clearance verdict passes
+and the width verdict fails. In the five-wire example every width
+equals the minimum. After serializing and reparsing the retained records,
+both policies produced the ten expected pairs in source order. Six
+were exempt, two touched and two had gap 1 against a minimum of 2.
+The test compares record equality and canonical text separately. It
+also checks the retained gap and selected rule. Direct import alone
+would discard the aliases, rules and keepout needed for replay.
+
+Reviewed both Rust files again, including the public re-exports, and
+read the README, changelog, performance notes, license and all six
+sections of the research list. Inspected the 1254 by 1254 illustration.
+Checked the guide against the bounds, weight, contact, via transition
+and routing contracts. The selected irrational cubic visit still lacks
+a native split. The area equation accepts caller-supplied corners and
+cannot establish their order. Layer transition alone cannot prove
+drill or land clearance. Corrected stale provenance guidance after the
+removal of construction stamps. The nine historical midpoint changes
+agree with the displayed numbers. No new speed claim or independent
+validation of the cited literature.
+
+Eight relative references in the distributed Markdown had no target
+in the archive. Checked their replacements against repository paths
+and migration headings. These links require repository access and
+track main. The package contents were compared with the local guide,
+library root, license, changelog and schedule example. Cargo verified
+seven packages. A clean Rust 1.95 project ran the two guide programs
+and schedule with only unpacked Hyper crates. Repeated the width case
+with dispatch tracing and confirmed that restoring the old field in
+the consumer fails with E0609. No publication. Cargo reported omitted
+development targets, two unused interval patches removed on replay
+and an existing yanked pin-project-lite 0.2.17. Ten tracked locks carry
+that pin. Hyperpath reaches it through Criterion on the all-target
+dependency graph. No lockfile edits here.
+
+All 880 all-feature tests including doctests, 23 focused default tests,
+524 selected tests on both Rust 1.95 and WASI, 19 MSRV doctests,
+both examples, formatting and strict all-target Clippy passed. Restored
+Node to PATH before the successful WASI run. The benchmark integration
+and smoke runners agreed on all 196 workloads. Full workflows waived.
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) matched
+archived evidence with no new upstream run or finding.
+
+Stable private docs passed with and without dispatch tracing. Nightly
+checked 1,400 private and 602 public pages for links, 1,330 fields,
+1,269 private and 1,095 public derived methods. Matched the expanded
+31 library and three README tests against their executable listings.
+Verified separate documentation for 68 hidden Eq checks in the test
+build. The workspace scan counted 105,094 literal declarations out of
+107,145, with 2,047 inner module docs and four README inclusions.
+All 1,303 block locals and 115 integration digests matched. The 184
+tracked Hyperpath files now have current review records. Those records
+do not establish all configuration or mathematical coverage.
+
+Local evidence branch `rustdoc-hyperpath-docs-20261231` at
+`7e19066b637bd4b88a6c385413040cccad5709da` retains
+`docs/evidence/2026-12-31-hyperpath-docs` (62 files, 429,430 bytes,
+digest `25b04523b40e2c4924b03ff5ecc1f893cf3d1b4743e2955f94ec75ed0536623f`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/lib.rs` `487e105d64931a29508b3b7df66338a49299aa939118c01046d2cedec960850d`
+- Whole-file SHA-256 `crates/hyperpath/tests/readme.rs` `b0f1bec7a8937630f3e1ba2477571cd15453ad2b1b16a4d38a58281cbc6f9adc`
+- Whole-file SHA-256 `crates/hyperpath/README.md` `a018a0fd7e4b0b4abb02f1c6354a84de7111e6da73e863a45e8807372590ddcf`
+- Whole-file SHA-256 `crates/hyperpath/CHANGELOG.md` `b3094dbd1fa6543d57dc8b04bc089a573aa7c6f575dec4ddd3acb142d204bec2`
+- Whole-file SHA-256 `crates/hyperpath/LICENSE-APACHE` `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`
+- Whole-file SHA-256 `crates/hyperpath/resources.txt` `bf5986092a42021722240ac9923a39fd313553b5634ddd1f87b0568f8ac7cad1`
+- Whole-file SHA-256 `crates/hyperpath/doc/hyperpath.png` `277d95d67048d3004ec85f87650362439535546c2988f455c9884f655b17e2f0`
+- Whole-file SHA-256 `crates/hyperpath/PERFORMANCE.md` `0bb0cd9d29f5026c7cc6fc05e12b3f96d1d0579b1985ddd60c34ecdcfe59134a`

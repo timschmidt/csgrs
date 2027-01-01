@@ -89,13 +89,13 @@ with saved Criterion baselines. `line_segment_exact_tangent` measured
 views directly to Hyperlimit predicates instead of constructing a public
 prepared wrapper.
 
-HyperSolve's problem-analysis API migration was also gated end to end here.
+Hypersolve's problem-analysis API migration was also gated end to end here.
 `g1_chain_hypersolve_certification` measured
-`[5.0214 us, 5.0639 us, 5.1151 us]` against archived pre-change HyperPath and
-HyperSolve sources, then `[5.0183 us, 5.0323 us, 5.0475 us]` after migration.
+`[5.0214 us, 5.0639 us, 5.1151 us]` against archived pre-change Hyperpath and
+Hypersolve sources, then `[5.0183 us, 5.0323 us, 5.0475 us]` after migration.
 Criterion found no performance change (+0.23%, `p = 0.36`, 95% interval
--0.27% to +0.73%). HyperPath now calls the immediate `problem.analyze()`
-surface; the inline accessor preserves the former direct construction cost.
+-0.27% to +0.73%). Hyperpath now calls the immediate `problem.analyze()`
+surface. The trial did not resolve a cost difference.
 
 The main retained optimization reuses a certified positive axis gap for
 parallel axis-aligned PCB traces. Previously `check_trace_clearance` first ran
@@ -112,8 +112,10 @@ On the same release Criterion profile, 30 samples of
 with `p < 0.05`. This path is also consumed by retained SPECCTRA route-rule
 clearance audits.
 
-The generated parallel-trace test now checks that every positive integer gap
-retains both the exact gap and `SegmentIntersection::Disjoint`. The opt-in
+The [parallel-trace property](tests/path_primitives.rs) checks that each
+generated positive gap retains both the exact gap and
+`SegmentIntersection::Disjoint`. It also checks the copper verdict
+against twice the separation and the sum of the diameters. The opt-in
 `dispatch-trace` test proves that the optimized exact-rational fixture records
 predicate/sign work with no approximation and no unknown fact.
 
@@ -121,18 +123,23 @@ predicate/sign work with no approximation and no unknown fact.
 
 ### Yap, *Towards Exact Geometric Computation*
 
-Yap's object/predicate separation is pervasive: source grids, construction
-stamps, line/arc/Bezier/PH objects, candidate routes, and solver residuals are
-retained separately from decisions. Arrangement and clearance APIs return
-certified classes or explicit unknown results. The clearance optimization is
-an application of the same discipline: reuse a stronger certified fact rather
-than recompute a more general predicate. Dispatch tracing makes the no-silent-
-approximation claim executable for the retained fast path.
+Keep the parsed `SpecctraGridRouteRecords` for aliases, integer coordinates,
+grid denominators and rules. Lowering a wire produces exact coordinates
+without a construction stamp. The [route example test](tests/readme.rs)
+round-trips the grid records, then checks the width and spacing reports
+separately. A width pass alone says nothing about copper contact.
+
+For parallel traces a certified positive centerline gap proves disjoint
+centerlines. Copper can still touch across that gap. The
+[dispatch test](tests/dispatch_trace.rs) checks one strict fixture with
+centerlines five units apart and widths of two. The remaining gap of
+three exactly meets the spacing rule. The trace records predicate and
+sign work with no approximation or unknown facts for that input.
 
 ### Lee, *An Algorithm for Path Connections and Its Applications*
 
 Lee's grid-wave path connection is represented as candidate-search precedent,
-not as an unclaimed full autorouter. HyperPath supplies exact equal-window and
+not as an unclaimed full autorouter. Hyperpath supplies exact equal-window and
 caller-supplied meander candidates, obstacle/keepout side classification, and
 length certification that a maze or graph router can consume. It deliberately
 does not claim globally shortest or complete grid search.
@@ -150,10 +157,9 @@ silently become accepted geometry.
 
 Cubic and quintic PH carriers retain the polynomial hodograph, integrated
 endpoint, exact polynomial arc length, partial length, endpoint derivatives,
-and denominator-free inverse-length replay. The representative cached cubic
-length benchmark is already about 15.1 ns; replacing the retained fact with
-fresh polynomial evaluation would contradict the paper-derived advantage and
-was not attempted as an optimization.
+and denominator-free inverse-length replay. The historical 15.1 ns
+cubic measurement times a cached length. It does not measure integration
+or inverse-length certification.
 
 ### Erkorkmaz and Altintas, *High Speed CNC System Design. Part I*
 
@@ -167,7 +173,7 @@ schedule baseline of about 30.5 microseconds predates the whole-phase feed check
 ### Ucamco, *Gerber Layer Format Specification*
 
 Import adapters should preserve Gerber's integer coordinate/format semantics as exact
-rationals before geometry construction. HyperPath does not yet claim a complete Gerber aperture,
+rationals before geometry construction. Hyperpath does not yet claim a complete Gerber aperture,
 region, attribute, or image parser; those belong in an import adapter that
 emits these exact path carriers.
 
@@ -175,7 +181,7 @@ emits these exact path carriers.
 
 KiCad's board format uses S-expressions and textual coordinates for tracks,
 vias, arcs, layers, nets, and stack-up data. Import adapters should convert decimal
-coordinate text directly through HyperReal's exact parser, avoiding an `f64` boundary. A complete
+coordinate text directly through Hyperreal's exact parser, avoiding an `f64` boundary. A complete
 `.kicad_pcb` parser is still outside this crate's current claim.
 
 ### Cadence, *SPECCTRA Design Language Reference*
@@ -183,8 +189,8 @@ coordinate text directly through HyperReal's exact parser, avoiding an `f64` bou
 The crate implements a deliberately typed DSN/SES-style subset: borrowed
 S-expression tokens, quoted aliases and comments, fixed-grid wires, multi-point
 paths, vias, arcs, keepouts, rules, route envelopes, canonical serialization,
-and exact lifting into routing carriers. The 256-wire parse baseline is roughly
-67--69 microseconds. Unsupported language groups remain explicit rather than
+and exact lifting into routing carriers. The historical 256-wire parse
+baseline was roughly 67–69 microseconds. Unsupported language groups remain explicit rather than
 being mistaken for a complete Cadence implementation.
 
 ## Rejected trials
