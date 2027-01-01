@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,892 Rust files match explicit versions and 1,837
+At this checkpoint 1,894 Rust files match explicit versions and 1,835
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66926,8 +66926,9 @@ covers the field owner and its construction and sign suites.
 The [coefficient review](rustdoc-audit.part-6.md#quadratic-coefficient-ownership-1-january-2027)
 covers ordered-field ownership, axis map cancellation and witnessed boxes.
 The [transport review](rustdoc-audit.part-6.md#shared-quadratic-transport-1-january-2027)
-covers shared value maps and scaling. Continue the tensor storage
-suite and check deep lifting, other arithmetic and destruction.
+covers shared value maps and scaling. The [tower review](rustdoc-audit.part-6.md#quadratic-constants-and-lifts-1-january-2027)
+covers deep constants, lifting and LLVM source attribution. Continue
+the tensor storage suite and check other arithmetic and destruction.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
 covers the symbolic builder, variable capacity and Jacobian proposals.
 The [benchmark review](rustdoc-audit.part-6.md#solver-benchmark-checks-1-january-2027)

@@ -132,6 +132,25 @@ def native_function_ranges(root):
     return groups
 
 
+def executable_lines(listing, paths):
+    """Yield selected path, line number and hit status from a labeled LLVM listing.
+
+    Every file header ends the preceding section, including headers for
+    unselected files. A numbered source row can itself end with a colon.
+    Rows without an execution count are outside the denominator.
+    """
+    active = None
+    for line in listing.splitlines():
+        fields = line.split("|", 2)
+        if len(fields) == 3 and fields[0].strip().isdigit():
+            count = fields[1].strip()
+            if active is not None and count:
+                yield active, int(fields[0]), count != "0"
+        elif line.endswith(":"):
+            path = line[:-1]
+            active = path if path in paths else None
+
+
 def count_function_lines(annotated, groups, root):
     """Count each physical executable line once in every complete named function.
 
@@ -147,21 +166,11 @@ def count_function_lines(annotated, groups, root):
               for label, entries in groups.items()}
     paths = {entry["path"] for entries in groups.values() for entry in entries}
     for listing in [annotated] if isinstance(annotated, str) else annotated:
-        active = None
-        for line in listing.splitlines():
-            if line.endswith(":") and line[:-1] in paths:
-                active = line[:-1]
-                continue
-            fields = line.split("|", 2)
-            if active is None or len(fields) != 3 or not fields[0].strip().isdigit():
-                continue
-            number, count = int(fields[0].strip()), fields[1].strip()
-            if not count:
-                continue
+        for active, number, hit in executable_lines(listing, paths):
             for entries in counts.values():
                 for entry in entries:
                     if entry["path"] == active and entry["start"] <= number < entry["end_exclusive"]:
-                        entry["measured"][number] = entry["measured"].get(number, False) or count != "0"
+                        entry["measured"][number] = entry["measured"].get(number, False) or hit
     report = {}
     for label, entries in counts.items():
         files = {}

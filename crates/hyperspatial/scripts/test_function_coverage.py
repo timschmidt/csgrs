@@ -29,6 +29,30 @@ class FunctionCoverageTests(unittest.TestCase):
         self.assertEqual(report["native_atan_deferred"]["physical_executable_lines"], {"count":2,"covered":2,"percent":100.0})
         coverage.check_native_function_coverage(report)
 
+    def test_unselected_source_cannot_supply_counts_to_the_previous_file(self):
+        entry = coverage.native_function_ranges(ROOT)["native_atan2"][0]
+        name, start = entry["path"], entry["start"]
+        listings = [
+            f"{name}:",
+            f"{start}|0|missed",
+            f"{start + 1}|1|// An executed line ending in a colon:",
+            f"{ROOT}/unrelated.rs:",
+            f"{start}|4|hit elsewhere",
+            f"{start + 2}|7|extra executable line",
+            f"{name}:",
+            f"{start + 3}|1|resumed",
+        ]
+        report = coverage.count_function_lines("\n".join(listings), {"selected": [entry]}, ROOT)
+        rows, = report["selected"]["files"].values()
+        row, = rows
+        self.assertEqual((row["count"], row["covered"], row["uncovered"]), (3, 2, [start]))
+
+    def test_unselected_file_cannot_fill_an_empty_function_range(self):
+        entry = coverage.native_function_ranges(ROOT)["native_atan2"][0]
+        listing = f'{entry["path"]}:\n{ROOT}/another.rs:\n{entry["start"]}|5|other function'
+        with self.assertRaisesRegex(SystemExit, "no selected function"):
+            coverage.count_function_lines(listing, {"selected": [entry]}, ROOT)
+
     def test_each_floor_rejects_its_own_regression(self):
         for label in coverage.native_function_ranges(ROOT):
             with self.subTest(label=label):

@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Recursive quadratic constants and lifts now build their levels
+  iteratively and share lower zero coefficients within a call.
+  Dropping a complete or partial graph can still recurse.
 - Scaling and mapping recursive quadratic values now preserve shared
   coefficient images within each operation. Traversal storage failures
   return `StorageUnavailable`. Long paths use an explicit work stack.

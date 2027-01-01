@@ -388,25 +388,6 @@ impl RecursiveQuadraticField {
         })
     }
 
-    /// Includes a value from this field or a shared ancestor with zero coefficients
-    /// on every added generator. An unrelated tower gives `Unsupported`.
-    /// Preserve denied work and zero coefficient storage. A value already here shares its storage.
-    pub fn lift(
-        &self,
-        value: &RecursiveQuadraticValue,
-    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
-        check_arithmetic_work()?;
-        if self.same_field(&value.field()) {
-            return Ok(value.clone());
-        }
-        let Self::Extension(field) = self else {
-            return Err(UncertaintyReason::Unsupported);
-        };
-        let retained = field.parent.lift(value)?;
-        let radical = field.parent.constant(Real::zero())?;
-        RecursiveQuadraticValue::from_extension(field.clone(), retained, radical)
-    }
-
     /// Import the first matching base axis, keeping all repeated axes
     /// and positive radicals in their original order. Match source identities
     /// as in [`recursive_quadratic_source_union`]. When that proof supplies

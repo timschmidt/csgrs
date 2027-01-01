@@ -234,32 +234,15 @@ fn shared_transport_zero_owner_count() {
     assert!(image.is_coefficientwise_stored_zero());
 }
 
-/// The two branches at each level use both previous coefficients in
-/// opposite orders. Interrupt every request of this rank-zero copy,
-/// including the spilled frame stack and shared-image table. No scalar
-/// arithmetic is required to copy a reduced constant.
-#[test]
-fn shared_transport_graph_retries_every_allocation() {
-    let mut source = native();
-    let mut a = source.constant(2.into()).unwrap();
-    let mut b = source.constant(3.into()).unwrap();
-    for n in [5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43] {
-        source = source
-            .extension(source.constant(n.into()).unwrap())
-            .unwrap();
-        (a, b) = (
-            source.element(a.clone(), b.clone()).unwrap(),
-            source.element(b, a).unwrap(),
-        );
-    }
-    let (target, pairs) = source
-        .rebased_to_equivalent_base(native().retained_base().clone())
-        .unwrap();
-    let replay = || a.rebased_to_equivalent_base(target.retained_base().clone(), &pairs);
+/// Count the allocations of one exact construction. Refuse and cancel
+/// each in turn, then return both successful graphs and the request count.
+/// Only use inputs whose scalar operations need no infallible allocation.
+fn interrupt_value_construction(
+    replay: impl Fn() -> Result<Value, UncertaintyReason>,
+) -> (Value, Value, usize) {
     REFUSAL.set(Some((0, usize::MAX)));
     let original = replay().unwrap();
     let count = usize::MAX - REFUSAL.take().unwrap().1;
-    assert!(count > 2 * source.extension_depth());
     for at in 0..count {
         REFUSAL.set(Some((0, at)));
         let refused = replay();
@@ -285,6 +268,33 @@ fn shared_transport_graph_retries_every_allocation() {
         assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
     }
     let retry = replay().unwrap();
+    (original, retry, count)
+}
+
+/// The two branches at each level use both previous coefficients in
+/// opposite orders. Interrupt every request of this rank-zero copy,
+/// including the spilled frame stack and shared-image table. No scalar
+/// arithmetic is required to copy a reduced constant.
+#[test]
+fn shared_transport_graph_retries_every_allocation() {
+    let mut source = native();
+    let mut a = source.constant(2.into()).unwrap();
+    let mut b = source.constant(3.into()).unwrap();
+    for n in [5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43] {
+        source = source
+            .extension(source.constant(n.into()).unwrap())
+            .unwrap();
+        (a, b) = (
+            source.element(a.clone(), b.clone()).unwrap(),
+            source.element(b, a).unwrap(),
+        );
+    }
+    let (target, pairs) = source
+        .rebased_to_equivalent_base(native().retained_base().clone())
+        .unwrap();
+    let replay = || a.rebased_to_equivalent_base(target.retained_base().clone(), &pairs);
+    let (original, retry, count) = interrupt_value_construction(replay);
+    assert!(count > 2 * source.extension_depth());
     assert!(retry.field().same_field(&target));
     assert!(!retry.shares_storage(&original));
     let mut node = &retry;
@@ -299,4 +309,158 @@ fn shared_transport_graph_retries_every_allocation() {
     let (first, second) = node.extension_coefficients().unwrap();
     assert_eq!(first.compute_exact_real_witness(), Some(Real::from(2)));
     assert_eq!(second.compute_exact_real_witness(), Some(Real::from(3)));
+}
+
+/// Use the previous positive value for the new square, then multiply
+/// it by one plus its positive square root. The shared coefficients
+/// keep fixture construction linear without using a deep lift.
+fn positive_tower(base: &Field, depth: usize) -> Field {
+    let mut field = base.clone();
+    let mut square = field.constant(2.into()).unwrap();
+    for _ in 0..depth {
+        field = field.extension(square.clone()).unwrap();
+        square = field.element(square.clone(), square).unwrap();
+    }
+    field
+}
+
+/// Every new radical coefficient is the same zero on its parent
+/// field as the one used inside the next higher zero.
+#[test]
+fn tower_padding_owners() {
+    let base = native();
+    let three = base.constant(3.into()).unwrap();
+    let first = positive_tower(&base, 1);
+    let (_, layout) = measure(|| first.element(three.clone(), three.clone()).unwrap());
+    let depth = 12;
+    let field = positive_tower(&base, depth);
+    for lift in [true, false] {
+        ROW.set(Some((layout, usize::MAX)));
+        let result = if lift {
+            field.lift(&three)
+        } else {
+            field.constant(3.into())
+        };
+        let (_, remaining) = ROW.take().unwrap();
+        assert_eq!(usize::MAX - remaining, 2 * depth + usize::from(!lift));
+        let value = result.unwrap();
+        assert!(value.field().same_field(&field));
+        let mut current = &value;
+        for level in (0..depth).rev() {
+            let (left, zero) = current.extension_coefficients().unwrap();
+            assert_eq!(zero.field().extension_depth(), level);
+            assert!(zero.is_coefficientwise_stored_zero());
+            if let Some((a, b)) = zero.extension_coefficients() {
+                assert!(a.shares_storage(b));
+                assert!(a.shares_storage(left.extension_coefficients().unwrap().1));
+            }
+            current = left;
+        }
+        if lift {
+            assert!(current.shares_storage(&three));
+        }
+        assert_eq!(current.compute_exact_real_witness(), Some(Real::from(3)));
+    }
+}
+
+/// Build scalar and ancestor images with a fixed traversal stack.
+/// The caller owns the input and drops every completed graph.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn tower_padding_small_stack() {
+    let base = native();
+    let three = base.constant(3.into()).unwrap();
+    let field = positive_tower(&base, 256);
+    let images = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn_scoped(scope, || {
+                [
+                    field.constant(Real::zero()).unwrap(),
+                    field.constant(3.into()).unwrap(),
+                    field.lift(&three).unwrap(),
+                ]
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    });
+    for (expected, value) in [0, 3, 3].into_iter().zip(&images) {
+        assert!(value.field().same_field(&field));
+        let mut node = value;
+        for _ in 0..256 {
+            let (left, right) = node.extension_coefficients().unwrap();
+            assert!(right.is_coefficientwise_stored_zero());
+            assert_eq!(left.shares_storage(right), expected == 0);
+            node = left;
+        }
+        assert_eq!(node.compute_exact_real_witness(), Some(expected.into()));
+    }
+}
+
+/// Both the ancestor and the added levels spill the traversal stack.
+/// A refused or cancelled lift must leave the exact generator reusable.
+#[test]
+fn tower_padding_retries() {
+    let ancestor = positive_tower(&native(), 12);
+    let value = support::decided(ancestor.extension_generator()).unwrap();
+    let target = positive_tower(&ancestor, 12);
+    let (first, retry, count) = interrupt_value_construction(|| target.lift(&value));
+    assert!(count > 36);
+    assert!(!first.shares_storage(&retry));
+    assert!(retry.field().same_field(&target));
+    let mut current = &retry;
+    for _ in 0..12 {
+        let (retained, zero) = current.extension_coefficients().unwrap();
+        assert!(zero.is_coefficientwise_stored_zero());
+        current = retained;
+    }
+    assert!(current.shares_storage(&value));
+    for n in [0, 3] {
+        let scalar = Real::from(n);
+        let (_, retry, count) = interrupt_value_construction(|| target.constant(scalar.clone()));
+        assert!(count > target.extension_depth());
+        assert!(retry.field().same_field(&target));
+        assert_eq!(retry.compute_exact_real_witness(), Some(scalar));
+    }
+}
+
+/// Building a scalar or lifting its handle needs one base zero
+/// independent of the number of extensions. No signs are queried.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn tower_padding_dispatch() {
+    use hyperreal::dispatch_trace as trace;
+    let base = native();
+    let scalar = Real::from(3);
+    let three = base.constant(scalar.clone()).unwrap();
+    for depth in [1, 12] {
+        let field = positive_tower(&base, depth);
+        trace::reset();
+        let lifted = trace::with_recording(|| field.lift(&three)).unwrap();
+        let counts = trace::take_trace();
+        assert_eq!(counts.dispatch.len(), 1);
+        assert_eq!(counts.path_count("real", "constructor", "zero"), 2);
+        let constant = trace::with_recording(|| field.constant(scalar.clone())).unwrap();
+        let counts = trace::take_trace();
+        assert_eq!(counts.dispatch.len(), 1);
+        assert_eq!(counts.path_count("real", "constructor", "zero"), 3);
+        assert!(constant.is_stored_equivalent_to(&lifted));
+    }
+}
+
+/// Lifting an existing value shares its handle. A foreign base,
+/// even with identical speeds, fails before any traversal allocation.
+#[test]
+fn tower_padding_checks_ancestry_before_allocating() {
+    let field = positive_tower(&native(), 16);
+    let local = field.constant(Real::one()).unwrap();
+    let foreign = native().constant(Real::zero()).unwrap();
+    REFUSAL.set(Some((0, 0)));
+    let same = field.lift(&local);
+    let other = field.lift(&foreign);
+    let remaining = REFUSAL.take();
+    assert_eq!(remaining, Some((0, 0)));
+    assert!(same.unwrap().shares_storage(&local));
+    assert_eq!(other.unwrap_err(), UncertaintyReason::Unsupported);
 }

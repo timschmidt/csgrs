@@ -28451,3 +28451,103 @@ digest `dc4239864aa8d3198a92c9504a723eb67c70675a0e1df752d4967f999642bf5c`).
 - Whole-file SHA-256 `crates/hypersolve/benches/support/report_mode.rs` `b77e5d32bd8df13e302b2dbe3d9ef51eeea0cbd8e50fecbd6b7ac4669fb99fcd`
 - Whole-file SHA-256 `crates/hypersolve/benches/support/quadratic_extraction.rs` `77cc5cd3da25ecdf4e4f86ef83e2badf3316f6de937f52c320cdd839a5cc2b90`
 - Whole-file SHA-256 `crates/hypersolve/benches/support/benchmark_report.rs` `56167e10ce11862f71c71b78cf43b49ee791561a78624d6a04e5ab05a473967e`
+
+## Quadratic constants and lifts (1 January 2027)
+
+Hypersolve owns the construction of constants and the inclusion of
+ancestor values in a recursive quadratic field. P4–P6, P8–P11,
+P18–P20 and P35–P37 apply. Reviewed the constructors and owner tests
+in full. Reconciled the moved lift with the previous full field review.
+Traced ordered-field constants, retained roots, embeddings, chord
+components and the projective coefficient callers. The allocator and
+the consumers in tensor_sign_storage.rs remain a partial review.
+
+The six baseline suites passed 566 tests on 21af9a277. A lift through
+twelve extensions allocated 90 owners where 24 suffice. A separate
+process overflowed its 128 KiB thread stack constructing a zero at
+depth 256. Both regressions now pass. Above the source, extend a as
+a + 0√r. The next zero uses the same lower coefficient twice. Each
+level therefore needs at most two new owners. The top needs only the
+result. A scalar zero uses one owner per level including its base.
+Lifting a preexisting value preserves its original handle and evidence
+even when it happens to represent zero. Sharing a coefficient can
+save a second membership check only after the first succeeds.
+
+Tested foreign rejection and same-field reuse without allocation.
+For two sets of twelve extensions, refused and separately cancelled
+every allocation of a lift and two scalar constructions. Retry
+recovered the original generator handle and both scalar values.
+The successful stack fixture returns the graphs to the caller for
+destruction. Releasing the last complete or partial graph can still
+recurse. Other tower arithmetic needs its own stack evidence.
+
+The [measurements](feature-tradeoffs.md#quadratic-constants-and-lifts-1-january-2027)
+include the extra traversal storage for a deep zero. The first four
+dispatch traces matched. At depth 32 construction of three now makes
+three scalar zero calls instead of 65 and a lift of two makes two
+instead of 64. Both counts are pinned at depths one and twelve.
+
+Also reviewed the integer bivariate subresultant sequence and the
+direct quadratic branch enumerator. Checked skipped powers, prefix
+termination, selected degree drops and strict proof publication in
+the local field caller. Four tests passed including both orientations
+of the degree-41 fillet fixture. Traced the separate active equality
+rows and per-candidate binding through exact replay. The 111 proposal
+and branch test executions across both configurations include the
+generated root counts, repeated roots and rejected branches.
+
+The targeted solver runs passed 1,559 executions including unit tests
+and doctests. All 45 selected Hypercurve tests passed. Five instrumented
+suites passed 563 tests. The corrected counts below give 90 of 91
+executable lines in five functions. The sole uncovered line rejects
+a missing ancestor in the private constructor after public validation.
+
+Workspace formatting, focused Clippy with warnings denied, release
+lockfile checks and 115 integration digests passed. Of 107,405 parsed
+declarations, 105,350 had literal documentation, 2,051 used inner
+module prose and four included READMEs. All 1,298 block-local items
+had literal docs. Both stable private builds passed. Nightly checked
+9,821 library items including 1,535 derived members, 2,355 fields
+and 1,675 private and 1,363 public derived method occurrences. The
+2,483 private and 1,097 public pages had no link errors. Checked
+rendered visibility, construction costs and failure semantics.
+Expanded builds documented 757 unit cases and 721 cases in ten
+integration suites. Raw pages lacked prose for 101 compiler-generated
+Eq checks in the unit build and two in each of four integration builds.
+Separate annotations matched the generated signatures.
+
+### LLVM source attribution
+
+The Hyperspatial line counter continued attributing rows to the last
+selected file after an unrelated file header. This gave 93 of 94 lines
+and an apparent miss on a closing brace. Two new parser tests failed
+on the parent. One unrelated hit could even supply an entire missing
+function. The three collectors now end the preceding section at every
+file header. Numbered source lines ending in a colon remain data.
+
+Recounted all five binaries and checked the result independently with
+one source file per LLVM invocation. All nine parser and replay tests
+and the independent gate checks passed. The historical parameter
+encoding record correctly failed replay on changed context.rs bytes.
+For seven instrumented Hyperreal binaries, mixed and separate listings
+agreed on the function, inverse and exponential rows. All 191 tests
+passed. Native ring coverage was 114/116 lines. The two atan2 groups
+and deferred atan covered 45/45, 38/38 and 13/13 respectively.
+The full-check waiver applies. The optional instrumented Hyperspatial
+run was stopped during the complex Jacobi representation corpus.
+No fresh whole-crate coverage percentage was established.
+
+Local evidence branch `rustdoc-tower-20270101` at
+`7c16c9e4557d7fb85d2f6d911f80be3b6c59c12e` retains
+`docs/evidence/2027-01-01-tower` (127 files, 412,960 bytes,
+digest `18e7594ca45943fc6e9dae4c909d6327c94ff92b0e4f7ebb03c8fe444fe4f972`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field.rs` `20ba3cd2341c05fcf7100c8cfc97cd5fb596e3585b29c3e0c55454c124147f61`
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/owners.rs` `ef3aae4f903f01a4a951cbd63d6145ac40420c020b42ed747ce7077a73e4a6b4`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/field_owners.rs` `8d4713b0e302f91b04572e5cb992f1e31259b54721a4fc0ad87bf332e1e36a89`
+- Whole-file SHA-256 `crates/hypersolve/src/integer_interpolation/bivariate.rs` `1d8e7ae5d06f23aa2b83a9435186a7b7a5d5bf7c7f52235687185009582e32fb`
+- Whole-file SHA-256 `crates/hypersolve/src/branches.rs` `8a153192c0414a88465a0fbab1257bd445c2024bce5e82ebe4cf355083ae27da`
+- Whole-file SHA-256 `crates/hyperspatial/scripts/coverage_common.py` `060d27b4d0bcd8794ffe18f3a91e050e693b9370e58f5660876d3de73e441340`
+- Whole-file SHA-256 `crates/hyperspatial/scripts/test_function_coverage.py` `524a54c8258c41c51ac7c1d82f91e7d12e88414eae31606228a4d9d76f60bd76`
+- Whole-file SHA-256 `crates/hyperspatial/scripts/coverage.py` `a11c25f3d6fcb462a7b4680b0a9f4b4fa7ae3d42fb0d05a0f034b50b31c745ca`
+- Whole-file SHA-256 `crates/hyperspatial/scripts/coverage-gates.py` `0cd73f7578810851c10928afda14c8edd53e97152966b727f6947525e42a01b1`

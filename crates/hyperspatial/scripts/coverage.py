@@ -14,7 +14,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from coverage_common import (inverse_line_ranges, exponential_line_ranges,
+from coverage_common import (executable_lines, inverse_line_ranges, exponential_line_ranges,
                              native_elliptic_coverage, check_native_elliptic_coverage,
                              native_function_ranges, count_function_lines, check_native_function_coverage)
 
@@ -97,20 +97,12 @@ native_lines = inverse_line_ranges(root)
 annotated = subprocess.check_output(
     [str(llvm / "llvm-cov"), "show", *cov_args, *native_lines,
      "--show-instantiations=false", "--show-line-counts-or-regions"], text=True)
-active = None
-for line in annotated.splitlines():
-    if line.endswith(":") and line[:-1] in native_lines:
-        active = native_lines[line[:-1]]
-        continue
-    fields = line.split("|", 2)
-    if active is None or len(fields) != 3 or not fields[0].strip().isdigit():
-        continue
-    number = int(fields[0].strip())
-    count = fields[1].strip()
-    if not count or (active["test_boundary"] is not None and number >= active["test_boundary"]):
+for path, number, hit in executable_lines(annotated, native_lines):
+    active = native_lines[path]
+    if active["test_boundary"] is not None and number >= active["test_boundary"]:
         continue
     active["count"] += 1
-    active["covered"] += count != "0"
+    active["covered"] += hit
 native_total = {metric: sum(row[metric] for row in native_lines.values())
                 for metric in ("count", "covered")}
 if not native_total["count"] or any(not row["count"] for row in native_lines.values()):
@@ -131,18 +123,11 @@ exp_ranges = exponential_line_ranges(root)
 exp_annotated = subprocess.check_output(
     [str(llvm / "llvm-cov"), "show", *cov_args, *exp_ranges,
      "--show-instantiations=false", "--show-line-counts-or-regions"], text=True)
-active = None
-for line in exp_annotated.splitlines():
-    if line.endswith(":") and line[:-1] in exp_ranges:
-        active = exp_ranges[line[:-1]]
-        continue
-    fields = line.split("|", 2)
-    if active is None or len(fields) != 3 or not fields[0].strip().isdigit():
-        continue
-    number, count = int(fields[0].strip()), fields[1].strip()
-    if count and active["start"] <= number < active["end_exclusive"]:
+for path, number, hit in executable_lines(exp_annotated, exp_ranges):
+    active = exp_ranges[path]
+    if active["start"] <= number < active["end_exclusive"]:
         active["count"] += 1
-        active["covered"] += count != "0"
+        active["covered"] += hit
 if any(not row["count"] for row in exp_ranges.values()):
     raise SystemExit("LLVM reported no repaired exponential function lines")
 report["native_exponential"] = {

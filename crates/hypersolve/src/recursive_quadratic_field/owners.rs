@@ -92,41 +92,116 @@ impl RecursiveQuadraticField {
     }
 
     /// Embed the scalar with zero radical coefficients at every level.
-    /// A stored rational zero shares one parent value between the two
-    /// coefficients at each extension. Other scalars keep a separate
-    /// zero radical coefficient. Refused rows and owners give
-    /// `StorageUnavailable`. Interrupted work gives `BudgetExhausted`.
+    /// A stored rational zero shares both coefficients. Other scalars
+    /// keep a distinct retained term and share the lower zeros across
+    /// levels. Construction walks the tower iteratively. Dropping the
+    /// last owner of a complete or partial graph may still recurse.
+    /// Refused rows, owners or traversal storage give `StorageUnavailable`.
+    /// Interrupted work gives `BudgetExhausted`.
     pub fn constant(&self, value: Real) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
         check_arithmetic_work()?;
-        match self {
-            Self::Base(field) => {
-                let polynomial = constant_coefficient(field.sources.len(), value)
-                    .ok_or(UncertaintyReason::StorageUnavailable)?;
-                // A constant has no selected-axis factor to reduce. Sending
-                // every zero coefficient introduced by a tower lift through
-                // dense tuple reduction can dominate an otherwise linear
-                // recursive predicate without changing its normal form.
-                Ok(RecursiveQuadraticValue {
-                    data: share_coefficient(RecursiveQuadraticValueData::Base {
-                        field: field.clone(),
-                        expression: TwoSquareRootExpression::from_rational(polynomial)?,
-                        real_witness: std::sync::OnceLock::new(),
-                    })?,
-                })
-            }
-            Self::Extension(field) => {
-                let is_zero = value
-                    .exact_rational_ref()
-                    .is_some_and(|value| value.is_zero());
-                let retained = field.parent.constant(value)?;
-                let radical = if is_zero {
-                    retained.clone()
-                } else {
-                    field.parent.constant(Real::zero())?
-                };
-                RecursiveQuadraticValue::from_extension(field.clone(), retained, radical)
-            }
+        let base = self.retained_base();
+        let Self::Extension(top) = self else {
+            return Self::base_constant(base, value);
+        };
+        let is_zero = value.exact_rational_ref().is_some_and(|x| x.is_zero());
+        let retained = Self::base_constant(base, value)?;
+        let zero = if is_zero {
+            None
+        } else {
+            Some(Self::base_constant(base, Real::zero())?)
+        };
+        Self::extend_with_zeros(top, &Self::Base(base.clone()), retained, zero)
+    }
+
+    /// Embed the scalar in the rational term. A constant has no selected
+    /// axis factor to reduce, including when the source tuple is empty.
+    fn base_constant(
+        field: &Arc<RecursiveQuadraticBaseField>,
+        value: Real,
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+        let polynomial = constant_coefficient(field.sources.len(), value)
+            .ok_or(UncertaintyReason::StorageUnavailable)?;
+        Ok(RecursiveQuadraticValue {
+            data: share_coefficient(RecursiveQuadraticValueData::Base {
+                field: field.clone(),
+                expression: TwoSquareRootExpression::from_rational(polynomial)?,
+                real_witness: OnceLock::new(),
+            })?,
+        })
+    }
+
+    /// Include a value from this field or a shared ancestor with zero
+    /// coefficients on every added generator. Keep the input handle
+    /// and its evidence at its original level. A same-field lift simply
+    /// clones that handle. An unrelated tower gives `Unsupported`.
+    ///
+    /// Build one zero per required parent level, sharing the lower zeros
+    /// within this call. Traversal uses a bounded call stack. Destruction
+    /// of the resulting graph can still recurse. Refused storage gives
+    /// `StorageUnavailable` and stopped work gives `BudgetExhausted`.
+    pub fn lift(
+        &self,
+        value: &RecursiveQuadraticValue,
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+        check_arithmetic_work()?;
+        let source = value.field();
+        if self.same_field(&source) {
+            return Ok(value.clone());
         }
+        let Self::Extension(top) = self else {
+            return Err(UncertaintyReason::Unsupported);
+        };
+        if !top.parent.contains_field(&source) {
+            return Err(UncertaintyReason::Unsupported);
+        }
+        let zero = source.constant(Real::zero())?;
+        Self::extend_with_zeros(top, &source, value.clone(), Some(zero))
+    }
+
+    /// Ascend from the given ancestor in generator order. At each
+    /// intermediate level construct a + 0√r and 0 + 0√r from the same
+    /// lower zero. Only the scalar zero constructor passes `None`.
+    /// In that case both terms share one node at each level.
+    /// Stop at the requested value without building a further zero.
+    fn extend_with_zeros(
+        top: &Arc<RecursiveQuadraticExtension>,
+        source: &Self,
+        mut value: RecursiveQuadraticValue,
+        zero: Option<RecursiveQuadraticValue>,
+    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+        let mut pending = crate::symbolic::ExpressionStack::new();
+        let mut current = &top.parent;
+        while !current.same_field(source) {
+            check_arithmetic_work()?;
+            let Self::Extension(extension) = current else {
+                return Err(UncertaintyReason::Unsupported);
+            };
+            pending.push(extension)?;
+            current = &extension.parent;
+        }
+        let radical = if let Some(mut zero) = zero {
+            while let Some(extension) = pending.pop() {
+                value = RecursiveQuadraticValue::from_extension(
+                    extension.clone(),
+                    value,
+                    zero.clone(),
+                )?;
+                zero =
+                    RecursiveQuadraticValue::from_extension(extension.clone(), zero.clone(), zero)?;
+            }
+            zero
+        } else {
+            while let Some(extension) = pending.pop() {
+                value = RecursiveQuadraticValue::from_extension(
+                    extension.clone(),
+                    value.clone(),
+                    value,
+                )?;
+            }
+            value.clone()
+        };
+        RecursiveQuadraticValue::from_extension(top.clone(), value, radical)
     }
 
     /// Forms a retained term plus a multiple of the extension generator. Both
@@ -179,7 +254,8 @@ impl RecursiveQuadraticValue {
     }
 
     /// Represent a + b√r at the supplied generator. Both coefficients
-    /// must belong to its immediate parent. A mismatch gives `Unsupported`.
+    /// must belong to its immediate parent. Shared coefficients need
+    /// only one membership check. A mismatch gives `Unsupported`.
     /// Refused shared storage or interrupted work leaves the generator
     /// unchanged and publishes no value.
     pub fn from_extension(
@@ -188,7 +264,8 @@ impl RecursiveQuadraticValue {
         radical: Self,
     ) -> Result<Self, UncertaintyReason> {
         check_arithmetic_work()?;
-        if !field.parent.same_field(&retained.field()) || !field.parent.same_field(&radical.field())
+        if !field.parent.same_field(&retained.field())
+            || (!retained.shares_storage(&radical) && !field.parent.same_field(&radical.field()))
         {
             return Err(UncertaintyReason::Unsupported);
         }

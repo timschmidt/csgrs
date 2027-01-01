@@ -14,6 +14,39 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Quadratic constants and lifts (1 January 2027)
+
+The [tower checks](rustdoc-audit.part-6.md#quadratic-constants-and-lifts-1-january-2027)
+exercise 256 extensions on a 128 KiB traversal stack. The previous
+constructor overflowed. Retain the explicit stack and share the zero
+coefficient at each required parent level.
+
+The development example measured median milliseconds across eight
+release batches on logical CPU 17 during local checks. Each call
+constructs and drops its value. The base has no source axes and its
+squared speeds are two and three. The first positive extension has
+defining square two. Each subsequent square has the previous positive
+value as both coefficients.
+
+| Batch | Parent | Revised |
+| --- | ---: | ---: |
+| 20,000 base constants of three | 6.205 | 6.254 |
+| 10,000 constants of three at depth one | 7.349 | 7.520 |
+| 10,000 lifts of two to depth one | 4.472 | 4.311 |
+| 2,000 zeros at depth 32 | 10.547 | 9.791 |
+| 300 constants of three at depth 32 | 36.716 | 2.992 |
+| 300 lifts of two to depth 32 | 36.651 | 2.858 |
+
+The first two ranges overlap their parent ranges. All three shallow
+cases kept their allocation counts and scalar dispatches. The separate
+warmed heap probe measured peak requested bytes at depth 32. A lift
+fell from 153,984 to 17,344 and a nonzero constant from 154,440 to
+17,800. Zero rose from 8,904 to 9,160. Each deep construction used
+256 temporary bytes and left zero net bytes after drop. The example
+gained 3,104 text, 32 data and 976 BSS bytes. Recheck shallow constants
+and path storage at phase close. No general heap, destruction stack
+or shipped binary bound follows from this fixture.
+
 ### Shared quadratic transport (1 January 2027)
 
 The [transport tests](rustdoc-audit.part-6.md#shared-quadratic-transport-1-january-2027)
