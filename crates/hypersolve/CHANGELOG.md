@@ -2,6 +2,16 @@
 
 ## [0.4.0] - Unreleased
 
+- Use `represented_tensor_coordinates` for shared tensor bases.
+  Strict signs and unit-scale masks now carry their failure reasons.
+  See the [caller changes](../../docs/MIGRATIONS.md#hypersolve-represented-coordinates-2027-01-01).
+- Affine images, vector products, direct and nested quotients and
+  projective line intersections preserve refused working storage
+  and exhausted product budgets. Cancelled point shortcuts stop
+  before returning coordinates.
+- Dense interval evaluation checks every selected source and uses
+  recursive frames only for axes with positive degree. A tensor with
+  thousands of constant axes could previously overflow the stack.
 - Sketch construction certificates expose read-only reports. Access the
   verdict with `status()` and inspect the original candidate with
   `residual_replay()`. Certify again after editing the sketch.
@@ -160,17 +170,14 @@
   identity across different defining equations and distinguishes a
   missing certificate from a resource refusal.
 - `represented_tensor_coordinates` reports why a shared affine basis
-  could not be built. The existing `represented_affine_tensor_basis`
-  projects those failures to `None`. Vector dot and cross products
+  could not be built. Vector dot and cross products
   now preserve a failed basis proof and respect denied work even
   for exact point vectors.
 - `represented_quarter_turns` certifies an origin-centered rotation
   between two vectors of selected roots. A missing certificate leaves
   other proofs open. A resource failure stops the search.
 - `represented_policy_sign` and `represented_order_to_real` preserve
-  storage refusal during strict comparison. The optional strict sign
-  returns `None` on refusal. A stopped unit-scale query returns an
-  empty mask, which cannot establish inequality.
+  storage refusal during strict comparison.
 
 - Selected polynomial convolutions report length overflow and refused
   coefficient buffers as `SelectedPolynomialArithmeticError::StorageUnavailable`.

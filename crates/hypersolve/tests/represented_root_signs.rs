@@ -2,9 +2,9 @@
 //! selected root tuples.
 //!
 //! Expected signs come from exact identities or from certified `hyperreal`
-//! signs of the same closed forms. Approximate decisions are exercised only
-//! on exact zeroes that STRICT cannot prove, so the approximate answer is
-//! also the true one, and every consumed approximation must be recorded.
+//! signs of the same closed forms. At the approximate terminal an unresolved
+//! enclosure can yield zero even for a nonzero value. Check the receipt and
+//! require a subsequent strict query to recover the certified sign when possible.
 
 /// Shared selected roots, exact scalar oracles and receipt-recording test contexts.
 #[path = "support/represented_roots.rs"]
@@ -408,6 +408,38 @@ fn refinement_contract_strict_keeps_the_fixed_point_beyond_512_bits() {
         Classification::Decided(RealSign::Positive)
     );
     assert_eq!(policy.observed.get(), 0);
+}
+
+/// At x = √2 the residual x² − 2 ± 2⁻⁷⁵⁰x has the sign of its
+/// linear term. A 512-step zero receipt cannot settle the next strict call.
+#[test]
+fn refinement_terminal_zero_does_not_replace_a_nonzero_sign() {
+    let sources = [exact(&sqrt(2))];
+    let tiny = int(2).powi_i64(-750).unwrap();
+    for (coefficient, sign) in [(-&tiny, RealSign::Negative), (tiny, RealSign::Positive)] {
+        let polynomial = on_axis(1, 0, vec![int(-2), coefficient, int(1)]);
+        let image = dense_tensor_with_output_axis(&polynomial).unwrap();
+        for (mode, expected, receipts) in [
+            (
+                Mode::StrictPassOfApproximate,
+                Classification::Uncertain(UncertaintyReason::Predicate),
+                0,
+            ),
+            (
+                Mode::Approximate,
+                Classification::Decided(RealSign::Zero),
+                1,
+            ),
+            (Mode::Strict, Classification::Decided(sign), 0),
+        ] {
+            let policy = Policy::new(mode);
+            assert_eq!(
+                dense_tuple_sign_by_refinement(&polynomial, &image, &sources, &policy),
+                expected
+            );
+            assert_eq!(policy.observed.get(), receipts);
+        }
+    }
 }
 
 /// Check one- and two-source polynomial signs, including exact zeros and an

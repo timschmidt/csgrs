@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,872 Rust files match explicit versions and 1,856
+At this checkpoint 1,875 Rust files match explicit versions and 1,853
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66919,7 +66919,12 @@ The [sketch certificate review](rustdoc-audit.part-6.md#sketch-certificate-snaps
 covers sketch preflight, replay and rational root ownership tests.
 Review repeated sketch vector and lookup helpers, the structural sign
 classification name and other mutable proof summaries.
-Continue with represented-root suites and the tensor storage corpus.
+The [represented coordinate review](rustdoc-audit.part-6.md#represented-coordinate-failures-1-january-2027)
+covers coordinate construction, interval depth and selected sign tests.
+Continue with the tensor storage and recursive quadratic field suites.
+Review caller construction of chord coefficient triples, work checks
+on the remaining tensor shortcuts and how consumers distinguish
+parallel from coincident lines.
 Revisit CORE reduction storage separately from grid construction.
 Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check point snapshot allocation and nested polygon copies. Continue polygon, surface

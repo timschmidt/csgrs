@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Represented coordinate failures (1 January 2027)
+
+Keep the [coordinate checks](rustdoc-audit.part-6.md#represented-coordinate-failures-1-january-2027)
+to preserve storage and work failures and stop cancelled point results.
+Affine construction borrows the active scales and drops one temporary
+vector. Each recursive interval step removes a factor of at least two
+from the coefficient count. Validation still visits every source.
+
+Five successful probes gave identical exact output and dispatch traces.
+The table gives median release times in ms across eight batches per
+revision. Each vector call returns both the dot and cross products.
+
+| Batch | Parent | Revised |
+| --- | ---: | ---: |
+| 1,000 intersections of x = 2 and y = 3, including construction | 7.257 | 7.372 |
+| 50 ratios of √2 to √3 | 9.778 | 9.820 |
+| 40 vector calls on (√2, √3) and (√3, √2) | 21.662 | 21.687 |
+| 40 vector calls on (√2, √3) and (1, 2) | 3.595 | 3.573 |
+| 10,000 vector calls on two copies of (1, 2) | 7.607 | 8.457 |
+
+Only the last row had disjoint ranges, 7.493–7.689 and 8.393–8.486 ms.
+Accept the observed point cost for the failure contract. Revisit the
+two point proofs and work polling at phase close. The development
+example lost 2,708 text and 1,416 BSS bytes and gained eight data
+bytes. These measurements do not establish heap or shipped size.
+
 ### Sketch certificate snapshots (1 January 2027)
 
 Keep the [read-only certificate](rustdoc-audit.part-6.md#sketch-certificate-snapshots-1-january-2027)

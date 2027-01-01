@@ -17,7 +17,7 @@ use hyperreal::{Real, RealSign, ZeroKnowledge};
 
 use crate::algebraic::algebraic_root_affine_relation;
 use crate::bivariate_arithmetic::polynomial_derivative;
-use crate::classification::{Classification, UncertaintyReason};
+use crate::classification::{Classification, UncertaintyReason, check_arithmetic_work};
 use crate::radical_expression::TwoSquareRootExpression;
 use crate::real_interval::{RealInterval, strict_compare_reals, strict_real_sign};
 use crate::tensor_support::*;
@@ -75,12 +75,16 @@ fn represented_coordinate_interval(lower: &Real, upper: &Real) -> Option<Isolate
 /// or failed final structural validation returns unsupported. A refused
 /// derivative, linear point equation or retained source row returns
 /// [`UncertaintyReason::StorageUnavailable`] without a partial selector.
+/// A stopped work scope forbids publication, even on the point path.
 pub fn represented_univariate_coordinate(
     coefficients: &[Real],
     lower: &Real,
     upper: &Real,
     provenance: &AlgebraicRootRepresentation,
 ) -> Classification<AlgebraicRootRepresentation> {
+    if let Err(reason) = check_arithmetic_work() {
+        return Classification::Uncertain(reason);
+    }
     if coefficients.len() <= 1 {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
@@ -144,7 +148,7 @@ pub fn represented_univariate_coordinate(
     representation.validation =
         validate_algebraic_root_representation(&representation, crate::PredicatePolicy::STRICT);
     if representation.is_valid() {
-        Classification::Decided(representation)
+        finish_coordinates(Classification::Decided(representation))
     } else {
         Classification::Uncertain(UncertaintyReason::Unsupported)
     }
@@ -344,6 +348,15 @@ pub(crate) fn represented_tensor_coordinate_refined(
     }
 }
 
+/// Check for cancellation during an allocation or a nested proof before
+/// returning a coordinate or pair. Discard the staged result on denial.
+fn finish_coordinates<T>(result: Classification<T>) -> Classification<T> {
+    match check_arithmetic_work() {
+        Ok(()) => result,
+        Err(reason) => Classification::Uncertain(reason),
+    }
+}
+
 /// Constructs one exact affine image of already selected algebraic numbers.
 /// Exact point witnesses and certified affine-related sources collapse before
 /// elimination. Any remaining selected roots retain their exact isolators as
@@ -351,11 +364,17 @@ pub(crate) fn represented_tensor_coordinate_refined(
 /// terms with zero coefficients. Malformed evidence returns unsupported.
 /// A single-root image with unresolved transformed bounds returns predicate
 /// uncertainty. A stopped isolation attempt returns budget exhaustion.
-/// A refused affine proof reports storage uncertainty before any tensor fallback.
+/// A refused affine proof stops before tensor fallback. A failed term,
+/// equation, diagnostic or tensor reservation gives `StorageUnavailable`.
+/// Cancellation also applies to constants and identity images. Scalar
+/// arithmetic and the size of the elimination are not bounded by these checks.
 pub fn represented_affine_coordinate(
     terms: &[(&AlgebraicRootRepresentation, &Real)],
     offset: &Real,
 ) -> Classification<AlgebraicRootRepresentation> {
+    if let Err(reason) = check_arithmetic_work() {
+        return Classification::Uncertain(reason);
+    }
     let mut affine_offset = offset.clone();
     let mut active = Vec::new();
     for &(source, scale) in terms {
@@ -368,13 +387,16 @@ pub fn represented_affine_coordinate(
         if let Some(value) = source.exact_point_witness() {
             affine_offset += scale * value;
         } else {
+            if active.try_reserve(1).is_err() {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            }
             active.push((source, scale));
         }
     }
     if active.is_empty() {
-        return crate::classification::coefficient_storage(
+        return finish_coordinates(crate::classification::coefficient_storage(
             AlgebraicRootRepresentation::from_exact_value(&affine_offset),
-        );
+        ));
     }
     let affine_image = |source: &AlgebraicRootRepresentation, scale: &Real, offset: &Real| {
         if scale.zero_status() == ZeroKnowledge::Zero {
@@ -383,7 +405,7 @@ pub fn represented_affine_coordinate(
             );
         }
         if scale == &Real::one() && offset.zero_status() == ZeroKnowledge::Zero {
-            return Classification::Decided(source.clone());
+            return crate::classification::coefficient_storage(copy_represented_root(source));
         }
         let report = transform_algebraic_root_affine(
             source,
@@ -414,7 +436,7 @@ pub fn represented_affine_coordinate(
         }
     };
     if active.len() == 1 {
-        return affine_image(active[0].0, active[0].1, &affine_offset);
+        return finish_coordinates(affine_image(active[0].0, active[0].1, &affine_offset));
     }
     let base = active[0].0;
     let mut combined_scale = active[0].1.clone();
@@ -440,33 +462,27 @@ pub fn represented_affine_coordinate(
         combined_offset += *coefficient * relation.offset;
     }
     if all_affine {
-        return affine_image(base, &combined_scale, &combined_offset);
+        return finish_coordinates(affine_image(base, &combined_scale, &combined_offset));
     }
     let rank = active.len() + 1;
     let output_axis = rank - 1;
-    let Some(mut relation) = DenseTensorPolynomial::from_axis_polynomial(
-        rank,
-        output_axis,
-        &[(-affine_offset.clone()), Real::one()],
-    ) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    let mut sources = Vec::with_capacity(active.len());
-    let mut scales = Vec::with_capacity(active.len());
-    for (axis, (source, scale)) in active.iter().enumerate() {
-        let Some(term) = DenseTensorPolynomial::from_axis_polynomial(
+    let linear = |axis, coefficients: [Real; 2]| {
+        checked_tensor_row(DenseTensorPolynomial::from_axis_polynomial(
             rank,
             axis,
-            &[Real::zero(), (*scale).clone()],
-        ) else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        };
-        let Some(next_relation) = relation.subtract(&term) else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        };
-        relation = next_relation;
-        sources.push((*source).clone());
-        scales.push((*scale).clone());
+            &coefficients,
+        ))
+    };
+    let mut relation = crate::decided!(linear(output_axis, [-&affine_offset, Real::one()]).into());
+    let mut sources = crate::decided!(crate::classification::coefficient_storage(
+        crate::integer_interpolation::reserved_row(active.len()),
+    ));
+    for (axis, &(source, scale)) in active.iter().enumerate() {
+        let term = crate::decided!(linear(axis, [Real::zero(), scale.clone()]).into());
+        relation = crate::decided!(checked_tensor_row(relation.subtract(&term)).into());
+        crate::decided!(crate::classification::coefficient_storage(
+            retain_tensor_source(&mut sources, source)
+        ));
     }
     represented_tensor_coordinate_refined(
         &relation,
@@ -479,7 +495,7 @@ pub fn represented_affine_coordinate(
                 lower: affine_offset.clone(),
                 upper: affine_offset.clone(),
             };
-            for (source, scale) in refined_sources.iter().zip(&scales) {
+            for (source, &(_, scale)) in refined_sources.iter().zip(&active) {
                 let source_interval = RealInterval {
                     lower: source.interval.lower.clone(),
                     upper: source.interval.upper.clone(),
@@ -615,14 +631,20 @@ fn dense_interval_over_axes(
     /// Evaluate one tensor suffix by interval Horner arithmetic. At a leaf,
     /// enclose the coefficient at the requested precision. Checked strides
     /// and indices guard the row-major lookup at each recursive level.
+    /// Extent-one axes leave the index unchanged. Skip them iteratively
+    /// so every recursive descent removes at least a factor of two
+    /// from the remaining coefficient count.
     fn evaluate(
         polynomial: &DenseTensorPolynomial,
         dimensions: &[usize],
         source_intervals: &[RealInterval],
         coefficient_precision: Option<i32>,
-        axis: usize,
+        mut axis: usize,
         flat_prefix: usize,
     ) -> Option<RealInterval> {
+        while dimensions.get(axis) == Some(&1) {
+            axis += 1;
+        }
         if axis == source_intervals.len() {
             let coefficient = polynomial.coefficients().get(flat_prefix)?;
             if coefficient
@@ -708,7 +730,7 @@ pub fn refine_source_bounds(
         return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
     };
     if refinement_steps == 0 || source.interval.exact_root.is_some() {
-        return Classification::Decided(refined);
+        return finish_coordinates(Classification::Decided(refined));
     }
     #[cfg(feature = "dispatch-trace")]
     hyperreal::dispatch_trace::record("hypersolve", "represented-root-bounds", "refine");
@@ -737,7 +759,7 @@ pub fn refine_source_bounds(
             refined.interval = source.interval.clone();
         }
     }
-    Classification::Decided(refined)
+    finish_coordinates(Classification::Decided(refined))
 }
 
 /// Reserve one entry per retained source and stop at the first refused
@@ -871,10 +893,13 @@ pub fn represented_dense_value_refined(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Classification<AlgebraicRootRepresentation> {
+    if let Err(reason) = check_arithmetic_work() {
+        return Classification::Uncertain(reason);
+    }
     if sources.is_empty() && polynomial.dimensions() == [1] {
-        return crate::classification::coefficient_storage(
+        return finish_coordinates(crate::classification::coefficient_storage(
             AlgebraicRootRepresentation::from_exact_value(&polynomial.coefficients()[0]),
-        );
+        ));
     }
     let relation = crate::decided!(dense_value_relation(polynomial, sources));
     represented_tensor_coordinate_refined(
@@ -896,15 +921,6 @@ pub fn represented_dense_value_refined(
     )
 }
 
-/// Optional projection of [`represented_tensor_coordinates`]. Any failure,
-/// including denied work or storage, yields `None`. Use the classified
-/// query when deciding whether another construction may be attempted.
-pub fn represented_affine_tensor_basis(
-    coordinates: &[AlgebraicRootRepresentation],
-) -> Option<(Vec<AlgebraicRootRepresentation>, Vec<DenseTensorPolynomial>)> {
-    build_tensor_coordinates(coordinates, &[]).ok()
-}
-
 /// Express selected coordinates in input order as polynomials on a shared
 /// list of source roots. Point witnesses become constants. Each other
 /// coordinate reuses the first retained source with a certified rational
@@ -919,8 +935,7 @@ pub fn represented_affine_tensor_basis(
 pub fn represented_tensor_coordinates(
     coordinates: &[AlgebraicRootRepresentation],
 ) -> Classification<(Vec<AlgebraicRootRepresentation>, Vec<DenseTensorPolynomial>)> {
-    build_tensor_coordinates(coordinates, &[])
-        .map_or_else(Classification::Uncertain, Classification::Decided)
+    build_tensor_coordinates(coordinates, &[]).into()
 }
 
 /// Preserve the selected root and its provenance, reserving both variable
@@ -1074,7 +1089,24 @@ pub fn represented_tensor_nested_interval(
     )
 }
 
-/// Exact represented tensor nested value refined over represented algebraic roots.
+/// Construct U² − V² S with the already validated common axis layout.
+/// The order of products keeps the two branches of the relation separate.
+/// The caller must still select a root using the signed radical enclosure.
+fn nested_relation(
+    retained: &DenseTensorPolynomial,
+    candidate: &DenseTensorPolynomial,
+    discriminant: &DenseTensorPolynomial,
+) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    let left = checked_tensor_row(retained.multiply(retained))?;
+    let square = checked_tensor_row(candidate.multiply(candidate))?;
+    let right = checked_tensor_row(square.multiply(discriminant))?;
+    checked_tensor_row(left.subtract(&right))
+}
+
+/// Isolate the denominator A + B r using the already proved r² = S.
+/// A known zero B avoids squaring. Otherwise use (z − A)² − B² S and
+/// refine the signed enclosure to separate the selected root. Resource
+/// failures stop before a quotient can use this nonzero test.
 #[allow(clippy::too_many_arguments)]
 fn represented_tensor_nested_value_refined(
     retained: &DenseTensorPolynomial,
@@ -1094,19 +1126,17 @@ fn represented_tensor_nested_value_refined(
         return represented_dense_value_refined(retained, sources);
     }
     let rank = sources.len() + 1;
-    let Some(output) = DenseTensorPolynomial::from_axis_polynomial(
-        rank,
-        sources.len(),
-        &[Real::zero(), Real::one()],
-    ) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    let Some(relation) = output.subtract(retained).and_then(|residual| {
-        residual
-            .multiply(&residual)?
-            .subtract(&candidate.multiply(candidate)?.multiply(discriminant)?)
-    }) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    let relation = {
+        let output = crate::decided!(
+            checked_tensor_row(DenseTensorPolynomial::from_axis_polynomial(
+                rank,
+                sources.len(),
+                &[Real::zero(), Real::one()],
+            ))
+            .into()
+        );
+        let residual = crate::decided!(checked_tensor_row(output.subtract(retained)).into());
+        crate::decided!(nested_relation(&residual, candidate, discriminant).into())
     };
     represented_tensor_coordinate_refined(
         &relation,
@@ -1231,20 +1261,11 @@ pub fn represented_affine_relation(
 /// compare the selected root with the exact zero point. If that comparison
 /// cannot separate them, replay the local evidence and sign the polynomial
 /// `x` at the selected root. This last query relies on the upstream singleton
-/// proof and can decline at endpoints. Invalid evidence or an unresolved
-/// query yields no sign. Refused comparison storage stops before the
-/// polynomial query and also yields `None`. Use [`represented_policy_sign`]
-/// to retain the reason for a resource stop.
-pub fn represented_strict_sign(value: &AlgebraicRootRepresentation) -> Option<RealSign> {
-    match strict_sign_for_proof(value) {
-        Classification::Decided(sign) => Some(sign),
-        Classification::Uncertain(_) => None,
-    }
-}
-
-/// Try enclosure, comparison with zero and finally the selected sign of
-/// the identity polynomial. Only a predicate gap permits another proof.
-fn strict_sign_for_proof(value: &AlgebraicRootRepresentation) -> Classification<RealSign> {
+/// proof and can decline at endpoints. Invalid local evidence or an
+/// unresolved sign yields `Predicate`. A refused proof stops the query
+/// with `StorageUnavailable` or `BudgetExhausted`. Only
+/// [`represented_policy_sign`] may consume an approximate terminal.
+pub fn represented_strict_sign(value: &AlgebraicRootRepresentation) -> Classification<RealSign> {
     if crate::work_budget::exhaustion().is_some() {
         return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
     }
@@ -1292,11 +1313,22 @@ fn strict_sign_for_proof(value: &AlgebraicRootRepresentation) -> Classification<
     }
 }
 
-/// Exact represented ratio over represented algebraic roots.
+/// Select the image of two isolated roots under division. The denominator
+/// interval must exclude zero and interval division must certify bounds.
+/// Otherwise return `Predicate` without attempting to refine the inputs.
+/// The relation d·z − n uses one axis per operand and one for the quotient.
+///
+/// An exhausted scope stops before interval division. A refused tensor
+/// or source copy gives `StorageUnavailable`. The image proof can also
+/// reject invalid evidence, fail to isolate the quotient or run out of work.
+/// Scalar arithmetic can allocate independently.
 pub fn represented_ratio(
     numerator: &AlgebraicRootRepresentation,
     denominator: &AlgebraicRootRepresentation,
 ) -> Classification<AlgebraicRootRepresentation> {
+    if let Err(reason) = check_arithmetic_work() {
+        return Classification::Uncertain(reason);
+    }
     let numerator_interval = RealInterval {
         lower: numerator.interval.lower.clone(),
         upper: numerator.interval.upper.clone(),
@@ -1308,48 +1340,59 @@ pub fn represented_ratio(
     let Some(interval) = numerator_interval.divide(&denominator_interval) else {
         return Classification::Uncertain(UncertaintyReason::Predicate);
     };
-    let Some(numerator_axis) =
-        DenseTensorPolynomial::from_axis_polynomial(3, 0, &[Real::zero(), Real::one()])
-    else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    let axis = |index| {
+        checked_tensor_row(DenseTensorPolynomial::from_axis_polynomial(
+            3,
+            index,
+            &[Real::zero(), Real::one()],
+        ))
     };
-    let Some(denominator_axis) =
-        DenseTensorPolynomial::from_axis_polynomial(3, 1, &[Real::zero(), Real::one()])
-    else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    let n = crate::decided!(axis(0).into());
+    let d = crate::decided!(axis(1).into());
+    let z = crate::decided!(axis(2).into());
+    let relation = {
+        let product = crate::decided!(checked_tensor_row(d.multiply(&z)).into());
+        crate::decided!(checked_tensor_row(product.subtract(&n)).into())
     };
-    let Some(output) =
-        DenseTensorPolynomial::from_axis_polynomial(3, 2, &[Real::zero(), Real::one()])
-    else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    let Some(relation) = denominator_axis
-        .multiply(&output)
-        .and_then(|product| product.subtract(&numerator_axis))
-    else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    #[cfg(test)]
-    if relation.dimensions().len() == 4
-        && std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some()
-    {
-        eprintln!("tensor coordinate direct operation=represented-ratio");
-    }
-    represented_tensor_coordinate(
+    let copy = |root| crate::classification::coefficient_storage(copy_represented_root(root));
+    let sources = [
+        crate::decided!(copy(numerator)),
+        crate::decided!(copy(denominator)),
+    ];
+    finish_coordinates(represented_tensor_coordinate(
         &relation,
-        &[numerator.clone(), denominator.clone()],
+        &sources,
         &interval.lower,
         &interval.upper,
-    )
+    ))
+}
+
+/// Preserve the priority of [`Classification::zip`] for geometric failures.
+/// A resource stop on the first coordinate ends the pair before the second
+/// proof. Poll cancellation before publishing either component.
+fn coordinate_pair(
+    first: Classification<AlgebraicRootRepresentation>,
+    second: impl FnOnce() -> Classification<AlgebraicRootRepresentation>,
+) -> Classification<[AlgebraicRootRepresentation; 2]> {
+    if let Err(reason) = check_arithmetic_work() {
+        return Classification::Uncertain(reason);
+    }
+    if let Classification::Uncertain(reason) = first
+        && reason.is_resource_failure()
+    {
+        return Classification::Uncertain(reason);
+    }
+    finish_coordinates(first.zip(second()).map(|(x, y)| [x, y]))
 }
 
 /// Return the dot product and oriented determinant in that order. Replay the
 /// four component selections before substituting exact points. A point vector
 /// gives two affine images. Otherwise both products share the same source
 /// basis. Denied work stops even the point shortcut. A failed basis
-/// proof stops both products with its original reason. After a successful
-/// basis construction, the two classifications combine under
-/// the precedence of [`Classification::zip`].
+/// proof or unavailable product row stops both products. Tensor product
+/// bit limits and cancellation give `BudgetExhausted`. Failed reservations
+/// give `StorageUnavailable`. A refused dot proof stops before the cross
+/// proof. Other classifications combine under [`Classification::zip`].
 pub fn represented_vector_dot_cross(
     first: &[AlgebraicRootRepresentation; 2],
     second: &[AlgebraicRootRepresentation; 2],
@@ -1364,39 +1407,37 @@ pub fn represented_vector_dot_cross(
     {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
-    let combine = |dot: Classification<_>, cross| dot.zip(cross).map(|(d, c)| [d, c]);
     if let [Some(first_x), Some(first_y), Some(second_x), Some(second_y)] = [
         first[0].exact_point_witness(),
         first[1].exact_point_witness(),
         second[0].exact_point_witness(),
         second[1].exact_point_witness(),
     ] {
-        let dot = crate::decided!(crate::classification::coefficient_storage(
-            AlgebraicRootRepresentation::from_exact_value(
-                &(first_x * second_x + first_y * second_y)
-            ),
-        ));
-        let cross = crate::decided!(crate::classification::coefficient_storage(
-            AlgebraicRootRepresentation::from_exact_value(
-                &(first_x * second_y - first_y * second_x)
-            ),
-        ));
-        return Classification::Decided([dot, cross]);
+        let point = |value: Real| {
+            crate::classification::coefficient_storage(
+                AlgebraicRootRepresentation::from_exact_value(&value),
+            )
+        };
+        return coordinate_pair(point(first_x * second_x + first_y * second_y), || {
+            point(first_x * second_y - first_y * second_x)
+        });
     }
     if let [Some(second_x), Some(second_y)] = [
         second[0].exact_point_witness(),
         second[1].exact_point_witness(),
     ] {
         let negative_x = -second_x;
-        return combine(
+        return coordinate_pair(
             represented_affine_coordinate(
                 &[(&first[0], second_x), (&first[1], second_y)],
                 &Real::zero(),
             ),
-            represented_affine_coordinate(
-                &[(&first[0], second_y), (&first[1], &negative_x)],
-                &Real::zero(),
-            ),
+            || {
+                represented_affine_coordinate(
+                    &[(&first[0], second_y), (&first[1], &negative_x)],
+                    &Real::zero(),
+                )
+            },
         );
     }
     if let [Some(first_x), Some(first_y)] = [
@@ -1404,15 +1445,17 @@ pub fn represented_vector_dot_cross(
         first[1].exact_point_witness(),
     ] {
         let negative_y = -first_y;
-        return combine(
+        return coordinate_pair(
             represented_affine_coordinate(
                 &[(&second[0], first_x), (&second[1], first_y)],
                 &Real::zero(),
             ),
-            represented_affine_coordinate(
-                &[(&second[0], &negative_y), (&second[1], first_x)],
-                &Real::zero(),
-            ),
+            || {
+                represented_affine_coordinate(
+                    &[(&second[0], &negative_y), (&second[1], first_x)],
+                    &Real::zero(),
+                )
+            },
         );
     }
     let (sources, coordinates) = match build_tensor_coordinates(first, second) {
@@ -1422,26 +1465,30 @@ pub fn represented_vector_dot_cross(
     let [first_x, first_y, second_x, second_y]: [DenseTensorPolynomial; 4] = coordinates
         .try_into()
         .expect("the represented vector basis retains all four coordinates");
-    let Some((dot, cross)) = (|| {
-        Some((
+    let dot = crate::decided!(
+        checked_tensor_row(
             first_x
-                .multiply(&second_x)?
-                .add(&first_y.multiply(&second_y)?)?,
+                .multiply(&second_x)
+                .and_then(|xx| xx.add(&first_y.multiply(&second_y)?))
+        )
+        .into()
+    );
+    let cross = crate::decided!(
+        checked_tensor_row(
             first_x
-                .multiply(&second_y)?
-                .subtract(&first_y.multiply(&second_x)?)?,
-        ))
-    })() else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    let dot = represented_dense_value(&dot, &sources);
-    let cross = represented_dense_value(&cross, &sources);
-    combine(dot, cross)
+                .multiply(&second_y)
+                .and_then(|xy| xy.subtract(&first_y.multiply(&second_x)?))
+        )
+        .into()
+    );
+    coordinate_pair(represented_dense_value(&dot, &sources), || {
+        represented_dense_value(&cross, &sources)
+    })
 }
 
-/// `represented_zero_offset_unit_scales` bit: the scale is `+1`.
+/// Set by [`represented_zero_offset_unit_scales`] for the identity.
 pub const POSITIVE_UNIT_SCALE: u8 = 1;
-/// `represented_zero_offset_unit_scales` bit: the scale is `-1`.
+/// Set by [`represented_zero_offset_unit_scales`] for negation.
 pub const NEGATIVE_UNIT_SCALE: u8 = 2;
 
 /// Proves `right = sign * left` directly from already validated polynomial
@@ -1502,20 +1549,20 @@ fn represented_structural_unit_scale(
             ) == Some(false))
 }
 
-/// Returns every unit scale exactly certified by `right = scale * left`.
-/// A selected zero admits both signs, including a zero given only by an
-/// isolator. This ambiguity is needed for axial quarter turns. Stale local
-/// evidence yields an empty mask. A reflected partition with a root at an
-/// endpoint goes through the ownership-aware affine transform. A resource
-/// stop discards any partial mask and returns zero, which does not exclude
-/// either relation. For two vectors, [`represented_quarter_turns`] retains
-/// the reason the search stopped.
-#[inline]
+/// Seek certificates of `right = scale * left` for upstream-isolated
+/// roots. Combine [`POSITIVE_UNIT_SCALE`] and [`NEGATIVE_UNIT_SCALE`]
+/// in a bit mask. A selected zero can admit both signs, as required for
+/// axial quarter turns. A decided empty mask proves neither relation
+/// and does not rule them out. Reflection at a partition endpoint uses
+/// the ownership-aware affine transform.
+///
+/// Invalid local evidence gives `Unsupported`. A refused proof discards
+/// any partial mask and returns `StorageUnavailable` or `BudgetExhausted`.
 pub fn represented_zero_offset_unit_scales(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
-) -> u8 {
-    unit_scale_proof(left, right).unwrap_or(0)
+) -> Classification<u8> {
+    finish_coordinates(unit_scale_proof(left, right).into())
 }
 
 /// Certify the signs relating two selected coordinates without publishing
@@ -1631,10 +1678,7 @@ pub fn represented_quarter_turns(
     first: &[AlgebraicRootRepresentation; 2],
     second: &[AlgebraicRootRepresentation; 2],
 ) -> Classification<Option<QuarterTurns>> {
-    let scales = |left, right| match unit_scale_proof(left, right) {
-        Ok(mask) => Classification::Decided(mask),
-        Err(reason) => Classification::Uncertain(reason),
-    };
+    let scales = represented_zero_offset_unit_scales;
     let direct_x = crate::decided!(scales(&first[0], &second[0]));
     let direct_y = crate::decided!(scales(&first[1], &second[1]));
     let common = direct_x & direct_y;
@@ -1761,6 +1805,8 @@ pub fn dense_strict_interval_sign(value: &RealInterval) -> Option<RealSign> {
 /// source isolator. Replay checks local evidence even for a stored zero.
 /// Horner evaluation borrows the coefficient grid. A nonzero grid needs
 /// one interval per axis in addition to scalar arithmetic storage.
+/// Every source is checked. Only axes with positive degree need a
+/// recursive frame, at most log₂ of the stored coefficient count.
 ///
 /// An incompatible shape, conflicting witness, refuted source or missing
 /// arithmetic bound gives `Unsupported`. Unresolved source replay gives
@@ -1896,7 +1942,7 @@ pub fn represented_policy_sign(
     value: &AlgebraicRootRepresentation,
     policy: &impl ApproximationPolicy,
 ) -> Classification<RealSign> {
-    match strict_sign_for_proof(value) {
+    match represented_strict_sign(value) {
         Classification::Uncertain(UncertaintyReason::Predicate) => {}
         result => return result,
     }
@@ -2050,7 +2096,7 @@ pub fn dense_tuple_sign_by_refinement(
                 coefficient_precision,
             ) {
                 Classification::Decided(image) => {
-                    let sign = strict_sign_for_proof(&image);
+                    let sign = represented_strict_sign(&image);
                     if crate::work_budget::exhaustion().is_some() {
                         return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
                     }
@@ -2101,7 +2147,7 @@ fn represented_value_nonzero(
         Classification::Decided(value) => value,
         uncertain => return uncertain.map(|_| ()),
     };
-    match crate::decided!(strict_sign_for_proof(&value)) {
+    match crate::decided!(represented_strict_sign(&value)) {
         RealSign::Positive | RealSign::Negative => Classification::Decided(()),
         RealSign::Zero => Classification::Uncertain(UncertaintyReason::Boundary),
     }
@@ -2163,7 +2209,7 @@ fn validate_nested_radical(
                 };
                 match represented_dense_value_refined(&query, &axes) {
                     Classification::Decided(value) => {
-                        Some(crate::decided!(strict_sign_for_proof(&value)) == RealSign::Zero)
+                        Some(crate::decided!(represented_strict_sign(&value)) == RealSign::Zero)
                     }
                     Classification::Uncertain(reason) => return Classification::Uncertain(reason),
                 }
@@ -2186,7 +2232,11 @@ fn validate_nested_radical(
 /// the squared relation cannot reserve the residual, reduction rows or
 /// unit output axis, or either quotient enclosure cannot reserve its source intervals,
 /// the result carries `StorageUnavailable`. An exhausted shared work
-/// budget takes precedence. The same inputs can be retried.
+/// budget takes precedence. All five inputs require one axis per
+/// source and a trailing unit axis. Failed working rows for the
+/// squared relations or source-free Möbius image give `StorageUnavailable`.
+/// The product coefficient limit gives `BudgetExhausted`. The same
+/// inputs can be retried.
 pub fn represented_tensor_nested_ratio(
     numerator_retained: &DenseTensorPolynomial,
     numerator_candidate: &DenseTensorPolynomial,
@@ -2234,51 +2284,39 @@ pub fn represented_tensor_nested_ratio(
     // of the already represented signed radical. Reuse the complete quotient
     // authority instead of maintaining a second transform loop.
     if sources.is_empty() {
-        let (Some(numerator), Some(denominator)) = (
-            DenseTensorPolynomial::from_axis_polynomial(
+        let linear = |a: &DenseTensorPolynomial, b: &DenseTensorPolynomial| {
+            checked_tensor_row(DenseTensorPolynomial::from_axis_polynomial(
                 2,
                 0,
-                &[
-                    numerator_retained.coefficients()[0].clone(),
-                    numerator_candidate.coefficients()[0].clone(),
-                ],
-            ),
-            DenseTensorPolynomial::from_axis_polynomial(
-                2,
-                0,
-                &[
-                    denominator_retained.coefficients()[0].clone(),
-                    denominator_candidate.coefficients()[0].clone(),
-                ],
-            ),
-        ) else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
+                &[a.coefficients()[0].clone(), b.coefficients()[0].clone()],
+            ))
         };
+        let numerator = crate::decided!(linear(numerator_retained, numerator_candidate).into());
+        let denominator =
+            crate::decided!(linear(denominator_retained, denominator_candidate).into());
         return represented_tensor_ratio(
             &numerator,
             &denominator,
             std::slice::from_ref(signed_radical),
         );
     }
-    let Some(output) = DenseTensorPolynomial::from_axis_polynomial(
-        rank,
-        sources.len(),
-        &[Real::zero(), Real::one()],
-    ) else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    let Some(relation) = (|| {
-        let retained = denominator_retained
-            .multiply(&output)?
-            .subtract(numerator_retained)?;
-        let candidate = denominator_candidate
-            .multiply(&output)?
-            .subtract(numerator_candidate)?;
-        retained
-            .multiply(&retained)?
-            .subtract(&candidate.multiply(&candidate)?.multiply(discriminant)?)
-    })() else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    let relation = {
+        let output = crate::decided!(
+            checked_tensor_row(DenseTensorPolynomial::from_axis_polynomial(
+                rank,
+                sources.len(),
+                &[Real::zero(), Real::one()],
+            ))
+            .into()
+        );
+        let residual = |n, d: &DenseTensorPolynomial| {
+            let product = checked_tensor_row(d.multiply(&output))?;
+            checked_tensor_row(product.subtract(n))
+        };
+        let retained = crate::decided!(residual(numerator_retained, denominator_retained).into());
+        let candidate =
+            crate::decided!(residual(numerator_candidate, denominator_candidate).into());
+        crate::decided!(nested_relation(&retained, &candidate, discriminant).into())
     };
     for refinement_steps in [0, 4, 8, 16, 32, 64] {
         let refined_sources = crate::decided!(refine_source_tuple(sources, refinement_steps));
@@ -2601,45 +2639,51 @@ pub fn represented_order_to_real(
     }
 }
 
-/// Intersects the lines `a*x + b*y + c = 0` given by two coefficient triples
-/// at a represented root tuple, keeping both coordinates as exact ratios of
-/// one shared determinant. A vanishing or undecided determinant is reported
-/// as undecided.
+/// Intersect two lines `a*x + b*y + c = 0` by Cramer's rule on one
+/// selected tuple. Each triple is ordered [a, b, c]. Each coefficient
+/// needs one axis per isolated source and a final axis of extent one.
+/// A wrong shape or rejected source is `Unsupported`. Parallel and
+/// coincident lines both lack a unique finite crossing. They give
+/// `Predicate`, as does an unresolved quotient.
+///
+/// Form the shared determinant and both numerators before dividing.
+/// Product bit limits, cancellation and exhausted work give
+/// `BudgetExhausted`. A refused minor or quotient row gives
+/// `StorageUnavailable`. Refusal on x stops before y. Optional
+/// low-degree witness compaction can retain the original exact root.
 pub fn represented_projective_line_intersection(
     first: [DenseTensorPolynomial; 3],
     second: [DenseTensorPolynomial; 3],
     sources: &[AlgebraicRootRepresentation],
 ) -> Classification<[AlgebraicRootRepresentation; 2]> {
-    let [first_a, first_b, first_c] = first;
-    let [second_a, second_b, second_c] = second;
-    let Some((x_numerator, y_numerator, denominator)) = (|| {
-        let denominator = first_a
-            .multiply(&second_b)?
-            .subtract(&second_a.multiply(&first_b)?)?;
-        let x_numerator = first_b
-            .multiply(&second_c)?
-            .subtract(&second_b.multiply(&first_c)?)?;
-        let y_numerator = first_c
-            .multiply(&second_a)?
-            .subtract(&second_c.multiply(&first_a)?)?;
-        Some((x_numerator, y_numerator, denominator))
-    })() else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    let x = represented_tensor_ratio(&x_numerator, &denominator, sources);
-    let y = represented_tensor_ratio(&y_numerator, &denominator, sources);
-    match (x, y) {
-        (Classification::Decided(x), Classification::Decided(y)) => {
-            Classification::Decided([x, y].map(|coordinate| {
-                compact_algebraic_root_low_degree_witness(&coordinate).unwrap_or(coordinate)
-            }))
-        }
-        (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-        | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-            Classification::Uncertain(UncertaintyReason::Unsupported)
-        }
-        _ => Classification::Uncertain(UncertaintyReason::Predicate),
+    if let Err(reason) = check_arithmetic_work() {
+        return Classification::Uncertain(reason);
     }
+    if first.iter().chain(&second).any(|term| {
+        term.dimensions().len() != sources.len() + 1 || term.dimensions().last() != Some(&1)
+    }) {
+        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    }
+    let minor = |i: usize, j: usize| {
+        let left = checked_tensor_row(first[i].multiply(&second[j]))?;
+        let right = checked_tensor_row(second[i].multiply(&first[j]))?;
+        checked_tensor_row(left.subtract(&right))
+    };
+    let denominator = crate::decided!(minor(0, 1).into());
+    let x = crate::decided!(minor(1, 2).into());
+    let y = crate::decided!(minor(2, 0).into());
+    let ratio = |numerator| represented_tensor_ratio(numerator, &denominator, sources);
+    let coordinates = match coordinate_pair(ratio(&x), || ratio(&y)) {
+        Classification::Decided(pair) => pair,
+        Classification::Uncertain(UncertaintyReason::Boundary) => {
+            return Classification::Uncertain(UncertaintyReason::Predicate);
+        }
+        uncertain => return uncertain,
+    };
+    let compact = coordinates.map(|coordinate| {
+        compact_algebraic_root_low_degree_witness(&coordinate).unwrap_or(coordinate)
+    });
+    finish_coordinates(Classification::Decided(compact))
 }
 
 /// Incremental certified refinement of one represented root.
@@ -3062,14 +3106,14 @@ fn real_radicand_is_zero<C: SelectedAlgebraContext>(
 }
 
 /// Recover a tensor copy or same-rank arithmetic result. Inputs have
-/// validated shapes and the source reductions establish a common rank
-/// before arithmetic. Under those preconditions only unaddressable or
+/// validated shapes and the caller establishes compatible ranks and
+/// axis indices before arithmetic. Under those preconditions only unaddressable or
 /// refused storage and work limits can prevent construction. Poll even
 /// on success so cancellation during a reservation stops the proof.
-fn radical_tensor_row(
+fn checked_tensor_row(
     row: Option<DenseTensorPolynomial>,
 ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
-    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    check_arithmetic_work()?;
     row.ok_or(UncertaintyReason::StorageUnavailable)
 }
 
@@ -3080,7 +3124,7 @@ fn reduce_radical_tensor(
     row: Option<DenseTensorPolynomial>,
     sources: &[AlgebraicRootRepresentation],
 ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
-    reduce_source_axes(radical_tensor_row(row)?, sources, 0)
+    reduce_source_axes(checked_tensor_row(row)?, sources, 0)
 }
 
 /// Copy only the next required input. A denied attempt must stop before
@@ -3346,7 +3390,7 @@ pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
         let candidate_product = reduce(expression.second.multiply(&expression.product))?;
         let candidate_product = reduce(candidate_product.multiply(&second_speed_squared))?;
         reduce(
-            radical_tensor_row(retained_product.subtract(&candidate_product))?
+            checked_tensor_row(retained_product.subtract(&candidate_product))?
                 .scale(&Real::from(2_i8)),
         )
     })() {
@@ -3468,20 +3512,20 @@ pub fn dense_two_positive_square_root_sum_sign_at_projected_zero<C: SelectedAlge
     let (norm_rational, norm_radical) = match (|| {
         let rational_squared = reduce(expression.rational.multiply(&expression.rational))?;
         let first_squared = reduce(expression.first.multiply(&expression.first))?;
-        let retained_squared = reduce(rational_squared.add(&radical_tensor_row(
+        let retained_squared = reduce(rational_squared.add(&checked_tensor_row(
             first_squared.multiply(&first_speed_squared),
         )?))?;
         let second_squared = reduce(expression.second.multiply(&expression.second))?;
         let product_squared = reduce(expression.product.multiply(&expression.product))?;
-        let candidate_squared = reduce(second_squared.add(&radical_tensor_row(
+        let candidate_squared = reduce(second_squared.add(&checked_tensor_row(
             product_squared.multiply(&first_speed_squared),
         )?))?;
-        let norm_rational = reduce(retained_squared.subtract(&radical_tensor_row(
+        let norm_rational = reduce(retained_squared.subtract(&checked_tensor_row(
             candidate_squared.multiply(&second_speed_squared),
         )?))?;
         let retained_product = reduce(expression.rational.multiply(&expression.first))?;
         let candidate_product = reduce(expression.second.multiply(&expression.product))?;
-        let difference = radical_tensor_row(retained_product.subtract(&radical_tensor_row(
+        let difference = checked_tensor_row(retained_product.subtract(&checked_tensor_row(
             candidate_product.multiply(&second_speed_squared),
         )?))?;
         let norm_radical = reduce(difference.scale(&Real::from(2_i8)))?;

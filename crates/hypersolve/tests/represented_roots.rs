@@ -363,7 +363,10 @@ fn partial_budget_preserves_the_last_completed_refinement() {
     assert_eq!(finished.constraint_index, 5);
     assert_eq!(finished.interval_index, 9);
     assert_eq!(finished.symbol, SymbolId(3));
-    assert_eq!(represented_strict_sign(finished), Some(RealSign::Positive));
+    assert_eq!(
+        represented_strict_sign(finished),
+        Classification::Decided(RealSign::Positive)
+    );
 }
 
 /// Exercise an exact midpoint, an included upper endpoint and a double root with
@@ -807,24 +810,27 @@ fn strict_orders_and_equality_follow_the_selected_values() {
 /// Check strict signs even when both isolators straddle zero.
 #[test]
 fn strict_signs_use_the_isolator_then_a_certified_comparison() {
-    assert_eq!(represented_strict_sign(&cbrt2()), Some(RealSign::Positive));
+    assert_eq!(
+        represented_strict_sign(&cbrt2()),
+        Classification::Decided(RealSign::Positive)
+    );
     assert_eq!(
         represented_strict_sign(&negative_sqrt2()),
-        Some(RealSign::Negative)
+        Classification::Decided(RealSign::Negative)
     );
     assert_eq!(
         represented_strict_sign(&exact(&Real::zero())),
-        Some(RealSign::Zero)
+        Classification::Decided(RealSign::Zero)
     );
     // x^3 + x - 1 and x^3 + x + 1 are increasing; their roots are about
     // +0.6823 and -0.6823, inside isolators that straddle zero.
     assert_eq!(
         represented_strict_sign(&root(&[-1, 1, 0, 1], int(-1), int(1))),
-        Some(RealSign::Positive)
+        Classification::Decided(RealSign::Positive)
     );
     assert_eq!(
         represented_strict_sign(&root(&[1, 1, 0, 1], int(-1), int(1))),
-        Some(RealSign::Negative)
+        Classification::Decided(RealSign::Negative)
     );
 }
 
@@ -837,7 +843,10 @@ fn strict_sign_rejects_stale_point_bounds() {
         source.interval.lower = int(lower);
         source.interval.upper = int(upper);
         assert!(source.is_valid());
-        assert_eq!(represented_strict_sign(&source), None);
+        assert_eq!(
+            represented_strict_sign(&source),
+            Classification::Uncertain(UncertaintyReason::Predicate)
+        );
     }
 }
 
@@ -853,7 +862,10 @@ fn undecidable_exact_zeroes_have_no_strict_order_or_sign() {
         represented_order(&value, &exact(&Real::zero())).map(Ordering::is_eq),
         Classification::Uncertain(UncertaintyReason::Ordering)
     );
-    assert_eq!(represented_strict_sign(&value), None);
+    assert_eq!(
+        represented_strict_sign(&value),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
     assert_eq!(
         represented_order(&exact(&Real::zero()), &value).map(Ordering::is_eq),
         Classification::Uncertain(UncertaintyReason::Ordering)
@@ -918,7 +930,7 @@ fn affine_replay_checks_sources_before_tensor_substitution() {
     stale.interval.exact_root = Some(int(4));
     for source in [stale, non_unit_root()] {
         let pair = [source.clone(), source];
-        assert!(represented_affine_tensor_basis(&pair).is_none());
+        assert!(represented_tensor_coordinates(&pair).is_uncertain());
         assert_eq!(
             represented_tensor_coordinates(&pair),
             Classification::Uncertain(UncertaintyReason::Unsupported)
@@ -980,7 +992,10 @@ fn affine_replay_checks_both_operands_before_reporting_unit_scales() {
         (&exact(&int(3)), &stale),
         (&non_unit_root(), &non_unit_root()),
     ] {
-        assert_eq!(represented_zero_offset_unit_scales(a, b), 0);
+        assert_eq!(
+            represented_zero_offset_unit_scales(a, b),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
     }
 }
 
@@ -991,11 +1006,11 @@ fn affine_replay_reflection_preserves_partition_ownership() {
     let one = root(&[0, -1, 1], int(0), int(1));
     let zero = root(&[0, 1, 1], int(-1), int(0));
     for (a, b) in [(&one, &zero), (&zero, &one)] {
-        assert_eq!(represented_zero_offset_unit_scales(a, b), 0);
+        assert_eq!(decided(represented_zero_offset_unit_scales(a, b)), 0);
     }
     let negative_one = root(&[0, 1, 1], int(-2), int(-1));
     assert_eq!(
-        represented_zero_offset_unit_scales(&one, &negative_one),
+        decided(represented_zero_offset_unit_scales(&one, &negative_one)),
         NEGATIVE_UNIT_SCALE
     );
 }
@@ -1012,7 +1027,7 @@ fn affine_replay_zero_unit_scales_preserve_axial_ambiguity() {
     ] {
         for (a, b) in [(&zero, &other), (&other, &zero)] {
             assert_eq!(
-                represented_zero_offset_unit_scales(a, b),
+                decided(represented_zero_offset_unit_scales(a, b)),
                 POSITIVE_UNIT_SCALE | NEGATIVE_UNIT_SCALE
             );
         }
@@ -1127,58 +1142,88 @@ fn unit_scales_certify_identity_and_reflection() {
     let both = POSITIVE_UNIT_SCALE | NEGATIVE_UNIT_SCALE;
     // Exact witnesses.
     assert_eq!(
-        represented_zero_offset_unit_scales(&exact(&int(2)), &exact(&int(2))),
+        decided(represented_zero_offset_unit_scales(
+            &exact(&int(2)),
+            &exact(&int(2))
+        )),
         POSITIVE_UNIT_SCALE
     );
     assert_eq!(
-        represented_zero_offset_unit_scales(&exact(&int(2)), &exact(&int(-2))),
+        decided(represented_zero_offset_unit_scales(
+            &exact(&int(2)),
+            &exact(&int(-2))
+        )),
         NEGATIVE_UNIT_SCALE
     );
     assert_eq!(
-        represented_zero_offset_unit_scales(&exact(&Real::zero()), &exact(&Real::zero())),
+        decided(represented_zero_offset_unit_scales(
+            &exact(&Real::zero()),
+            &exact(&Real::zero())
+        )),
         both
     );
     assert_eq!(
-        represented_zero_offset_unit_scales(&exact(&int(2)), &exact(&int(3))),
+        decided(represented_zero_offset_unit_scales(
+            &exact(&int(2)),
+            &exact(&int(3))
+        )),
         0
     );
 
     // Structural identity, proportional polynomials and reflections.
     let s2 = sqrt2();
     assert_eq!(
-        represented_zero_offset_unit_scales(&s2, &s2),
+        decided(represented_zero_offset_unit_scales(&s2, &s2)),
         POSITIVE_UNIT_SCALE
     );
     assert_eq!(
-        represented_zero_offset_unit_scales(&s2, &root(&[-4, 0, 2], int(1), int(2))),
+        decided(represented_zero_offset_unit_scales(
+            &s2,
+            &root(&[-4, 0, 2], int(1), int(2))
+        )),
         POSITIVE_UNIT_SCALE
     );
     assert_eq!(
-        represented_zero_offset_unit_scales(&s2, &negative_sqrt2()),
+        decided(represented_zero_offset_unit_scales(&s2, &negative_sqrt2())),
         NEGATIVE_UNIT_SCALE
     );
     // x^3 + 2 on [-2, -1] selects -cbrt(2); odd powers change sign.
     assert_eq!(
-        represented_zero_offset_unit_scales(&cbrt2(), &root(&[2, 0, 0, 1], int(-2), int(-1))),
+        decided(represented_zero_offset_unit_scales(
+            &cbrt2(),
+            &root(&[2, 0, 0, 1], int(-2), int(-1))
+        )),
         NEGATIVE_UNIT_SCALE
     );
 
     // Different defining polynomials require a certified equality proof.
     assert_eq!(
-        represented_zero_offset_unit_scales(&s2, &sqrt2_from_cubic()),
+        decided(represented_zero_offset_unit_scales(
+            &s2,
+            &sqrt2_from_cubic()
+        )),
         POSITIVE_UNIT_SCALE
     );
     assert_eq!(
-        represented_zero_offset_unit_scales(&s2, &root(&[6, -2, -3, 1], int(-2), int(-1))),
+        decided(represented_zero_offset_unit_scales(
+            &s2,
+            &root(&[6, -2, -3, 1], int(-2), int(-1))
+        )),
         NEGATIVE_UNIT_SCALE
     );
     assert_eq!(
-        represented_zero_offset_unit_scales(&s2, &root(&[-2, 0, 1], int(1), q(3, 2))),
+        decided(represented_zero_offset_unit_scales(
+            &s2,
+            &root(&[-2, 0, 1], int(1), q(3, 2))
+        )),
         POSITIVE_UNIT_SCALE
     );
-    assert_eq!(represented_zero_offset_unit_scales(&s2, &sqrt3()), 0);
     assert_eq!(
-        represented_zero_offset_unit_scales(&exact(&sqrt(2)), &s2),
+        decided(represented_zero_offset_unit_scales(&s2, &sqrt3())),
+        0
+    );
+    assert_eq!(
+        decided(represented_zero_offset_unit_scales(&exact(&sqrt(2)), &s2)),
         POSITIVE_UNIT_SCALE
     );
 }
@@ -1734,9 +1779,9 @@ fn affine_tensor_bases_share_axes_for_related_coordinates() {
         sqrt3(),
         s2.clone(),
     ];
-    let legacy = represented_affine_tensor_basis(&coordinates).unwrap();
+    let first = decided(represented_tensor_coordinates(&coordinates));
     let typed = decided(represented_tensor_coordinates(&coordinates));
-    assert_eq!(legacy, typed);
+    assert_eq!(first, typed);
     let (sources, polynomials) = typed;
     assert_eq!(sources.len(), 2);
     assert_selects(&sources[0], &sqrt(2));
@@ -2327,7 +2372,10 @@ fn pell_images_have_certified_signs_without_approximation() {
             &tensor(&[2, 1], coefficients),
             &[sqrt3()],
         ));
-        assert_eq!(represented_strict_sign(&image), Some(sign));
+        assert_eq!(
+            represented_strict_sign(&image),
+            Classification::Decided(sign)
+        );
         for mode in [
             Mode::Strict,
             Mode::Approximate,
@@ -2339,7 +2387,10 @@ fn pell_images_have_certified_signs_without_approximation() {
         }
         image.interval.exact_root = Some(Real::zero());
         assert!(!image.has_valid_local_evidence());
-        assert_eq!(represented_strict_sign(&image), None);
+        assert_eq!(
+            represented_strict_sign(&image),
+            Classification::Uncertain(UncertaintyReason::Predicate)
+        );
     }
 }
 
@@ -2589,7 +2640,10 @@ fn denied_point_products_preserve_the_work_reason() {
             represented_tensor_coordinates(&[]),
             Classification::Uncertain(UncertaintyReason::BudgetExhausted)
         );
-        assert!(represented_affine_tensor_basis(&x).is_none());
+        assert_eq!(
+            represented_tensor_coordinates(&x),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
         assert_eq!(
             products(),
             Classification::Uncertain(UncertaintyReason::BudgetExhausted)
@@ -2783,4 +2837,37 @@ fn unary_quotient_separates_conjugates_after_cache_retry() {
             assert_eq!(warmed.result.unwrap().status, Status::Transformed);
         }
     }
+}
+
+/// Inactive axes can outnumber stack frames. Retain every selector but
+/// evaluate only the two nonconstant axes of 1 + x + 2y + 3xy.
+#[test]
+fn interval_depth_depends_on_active_axes() {
+    let rank = 8192;
+    let mut dimensions = vec![1; rank];
+    dimensions[rank / 3] = 2;
+    dimensions[rank * 2 / 3] = 2;
+    let polynomial = tensor(&dimensions, ints(&[1, 2, 1, 3]));
+    let mut sources = vec![exact(&int(2)); rank];
+    sources[rank * 2 / 3] = exact(&int(3));
+    let expected = RealInterval {
+        lower: int(27),
+        upper: int(27),
+    };
+    assert_eq!(
+        dense_polynomial_interval(&polynomial, &sources, Default::default()),
+        Ok(expected.clone())
+    );
+    dimensions.push(1);
+    let image = tensor(&dimensions, ints(&[1, 2, 1, 3]));
+    assert_eq!(
+        dense_image_interval(&image, &sources, Default::default()),
+        Ok(expected)
+    );
+    // A stored unit extent does not license ignoring its source evidence.
+    sources[rank - 1] = non_unit_root();
+    assert_eq!(
+        dense_image_interval(&image, &sources, Default::default()),
+        Err(UncertaintyReason::Unsupported)
+    );
 }

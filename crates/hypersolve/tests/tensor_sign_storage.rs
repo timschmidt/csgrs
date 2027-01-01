@@ -3192,7 +3192,7 @@ fn refused_affine_axis_identification() {
     use hypersolve::{
         AlgebraicTensorImageStatus as Status, IsolatedRootInterval,
         dense_substitute_affinely_related_sources, represent_algebraic_tensor_image,
-        represented_affine_coordinate, represented_affine_tensor_basis,
+        represented_affine_coordinate, represented_tensor_coordinates,
     };
     let a = support::root(&[-2, 0, 0, 0, 0, 0, 1], Real::one(), Real::from(2));
     let b = support::root(&[-128, 0, 0, 0, 0, 0, 1], Real::from(2), Real::from(3));
@@ -3223,10 +3223,12 @@ fn refused_affine_axis_identification() {
             offset: Real::zero()
         }))
     );
-    let basis = || represented_affine_tensor_basis(&sources);
-    assert!(refuse_row::<hyperreal::Rational, _>(7, basis).is_none());
-    assert_eq!(basis().unwrap().0, sources[..1]);
-    let typed = || hypersolve::represented_tensor_coordinates(&sources);
+    let typed = || represented_tensor_coordinates(&sources);
+    assert_eq!(
+        refuse_row::<hyperreal::Rational, _>(7, typed),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(support::decided(typed()).0, sources[..1]);
     assert_eq!(
         refuse_row::<hyperreal::Rational, _>(7, typed),
         Classification::Uncertain(UncertaintyReason::StorageUnavailable)
@@ -3485,8 +3487,11 @@ fn refused_transport_cache_retries() {
 fn refused_strict_sign() {
     let value = support::root(&[4, 0, 0, -4, 0, 0, 1], Real::from(-1), Real::from(2));
     let sign = || hypersolve::represented_strict_sign(&value);
-    assert_eq!(refuse_row::<&hyperreal::Rational, _>(7, sign), None);
-    assert_eq!(sign(), Some(RealSign::Positive));
+    assert_eq!(
+        refuse_row::<&hyperreal::Rational, _>(7, sign),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(sign(), Classification::Decided(RealSign::Positive));
 }
 
 /// A refused proof is independent of terminal permission. The sign remains
@@ -3560,8 +3565,14 @@ fn refused_unit_scale_identity() {
     let left = support::root(&p, Real::zero(), Real::from(2));
     let right = support::root(&p, Real::one(), Real::from(3));
     let scales = || hypersolve::represented_zero_offset_unit_scales(&left, &right);
-    assert_eq!(refuse_row::<num::BigInt, _>(7, scales), 0);
-    assert_eq!(scales(), hypersolve::POSITIVE_UNIT_SCALE);
+    assert_eq!(
+        refuse_row::<num::BigInt, _>(7, scales),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        scales(),
+        Classification::Decided(hypersolve::POSITIVE_UNIT_SCALE)
+    );
 }
 
 /// Disjoint isolators exclude identity. Refusing the reflected row
@@ -3572,8 +3583,14 @@ fn refused_unit_scale_reflection() {
     let left = support::root(&p, Real::one(), Real::from(2));
     let right = support::root(&p, Real::from(-3), Real::from(-1));
     let scales = || hypersolve::represented_zero_offset_unit_scales(&left, &right);
-    assert_eq!(refuse_row::<hyperreal::Rational, _>(7, scales), 0);
-    assert_eq!(scales(), hypersolve::NEGATIVE_UNIT_SCALE);
+    assert_eq!(
+        refuse_row::<hyperreal::Rational, _>(7, scales),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        scales(),
+        Classification::Decided(hypersolve::NEGATIVE_UNIT_SCALE)
+    );
 }
 
 /// Both an initial refusal and a later failure after a successful equality
@@ -3609,8 +3626,14 @@ fn refused_quarter_turns() {
     );
     assert_eq!(run(), Classification::Decided(Some(QuarterTurns::Zero)));
     let mask = || hypersolve::represented_zero_offset_unit_scales(&pair[0], &other[0]);
-    assert_eq!(refuse_row::<hyperreal::Rational, _>(7, mask), 0);
-    assert_eq!(mask(), hypersolve::POSITIVE_UNIT_SCALE);
+    assert_eq!(
+        refuse_row::<hyperreal::Rational, _>(7, mask),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        mask(),
+        Classification::Decided(hypersolve::POSITIVE_UNIT_SCALE)
+    );
 }
 
 /// A cancelled operation must stop before certifying a sign or rotation
@@ -3627,6 +3650,14 @@ fn cancelled_sign_and_rotation() {
     let run = || represented_quarter_turns(&vector, &vector);
     token.cancel();
     let result = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert_eq!(
+            hypersolve::represented_strict_sign(&vector[0]),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+        assert_eq!(
+            hypersolve::represented_zero_offset_unit_scales(&vector[0], &vector[0]),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
         assert_eq!(
             run(),
             Classification::Uncertain(UncertaintyReason::BudgetExhausted)
@@ -3690,7 +3721,7 @@ fn selected_sign_and_rotation_dispatch() {
     dispatch_trace::reset();
     assert_eq!(
         dispatch_trace::with_recording(|| scales(&left, &right)),
-        hypersolve::POSITIVE_UNIT_SCALE
+        Classification::Decided(hypersolve::POSITIVE_UNIT_SCALE)
     );
     check(13, 4);
     let left = root(&p, int(1), int(2));
@@ -3698,7 +3729,7 @@ fn selected_sign_and_rotation_dispatch() {
     dispatch_trace::reset();
     assert_eq!(
         dispatch_trace::with_recording(|| scales(&left, &negative)),
-        hypersolve::NEGATIVE_UNIT_SCALE
+        Classification::Decided(hypersolve::NEGATIVE_UNIT_SCALE)
     );
     check(4, 0);
     let one = root(&[0, -1, 1], int(0), int(1));
@@ -11063,5 +11094,350 @@ fn refused_reduced_map_retries_on_same_owner() {
             Some(&Real::from(2))
         );
         assert_eq!(run().status, Status::Transformed);
+    }
+}
+
+/// A 256 multiplier needs ten rational bits. A denied determinant or
+/// numerator must stop the intersection even when both lines are constant
+/// over the empty source tuple. Retry the same crossing without a limit.
+#[test]
+fn projective_line_product_limits() {
+    use hypersolve::work_budget::{WorkKind, with_coefficient_bit_limit};
+    for [a, b, c] in [[256, 1, -1], [1, 256, -1], [1, 1, -256]] {
+        let line = |values: [i64; 3]| values.map(|n| on_axis(1, 0, ints(&[n])));
+        let solve = || {
+            hypersolve::represented_projective_line_intersection(
+                line([a, 0, c]),
+                line([0, 1, -b]),
+                &[],
+            )
+        };
+        let denied = with_coefficient_bit_limit(9, || {
+            assert_eq!(
+                solve(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::CoefficientGrowth
+        );
+        let [x, y] = support::decided(solve());
+        support::assert_selects(&x, &support::q(-c, a as u64));
+        support::assert_selects(&y, &support::int(b));
+    }
+}
+
+/// For α⁷ = 2, solve x = α⁵, y = 1 and the transposed system.
+/// The six-slot line constant needs a twelve-slot padded equation
+/// when the corresponding coordinate is divided by the determinant.
+#[test]
+fn projective_line_quotient_rows() {
+    let sources = [support::root(
+        &[-2, 0, 0, 0, 0, 0, 0, 1],
+        Real::one(),
+        Real::from(2),
+    )];
+    for transpose in [false, true] {
+        let constant = |n| on_axis(2, 0, ints(&[n]));
+        let lines_for_axes = || {
+            let mut first = [
+                constant(1),
+                constant(0),
+                on_axis(2, 0, ints(&[0, 0, 0, 0, 0, -1])),
+            ];
+            let mut second = [constant(0), constant(1), constant(-1)];
+            if transpose {
+                first.swap(0, 1);
+                second.swap(0, 1);
+            }
+            (first, second)
+        };
+        let run = |(first, second)| {
+            hypersolve::represented_projective_line_intersection(first, second, &sources)
+        };
+        let lines = lines_for_axes();
+        assert_eq!(
+            refuse_row::<Real, _>(12, || run(lines)),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let lines = lines_for_axes();
+        cancel_row::<Real>(12, || {
+            assert_eq!(
+                run(lines),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        let result = support::decided(run(lines_for_axes()));
+        let axis = usize::from(transpose);
+        support::assert_selects_root_of(
+            &result[axis],
+            &Real::from(32).root_n(7).unwrap(),
+            &[-32, 0, 0, 0, 0, 0, 0, 1],
+        );
+        support::assert_selects(&result[1 - axis], &Real::one());
+    }
+}
+
+/// Three determinant rows and six numerator rows precede either
+/// coordinate proof for x = 2, y = 3. Refuse each output in turn.
+#[test]
+fn projective_line_minor_rows() {
+    let lines = || [[1, 0, -2], [0, 1, -3]].map(|line| line.map(|n| on_axis(1, 0, ints(&[n]))));
+    for skip in 0..9 {
+        let [first, second] = lines();
+        let result = refuse_matching_row::<Real, _>(1, skip, || {
+            hypersolve::represented_projective_line_intersection(first, second, &[])
+        });
+        assert_eq!(
+            result,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    let [first, second] = lines();
+    cancel_row::<Real>(1, || {
+        assert_eq!(
+            hypersolve::represented_projective_line_intersection(first, second, &[]),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    let [first, second] = lines();
+    let [x, y] = support::decided(hypersolve::represented_projective_line_intersection(
+        first,
+        second,
+        &[],
+    ));
+    support::assert_selects(&x, &Real::from(2));
+    support::assert_selects(&y, &Real::from(3));
+}
+
+/// The quotient relation d·z − n spans two powers on each of
+/// three axes. Refuse each variable, the product, the padded row
+/// and both source equations. Retry with the same roots.
+#[test]
+fn direct_ratio_relation_rows() {
+    let n = sqrt2();
+    let d = support::sqrt3();
+    let solve = || hypersolve::represented_ratio(&n, &d);
+    for (length, skip) in [(2, 0), (2, 1), (2, 2), (4, 0), (8, 0), (3, 0), (3, 1)] {
+        assert_eq!(
+            refuse_matching_row::<Real, _>(length, skip, solve),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+    }
+    cancel_row::<Real>(8, || {
+        assert_eq!(
+            solve(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    let image = support::decided(solve());
+    support::assert_selects(&image, &(support::sqrt(2) / support::sqrt(3)).unwrap());
+}
+
+/// The difference x² − y² needs both three-power axes even though
+/// x² = 2 and y² = 3. Neither component may escape the refused pair.
+#[test]
+fn vector_product_difference_row() {
+    let u = [sqrt2(), support::sqrt3()];
+    let v = [support::sqrt3(), sqrt2()];
+    let solve = || hypersolve::represented_vector_dot_cross(&u, &v);
+    assert_eq!(
+        refuse_row::<Real, _>(9, solve),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let [dot, cross] = support::decided(solve());
+    support::assert_selects(&dot, &(Real::from(2) * support::sqrt(6)));
+    support::assert_selects(&cross, &Real::from(-1));
+}
+
+/// An already cancelled scope cannot issue even a constant image.
+/// Cancellation during allocation of a point equation also stops publication.
+#[test]
+fn affine_coordinate_cancellation() {
+    use hypersolve::represented_affine_coordinate;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let point = Real::one();
+    let run = || represented_affine_coordinate(&[], &point);
+    let token = CancellationToken::new();
+    token.cancel();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert_eq!(
+            run(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    cancel_row::<Real>(2, || {
+        assert_eq!(
+            run(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    support::assert_selects(&support::decided(run()), &point);
+}
+
+/// A unit image still needs its own polynomial and diagnostic.
+/// Losing either copy cannot change the original selection.
+#[test]
+fn affine_coordinate_identity_copy() {
+    let mut a = sqrt2();
+    a.validation.message = Some("retained root".repeat(7));
+    let one = Real::one();
+    let zero = Real::zero();
+    let run = || hypersolve::represented_affine_coordinate(&[(&a, &one)], &zero);
+    let denied = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    assert_eq!(refuse_row::<Real, _>(3, run), denied);
+    assert_eq!(
+        refuse_row::<u8, _>(a.validation.message.as_ref().unwrap().len(), run),
+        denied
+    );
+    assert_eq!(support::decided(run()), a);
+}
+
+/// Two independent axes and an output need eight coefficients for
+/// z − x − y. A rejected final difference must remain retryable.
+#[test]
+fn affine_coordinate_difference_row() {
+    let x = sqrt2();
+    let y = support::cbrt2();
+    let one = Real::one();
+    let zero = Real::zero();
+    let run = || hypersolve::represented_affine_coordinate(&[(&x, &one), (&y, &one)], &zero);
+    assert_eq!(
+        refuse_row::<Real, _>(8, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    support::assert_selects_root_of(
+        &support::decided(run()),
+        &(support::sqrt(2) + support::cbrt(2)),
+        &[-4, -24, 12, -4, -6, 0, 1],
+    );
+}
+
+/// A cancelled scope must reject a point image, a scalar tensor and
+/// the unit quotient before using their shortcut proofs.
+#[test]
+fn coordinate_shortcuts_check_work_before_publication() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    use hypersolve::{
+        represented_dense_value_refined, represented_ratio, represented_univariate_coordinate,
+    };
+    let one = Real::one();
+    let root = support::exact(&one);
+    let equation = ints(&[-1, 1]);
+    let scalar = on_axis(1, 0, ints(&[1]));
+    let point = || represented_univariate_coordinate(&equation, &one, &one, &root);
+    let image = || represented_dense_value_refined(&scalar, &[]);
+    let ratio = || represented_ratio(&root, &root);
+    let stopped = Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    let token = CancellationToken::new();
+    token.cancel();
+    let receipt = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        let attempts = [point(), image(), ratio()];
+        assert_eq!(
+            attempts,
+            [stopped.clone(), stopped.clone(), stopped.clone()]
+        );
+    });
+    assert_eq!(receipt.result.unwrap_err().kind(), WorkKind::Cancellation);
+    cancel_row::<Real>(2, || assert_eq!(point(), stopped));
+    cancel_row::<Real>(2, || assert_eq!(image(), stopped));
+    cancel_row::<Real>(2, || {
+        assert_eq!(hypersolve::refine_source_bounds(&root, 0), stopped)
+    });
+    for selected in [
+        point(),
+        image(),
+        ratio(),
+        hypersolve::refine_source_bounds(&root, 0),
+    ] {
+        support::assert_selects(&support::decided(selected), &one);
+    }
+}
+
+/// At x = √2 and r = √3, select x + 256r. Squaring the
+/// candidate term gives a coefficient too wide for ten bits.
+/// The full relation spans three powers of both x and the output.
+#[test]
+fn nested_coordinate_relation_refusal() {
+    use hypersolve::work_budget::{WorkKind, with_coefficient_bit_limit};
+    let sources = [sqrt2()];
+    let r = support::sqrt3();
+    let [x, b, one, zero, d] = [
+        on_axis(2, 0, ints(&[0, 1])),
+        on_axis(2, 0, ints(&[256])),
+        on_axis(2, 0, ints(&[1])),
+        on_axis(2, 0, ints(&[0])),
+        on_axis(2, 0, ints(&[3])),
+    ];
+    let solve =
+        || hypersolve::represented_tensor_nested_ratio(&x, &b, &one, &zero, &d, &sources, &r);
+    assert_eq!(
+        refuse_row::<Real, _>(9, solve),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    );
+    let denied = with_coefficient_bit_limit(10, || {
+        assert_eq!(
+            solve(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::CoefficientGrowth
+    );
+    support::assert_selects(
+        &support::decided(solve()),
+        &(support::sqrt(2) + Real::from(256) * support::sqrt(3)),
+    );
+}
+
+/// Keep the successful scalar dispatch for a constant intersection, a
+/// quotient and all three vector routes. Each input is prepared before
+/// recording except the two constant lines. No approximation is needed.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn represented_coordinate_dispatch() {
+    use hypersolve::{
+        represented_projective_line_intersection, represented_ratio, represented_vector_dot_cross,
+    };
+    let a = [sqrt2(), support::sqrt3()];
+    let b = [support::sqrt3(), sqrt2()];
+    let p = [support::exact(&Real::one()), support::exact(&Real::from(2))];
+    let t = |n| on_axis(1, 0, ints(&[n]));
+    let line =
+        || represented_projective_line_intersection([t(1), t(0), t(-2)], [t(0), t(1), t(-3)], &[]);
+    let ratio = || represented_ratio(&a[0], &a[1]);
+    let vectors = || represented_vector_dot_cross(&a, &b);
+    let affine = || represented_vector_dot_cross(&a, &p);
+    let point = || represented_vector_dot_cross(&p, &p);
+    for (trace, products) in [
+        (
+            check_quotient_dispatch(|| support::decided(line()), 0, 19, 12),
+            5,
+        ),
+        (
+            check_quotient_dispatch(|| support::decided(ratio()), 9, 80, 24),
+            80,
+        ),
+        (
+            check_quotient_dispatch(|| support::decided(vectors()), 37, 280, 69),
+            287,
+        ),
+        (
+            check_quotient_dispatch(|| support::decided(affine()), 8, 64, 24),
+            64,
+        ),
+        (
+            check_quotient_dispatch(|| support::decided(point()), 0, 1, 2),
+            4,
+        ),
+    ] {
+        assert_eq!(trace.path_count("real", "mul", "exact-rational"), products);
     }
 }

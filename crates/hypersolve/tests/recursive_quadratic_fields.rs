@@ -1692,7 +1692,7 @@ fn fixture_root_selections_require_one_owned_root() {
     let positive = select(-1, 1).expect("the lower endpoint is excluded");
     assert_eq!(
         hypersolve::represented_strict_sign(&positive),
-        Some(RealSign::Positive)
+        Classification::Decided(RealSign::Positive)
     );
 }
 

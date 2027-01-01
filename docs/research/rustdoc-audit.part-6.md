@@ -28028,3 +28028,81 @@ digest `38f3f2d2b8c36dec692a9349252fabbb1a9871b5ba9f1928809040093cd6720d`).
 - Whole-file SHA-256 `crates/hypersolve/tests/root_predicate_evidence.rs` `c88b16446b0658b34079bb92297188ac0f661abf8460014ad74e88a169c99fcf`
 - Whole-file SHA-256 `crates/hypersolve/tests/polynomial_nonnegative.rs` `83a8694c092edc972bfa59f55299f5f14b907d0b286f403accbbe63469dafd68`
 - Whole-file SHA-256 `crates/hypersolve/tests/open_half_line.rs` `d9d7f090bd58da6bb49f544ed5e74262ec769c5da55adeb17a24c3dc49e67cef`
+
+## Represented coordinate failures (1 January 2027)
+
+Hypersolve owns the transition from a selected root tuple to a
+coordinate, sign or relation. P1–P6, P8–P11, P18–P20 and P35–P37
+apply to the evidence, policy, subsequent use and resource outcomes.
+Read the three files below in full (7,847 lines), including point and
+isolator conventions, source replay, Sturm counts, conjugate signs,
+quarter turns, radical domains and guards, Pell cancellation, poles
+and projection onto active axes. Reviewed affected portions of the
+storage and recursive quadratic suites without crediting either file.
+
+On 185b6d704 the 155 baseline tests passed. Eleven new tests exposed
+the following failures. Nine failed assertions and two aborted
+their processes.
+
+- A denied eight-slot row for d z − n, refused determinant and line
+  numerator rows, a product exceeding the nine-bit cap and a denied
+  vector subtraction row all became `Unsupported`. For α⁷ = 2 the
+  crossing (α⁵, 1) lost a twelve-slot image refusal as `Predicate`.
+  Check both coordinate orders and the retry. A zero determinant still
+  leaves the unique crossing undecided.
+- Cancellation could publish a constant affine result. The independent
+  sum √2 + ∛2 lost a refused difference row, and an identity image
+  aborted on a denied 144-byte equation copy. Borrow the active scales
+  and check the copy and relation rows before publishing a coordinate.
+- Cancellation also escaped through singleton, dense scalar and ratio
+  shortcuts. Poll before returning evidence. For coordinate pairs
+  stop at a resource failure on the first component and retain the
+  existing combination rule for geometric failures.
+- An 8,192-axis interval with two positive degrees overflowed a
+  2 MiB thread stack. Skip unit extents during Horner descent. With
+  N stored coefficients there are at most floor(log₂ N) descents plus
+  the leaf. Source validation and the interval row still scale with
+  rank. Both scalar and output-axis forms give [27, 27] for
+  1 + x + 2y + 3xy at (2, 3) and the image rejects invalid evidence
+  on an unused axis.
+- A denied nine-slot squared relation involving √2 + 256√3 became
+  `Unsupported`. Both nested equations now share the checked builder.
+  Test product growth separately and retry without the refusal.
+
+Use the [classified sign, mask and basis APIs](../MIGRATIONS.md#hypersolve-represented-coordinates-2027-01-01).
+A decided zero mask proves neither unit scale. Refusal remains
+observable to the caller. At x = √2, x² − 2 ± 2⁻⁷⁵⁰x has the sign of
+the perturbation. For both signs the preliminary pass stops with
+`Predicate` and no receipt, the permitted terminal gives zero with
+one receipt and a fresh strict query certifies the nonzero sign.
+
+Both feature configurations, selected units and doctests yielded
+1,387 passing executions. All 20 selected Hypercurve consumers passed.
+Five [matched probes](feature-tradeoffs.md#represented-coordinate-failures-1-january-2027)
+preserved successful output and dispatch. The new trace tests check
+5, 80, 287, 64 and 4 exact rational products respectively. The
+instrumented three-suite run passed 516 tests and reached 779 of
+797 executable lines in 17 selected functions. The summary lists
+the uncovered lines. This does not bound total scalar work or memory.
+
+Workspace formatting, targeted Clippy with warnings denied, lockfile
+checks, source inventory reconciliation and 115 integration digests
+passed. Stable private docs passed with all features and with
+default features disabled. Nightly found 9,782 library
+items including 1,534 derived members. Checked 2,341 fields and
+1,674 private and 1,363 public derived method occurrences. The 2,479
+private and 1,097 public pages had no link errors. Expanded inventory
+checks found documentation for 757 unit tests and 633 tests across
+six integration targets. Raw expanded pages lacked prose for 101
+compiler-generated Eq checks in the unit build and two each in three
+integration builds. Separate generated annotations verified against
+the rendered signatures. Full CI was waived for this session.
+
+Local evidence branch `rustdoc-rootproof-20270101` at
+`b6694342e5534e92c0cfd2bc83dbf6a8e939fc35` retains
+`docs/evidence/2027-01-01-rootproof` (102 files, 396,699 bytes,
+digest `50e688a99b5dad6aaba4fff7301028906caf0925677de6aa3c17b8eed8d05675`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/represented_root.rs` `addec143e88066f84d7df195eb44673c919ea676b4cce7014ea7300dbb69ef83`
+- Whole-file SHA-256 `crates/hypersolve/tests/represented_root_signs.rs` `4e36e1b2812c885bcbf5da4026a38fe796eaa95579c346050755155305b67ed4`
+- Whole-file SHA-256 `crates/hypersolve/tests/represented_roots.rs` `b17b315c1722848875272078669b9b8490a24428f4e795cf695fa3269b44f5ff`

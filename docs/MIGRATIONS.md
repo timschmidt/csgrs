@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve represented coordinates (2027-01-01)
+
+Use `represented_tensor_coordinates` for the shared basis and ordered
+coordinate polynomials. The optional `represented_affine_tensor_basis`
+entry point is removed. Match `Classification::Decided((sources, values))`
+or propagate `Classification::Uncertain(reason)`.
+
+`represented_strict_sign` now returns `Classification<RealSign>`.
+`represented_zero_offset_unit_scales` returns `Classification<u8>`.
+Test the positive and negative bits only on a decided mask. Zero means
+the search certified neither scale. Either scale can still hold.
+Invalid evidence, unavailable storage and exhausted work no longer
+produce that empty mask.
+
+When constructing affine images, vector products, quotients or line
+intersections, preserve `StorageUnavailable` and `BudgetExhausted`.
+A retry requires available storage or a fresh work scope. Neither
+failure says anything about whether a crossing exists.
+
 ## Hypersolve sketch evidence (2027-01-01)
 
 Read a construction certificate through its methods. For example, use
