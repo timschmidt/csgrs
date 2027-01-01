@@ -29200,3 +29200,65 @@ digest `57db2ccdbb14f371fb6291a1b7a5c103201b5055abd0f5cd40c406a3b990e99d`).
 - Whole-file SHA-256 `crates/hypersolve/src/sketch_workplanes.rs` `68fe5b5b1ca878e88caf8167064e8032c2f56affd1ef43d8a00326314ce9c8a1`
 - Whole-file SHA-256 `crates/hypersolve/benches/support/sketch_checks.rs` `a2364048122b6b34a9bd2676bd11409a2af744f058666cbba2fdda6248bc5db7`
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_benchmarks.rs` `27b96f23a76778e710910f7cde7f67fb87bbcf42f9b1909260351671faeb5595`
+
+## Sketch proof forms (1 January 2027)
+
+Hypersolve owns the mapping from retained constraints to proof and
+proposal expressions under P6, P8–P11, P19, P30 and P35–P37. On
+`f576e497e`, the [previous comparison](#sketch-benchmark-results-and-workplane-projection-1-january-2027)
+again produced 17 unsupported positions out of 82. Comparing extraction
+with lowering identified eighteen missing constraint variants. Each of
+six regression tests failed on the old unsupported status.
+
+[Extraction](../../crates/hypersolve/src/sketch.rs) now matches all
+81 variants explicitly. The eighteen added paths lower only the selected
+constraint, with no full parameter table. They move the raw expressions
+and keep the strategies in solver order. Reference constraints still
+skip operand checks. Unrestricted parameter ranges validate their
+handle. A sign without a structural certificate remains unresolved.
+Inactive rows can have forms without participating in candidate replay.
+The [migration](../MIGRATIONS.md#sketch-residual-form-coverage-2027-01-01)
+lists the new terms and the removed status.
+
+Read the [typed builders](../../crates/hypersolve/src/sketch_builders.rs)
+and the [new tests](../../crates/hypersolve/tests/sketch_residual_forms.rs)
+throughout. Checked the 81 payloads and their handle forwarding, including
+the two tuple decompositions, against the constraint vocabulary. Clarified
+when cubic evaluation continues beyond the span, what survives projection,
+and why stationary jets can satisfy C2 while failing oriented tangency.
+Checked selected parts of the main sketch module, smoke suite, solver
+comparison code and benchmark consumers. They retain separate review work.
+
+The new tests check raw signed values, comparison directions, role,
+kind, strategy and replay, including collapsed lines, mixed dimensions,
+a negative difference surviving the squared equation, upper-only bounds,
+unresolved scalar inputs and a zero-weight objective. All 82 source
+positions produced forms. Across sixteen groups of each fixture, proof
+expressions and strategies agreed with lowering. The 65 previously
+supported positions kept their form kinds and order. An instrumented
+run observed at least one generated report for every variant. This is
+coverage of finite examples. It does not certify every sketch or prove
+satisfaction of the benchmark coordinates.
+
+With all features and with defaults disabled, 761 and 749 library tests
+and 220 and 219 smoke tests passed respectively. Both configurations
+passed 104 sketch tests, four README tests, 44 doctests and 137 filtered
+Criterion cases. The twelve all-feature dispatch summaries matched the
+parent. The 53 sketch fuzz targets compiled. No fuzz campaign ran.
+See [release costs](feature-tradeoffs.md#sketch-proof-forms-1-january-2027)
+for allocation, size and timing evidence, including the cost of temporary
+rows. Extraction uses ordinary allocation without a total work budget.
+
+Formatting, targeted Clippy, release lockfile checks and private Rustdoc
+passed. Paired library pages passed the export, field, link and derived
+method checks. The expanded suites accounted for six new and 220 smoke
+tests. The source inventory resolved 2,065 module introductions and four
+included guides. It checked 1,299 local declarations.
+
+Local evidence branch `rustdoc-forms-20270101` at
+`c39051ff3e95d0c8fa26cd7e8bce0c270416aa69` retains
+`docs/evidence/2027-01-01-forms` (57 files, 324,472 bytes,
+digest `19a2ca4636298277bd9758bd25d4b598a0a4cd19e073b68bde5f72bcc45f120d`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_builders.rs` `4ef067ab89c6aac97f9be84bf3f47474dcbdb319e384d32f781fb80c32a7a582`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_residual_forms.rs` `6cb403f9274fb1e95d00b058a1bb92b5afd3497f055c206beea4165b52a55469`

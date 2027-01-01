@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Sketch residual form coverage (2027-01-01)
+
+Remove matches on `SketchResidualFormsStatus::UnsupportedConstraint`.
+`SketchSolveProblem::residual_forms_for_constraint` now handles each
+`SketchConstraintKind` explicitly. A wrong carrier such as a distance
+passed to a horizontal constraint returns `InvalidInputs` with a
+source diagnostic. Preserve `UnresolvedExactBound` when a ratio or
+margin lacks a structural sign decision. An unrestricted parameter
+range validates its handle before returning `ReferenceOnly`.
+
+Update exhaustive `SketchResidualFormKind` matches for the new terms.
+
+| Relation | New form kinds |
+| --- | --- |
+| Coincidence, horizontal and vertical | `CoordinateDifference` |
+| Planar lengths and signed radii | `SquaredLineLengthEqualityPolynomial`, `SquaredLineLengthRatioPolynomial`, `SquaredLineLengthDifferencePolynomial`, `LineLengthDifferenceBranchPredicate`, `RadiusDifference` |
+| Planar direction | `DirectionCrossProductPolynomial`, `DirectionDotProductPolynomial`, `DirectionSameOrientationPredicate` |
+| Midpoint and reflection | `MidpointCoordinateDifference`, `AxisSymmetryMirrorSum`, `LineSymmetryMidpointOnAxisPolynomial`, `LineSymmetryPerpendicularOffsetPolynomial` |
+| Scalar constraints | `ParameterLowerBound`, `ParameterUpperBound`, `ParameterOrdering`, `ParameterMargin`, `StayNearParameter` |
+
+Keep every `ExactProof` form in source order, including repeated
+coordinates, nonnegative differences and positive direction or
+denominator guards. Read comparisons, activation and proposal weights
+from the lowered constraints. An upper bound alone still requires a
+nonpositive residual. An active soft objective requires zero at exact
+replay even when its proposal weight is zero.
+
 ## Sparse factorization resources (2027-01-01)
 
 Handle `SparsePatternError::WorkDenied(receipt)` in exhaustive

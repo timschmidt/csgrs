@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sketch proof forms (1 January 2027)
+
+Keep [the single-constraint extraction path](rustdoc-audit.part-6.md#sketch-proof-forms-1-january-2027)
+for the eighteen added relations. It builds a temporary problem for the
+selected source, moves the expressions into the report and drops the
+temporary provenance. It avoids duplicating the solver's equations and
+validation order. Revisit this storage if extraction dominates a workload.
+
+| Prepared relation | Median ns before → after | Requested bytes per call | Peak live bytes |
+| --- | ---: | ---: | ---: |
+| Distance on a 3–4–5 triangle | 2,196 → 2,171 | 2,257 → 2,257 | 2,257 → 2,257 |
+| Incidence on the radius-five circle | 2,239 → 2,247 | 2,320 → 2,320 | 2,116 → 2,116 |
+| Horizontal segment | 553 after | 1,630 after | 1,126 after |
+| Ordered length difference 5 − 3 | 8,875 after | 9,210 after | 8,288 after |
+
+The last two operations had no completed baseline. Six release runs
+per binary on CPU 17 of an E5-2680 v2 used 32 warmups and 20,000 calls
+each. Each call checked source, status, diagnostics and form and proof
+counts and dropped the result. Separate allocation runs used eight warmups
+and 32 calls, counting full replacement sizes and finishing with zero
+live delta. The measurements exclude allocator metadata, stack and RSS.
+The two shared fixtures had overlapping timing ranges.
+
+Against `f576e497e`, the common development probe grew from 7,861,968
+to 7,868,704 bytes and its text from 2,945,947 to 2,949,847. The
+no-default-feature solver rlib grew from 21,291,710 to 21,332,234 bytes,
+including metadata. No shipped image was measured.
+
 ### Sparse factorization resources (1 January 2027)
 
 Keep [checked sparse elimination](rustdoc-audit.part-6.md#sparse-factorization-resources-1-january-2027).

@@ -782,6 +782,13 @@ comparison.
   concentricity, length equality/ratio/difference, angles, tangency,
   midpoint/symmetry, parameter bounds, chamfer/fillet-related continuity, and
   projected 3D equivalents.
+- Use `residual_forms_for_constraint` with a retained handle to inspect
+  a single relation. Each constraint kind exposes its equations and guards
+  when its inputs resolve and it generates rows. Keep the `ExactProof`
+  expressions in order and use the lowered rows for comparisons. A
+  `Generated` report can still describe a violated constraint. For example,
+  the numerator of a ratio can vanish, but the denominator length must
+  remain positive. Candidate replay checks both rows.
 - Sketch preflight functions audit entity domains, workplanes, unit/tolerance
   declarations, degeneracy, compatibility fixtures, construction
   certificates, and failed constraints.

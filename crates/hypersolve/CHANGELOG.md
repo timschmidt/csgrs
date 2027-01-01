@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Extract proof forms for the remaining sketch relations, including
+  planar direction and metric guards, reflections and soft objectives.
+  Update [form and status matches](../../docs/MIGRATIONS.md#sketch-residual-form-coverage-2027-01-01).
 - Handle [sparse factorization resource failures](../../docs/MIGRATIONS.md#sparse-factorization-resources-2027-01-01)
   during symbolic analysis, ordering and numeric elimination. A failed
   reservation or cancelled schedule withholds the entire report.

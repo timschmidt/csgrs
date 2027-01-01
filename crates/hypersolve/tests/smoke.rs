@@ -2679,14 +2679,14 @@ fn sketch_tangent_constraints_retain_exact_predicate_residual_forms() {
     assert_eq!(dot, real(50));
 }
 
-/// Distinguish an unsupported form query, invalid entity types on supported constraints
+/// Distinguish invalid entity types on single and multiple row constraints
 /// and an absent constraint handle. Invalid typed inputs must leave diagnostics and no proof forms.
 #[test]
-fn sketch_residual_form_reports_reject_unsupported_and_bad_inputs() {
+fn sketch_residual_form_reports_reject_invalid_inputs_and_missing_handles() {
     let mut sketch = SketchSolveProblem::new();
     let point = sketch.add_point2d("point", real(0), real(0));
     let distance = sketch.add_distance("distance", real(1));
-    let horizontal = sketch.add_horizontal("not multi-form", distance);
+    let horizontal = sketch.add_horizontal("wrong carrier", distance);
     let bad = sketch_distance_builders::point_point_distance(
         &mut sketch,
         "bad",
@@ -2709,9 +2709,19 @@ fn sketch_residual_form_reports_reject_unsupported_and_bad_inputs() {
         point,
     );
 
+    let horizontal_forms = sketch.residual_forms_for_constraint(horizontal);
     assert_eq!(
-        sketch.residual_forms_for_constraint(horizontal).status,
-        SketchResidualFormsStatus::UnsupportedConstraint
+        horizontal_forms.status,
+        SketchResidualFormsStatus::InvalidInputs
+    );
+    assert!(horizontal_forms.forms.is_empty());
+    assert_eq!(horizontal_forms.diagnostics.len(), 1);
+    assert_eq!(
+        horizontal_forms.diagnostics[0].status,
+        SketchGeneratedRowStatus::WrongEntityKind {
+            handle: distance,
+            expected: "2D line segment",
+        }
     );
 
     let bad_forms = sketch.residual_forms_for_constraint(bad.handle);

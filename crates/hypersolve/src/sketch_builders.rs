@@ -6,7 +6,17 @@
 //! Builders store the supplied handles and values as active, driving constraints.
 //! Each returns the new handle together with its source payload, family and expected
 //! lowering strategy. Lowering resolves the handles and generates residual rows.
-//! Candidate certification checks those rows at the proposed parameter values.
+//! [Form extraction](SketchSolveProblem::residual_forms_for_constraint) uses
+//! the handle to retrieve the equations, inequality guards and any proposal
+//! expressions for that relation. A builder report certifies neither the input
+//! types nor the candidate. Inspect lowering diagnostics and replay the rows at
+//! the proposed parameter values.
+//!
+//! Every cubic parameter evaluates the polynomial, including outside the authored
+//! span. Add a [range](SketchSolveProblem::add_parameter_range) from zero to one
+//! per parameter when incidence or contact must lie on that span. Projected
+//! relations compare U/V coordinates in a unit frame. They allow different
+//! heights unless a separate constraint fixes them.
 
 use hyperreal::Real;
 
@@ -43,9 +53,10 @@ pub enum SketchConstraintFamily {
 pub struct SketchConstraintBuildReport {
     /// Handle assigned to the retained high-level constraint.
     pub handle: SketchConstraintHandle,
-    /// Semantic family used for diagnostics and later proof selection.
+    /// Relation category for grouping source constraints in a caller’s diagnostics.
     pub family: SketchConstraintFamily,
-    /// Expected residual strategy after lowering.
+    /// Principal construction for the requested relation. Auxiliary rows
+    /// can use other strategies, such as the workplane unit check.
     pub strategy: SketchResidualStrategy,
     /// Retained high-level constraint payload.
     pub kind: SketchConstraintKind,
@@ -55,9 +66,9 @@ pub struct SketchConstraintBuildReport {
 pub mod angle {
     use super::*;
 
-    /// Require equal unsigned angles in [0, π] between two ordered pairs of planar line directions.
-    ///
-    /// Returns the retained handle, kind, family and lowering strategy for
+    /// Compare unsigned angles in [0, π] for two ordered pairs of nonzero planar directions.
+    /// The dot-product sign check excludes unequal supplementary angles that share
+    /// a squared cosine. Right angles and mirror images agree. See
     /// [`SketchConstraintKind::EqualAngleLines2`].
     pub fn equal_angle_lines2(
         sketch: &mut SketchSolveProblem,
@@ -77,10 +88,9 @@ pub mod angle {
         }
     }
 
-    /// Require the same oriented turn modulo 2π between two ordered pairs of planar lines.
-    ///
-    /// Returns the retained handle, kind, family and lowering strategy for
-    /// [`SketchConstraintKind::EqualOrientedAngleLines2`].
+    /// Require equal turns modulo 2π. Replay forms a (dot, cross) vector for each ordered pair of
+    /// planar directions. Parallel vectors with positive dot product select the same turn and
+    /// exclude collapsed directions.
     pub fn equal_oriented_angle_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -99,10 +109,8 @@ pub mod angle {
         }
     }
 
-    /// Require equal oriented turns after projecting four spatial lines into one workplane.
-    ///
-    /// Returns the retained handle, kind, family and lowering strategy for
-    /// [`SketchConstraintKind::ProjectedEqualOrientedAngleLines3`].
+    /// Compare oriented turns modulo 2π in the U/V plane of a unit workplane. A spatial segment
+    /// normal to the plane contributes a zero direction and fails the orientation check.
     pub fn projected_equal_oriented_angle_lines3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -374,7 +382,8 @@ pub mod tangency {
     }
 
     /// Require regular oriented contact between the projected cubic and the selected positive-radius
-    /// arc. Test squared speed plus radial acceleration in workplane coordinates for equality to zero.
+    /// arc. For projected position B and planar circle center C, the additional equation is
+    /// `B′·B′ + (B − C)·B″ = 0` at the retained parameter.
     #[allow(clippy::too_many_arguments)]
     pub fn projected_arc_cubic_curve_second_order_contact3(
         sketch: &mut SketchSolveProblem,
@@ -403,10 +412,9 @@ pub mod tangency {
         }
     }
 
-    /// Constrain the selected line endpoint to the cubic point at the retained parameter.
-    ///
-    /// Returns the retained constraint handle and strategy metadata for
-    /// [`SketchConstraintKind::CubicLineTangent2`].
+    /// Require the selected endpoint to coincide with the planar cubic point. The line direction
+    /// from this endpoint toward the other must be parallel to the derivative with strictly
+    /// positive dot product. A stationary derivative fails.
     pub fn cubic_line_tangent2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -430,10 +438,9 @@ pub mod tangency {
         }
     }
 
-    /// Constrain a projected line endpoint and outgoing direction against a planar cubic.
-    ///
-    /// Returns the retained constraint handle and strategy metadata for
-    /// [`SketchConstraintKind::ProjectedCubicLineTangent3`].
+    /// Match a projected spatial line endpoint to a planar cubic point. The outgoing projected
+    /// direction and the planar velocity must be parallel with positive dot product. A line normal
+    /// to the plane fails.
     pub fn projected_cubic_line_tangent3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -459,10 +466,8 @@ pub mod tangency {
         }
     }
 
-    /// Constrain a spatial cubic and a selected line endpoint in workplane coordinates.
-    ///
-    /// Returns the retained constraint handle and strategy metadata for
-    /// [`SketchConstraintKind::ProjectedCubicCurveLineTangent3`].
+    /// Project both the spatial cubic and the spatial line. In U/V, require endpoint incidence and
+    /// a nonzero derivative pointing along the line from the selected endpoint toward the other.
     pub fn projected_cubic_curve_line_tangent3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -488,10 +493,8 @@ pub mod tangency {
         }
     }
 
-    /// Require oriented G1 contact between two projected spatial cubics.
-    ///
-    /// Returns the retained constraint handle and strategy metadata for
-    /// [`SketchConstraintKind::ProjectedCubicCurveCubicCurveTangent3`].
+    /// Require the two projected positions to agree and their velocities to be parallel with
+    /// positive dot product. Speeds may differ. Either stationary projection fails.
     pub fn projected_cubic_curve_cubic_curve_tangent3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -517,10 +520,8 @@ pub mod tangency {
         }
     }
 
-    /// Require parametric C2 contact between two projected spatial cubics.
-    ///
-    /// Returns the retained constraint handle and strategy metadata for
-    /// [`SketchConstraintKind::ProjectedCubicCurveCubicCurveC2Continuity3`].
+    /// Equate the two projected positions, velocities and accelerations at the retained
+    /// parameters. Matching stationary derivatives are allowed.
     pub fn projected_cubic_curve_cubic_curve_c2_continuity3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -546,10 +547,8 @@ pub mod tangency {
         }
     }
 
-    /// Require regular oriented G2 contact between two projected spatial cubics.
-    ///
-    /// Returns the retained constraint handle and strategy metadata for
-    /// [`SketchConstraintKind::ProjectedCubicCurveCubicCurveG2Continuity3`].
+    /// Require the projected cubics to meet with codirected nonzero velocities and the same signed
+    /// curvature. The curvature sign check admits two zero curvatures.
     pub fn projected_cubic_curve_cubic_curve_g2_continuity3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -575,10 +574,8 @@ pub mod tangency {
         }
     }
 
-    /// Require oriented G1 contact at the retained parameters of two planar cubics.
-    ///
-    /// Returns the retained constraint handle and strategy metadata for
-    /// [`SketchConstraintKind::CubicCubicTangent2`].
+    /// Require planar incidence and codirected nonzero velocities. The two velocities may differ
+    /// in magnitude and each derivative uses its own parameter.
     pub fn cubic_cubic_tangent2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -602,10 +599,9 @@ pub mod tangency {
         }
     }
 
-    /// Require oriented G1 contact and equal signed curvature between two planar cubics.
-    ///
-    /// Returns the retained constraint handle and strategy metadata for
-    /// [`SketchConstraintKind::CubicCubicG2Continuity2`].
+    /// Require planar incidence, codirected nonzero velocities and equal signed curvature. The
+    /// magnitude and sign rows admit a common zero curvature and exclude opposite nonzero
+    /// curvatures.
     pub fn cubic_cubic_g2_continuity2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -629,10 +625,8 @@ pub mod tangency {
         }
     }
 
-    /// Require equal parameterized jets at the retained parameters of two planar cubics.
-    ///
-    /// Returns the retained constraint handle and strategy metadata for
-    /// [`SketchConstraintKind::CubicCubicC2Continuity2`].
+    /// Equate planar positions and both derivatives through order two at the retained parameters.
+    /// Matching stationary jets qualify even when no oriented tangent exists.
     pub fn cubic_cubic_c2_continuity2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -768,8 +762,8 @@ pub mod incidence {
         }
     }
 
-    /// Retain planar [supporting-line incidence](SketchConstraintKind::PointOnLine2).
-    /// The report identifies the source constraint and its incidence strategy.
+    /// Require zero planar determinant with a strictly positive squared line direction. The point
+    /// can lie beyond either endpoint of the defining segment.
     pub fn point_on_line2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -809,8 +803,8 @@ pub mod incidence {
         }
     }
 
-    /// Retain a [cubic incidence constraint](SketchConstraintKind::PointOnCubic2)
-    /// and return its handle, source operands and lowering strategy.
+    /// Equate the point with the two Bernstein coordinates of the planar cubic. Use a [parameter
+    /// range](SketchSolveProblem::add_parameter_range) to exclude polynomial extensions.
     pub fn point_on_cubic2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -832,8 +826,8 @@ pub mod incidence {
         }
     }
 
-    /// Retain a [cubic incidence constraint](SketchConstraintKind::ProjectedPointOnCubic3)
-    /// and return its handle, source operands and lowering strategy.
+    /// Match the projected spatial point with the planar cubic at the retained parameter. The
+    /// normal coordinate remains free. Bound the parameter separately for a finite span.
     pub fn projected_point_on_cubic3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -857,8 +851,8 @@ pub mod incidence {
         }
     }
 
-    /// Retain a [cubic incidence constraint](SketchConstraintKind::ProjectedPointOnCubicCurve3)
-    /// and return its handle, source operands and lowering strategy.
+    /// Project the spatial point and the spatial cubic controls into the same unit workplane. Both
+    /// U/V coordinates must agree at the retained parameter. The parameter can lie outside [0, 1].
     pub fn projected_point_on_cubic_curve3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1014,8 +1008,9 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchConstraintKind::ProjectedPointLineRadiusEquality3`] as a distance constraint.
-    /// The report carries the source handle, operand selection and lowering strategy.
+    /// Match the distance to the projected infinite support with the magnitude of a planar circle
+    /// or arc radius. The projected line must have positive squared length. Radius sign and arc
+    /// endpoint selection do not enter the squared equality.
     pub fn projected_point_line_radius_equality3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1068,8 +1063,8 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchConstraintKind::ProjectedPointLineDistance`] as a distance constraint.
-    /// The report carries the source handle, operand selection and lowering strategy.
+    /// Constrain unsigned distance in U/V to the projected infinite line. Replay requires nonzero
+    /// projected direction and a nonnegative target. Signed distances are proposal forms.
     pub fn projected_point_line_distance(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1093,8 +1088,9 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchConstraintKind::ProjectedPointLineDistanceRange`] as a distance constraint.
-    /// The report carries the source handle, operand selection and lowering strategy.
+    /// Bound unsigned distance to the projected infinite support. Each supplied endpoint is
+    /// inclusive and requires positive projected direction length. With no bounds, references are
+    /// validated and no metric or direction row is emitted.
     pub fn projected_point_line_distance_range(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1140,9 +1136,9 @@ pub mod distance {
         }
     }
 
-    /// Add [`SketchConstraintKind::LengthRatioLines2`] and return its handle, distance family and
-    /// selected proof strategy. Replay requires a positive denominator length for every
-    /// candidate.
+    /// Set the ratio of the two planar segment lengths to `numerator / denominator`. Lowering
+    /// needs structural evidence of a nonnegative numerator and positive denominator. Each
+    /// candidate must also have positive second length.
     pub fn length_ratio_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1166,9 +1162,9 @@ pub mod distance {
         }
     }
 
-    /// Add [`SketchConstraintKind::LengthDifferenceLines2`] and return its handle, distance
-    /// family and selected proof strategy. Replay requires a nonnegative distance parameter for
-    /// every candidate.
+    /// Require the planar lengths to differ by the retained distance, longer minus shorter. Replay
+    /// checks the unsquared distance for nonnegativity and selects the longer branch separately
+    /// from the squared equality. A zero difference permits equal lengths.
     pub fn length_difference_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1252,8 +1248,9 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchConstraintKind::PointLineDistance2`] as a distance constraint.
-    /// The report carries the source handle, operand selection and lowering strategy.
+    /// Match unsigned distance to the infinite line. Replay checks the squared determinant
+    /// equation, nonzero supporting direction and nonnegative target. Either side is allowed,
+    /// including incidence at distance zero.
     pub fn point_line_distance2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1275,8 +1272,9 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchConstraintKind::EqualLengthPointLineDistance2`] as a distance constraint.
-    /// The report carries the source handle, operand selection and lowering strategy.
+    /// Match a planar segment length to unsigned distance from the point to the infinite support
+    /// of `distance_line`. That support requires a nonzero direction. The compared segment can
+    /// collapse when the point lies on the support.
     pub fn equal_length_point_line_distance2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1298,8 +1296,8 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchConstraintKind::EqualPointLineDistances2`] as a distance constraint.
-    /// The report carries the source handle, operand selection and lowering strategy.
+    /// Compare unsigned distances to two infinite supporting lines by cross multiplying squared
+    /// determinants and lengths. Both directions must remain nonzero at replay.
     pub fn equal_point_line_distances2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1460,9 +1458,9 @@ pub mod distance {
         }
     }
 
-    /// Add [`SketchConstraintKind::ProjectedLengthRatioLines3`] and return its handle, distance
-    /// family and selected proof strategy. Replay requires a positive denominator length for
-    /// every candidate.
+    /// Set the ratio of the projected segment lengths to `numerator / denominator`.
+    /// Lowering needs structural evidence of a nonnegative numerator and positive
+    /// denominator. The second segment must retain positive projected length.
     pub fn projected_length_ratio_lines3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1488,9 +1486,10 @@ pub mod distance {
         }
     }
 
-    /// Add [`SketchConstraintKind::ProjectedPointDistanceRatio3`] and return its handle, distance
-    /// family and selected proof strategy. Replay requires a positive denominator length for
-    /// every candidate.
+    /// Set the ratio of the separations of the first and second point pairs in workplane
+    /// coordinates to `numerator / denominator`. Lowering needs structural evidence of a
+    /// nonnegative numerator and positive denominator. Each candidate must also have positive
+    /// second length.
     pub fn projected_point_distance_ratio3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1518,9 +1517,9 @@ pub mod distance {
         }
     }
 
-    /// Add [`SketchConstraintKind::ProjectedLengthDifferenceLines3`] and return its handle,
-    /// distance family and selected proof strategy. Replay requires a nonnegative distance
-    /// parameter for every candidate.
+    /// Require the projected lengths to differ by the retained distance, longer minus shorter.
+    /// Replay checks the unsquared distance for nonnegativity and selects the longer branch
+    /// separately from the squared equality. A zero difference permits equal lengths.
     pub fn projected_length_difference_lines3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1544,9 +1543,9 @@ pub mod distance {
         }
     }
 
-    /// Add [`SketchConstraintKind::ProjectedPointDistanceDifference3`] and return its handle,
-    /// distance family and selected proof strategy. Replay requires a nonnegative distance
-    /// parameter for every candidate.
+    /// Require the projected point-pair distances to differ by the retained distance, longer minus
+    /// shorter. Replay checks the unsquared distance for nonnegativity and selects the longer
+    /// branch separately from the squared equality. A zero difference permits equal lengths.
     pub fn projected_point_distance_difference3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1597,8 +1596,9 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchConstraintKind::ProjectedEqualPointDistancePointLineDistance3`] as a distance constraint.
-    /// The report carries the source handle, operand selection and lowering strategy.
+    /// Match the projected distance between `a` and `b` with distance to the projected infinite
+    /// line. The point pair may project to a single point. The supporting line must retain a
+    /// nonzero projected direction.
     pub fn projected_equal_point_distance_point_line_distance3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1624,8 +1624,8 @@ pub mod distance {
         }
     }
 
-    /// Record [`SketchConstraintKind::ProjectedEqualPointLineDistances3`] as a distance constraint.
-    /// The report carries the source handle, operand selection and lowering strategy.
+    /// Compare the unsigned distances to the two projected infinite supports. Replay checks each
+    /// projected direction for positive squared length as well as the squared distance equality.
     pub fn projected_equal_point_line_distances3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1808,10 +1808,8 @@ pub mod orientation {
 pub mod symmetry {
     use super::*;
 
-    /// Constrain a planar point to the midpoint of two endpoints.
-    ///
-    /// Returns the retained handle, kind, family and lowering strategy for
-    /// [`SketchConstraintKind::AtMidpoint2`].
+    /// Require twice each coordinate of the planar point to equal the sum of the endpoint
+    /// coordinates. Coincident endpoints force the point to that common position.
     pub fn at_midpoint2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1829,10 +1827,8 @@ pub mod symmetry {
         }
     }
 
-    /// Reflect two planar points across the horizontal line at the supplied exact height.
-    ///
-    /// Returns the retained handle, kind, family and lowering strategy for
-    /// [`SketchConstraintKind::SymmetricHorizontal2`].
+    /// Reflect across `y = axis_y`. Replay equates X and requires the sum of the Y coordinates to
+    /// equal twice the axis height.
     pub fn symmetric_horizontal2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1850,10 +1846,8 @@ pub mod symmetry {
         }
     }
 
-    /// Reflect two planar points across the vertical line at the supplied exact x coordinate.
-    ///
-    /// Returns the retained handle, kind, family and lowering strategy for
-    /// [`SketchConstraintKind::SymmetricVertical2`].
+    /// Reflect across `x = axis_x`. Replay equates Y and requires the sum of the X coordinates to
+    /// equal twice the axis abscissa.
     pub fn symmetric_vertical2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1871,10 +1865,9 @@ pub mod symmetry {
         }
     }
 
-    /// Require two planar points to be mirror images across the supporting line of a segment.
-    ///
-    /// Returns the retained handle, kind, family and lowering strategy for
-    /// [`SketchConstraintKind::SymmetricLine2`].
+    /// Require the midpoint to lie on the infinite mirror line and the point displacement to be
+    /// perpendicular to its direction. Replay requires a nonzero axis even for a point reflected
+    /// to itself.
     pub fn symmetric_line2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1892,10 +1885,8 @@ pub mod symmetry {
         }
     }
 
-    /// Require two spatial points to project to mirror images in a retained workplane.
-    ///
-    /// Returns the retained handle, kind, family and lowering strategy for
-    /// [`SketchConstraintKind::ProjectedSymmetricLine3`].
+    /// Require mirror symmetry of two projected points across the projected infinite support. A
+    /// collapsed projected axis fails even if the spatial segment is regular.
     pub fn projected_symmetric_line3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1919,10 +1910,8 @@ pub mod symmetry {
         }
     }
 
-    /// Require two spatial points to be mirror images across a retained workplane.
-    ///
-    /// Returns the retained handle, kind, family and lowering strategy for
-    /// [`SketchConstraintKind::SymmetricWorkplane3`].
+    /// Require the spatial midpoint to lie on the workplane and the displacement to be parallel to
+    /// its unit normal. A point on the plane can be its own reflection.
     pub fn symmetric_workplane3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -2013,7 +2002,7 @@ pub mod ranges {
     }
 }
 
-/// Add a soft preference for a parameter value without imposing a hard equality.
+/// Add a weighted proposal objective whose raw residual must vanish at exact replay.
 pub mod objective {
     use super::*;
 

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,931 Rust files match explicit versions and 1,812
+At this checkpoint 1,933 Rust files match explicit versions and 1,811
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66949,9 +66949,11 @@ The [measurement review](rustdoc-audit.part-6.md#solver-and-timing-sample-accept
 covers Bareiss timing, solver replay and failure during repeated
 atlas calls.
 The [sketch review](rustdoc-audit.part-6.md#sketch-benchmark-results-and-workplane-projection-1-january-2027)
-covers timed sketch outcomes, replay and workplane projection. Continue
-with the sketch builders, generated residuals, smoke tests, storage
-harness and the rest of the certification driver.
+covers timed sketch outcomes, replay and workplane projection.
+The [form review](rustdoc-audit.part-6.md#sketch-proof-forms-1-january-2027)
+covers all typed sketch builders and the missing extraction families.
+Continue with the remaining sketch module, smoke tests, storage harness
+and certification driver.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
 covers the symbolic builder, variable capacity and Jacobian proposals.
 The [benchmark review](rustdoc-audit.part-6.md#solver-benchmark-checks-1-january-2027)

@@ -1141,7 +1141,8 @@ pub enum SketchConstraintKind {
         orientation: SketchTangentOrientation,
     },
     /// Require regular oriented contact between the projected cubic and the selected positive-radius
-    /// arc. Test squared speed plus radial acceleration in workplane coordinates for equality to zero.
+    /// arc. For projected position B and planar circle center C, the additional equation is
+    /// `B′·B′ + (B − C)·B″ = 0` at the retained parameter.
     ProjectedArcCubicCurveSecondOrderContact3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1867,6 +1868,49 @@ pub struct SketchGeneratedRow {
 /// the comparison with zero, including the direction of a range bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchResidualFormKind {
+    /// First minus second point coordinate in axis order. Horizontal segments use
+    /// the Y difference and vertical segments use the X difference, start minus end.
+    CoordinateDifference,
+    /// First squared segment length minus the second. Both may vanish.
+    SquaredLineLengthEqualityPolynomial,
+    /// First squared length times the squared ratio denominator minus the second
+    /// squared length times the squared numerator. Also require a nonzero second segment.
+    SquaredLineLengthRatioPolynomial,
+    /// For squared lengths A, B and requested difference d, require
+    /// `(A + B - d²)² - 4AB = 0` together with both sign guards.
+    SquaredLineLengthDifferencePolynomial,
+    /// Require `A - B - d² >= 0` to select the ordered planar length difference.
+    LineLengthDifferenceBranchPredicate,
+    /// First retained circle or arc radius minus the second. Radius validity is separate.
+    RadiusDifference,
+    /// Determinant of two planar directions. Zero imposes parallel support.
+    DirectionCrossProductPolynomial,
+    /// Dot product of two planar directions. Zero imposes perpendicularity.
+    DirectionDotProductPolynomial,
+    /// Strictly positive dot product distinguishes codirection from reversal or collapse.
+    DirectionSameOrientationPredicate,
+    /// Twice the point coordinate minus the sum of the two endpoint coordinates, X then Y.
+    MidpointCoordinateDifference,
+    /// Sum of the two coordinates perpendicular to the mirror axis minus twice
+    /// its ordinate for a horizontal axis or twice its abscissa for a vertical axis.
+    AxisSymmetryMirrorSum,
+    /// Determinant of twice the midpoint displacement from the axis start and
+    /// the axis direction. Require zero and a separate positive direction length.
+    LineSymmetryMidpointOnAxisPolynomial,
+    /// Dot product of the first point minus the second with the mirror direction.
+    /// A zero value makes the offset perpendicular to the axis.
+    LineSymmetryPerpendicularOffsetPolynomial,
+    /// Parameter minus the inclusive lower bound. Replay requires a nonnegative value.
+    ParameterLowerBound,
+    /// Parameter minus the inclusive upper bound. Replay requires a nonpositive value.
+    ParameterUpperBound,
+    /// Upper parameter minus lower parameter. Equality is allowed.
+    ParameterOrdering,
+    /// Upper parameter minus lower parameter minus the required nonnegative gap.
+    /// The remaining slack must be nonnegative.
+    ParameterMargin,
+    /// Parameter minus target. Exact replay checks zero even for a zero proposal weight.
+    StayNearParameter,
     /// `|a-b|^2 - d^2`, retained as a polynomial exact-replay form.
     SquaredDistancePolynomial,
     /// `sqrt(|a-b|^2) - d`, retained for proposal compatibility.
@@ -2208,10 +2252,8 @@ pub enum SketchResidualFormsStatus {
         /// Requested handle with no entry in the sketch constraint table.
         SketchConstraintHandle,
     ),
-    /// No proof package was needed for a reference constraint or a validated unrestricted distance or length range.
+    /// A reference constraint or a validated range with no bounds requires no proof rows.
     ReferenceOnly,
-    /// This constraint family has no retained multi-form package yet.
-    UnsupportedConstraint,
     /// A reference, entity dimension or known scalar bound violates the constraint's input requirements.
     InvalidInputs,
     /// A required bound sign or ordering has no structural certificate. The diagnostic identifies
@@ -3185,7 +3227,8 @@ impl SketchSolveProblem {
     }
 
     /// Require regular oriented contact between the projected cubic and the selected positive-radius
-    /// arc. Test squared speed plus radial acceleration in workplane coordinates for equality to zero.
+    /// arc. For projected position B and planar circle center C, the additional equation is
+    /// `B′·B′ + (B − C)·B″ = 0` at the retained parameter.
     #[allow(clippy::too_many_arguments)]
     pub fn add_projected_arc_cubic_curve_second_order_contact3(
         &mut self,
@@ -3969,10 +4012,33 @@ impl SketchSolveProblem {
     /// Some families also expose proposal residuals, such as a signed distance
     /// or an unsigned angle evaluated with inverse cosine. Use
     /// [`Self::lower_to_problem`] for executable row comparisons and candidate
-    /// replay. A family can support lowering without exposing a form package.
-    /// A reference constraint returns before inspecting its operands. A supported
+    /// replay. Filtering to [`SketchResidualFormRole::ExactProof`] preserves
+    /// solver row order. Inactive driving constraints still expose their forms.
+    /// The unweighted residual of a soft objective must vanish for exact replay.
+    ///
+    /// A reference constraint returns before inspecting its operands. A parameter,
     /// distance or length range with neither bound validates its operands before returning
     /// [`SketchResidualFormsStatus::ReferenceOnly`].
+    ///
+    /// An upper bound requires a nonpositive residual. Here the expression
+    /// is generated successfully and its positive value violates the bound.
+    ///
+    /// ```
+    /// use hypersolve::{SketchResidualFormKind, SketchResidualFormsStatus, SketchSolveProblem};
+    ///
+    /// let mut sketch = SketchSolveProblem::new();
+    /// let t = sketch.add_parameter("t", 3.into());
+    /// let range = sketch.add_parameter_range("cap", t, None, Some(2.into()));
+    /// let report = sketch.residual_forms_for_constraint(range);
+    /// assert_eq!(report.status, SketchResidualFormsStatus::Generated);
+    /// assert_eq!(report.forms.len(), 1);
+    /// assert_eq!(report.forms[0].kind, SketchResidualFormKind::ParameterUpperBound);
+    /// let problem = sketch.lower_to_problem().problem;
+    /// let context = hypersolve::context_from_problem(&problem);
+    /// let value = report.forms[0].residual.eval_real(context.bindings()).unwrap();
+    /// assert_eq!(value, hyperreal::Real::from(1));
+    /// assert!(hypersolve::certify_candidate(&problem.analyze(), &context).has_certified_violation());
+    /// ```
     pub fn residual_forms_for_constraint(
         &self,
         handle: SketchConstraintHandle,
@@ -3994,7 +4060,63 @@ impl SketchSolveProblem {
             };
         }
 
+        use SketchResidualFormKind as Form;
+        let proofs = |kinds: &[Form]| self.forms_from_lowering(constraint, kinds);
         match constraint.kind {
+            SketchConstraintKind::PointsCoincident { .. } => {
+                proofs(&[Form::CoordinateDifference; 3])
+            }
+            SketchConstraintKind::Horizontal { .. } | SketchConstraintKind::Vertical { .. } => {
+                proofs(&[Form::CoordinateDifference])
+            }
+            SketchConstraintKind::EqualLengthLines2 { .. } => {
+                proofs(&[Form::SquaredLineLengthEqualityPolynomial])
+            }
+            SketchConstraintKind::LengthRatioLines2 { .. } => proofs(&[
+                Form::SquaredLineLengthRatioPolynomial,
+                Form::PositiveDenominatorLengthSquared,
+            ]),
+            SketchConstraintKind::LengthDifferenceLines2 { .. } => proofs(&[
+                Form::SquaredLineLengthDifferencePolynomial,
+                Form::LineLengthDifferenceBranchPredicate,
+                Form::NonnegativeLengthDifference,
+            ]),
+            SketchConstraintKind::EqualRadius2 { .. } => proofs(&[Form::RadiusDifference]),
+            SketchConstraintKind::ParallelLines2 { .. } => proofs(&[
+                Form::DirectionCrossProductPolynomial,
+                Form::PositiveDirectionLengthSquared,
+                Form::PositiveDirectionLengthSquared,
+            ]),
+            SketchConstraintKind::PerpendicularLines2 { .. } => proofs(&[
+                Form::DirectionDotProductPolynomial,
+                Form::PositiveDirectionLengthSquared,
+                Form::PositiveDirectionLengthSquared,
+            ]),
+            SketchConstraintKind::SameDirectionLines2 { .. } => proofs(&[
+                Form::DirectionCrossProductPolynomial,
+                Form::DirectionSameOrientationPredicate,
+            ]),
+            SketchConstraintKind::AtMidpoint2 { .. } => {
+                proofs(&[Form::MidpointCoordinateDifference; 2])
+            }
+            SketchConstraintKind::SymmetricHorizontal2 { .. }
+            | SketchConstraintKind::SymmetricVertical2 { .. } => {
+                proofs(&[Form::CoordinateDifference, Form::AxisSymmetryMirrorSum])
+            }
+            SketchConstraintKind::SymmetricLine2 { .. } => proofs(&[
+                Form::LineSymmetryMidpointOnAxisPolynomial,
+                Form::LineSymmetryPerpendicularOffsetPolynomial,
+                Form::PositiveDirectionLengthSquared,
+            ]),
+            SketchConstraintKind::ParameterRange { lower: None, .. } => {
+                proofs(&[Form::ParameterUpperBound])
+            }
+            SketchConstraintKind::ParameterRange { .. } => {
+                proofs(&[Form::ParameterLowerBound, Form::ParameterUpperBound])
+            }
+            SketchConstraintKind::ParameterOrdering { .. } => proofs(&[Form::ParameterOrdering]),
+            SketchConstraintKind::ParameterMargin { .. } => proofs(&[Form::ParameterMargin]),
+            SketchConstraintKind::StayNearParameter { .. } => proofs(&[Form::StayNearParameter]),
             SketchConstraintKind::PointPointDistance { a, b, distance } => {
                 let mut diagnostics = Vec::new();
                 let (Some(a), Some(b), Some(distance)) = (
@@ -7346,12 +7468,51 @@ impl SketchSolveProblem {
                     diagnostics,
                 }
             }
-            _ => SketchResidualFormsReport {
-                constraint: handle,
-                status: SketchResidualFormsStatus::UnsupportedConstraint,
+        }
+    }
+
+    /// Lower just one driving constraint that has no additional proposal forms.
+    /// The supplied labels follow its solver rows. Planar coincidence and a
+    /// lower-only range use a prefix of the labels. Parameters resolve through
+    /// the sketch, so no variable table or unrelated constraint is materialized.
+    fn forms_from_lowering(
+        &self,
+        constraint: &SketchConstraint,
+        kinds: &[SketchResidualFormKind],
+    ) -> SketchResidualFormsReport {
+        let mut problem = Problem::default();
+        let mut rows = Vec::new();
+        self.lower_constraint(constraint, &mut problem, &mut rows);
+        if rows.iter().any(|row| row.status.is_lowering_failure()) {
+            return SketchResidualFormsReport::validation_failure(constraint.handle, rows);
+        }
+        if matches!(rows.as_slice(), [row] if row.status == SketchGeneratedRowStatus::ReferenceOnly)
+        {
+            return SketchResidualFormsReport {
+                constraint: constraint.handle,
+                status: SketchResidualFormsStatus::ReferenceOnly,
                 forms: Vec::new(),
                 diagnostics: Vec::new(),
-            },
+            };
+        }
+        // Each successful push appends one provenance record and one solver row.
+        assert_eq!(problem.constraints.len(), rows.len());
+        let forms = problem
+            .constraints
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| SketchResidualForm {
+                kind: kinds[index],
+                role: SketchResidualFormRole::ExactProof,
+                strategy: rows[index].strategy,
+                residual: row.residual,
+            })
+            .collect();
+        SketchResidualFormsReport {
+            constraint: constraint.handle,
+            status: SketchResidualFormsStatus::Generated,
+            forms,
+            diagnostics: Vec::new(),
         }
     }
 
@@ -12189,7 +12350,8 @@ impl SketchSolveProblem {
     #[allow(clippy::too_many_arguments)]
     /// Evaluate the spatial cubic in workplane coordinates through second order. Compare with the
     /// selected arc endpoint using the orientation supplied by the constraint. The extra row
-    /// sums projected speed squared and projected radial acceleration at the same parameter.
+    /// adds projected speed squared to the dot product of the center-to-point vector
+    /// with projected acceleration at the same parameter.
     fn projected_arc_cubic_curve_second_order_contact_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12321,8 +12483,8 @@ impl SketchSolveProblem {
 
     #[allow(clippy::too_many_arguments)]
     /// Compare the planar cubic position and its first two derivatives with a circular arc at the
-    /// selected endpoint and orientation. The second-order row vanishes when
-    /// squared speed plus radial acceleration is zero at the same parameter.
+    /// selected endpoint and orientation. The second-order row is half the second
+    /// derivative of squared distance to the circle center at that parameter.
     fn arc_cubic_second_order_contact_exprs(
         &self,
         arc: SketchEntityHandle,
