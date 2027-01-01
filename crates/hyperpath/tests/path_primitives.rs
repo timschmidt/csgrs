@@ -1,6 +1,9 @@
 //! Public path, motion, fabrication and interchange tests. The test
 //! modules share the exact fixtures below. Keep the generated cases
 //! together so they replay the saved path_primitives regression seeds.
+//! Each property requests 128 accepted cases and replays persisted
+//! failures. Generated domains can include rare coincidences, so keep
+//! deterministic boundary cases in the corresponding test modules.
 //! Constructors default to strict predicates unless a test selects a policy.
 
 /// Require a valid strict segment for two arguments. With an explicit policy,
@@ -256,6 +259,15 @@ fn trace(net: u32, layer: u16, start: Point2, end: Point2, width: i64) -> PcbTra
     )
 }
 
+/// Quarter and three-quarter coordinates on a weighted line with controls
+/// at start, start + step and start + 2·step. The first Bernstein weights
+/// are proportional to (9, 6·weight, 1) and the second triple reverses them.
+/// The generated steps and weights are positive and at most 40 and 8.
+fn conic_quarters(start: i64, step: i64, weight: i64) -> [Real; 2] {
+    let denominator = 3 * weight + 5;
+    [1, 9].map(|end| rq(start * denominator + (3 * weight + end) * step, denominator))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig {
         failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::WithSource(
@@ -264,8 +276,8 @@ proptest! {
         ..ProptestConfig::with_cases(128)
     })]
 
-    /// Equal ordinates give a short. Separated parallel centerlines report their exact
-    /// integer gap even when copper widths bridge it.
+    /// Equal-width traces short when their centerline gap is at most the width.
+    /// Distinct parallel centerlines still have a measurable gap in that case.
     #[test]
     fn horizontal_parallel_gap_matches_integer_coordinate_difference(
         y0 in -100_i16..=100,
@@ -277,11 +289,15 @@ proptest! {
         let second = trace(2, 0, p(0, second_y), p(10, second_y), i64::from(width));
         let report = check_trace_clearance(&first, &second, &r(0), PredicatePolicy::STRICT);
         if gap == 0 {
-            prop_assert_eq!(report.status, ClearanceStatus::NoShortViolation);
+            prop_assert_eq!(&report.status, &ClearanceStatus::NoShortViolation);
         } else {
             prop_assert_eq!(report.axis_gap, Some(r(i64::from(gap))));
             prop_assert_eq!(report.centerline_intersection, Some(SegmentIntersection::Disjoint));
         }
+        prop_assert_eq!(
+            report.status,
+            pad_spacing::spacing(0, 2 * i64::from(gap), 2 * i64::from(width), 0)
+        );
     }
 
     /// At zero requested spacing copper touches or overlaps exactly when twice the axis
@@ -600,10 +616,13 @@ proptest! {
         prop_assert_eq!(arc.end(), &pq(0, 1, radius, d));
         prop_assert_eq!(arc.direction(), ArcDirection::Ccw);
         prop_assert_eq!(route.arcs()[0].width.value(), &rq(i64::from(width), d));
+        prop_assert_eq!(route.arcs()[0].net, NetId(net));
+        prop_assert_eq!(route.arcs()[0].layer, TraceLayer(layer));
     }
 
     /// Three integer path points yield exactly two wires. The middle vertex must be the
-    /// first end and the next start even if vertices repeat.
+    /// first end and the next start even if vertices repeat. Check the exact
+    /// directed segments and their shared routing metadata after import.
     #[test]
     fn specctra_path_wire_generated_points_lower_to_segment_count(
         net in 0_u32..=64,
@@ -629,6 +648,16 @@ proptest! {
         prop_assert_eq!(parsed.traces[0].end_y, i64::from(y1));
         prop_assert_eq!(parsed.traces[1].start_x, i64::from(x1));
         prop_assert_eq!(parsed.traces[1].start_y, i64::from(y1));
+        let d = i64::try_from(grid_denominator).unwrap();
+        let vertices = [(x0, y0), (x1, y1), (x2, y2)]
+            .map(|(x, y)| pq(i64::from(x), d, i64::from(y), d));
+        for (wire, ends) in route.traces().iter().zip(vertices.windows(2)) {
+            prop_assert_eq!(wire.net(), NetId(net));
+            prop_assert_eq!(wire.layer(), TraceLayer(layer));
+            prop_assert_eq!(wire.swept().width(), &rq(i64::from(width), d));
+            prop_assert_eq!(wire.swept().centerline().start(), &ends[0]);
+            prop_assert_eq!(wire.swept().centerline().end(), &ends[1]);
+        }
     }
 
     /// Round-trip a plated via with an ordered layer span, including a single layer.
@@ -762,6 +791,7 @@ proptest! {
         };
         prop_assert_eq!(&exact.keepout, &MeanderKeepout::Rectangular(bounds));
         prop_assert_eq!(import_specctra_keepout_record(&exact), exact.keepout);
+        prop_assert_eq!(exact.layer, Some(TraceLayer(2)));
     }
 
     /// Store a positive rectangle as four ordered polygon vertices. Retain their order
@@ -797,6 +827,7 @@ proptest! {
         ];
         prop_assert_eq!(&exact.keepout, &MeanderKeepout::OrthogonalPolygon { vertices });
         prop_assert_eq!(import_specctra_keepout_record(&exact), exact.keepout);
+        prop_assert_eq!(exact.layer, Some(TraceLayer(2)));
     }
 
     /// Vary net and layer scope independently. Width and clearance must reduce to the
@@ -876,6 +907,11 @@ proptest! {
             report.all_widths_certified(),
             expected_status == SpecctraRouteRuleWidthStatus::Certified
         );
+        let item = &report.items()[0];
+        let d = i64::from(denominator);
+        prop_assert_eq!(item.selected_rule_indices.as_slice(), &[0]);
+        prop_assert_eq!(&item.effective_width, &Some(rq(i64::from(rule_width), d)));
+        prop_assert_eq!(&item.effective_clearance, &Some(rq(i64::from(clearance), d)));
     }
 
     /// Use twice the centerline gap to distinguish copper contact, insufficient spacing
@@ -936,6 +972,15 @@ proptest! {
         prop_assert_eq!(
             report.all_clearances_certified(),
             expected_status == SpecctraRouteRuleTraceClearanceStatus::CertifiedClear
+        );
+        prop_assert!(report.widths().all_widths_certified());
+        let pair = &report.pairs()[0];
+        prop_assert_eq!((pair.first_index, pair.second_index), (0, 1));
+        prop_assert_eq!(
+            &pair.clearance_report.as_ref().unwrap().status,
+            &pad_spacing::spacing(
+                0, doubled_gap, i64::from(first_width + second_width), i64::from(clearance),
+            )
         );
     }
 
@@ -1228,7 +1273,8 @@ proptest! {
     }
 
     /// Reject a collapsed last ring. Otherwise each square closes in four sides and a
-    /// two-leg link joins successive minimum corners.
+    /// horizontal then vertical link joins successive minimum corners. Check
+    /// all four directed edges against the inset computed from the step.
     #[test]
     fn rectangular_pocket_link_graph_generated_square_links_preserve_ring_chain(
         size in 8_i16..=100,
@@ -1282,12 +1328,26 @@ proptest! {
                 sides[3].segment.end(),
                 &ring.min
             );
+            let lo = 1 + ring.index as i64 * stepover;
+            let hi = size - lo;
+            let corners = [p(lo, lo), p(hi, lo), p(hi, hi), p(lo, hi), p(lo, lo)];
+            for (edge, ends) in sides.iter().zip(corners.windows(2)) {
+                prop_assert_eq!(edge.ring_index, ring.index);
+                prop_assert_eq!(edge.segment.start(), &ends[0]);
+                prop_assert_eq!(edge.segment.end(), &ends[1]);
+            }
         }
         for (index, pair) in graph.rings.windows(2).enumerate() {
             let first = &graph.links[index * 2];
             let second = &graph.links[index * 2 + 1];
             prop_assert_eq!(first.segment.start(), &pair[0].min);
             prop_assert_eq!(first.segment.end(), second.segment.start());
+            let lo = 1 + index as i64 * stepover;
+            prop_assert_eq!(first.segment.end(), &p(lo + stepover, lo));
+            for (leg, link) in [first, second].into_iter().enumerate() {
+                prop_assert_eq!((link.from_ring, link.to_ring), (index, index + 1));
+                prop_assert_eq!(link.leg_index, leg);
+            }
             prop_assert_eq!(second.segment.end(), &pair[1].min);
         }
     }
@@ -1329,7 +1389,8 @@ proptest! {
     }
 
     /// The generated height always fits a first bead. Check that every connector joins
-    /// the indexed deposition endpoints in sequence.
+    /// the indexed deposition endpoints in sequence and that the traversal
+    /// alternates across the full width at the specified pitch.
     #[test]
     fn rectangular_serpentine_infill_graph_generated_links_are_endpoint_continuous(
         height in 2_i16..=100,
@@ -1370,6 +1431,13 @@ proptest! {
                 link.connector.end(),
                 graph.deposition_segments[index + 1].start()
             );
+        }
+        prop_assert_eq!(graph.beads.len(), report.beads.len());
+        for (index, segment) in graph.deposition_segments.iter().enumerate() {
+            let y = 1 + index as i64 * spacing;
+            let x = if index % 2 == 0 { 0 } else { 10 };
+            prop_assert_eq!(segment.start(), &p(x, y));
+            prop_assert_eq!(segment.end(), &p(10 - x, y));
         }
     }
 
@@ -1476,7 +1544,8 @@ proptest! {
     }
 
     /// Cut off the right and upper strips in sequence. Verify the remaining lower-left
-    /// rectangle, both area totals and each stage certificate.
+    /// rectangle, the intermediate full-height strip, both area totals and each
+    /// stage certificate.
     #[test]
     fn rectangular_rest_material_generated_cross_cuts_conserve_exact_area(
         width in 2_i16..=80,
@@ -1517,6 +1586,16 @@ proptest! {
             prop_assert!(stage.area_certification().all_satisfied());
             prop_assert_eq!(stage.cuts().len(), stage.before().len());
         }
+        prop_assert_eq!(graph.stages().len(), 2);
+        let first = &graph.stages()[0];
+        let second = &graph.stages()[1];
+        prop_assert_eq!((first.cutter_index(), second.cutter_index()), (0, 1));
+        prop_assert_eq!(first.before(), std::slice::from_ref(graph.stock()));
+        prop_assert_eq!(first.after().len(), 1);
+        prop_assert_eq!(first.after()[0].min(), &p(0, 0));
+        prop_assert_eq!(first.after()[0].max(), &p(vertical_x, height));
+        prop_assert_eq!(second.before(), first.after());
+        prop_assert_eq!(second.after(), graph.remaining());
     }
 
     /// A horizontal left offset preserves length and endpoint abscissas. Traversal
@@ -1555,6 +1634,10 @@ proptest! {
         prop_assert_eq!(
             offset.segment.end().x.clone() - segment.end().x.clone(),
             Real::zero()
+        );
+        prop_assert_eq!(
+            offset.segment.axis_length(PredicatePolicy::STRICT),
+            Some(r(i64::from((x1 - x0).abs())))
         );
     }
 
@@ -1818,7 +1901,8 @@ proptest! {
     }
 
     /// Replay both caller ceilings after planning one span and check that each selected
-    /// boundary feed stays within its respective limit.
+    /// boundary feed reaches the smaller of its own cap and the speed reachable
+    /// from the opposite cap. Compare squared speeds to avoid approximating roots.
     #[test]
     fn lookahead_planner_generated_single_spans_replay_every_limit(
         length in 1_i16..=50,
@@ -1863,6 +1947,12 @@ proptest! {
             ).value(),
             Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
         ));
+        let entry = i64::from(entry_limit.min(max_feed)).pow(2);
+        let exit = i64::from(exit_limit.min(max_feed)).pow(2);
+        let budget = 2 * i64::from(acceleration) * i64::from(length);
+        let schedule = &planned.schedule;
+        prop_assert_eq!(&schedule.entry_feed * &schedule.entry_feed, r(entry.min(exit + budget)));
+        prop_assert_eq!(&schedule.exit_feed * &schedule.exit_feed, r(exit.min(entry + budget)));
     }
 
     /// Generate even durations and constant positive acceleration. Integrate velocity to
@@ -1909,7 +1999,6 @@ proptest! {
         let acceleration = i64::from(acceleration);
         let time = i64::from(time);
         let total_length = acceleration * time * time;
-        let mid_feed = acceleration * time / 2;
         let end_feed = acceleration * time;
         let route = vec![FeedPathElement::Line(strict_segment!(p(0, 0), p(total_length, 0)))];
         let phases = vec![vec![
@@ -1937,7 +2026,7 @@ proptest! {
         let report = certify_multi_phase_jerk_ramp_feed_schedule(
             &route,
             &phases,
-            r(end_feed.max(mid_feed)),
+            r(end_feed),
             r(acceleration),
             r(acceleration),
             PredicatePolicy::STRICT,
@@ -1945,6 +2034,14 @@ proptest! {
 
         prop_assert_eq!(report.elements[0].route_length.clone(), r(total_length));
         prop_assert!(report.all_satisfied());
+        let retained = &report.elements[0].phases;
+        prop_assert_eq!(retained.len(), 2);
+        for (row, proposed) in retained.iter().zip(&phases[0]) {
+            prop_assert_eq!(&row.proposal, proposed);
+        }
+        let mid_feed = rq(end_feed, 2);
+        prop_assert_eq!(&retained[0].proposal.ramp.end_feed, &mid_feed);
+        prop_assert_eq!(&retained[1].proposal.ramp.start_feed, &mid_feed);
     }
 
     /// Allow up to 32 halvings on one span. Neither boundary may increase and a
@@ -2003,6 +2100,7 @@ proptest! {
 
     /// Choose length as the sum of boundary feeds times one phase duration. Recover two
     /// such phases with zero outer accelerations whenever either feed is positive.
+    /// Check the integrated distances and the shared velocity and acceleration.
     #[test]
     fn monotonic_jerk_planner_generated_boundaries_replay_exactly(
         start_feed in 0_i16..=20,
@@ -2035,6 +2133,16 @@ proptest! {
         prop_assert_eq!(planned.phases[0].ramp.traversal_time.clone(), r(phase_time));
         prop_assert_eq!(planned.phases[1].ramp.traversal_time.clone(), r(phase_time));
         prop_assert!(planned.all_satisfied());
+        let shared_feed = rq(start_feed + end_feed, 2);
+        let shared_acceleration = rq(end_feed - start_feed, phase_time);
+        let first = &planned.phases[0];
+        let second = &planned.phases[1];
+        prop_assert_eq!(&first.ramp.end_feed, &shared_feed);
+        prop_assert_eq!(&second.ramp.start_feed, &shared_feed);
+        prop_assert_eq!(&first.ramp.end_acceleration, &shared_acceleration);
+        prop_assert_eq!(&second.ramp.start_acceleration, &shared_acceleration);
+        prop_assert_eq!(&first.path_length, &rq((5 * start_feed + end_feed) * phase_time, 6));
+        prop_assert_eq!(&second.path_length, &rq((start_feed + 5 * end_feed) * phase_time, 6));
     }
 
     /// Duplicate the linear generator endpoints. At a sixteenth-grid parameter the cubic
@@ -2159,7 +2267,8 @@ proptest! {
     }
 
     /// For either starting side, alternating detours preserve the requested extension
-    /// and use three legs per bump unless the extension vanishes.
+    /// and use three legs per bump unless the extension vanishes. Verify every
+    /// directed leg against its rational window and signed height.
     #[test]
     fn alternating_detour_meander_generated_length_is_baseline_plus_extra(
         length in 1_i16..=200,
@@ -2195,6 +2304,26 @@ proptest! {
             prop_assert_eq!(meander.segments.len(), 1);
         } else {
             prop_assert_eq!(meander.segments.len(), bump_count as usize * 3);
+        }
+        if extra > 0 {
+            let count = i64::try_from(bump_count).unwrap();
+            let (bumps, remainder) = meander.segments.as_chunks::<3>();
+            prop_assert!(remainder.is_empty());
+            for (i, legs) in bumps.iter().enumerate() {
+                let index = i as i64;
+                let sign = if starts_left == (i % 2 == 0) { 1 } else { -1 };
+                let height = sign * i64::from(extra);
+                let left = index * i64::from(length);
+                let right = left + i64::from(length);
+                let corners = [
+                    pq(left, count, 0, 1), pq(left, count, height, 2 * count),
+                    pq(right, count, height, 2 * count), pq(right, count, 0, 1),
+                ];
+                for (leg, ends) in legs.iter().zip(corners.windows(2)) {
+                    prop_assert_eq!(leg.start(), &ends[0]);
+                    prop_assert_eq!(leg.end(), &ends[1]);
+                }
+            }
         }
     }
 
@@ -2358,7 +2487,7 @@ proptest! {
     }
 
     /// A right offset of an east-to-north turn adds the nonnegative distance to the radius
-    /// while preserving center and sweep.
+    /// while preserving center and sweep. Offset back to the original arc.
     #[test]
     fn cardinal_arc_outward_offset_preserves_generated_quarter_turns(
         cx in -100_i16..=100,
@@ -2384,6 +2513,14 @@ proptest! {
         prop_assert_eq!(offset.arc.facts().quarter_turns, arc.facts().quarter_turns);
         prop_assert_eq!(offset.arc.radius(), &r(i64::from(radius) + i64::from(distance)));
         prop_assert_eq!(offset.arc.center(), arc.center());
+        let radius = i64::from(radius + distance);
+        prop_assert_eq!(offset.arc.start(), p(i64::from(cx) + radius, i64::from(cy)));
+        prop_assert_eq!(offset.arc.end(), p(i64::from(cx), i64::from(cy) + radius));
+        prop_assert_eq!(offset.arc.direction(), ArcDirection::Ccw);
+        let restored = offset_cardinal_arc(
+            &offset.arc, r(i64::from(distance)), OffsetSide::Left, PredicatePolicy::STRICT,
+        ).unwrap();
+        prop_assert_eq!(restored.arc, arc);
     }
 
     /// Orthogonal scaled 3–4–5 vectors on a translated circle give a quarter turn. Its
@@ -3434,7 +3571,8 @@ proptest! {
     }
 
     /// Positive half-lengths place the generated integer crossing inside both segments.
-    /// Each source must split into exactly two spans.
+    /// Each source must split at one half into two consecutive spans. Check the
+    /// original source, parameter evidence and directed ends of all four pieces.
     #[test]
     fn line_arrangement_generated_axis_crossings_split_both_segments(
         x in -50_i16..=50,
@@ -3462,6 +3600,24 @@ proptest! {
         prop_assert_eq!(report.breakpoints[0].len(), 3);
         prop_assert_eq!(report.breakpoints[1].len(), 3);
         prop_assert_eq!(report.fragments.len(), 4);
+        let center = p(x, y);
+        for (source, endpoints) in [
+            [p(x - horizontal_half, y), center.clone(), p(x + horizontal_half, y)],
+            [p(x, y - vertical_half), center, p(x, y + vertical_half)],
+        ].into_iter().enumerate() {
+            let cuts = &report.breakpoints[source];
+            let half = [horizontal_half, vertical_half][source];
+            prop_assert_eq!(&cuts[1].parameter_numerator, &r(2 * half * half));
+            prop_assert_eq!(&cuts[1].parameter_denominator, &r(4 * half * half));
+            for (index, ends) in endpoints.windows(2).enumerate() {
+                let part = &report.fragments[2 * source + index];
+                prop_assert_eq!(part.source_segment, source);
+                prop_assert_eq!(&part.start, &cuts[index]);
+                prop_assert_eq!(&part.end, &cuts[index + 1]);
+                prop_assert_eq!(part.segment.start(), &ends[0]);
+                prop_assert_eq!(part.segment.end(), &ends[1]);
+            }
+        }
     }
 
     /// The second interval starts strictly inside the first and extends right. The common
@@ -3496,7 +3652,8 @@ proptest! {
     }
 
     /// A padded horizontal diameter gives two distinct cuts for every generated positive
-    /// radius. One is already the full turn’s seam.
+    /// radius. Starting at the eastern seam, the two counterclockwise halves
+    /// traverse the upper and lower semicircles in that order.
     #[test]
     fn line_arc_arrangement_generated_full_circle_axis_secants_split_line(
         cx in -50_i16..=50,
@@ -3533,10 +3690,22 @@ proptest! {
         prop_assert!(report.line_breakpoints[0].iter().any(|breakpoint| breakpoint.point == p(cx + radius, cy)));
         prop_assert!(report.arc_breakpoints[0].iter().any(|breakpoint| breakpoint.point == p(cx - radius, cy)));
         prop_assert!(report.arc_breakpoints[0].iter().any(|breakpoint| breakpoint.point == p(cx + radius, cy)));
+        let east = p(cx + radius, cy);
+        let west = p(cx - radius, cy);
+        let halves = [(&east, &west), (&west, &east)];
+        for (piece, (start, end)) in report.arc_fragments.iter().zip(halves) {
+            prop_assert_eq!(piece.source_arc, 0);
+            prop_assert_eq!(piece.arc.start(), start);
+            prop_assert_eq!(piece.arc.end(), end);
+            prop_assert_eq!(piece.arc.center(), &p(cx, cy));
+            prop_assert_eq!(piece.arc.direction(), ArcDirection::Ccw);
+            prop_assert_eq!(piece.arc.facts().sweep_class, ExplicitArcSweepClass::HalfTurn);
+        }
     }
 
-    /// The shared split point must equal direct evaluation between the original
-    /// endpoints.
+    /// Check each quadratic restriction at both ends and its midpoint. Evaluate
+    /// the original Bernstein polynomial on the corresponding twentieth grid
+    /// with integer numerators, independent of the subdivision implementation.
     #[test]
     fn quadratic_bezier_arrangement_generated_split_preserves_endpoints(
         x0 in -50_i16..=50,
@@ -3560,6 +3729,23 @@ proptest! {
         prop_assert_eq!(report.fragments[0].curve.end(), &curve.eval(parameter));
         prop_assert_eq!(report.fragments[1].curve.start(), &curve.eval(parameter));
         prop_assert_eq!(report.fragments[1].curve.end(), curve.end());
+        prop_assert_eq!(report.fragments[0].end.parameter, parameter);
+        prop_assert_eq!(report.fragments[1].start.parameter, parameter);
+        for (part, (lo, hi)) in report.fragments.iter().zip([(0, numerator), (numerator, 10)]) {
+            prop_assert_eq!(part.source, 0);
+            prop_assert_eq!(part.start.parameter.to_real(), rq(lo, 10));
+            prop_assert_eq!(part.end.parameter.to_real(), rq(hi, 10));
+            for i in 0..=2 {
+                let t = (2 - i) * lo + i * hi;
+                let u = 20 - t;
+                let coordinate = |values: [i16; 3]| {
+                    let [a, b, c] = values.map(i64::from);
+                    rq(a * u * u + 2 * b * u * t + c * t * t, 20_i64.pow(2))
+                };
+                let expected = Point2::new(coordinate([x0, x1, x2]), coordinate([y0, y1, y2]));
+                prop_assert_eq!(part.curve.eval(BezierParameter::new(i, 2).unwrap()), expected);
+            }
+        }
     }
 
     /// Scaling the arch preserves both chord endpoints and their source parameters.
@@ -3845,8 +4031,11 @@ proptest! {
         prop_assert_eq!(report.cubic_fragments.len(), 2);
     }
 
-    /// A slope-one line through a chosen point of (t, t³) may meet it again. Require an
-    /// in-domain root with both coordinate images and a retained arrangement breakpoint.
+    /// For a = n/10 the diagonal meets (t, t³) where
+    /// (t − a)(t² + at + a² − 1) vanishes. The quadratic has one negative root
+    /// and one in (0, 1). Its discriminant (400 − 3n²)/100 is never a square
+    /// for these nine tenths. Check both visits and their order on both sources.
+    /// Only the rational visit supplies a native cut, so face walks must wait.
     #[test]
     fn line_cubic_bezier_generated_general_true_cubic_support_roots_are_retained(
         numerator in 1_i64..=9,
@@ -3894,6 +4083,84 @@ proptest! {
                     == AlgebraicRootPolynomialImageStatus::Transformed
         });
         prop_assert!(has_retained_breakpoint);
+
+        use hyperpath::LineCubicBezierAlgebraicBreakpointSequenceSource as Source;
+        use represented_roots::{assert_selects, assert_selects_root_of, sqrt};
+        let n = numerator;
+        let radical = sqrt(400 - 3 * n * n);
+        let negative = (r(-n) - &radical) * rq(1, 20);
+        let positive = (r(-n) + radical) * rq(1, 20);
+        let factor = [n * n - 100, 10 * n, 100];
+        // On the line y = t + b/1000. Substitute t = y - b/1000 into
+        // the quadratic factor and clear denominators for the ordinate.
+        let b = n.pow(3) - 100 * n;
+        let y_factor = [
+            b * b - 100 * n * b + 10_000 * (n * n - 100),
+            100_000 * n - 2_000 * b,
+            1_000_000,
+        ];
+        let roots = &report.algebraic_support_roots;
+        prop_assert_eq!(roots.len(), 3);
+        assert_selects_root_of(&roots[0].parameter, &negative, &factor);
+        prop_assert_eq!(
+            roots[0].parameter_domain, LineCubicAlgebraicRootDomain::OutsideUnitInterval
+        );
+        prop_assert_eq!(
+            roots[0].point_image.segment_domain, LineCubicAlgebraicPointDomain::OutsideSegmentBounds
+        );
+
+        // The two positive roots exchange order at the minimum of t³ − t.
+        let rational_index = usize::from(3 * n * n > 100);
+        prop_assert_eq!(arrangement.algebraic_breakpoints.len(), 2);
+        for (i, cut) in arrangement.algebraic_breakpoints.iter().enumerate() {
+            let root = &roots[i + 1];
+            prop_assert_eq!(
+                root.parameter_domain, LineCubicAlgebraicRootDomain::InsideUnitInterval
+            );
+            prop_assert_eq!(
+                root.point_image.segment_domain, LineCubicAlgebraicPointDomain::InsideSegmentBounds
+            );
+            prop_assert_eq!(&cut.cubic_parameter, &root.parameter);
+            prop_assert_eq!(&cut.point_image, &root.point_image);
+            let ordinate = cut.point_image.y.representation.as_ref().unwrap();
+            if i == rational_index {
+                assert_selects(ordinate, &rq(n.pow(3), 1000));
+            } else {
+                assert_selects_root_of(ordinate, &(&positive + rq(b, 1000)), &y_factor);
+            }
+            for selection in [
+                &cut.cubic_parameter,
+                cut.point_image.x.representation.as_ref().unwrap(),
+                cut.line_parameter.representation.as_ref().unwrap(),
+            ] {
+                if i == rational_index {
+                    assert_selects(selection, &parameter);
+                } else {
+                    assert_selects_root_of(selection, &positive, &factor);
+                }
+            }
+        }
+        let sequences = &arrangement.algebraic_breakpoint_sequences;
+        prop_assert_eq!(sequences.len(), 2);
+        for source in [Source::Curve(0), Source::Line(0)] {
+            let sequence = sequences.iter().find(|row| row.source == source).unwrap();
+            prop_assert_eq!(
+                sequence.class, LineCubicBezierAlgebraicBreakpointSequenceClass::Ordered
+            );
+            prop_assert_eq!(sequence.breakpoints.as_slice(), &[0, 1]);
+            prop_assert!(sequence.blockers.is_empty());
+        }
+        let promotions = &arrangement.exact_algebraic_breakpoint_promotions;
+        prop_assert_eq!(promotions.len(), 1);
+        prop_assert_eq!(promotions[0].algebraic_breakpoint, rational_index);
+        prop_assert_eq!(&promotions[0].point, &pq(n, 10, n.pow(3), 1000));
+        let graph = &arrangement.cell_graph;
+        prop_assert_eq!(graph.edges.len(), 4);
+        prop_assert_eq!(graph.half_edges.len(), 8);
+        prop_assert!(graph.half_edges.iter().all(|edge| edge.next.is_none()));
+        prop_assert!(graph.faces.is_empty());
+        prop_assert!(graph.unresolved_walks.is_empty());
+        prop_assert!(graph.loop_roles.is_empty());
     }
 
     /// Put a shorter integer segment inside an elevated cubic line. Truncate both
@@ -4018,7 +4285,7 @@ proptest! {
     }
 
     /// Recover the two quarter cuts of a horizontal weighted conic from their images.
-    /// The intervening segment stays whole.
+    /// Check both coordinates from the integer weights. The intervening segment stays whole.
     #[test]
     fn line_rational_quadratic_bezier_arrangement_generated_monotone_overlaps_split(
         x0 in -20_i16..=20,
@@ -4036,6 +4303,9 @@ proptest! {
         ).unwrap();
         let left = conic.eval(BezierParameter::new(1, 4).unwrap()).unwrap();
         let right = conic.eval(BezierParameter::new(3, 4).unwrap()).unwrap();
+        let [lo, hi] = conic_quarters(start_x, width, weight);
+        prop_assert_eq!(&left, &Point2::new(lo, r(0)));
+        prop_assert_eq!(&right, &Point2::new(hi, r(0)));
         let line = strict_segment!(left, right);
 
         let report = arrange_line_segments_with_rational_quadratic_beziers(
@@ -4072,6 +4342,9 @@ proptest! {
         ).unwrap();
         let left = conic.eval(BezierParameter::new(1, 4).unwrap()).unwrap();
         let right = conic.eval(BezierParameter::new(3, 4).unwrap()).unwrap();
+        let [lo, hi] = conic_quarters(start, width, weight);
+        prop_assert_eq!(&left, &Point2::new(lo.clone(), lo));
+        prop_assert_eq!(&right, &Point2::new(hi.clone(), hi));
         let line = strict_segment!(left, right);
 
         let legacy_report = intersect_axis_aligned_line_rational_quadratic_bezier(
@@ -4098,7 +4371,8 @@ proptest! {
 
     /// A returning conic visits the near boundary twice and the far boundary at its
     /// apex. Require three ordered curve visits, a blocked line tie and just the
-    /// midpoint promotion.
+    /// midpoint promotion. The near visits solve 8t² − 8t + 1 = 0 and map
+    /// to the same line endpoint on opposite sides of the apex.
     #[test]
     fn line_rational_quadratic_bezier_arrangement_generated_nonmonotone_overlaps_retain_evidence(
         x0 in -20_i16..=20,
@@ -4191,10 +4465,32 @@ proptest! {
         prop_assert_eq!(report.exact_algebraic_breakpoint_promotions[0].parameter.clone(), rq(1, 2));
         prop_assert_eq!(report.conic_breakpoints[0].len(), 3);
         prop_assert_eq!(report.conic_breakpoints[0][1].parameter.clone(), rq(1, 2));
+        let source = LineRationalQuadraticBezierAlgebraicBreakpointSequenceSource::Curve(0);
+        let visits = report.algebraic_breakpoint_sequences.iter()
+            .find(|row| row.source == source)
+            .unwrap();
+        prop_assert_eq!(visits.breakpoints.len(), 3);
+        for (i, &index) in visits.breakpoints.iter().enumerate() {
+            let cut = &report.algebraic_breakpoints[index];
+            if i == 1 {
+                represented_roots::assert_selects(&cut.conic_parameter, &rq(1, 2));
+                prop_assert_eq!(&cut.line_parameter, &r(1));
+                prop_assert_eq!(&cut.point, &pq(2 * start_x + width, 2, 0, 1));
+            } else {
+                let delta = represented_roots::sqrt(2) * rq(1, 4);
+                let expected = if i == 0 { rq(1, 2) - delta } else { rq(1, 2) + delta };
+                represented_roots::assert_selects_root_of(
+                    &cut.conic_parameter, &expected, &[1, -8, 8],
+                );
+                prop_assert_eq!(&cut.line_parameter, &r(0));
+                prop_assert_eq!(&cut.point, &pq(4 * start_x + width, 4, 0, 1));
+            }
+        }
     }
 
-    /// Cut a cubic with arbitrary small integer controls at an interior tenth. Both
-    /// sides must meet at the evaluated point and preserve the two outer endpoints.
+    /// Split at a tenth and compare both cubics at thirds, including their
+    /// endpoints. Four distinct values determine a polynomial of degree at most
+    /// three. Use the original integer controls and a common denominator of 30³.
     #[test]
     fn cubic_bezier_arrangement_generated_split_preserves_endpoints(
         x0 in -20_i16..=20,
@@ -4221,6 +4517,26 @@ proptest! {
         prop_assert_eq!(report.fragments[0].curve.end(), &curve.eval(parameter));
         prop_assert_eq!(report.fragments[1].curve.start(), &curve.eval(parameter));
         prop_assert_eq!(report.fragments[1].curve.end(), curve.end());
+        prop_assert_eq!(report.fragments[0].end.parameter, parameter);
+        prop_assert_eq!(report.fragments[1].start.parameter, parameter);
+        for (part, (lo, hi)) in report.fragments.iter().zip([(0, numerator), (numerator, 10)]) {
+            prop_assert_eq!(part.source, 0);
+            prop_assert_eq!(part.start.parameter.to_real(), rq(lo, 10));
+            prop_assert_eq!(part.end.parameter.to_real(), rq(hi, 10));
+            for i in 0..=3 {
+                let t = (3 - i) * lo + i * hi;
+                let u = 30 - t;
+                let coordinate = |values: [i16; 4]| {
+                    let [a, b, c, d] = values.map(i64::from);
+                    let sum = a * u.pow(3) + 3 * b * u * u * t + 3 * c * u * t * t + d * t.pow(3);
+                    rq(sum, 30_i64.pow(3))
+                };
+                let expected = Point2::new(
+                    coordinate([x0, x1, x2, x3]), coordinate([y0, y1, y2, y3]),
+                );
+                prop_assert_eq!(part.curve.eval(BezierParameter::new(i, 3).unwrap()), expected);
+            }
+        }
     }
 
     /// Converting an integer segment to a tangent span preserves endpoint order and the
@@ -4339,10 +4655,13 @@ proptest! {
 
         prop_assert!(report.all_g1_continuous());
         prop_assert_eq!(report.first_non_g1_join(), None);
+        prop_assert_eq!(report.joins.len(), 1);
+        prop_assert_eq!(report.joins[0].class, TangentJoinClass::G1Continuous);
     }
 
     /// Replay a single shared endpoint and proportional tangents through the chain
-    /// solver. Require success with no uncertified join.
+    /// solver. The position and cross residuals vanish. The final strict lower
+    /// bound stores the negative of the dot product.
     #[test]
     fn g1_chain_certifies_generated_two_span_g1_join(
         x in -20_i16..=20,
@@ -4376,5 +4695,13 @@ proptest! {
 
         prop_assert!(report.all_certified());
         prop_assert_eq!(report.first_uncertified_join(), None);
+        prop_assert_eq!(report.joins.len(), 1);
+        let rows = &report.joins[0].rows;
+        let norm = i64::from(tx).pow(2) + i64::from(ty).pow(2);
+        let residuals = [0, 0, 0, -i64::from(scale) * norm];
+        prop_assert_eq!(rows.len(), residuals.len());
+        for (row, expected) in rows.iter().zip(residuals) {
+            prop_assert_eq!(&row.signed_residual, &Some(r(expected)));
+        }
     }
 }

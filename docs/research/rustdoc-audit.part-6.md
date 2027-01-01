@@ -25403,3 +25403,133 @@ digest `dcb4a550b8695e04d5d53e00d7c274ae9afeef111c41a0ca6652d45edbd2d392`).
 - Whole-file SHA-256 `crates/hyperpath/tests/pcb_clearance_certainty.rs` `badb71f53eae4cb75e63a0c42329743958ba380a2507a6133ed2dc74ec737d4b`
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_route_rule_audit.rs` `a075ecbdeead7f731c015de8e4f12eddbc6325fbd4af4cb2bb606952263ef691`
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_trace_rule_clearance.rs` `de7095d5e926fc421c1802ebc5ce0cbee71d19d618aafc343960dc9ddbb57f16`
+
+## Generated path properties (31 December 2026)
+
+Reviewed all 4,380 lines of `crates/hyperpath/tests/path_primitives.rs`
+at `d1404656c` and the changes through the 4,707-line result. The test
+crate owns the signed grid fixtures, strict constructors, property
+domains, replay configuration and expectations. Checked the production
+restrictions, algebraic promotions, native incidence, placement, feed
+and solver reports consumed by the changed tests. Applied P9 and
+P35–P37. No library source, dependency, runtime dispatch or API change.
+
+### Missing checks and counterexamples
+
+Injected eight independent errors in disposable copies of the test
+program. Each original test accepted its corrupted result. Each final
+test reported an assertion failure with the same seed and corruption.
+No corruption ran against the working tree.
+
+| Injected error | Independent check |
+| --- | --- |
+| Return a short for separated traces | Compare doubled centerline separation with the two diameters |
+| Exchange the middle edges of a square pocket | Derive all four directed sides and the elbow from the step and index |
+| Always start alternating bumps on the left | Compute each window and signed height from length, extension, count and requested side |
+| Drop the second diagonal cubic contact | Require both selected parameters and both source sequences |
+| Replace the left quadratic's control | Check each restriction at both ends and its midpoint |
+| Replace both inner controls of the left cubic | Check each restriction at local parameters 0, 1/3, 2/3 and 1 |
+| Attribute the first crossing fragment to source 99 | Trace all four pieces to their source, cuts, parameter evidence and directed endpoints |
+| Swap the two semicircles | Traverse the counterclockwise halves from the original eastern seam |
+
+The polynomial checks evaluate the original integer Bernstein
+coefficients at mapped parameters with denominators 20 and 30.
+The number of distinct checks exceeds the degree of the difference
+polynomial on each restriction. An initial check compared the stored
+pair 0/1 with 0/10. The fixture now compares endpoint values and also
+requires the unchanged authored cut pair on both adjacent restrictions.
+Weighted conic checks use quarter weights proportional to (9, 6w, 1)
+and their reversal. A returning conic maps both roots of
+8t² − 8t + 1 to the same line endpoint, with a distinct midpoint
+visit between them.
+
+For a = n/10, n from 1 through 9, the diagonal through (a, a³)
+intersects (t, t³) where (t − a)(t² + at + a² − 1) vanishes.
+The negative root lies outside both domains. The two positive roots
+exchange order across 3a² = 1. Verified the selected curve and line
+parameters and coordinate images with the shared Hypersolve oracle.
+A separate caller enumerated all nine inputs under both policies.
+Both visits survive. Only the rational visit produces a native split.
+The direct class remains unknown and the graph has no successors or
+walks. This checks the current limitation and leaves native completion
+for the irrational visit open.
+
+Also checked exact grid import, rule minima, pair evidence, ring
+and deposition order, both rest-material stages, cardinal offset
+reversal, single-span squared-speed maxima, shared phase states,
+integrated lengths and G1 residuals. The previous integer midpoint
+feed rounded down before taking a maximum with the larger end feed.
+The ceiling is exactly the end feed for all 96 generated acceleration
+and duration combinations. Retained midpoint speeds now have an
+independent half-integer check.
+
+### Scope and replay
+
+Kept the properties together because persistence resolves beside the
+source file. The 115 generators, assumptions, 128-case setting, seed
+bytes, 465 test names and ordinary modules matched. Changed 26 property
+bodies and increased property assertion sites from 491 to 604.
+At RNG seed 72512 the ordered input digests matched per property
+across revisions. Of 16,774 inputs, 14,832 passed and 1,942 were
+filtered by the existing assumptions. The run included every diagonal
+tenth. Three fixed-seed runs and default and all-feature path tests
+passed. The development executable grew from 32,223,008 to 32,405,504
+bytes and its text section from 14,407,991 to 14,523,751. No shipped
+size or throughput claim.
+
+Reviewed both manifests, the fuzz lockfile, both ignore files, the
+property seed, fuzz instructions and eleven binary seeds. Matched
+registry checksums against local archives, path package versions,
+22 binary targets and the retained test inclusions. Checked the
+three-byte schedule header, spans, turns and ceilings, the collapsed
+and stationary cases and the loop and return inputs. The five Bézier
+and six schedule inputs passed native driver replay. No new fuzz
+campaign. All 22 drivers passed locked checks and Clippy.
+
+Passed 878 Hyperpath tests including doctests and 524 selected tests
+each on Rust 1.95 and WASI. Passed formatting, all-target Hyperpath
+Clippy and 15 inventory tests. Replaced the three-leg chunk iterator
+after a Clippy finding and checked for leftover legs. Rustdoc rejected
+stale output directories on the rerun. Regenerated paired outputs
+in fresh directories and verified 859 expanded tests on 29 all-feature
+targets. Rechecked the 465-test listing, all 115 descriptions, six
+helpers, four macros and the crate page under both feature selections.
+The descriptions were rendered separately because ordinary Rustdoc
+omits harness functions. Verified supplementary documentation for the
+68 hidden Eq checks in the test library and two in the path target.
+The library builds passed link checks on 1,400 private and 602 public
+pages, 1,330 field checks and 1,269 private and 1,095 public derived
+method checks.
+
+The repository scan found literal documentation on 105,094 of 107,144
+parsed declarations, inner documentation on 2,047 module declarations
+and three README inclusions. Matched all 1,303 block-local declarations
+and 115 integration hashes. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived results. No upstream run or new finding. Full workflows
+were waived. All 160 Hyperpath Rust sources now match explicit review
+records. Feature and target checks remain scoped to the recorded builds.
+
+Local evidence branch `rustdoc-path-properties-20261231` at
+`13f208f913e7a94a9ae9b4a83b97f44818184140` retains
+`docs/evidence/2026-12-31-path-properties` (140 files, 1,285,131 bytes,
+digest `6c00304654f96a84fe262a4ace724b2e23b0bcc9cfe6b632c6d65e423aa15b9c`).
+
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives.rs` `01fa396d63e1dd8b69bb91002b4e7c27632c853aa106f2be57d48c1780b7244e`
+- Whole-file SHA-256 `crates/hyperpath/.gitignore` `44c92e3a70ad3307b7056871c2bdb096d8bfa9373f5bf06a79bb6324a20ff2fb`
+- Whole-file SHA-256 `crates/hyperpath/Cargo.toml` `0a61bdd18c35f7a0f831ca69f17fa5f13d485256af2c9f2be90bb6903258b712`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives.proptest-regressions` `c37c97a3533e088babbe44442d5ce28297c426b0d3553ab19d23c29d6ae276fc`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/.gitignore` `d21db343d9990904d5258870238e13118ac82593d4ea54a88b3e97c10bf4af29`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/Cargo.toml` `c6e1461dfc1bd0b260c53df8956f6cb3b1c53c1ccd64f28243fa1def683e4a24`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/Cargo.lock` `2d8d9fbad057051fe75d086529f5f7850fa2e3ec91852b4f86c025584f71f568`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/README.md` `182d2adf8abff6ea84cb78dc8a5e8f9458ddb933b3409df206b012cb16d06b44`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/bezier_arrangement/closed_cubic` `747efc53da372d4f3f986d05c2e9a67def3346029426b53dad04d80b9bd9fe69`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/bezier_arrangement/collapsed_line_and_conic` `de47c9b27eb8d300dbb5f2c353e632c393262cf06340c4fa7f1b40c4cbd36f90`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/bezier_arrangement/conic_returns_to_start` `bf30e6c7fff43567a9313c286183c8ca7ff3fc9a82e3c9edddee01b053c1b4e0`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/bezier_arrangement/cubic_prefix_loop` `61271dd0a2943971f5d89f31e045011d57ff7e2d32793187f0f0eb15ee541618`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/bezier_arrangement/stationary_cubic` `967a7b0e817f10946103ba10bb78d87418c2beea41d0e5db02867bf3db8c6424`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/schedule_equivalence/interior_stop` `c81906b5d773167e25ad88aa147f2b2aabc58537eb84da11d731e0c6c6e37d21`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/schedule_equivalence/opposing_bounds` `71acdddc03954a4d3405cf9fd1cb714fe5674b5ce8110b24fea38f130547ed77`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/schedule_equivalence/radius_limited_turn` `68ebdba6872f84f680fdeb05ce8d2ce8486ea944fee82da835654b23cab2cf21`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/schedule_equivalence/rolling_reversal` `91dbfa80ba11ee3ddbf606f5af4f1acb6c83ebc1d0900338064331c771f51ac1`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/schedule_equivalence/single_braking_span` `ed3e99bd7b4d09c96a64558bb788f84e9dcdb01520092a2c5548e50836674bdb`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/seeds/schedule_equivalence/six_mixed_spans` `ae165f3435a404b7f72ff3177f6d46065f9f2bedba5f02e24487799d9e89d28a`
