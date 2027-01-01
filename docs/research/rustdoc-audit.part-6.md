@@ -28184,3 +28184,81 @@ digest `5a90d7c3b972df552924d5d3fb73a39227b9c11caacc05aab0ece69835bfd349`).
 - Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field.rs` `1f635dda36e25b4da19e44559a53dbb16ae25018f4bfc036ddc3c13ca4e0ec68`
 - Whole-file SHA-256 `crates/hypersolve/tests/recursive_quadratic_field_signs.rs` `017ec65d117b9509cf48f56cbc75afc1a40ab2cfcf8517d036ce3dce0297ea09`
 - Whole-file SHA-256 `crates/hypersolve/tests/recursive_quadratic_fields.rs` `3a3b10eb6a0ebefd46820596d8f7b898d47ef8d2c145ce847d3413b7a0bb08c3`
+
+## Quadratic coefficient ownership (1 January 2027)
+
+Hypersolve owns the coefficient domain for polynomial isolation and
+the transport of values between selected towers. P4–P6, P8–P11,
+P18–P20 and P35–P37 apply. Read the embedding suite in full, including
+its independent radical identities, interval bounds, reused generator
+checks, projection, selected roots, malformed correspondences and
+retry paths. Rechecked the field changes against the preceding full
+review, the value arithmetic, shared handles and Hypercurve's recursive
+polynomial and chord callers. The allocator fixture and related sections
+of tensor_sign_storage.rs were reviewed only in part.
+
+All 555 baseline cases passed on a400d7af1. Four new tests failed.
+
+- A context could copy and order another tower's coefficients. Even
+  a foreign zero could supply a constant polynomial to the isolator.
+  The context now checks the declared level before using a coefficient.
+  Binary operations also enforce the right operand's membership through
+  the value operation. Normalization checks the entire row before it
+  can change any handle. Tests cover an ancestor, an isomorphic tower,
+  both policies, successful lift and rebase, and an identically zero
+  report after transport. Rejected signs make zero scalar dispatches.
+- Cancelled maps returned Unsupported for a foreign value or the wrong
+  polynomial rank. Both transports, polynomial mapping and source
+  rebasing now check work before declining a mismatched input. Retrying
+  outside the scope distinguishes missing axes from incompatible values.
+- Cancelling the last witnessed equation copy still yielded a complete
+  tuple. Poll after each axis before accepting it. On a retry with zero
+  or eight bisections the selected positive square root of two keeps its
+  polynomial and exact point, including with a warm refinement cache.
+
+The [development measurements](feature-tradeoffs.md#quadratic-coefficient-ownership-1-january-2027)
+show the extra time on short signs and additions. All five successful
+results and dispatch counts matched the parent. The direct handle
+experiment also matched and would duplicate the field identity match.
+
+Rechecked the geometry domain module, its builders and the scalar
+basis module in full. Variable indices survive conversion to symbols.
+Coincidence gives two affine rows. The tangent dot inequality accepts
+perpendicular and zero vectors. Only the paired cross equation with
+nonzero tangents selects one direction. Checked the degree-32 binomial
+limit, forward differences above it, and active B-spline spans in knot
+coordinates through Hyperbrep's homogeneous surface expansion. The
+geometry and surface suites passed 14 executions across both feature
+configurations, including the degree-80 identities.
+
+The targeted solver runs passed 1,539 executions across two feature
+configurations, unit tests and doctests. All 45 selected Hypercurve
+tests passed. Five instrumented suites passed 552 tests and reached
+225 of 234 executable lines in 13 functions. The uncovered paths
+include invalid private source state and error propagation.
+
+Workspace formatting, focused Clippy with warnings denied, release
+lockfile checks and 115 integration digests passed. Of 107,358 parsed
+declarations, 105,304 had literal documentation, 2,050 used inner
+module prose and four included READMEs. All 1,298 block-local items
+had literal docs. Both stable private builds passed. Nightly checked
+9,787 library items including 1,534 derived members, 2,341 fields
+and 1,674 private and 1,363 public derived method occurrences. The
+2,479 private and 1,097 public pages had no link errors. Verified the
+rendered contracts on both surfaces and the private check's visibility.
+Expanded tests documented 757 unit cases and 710 cases in ten
+integration suites. Raw pages lacked prose for 101 compiler-generated
+Eq checks in the unit build and two in each of four integration
+builds. Separate annotations matched the generated signatures.
+Full CI was waived for this session.
+
+Local evidence branch `rustdoc-axismap-20270101` at
+`98e2e96cf7ae7d5fd7099413abbba62290135e3a` retains
+`docs/evidence/2027-01-01-axismap` (96 files, 311,898 bytes,
+digest `a1905e8558b161fbd603d6f5607808afa426a0ad9780659cb481e4973c36c71d`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field.rs` `74a52ae78774c5f6fc6774105b84bb7f20ce9008d9f8f3b1a83f09cb59e2d6b2`
+- Whole-file SHA-256 `crates/hypersolve/tests/recursive_quadratic_field_embeddings.rs` `4dd105c762c076786ddda13689d1598b2668806672d5e929a7eb803fe17c2d7d`
+- Whole-file SHA-256 `crates/hypersolve/src/domain/mod.rs` `4d8ccb868be014de0f1e864b119d44450a87d34b735efe58262067e7cc711d4c`
+- Whole-file SHA-256 `crates/hypersolve/src/domain/geometry.rs` `b5ed8e55519e8683f4b544bf5449b091e2c5e87e9e2c25f9659489dc4ee71828`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_substitution/basis.rs` `6c65965f3045bd0650cd313e78a58ff118e83d147db53a8320fddbedfd313b5a`

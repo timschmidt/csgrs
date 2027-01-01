@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Quadratic coefficient ownership (1 January 2027)
+
+Keep the [context checks](rustdoc-audit.part-6.md#quadratic-coefficient-ownership-1-january-2027)
+that prevent a zero from a different tower from determining polynomial
+degree. Poll for stopped work before a map can decline a value and
+before returning each copied axis.
+
+The development example ran eight release batches per version on
+logical CPU 17 during local checks. The table gives median milliseconds.
+Each batch reused rank-zero bases with squared speeds two and three.
+The last three rows include reconstruction of the exact scalar result.
+All five debug results and dispatch counts matched the parent.
+
+| Batch | Parent | Revised |
+| --- | ---: | ---: |
+| 10,000 strict signs of one | 4.268 | 4.700 |
+| 10,000 separation queries on two with approximation permitted | 5.020 | 5.426 |
+| 5,000 additions of one and two | 4.510 | 4.832 |
+| 5,000 rebases of one | 5.272 | 5.368 |
+| 1,000 foreign images of two | 10.999 | 10.992 |
+
+The ranges for the first three rows did not overlap. In a second
+comparison, directly matching borrowed handles reduced those medians
+from 4.900, 5.712 and 5.077 to 4.858, 5.474 and 4.944 ms. The parent
+took 4.404, 5.175 and 4.762 ms. Keep the shared `same_field` check
+and revisit a shared borrowing interface at phase close. The retained
+example gained 556 text and eight data bytes and lost 568 BSS bytes.
+These probes establish no heap, shipped size or isolation throughput
+bound.
+
 ### Quadratic sign replay (1 January 2027)
 
 Keep [strict component signs](rustdoc-audit.part-6.md#quadratic-sign-replay-1-january-2027)

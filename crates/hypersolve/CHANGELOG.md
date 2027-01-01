@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Recursive ordered-field queries reject coefficients from other
+  towers, including zeros. Lift an ancestor value or map a foreign
+  value into the context field before using it.
+- Cancelled recursive field maps preserve the work failure even on
+  incompatible inputs. Copying a witnessed source now checks for
+  cancellation before returning the tuple.
 - Preserve the sign of a nested radical when a large outer root
   amplifies a small inner term. Require a certified projected zero
   and strict component signs before choosing the radical branch.

@@ -2351,8 +2351,10 @@ impl RecursiveQuadraticBaseField {
     /// Return one complete tuple of certified brackets. A zero request
     /// reuses available progress. Exact scalar witnesses give point boxes.
     /// A refused table, equation copy or refinement returns its reason.
-    /// Earlier axes may keep completed progress for retry. Scalar internals
-    /// allocate separately. The constructor pairs sources with witnesses.
+    /// Poll for cancellation after each equation copy, including witnessed
+    /// axes that need no bisection. Earlier axes may keep completed progress
+    /// for retry. Scalar internals allocate separately. The constructor pairs
+    /// sources with witnesses.
     pub fn source_box(
         &self,
         refinement_steps: usize,
@@ -2410,6 +2412,7 @@ impl RecursiveQuadraticBaseField {
                     Classification::Uncertain(reason) => return Err(reason),
                 };
             }
+            check_arithmetic_work()?;
             roots.push(root);
         }
         Ok(roots)
@@ -2425,14 +2428,14 @@ fn mapped_coefficient(
     sources: &[AlgebraicRootRepresentation],
     axes: &[usize],
 ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    check_arithmetic_work()?;
     if polynomial.dimensions().len() != axes.len() {
         return Err(UncertaintyReason::Unsupported);
     }
-    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
     let image = dense_tensor_embed_axes(polynomial, sources.len(), axes)
         .ok_or(UncertaintyReason::StorageUnavailable)?;
     let reduced = reduce_source_axes(image, sources, 0)?;
-    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)?;
+    check_arithmetic_work()?;
     Ok(reduced)
 }
 
@@ -2515,11 +2518,13 @@ impl RecursiveQuadraticForeignBaseEmbedding {
     /// An unknown source or a target missing a required generator gives
     /// [`UncertaintyReason::Unsupported`]. Propagate coefficient failures
     /// without publishing a partial value or choosing another generator.
+    /// Check for cancellation before looking up each source level.
     pub fn value(
         &self,
         value: &RecursiveQuadraticValue,
         target_field: &RecursiveQuadraticField,
     ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+        check_arithmetic_work()?;
         match value.data.as_ref() {
             RecursiveQuadraticValueData::Base {
                 field, expression, ..
@@ -2577,6 +2582,9 @@ const BOUNDED_RECURSIVE_REMAINDER_ELIMINATIONS: usize = 10;
 /// Ordered-field polynomial arithmetic over one recursive quadratic tower,
 /// for the shared isolator and remainder engine in [`crate::ordered_field_roots`].
 ///
+/// Every coefficient must belong to the exact level named by [`Self::field`].
+/// Lift ancestor values or explicitly embed foreign values first. Even a zero
+/// from another field gives a field invariant error before degree selection.
 /// Coefficient signs are exact algebraic evidence (they also decide degrees),
 /// so each one is taken in the context's strict pass.
 pub struct RecursiveQuadraticOrderedFieldContext<C> {
@@ -2587,6 +2595,22 @@ pub struct RecursiveQuadraticOrderedFieldContext<C> {
 }
 
 impl<C: SelectedAlgebraContext> RecursiveQuadraticOrderedFieldContext<C> {
+    /// Require the context's coordinates before shortcuts or sign proofs.
+    /// Binary arithmetic also checks the right operand against the left.
+    fn check_coefficient(
+        &self,
+        value: &RecursiveQuadraticValue,
+    ) -> Result<(), RecursiveQuadraticOrderedFieldError<C::Error>> {
+        check_arithmetic_work().map_err(RecursiveQuadraticOrderedFieldError::Uncertain)?;
+        if !self.field.same_field(&value.field()) {
+            return Err(Self::arithmetic_error(
+                UncertaintyReason::Unsupported,
+                "a recursive polynomial coefficient belongs to another field",
+            ));
+        }
+        Ok(())
+    }
+
     /// Distinguish a field mismatch in the isolator from denied work,
     /// storage or a failed strict reduction on aligned operands.
     fn arithmetic_error(
@@ -2621,7 +2645,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         &mut self,
         value: &RecursiveQuadraticValue,
     ) -> Result<RecursiveQuadraticValue, Self::Error> {
-        check_arithmetic_work().map_err(Self::Error::Uncertain)?;
+        self.check_coefficient(value)?;
         Ok(value.clone())
     }
 
@@ -2641,6 +2665,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         left: &RecursiveQuadraticValue,
         right: &RecursiveQuadraticValue,
     ) -> Result<RecursiveQuadraticValue, Self::Error> {
+        self.check_coefficient(left)?;
         left.add(right).map_err(|reason| {
             Self::arithmetic_error(
                 reason,
@@ -2655,6 +2680,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         left: &RecursiveQuadraticValue,
         right: &RecursiveQuadraticValue,
     ) -> Result<RecursiveQuadraticValue, Self::Error> {
+        self.check_coefficient(left)?;
         left.multiply(right).map_err(|reason| {
             Self::arithmetic_error(
                 reason,
@@ -2669,6 +2695,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         value: &RecursiveQuadraticValue,
         scale: &Real,
     ) -> Result<RecursiveQuadraticValue, Self::Error> {
+        self.check_coefficient(value)?;
         value.scale(scale).map_err(|reason| {
             Self::arithmetic_error(
                 reason,
@@ -2682,12 +2709,16 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         &mut self,
         coefficients: &mut [RecursiveQuadraticValue],
     ) -> Result<(), Self::Error> {
+        for value in coefficients.iter() {
+            self.check_coefficient(value)?;
+        }
         RecursiveQuadraticValue::normalize_positive_scale(coefficients)
             .map_err(RecursiveQuadraticOrderedFieldError::Uncertain)
     }
 
     /// Translate a strict tower sign into an ordering, reporting uncertainty as an ordered-field error.
     fn sign(&mut self, value: &RecursiveQuadraticValue) -> Result<std::cmp::Ordering, Self::Error> {
+        self.check_coefficient(value)?;
         match self
             .policy
             .strict_predicate_pass(|| value.sign(&self.policy))
@@ -2716,6 +2747,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         &mut self,
         value: &RecursiveQuadraticValue,
     ) -> Result<Option<std::cmp::Ordering>, Self::Error> {
+        self.check_coefficient(value)?;
         match with_sign_work(|| {
             let order = if value.is_coefficientwise_stored_zero() || value.is_structurally_zero() {
                 Some(std::cmp::Ordering::Equal)
@@ -3317,11 +3349,13 @@ impl RecursiveQuadraticRebase {
     /// Move the four dense terms and any extension coefficients to their
     /// corresponding target level. An unrelated source, missing generator
     /// or incompatible level gives [`UncertaintyReason::Unsupported`].
-    /// Preserve storage, work and strict reduction failures term by term.
+    /// Check for cancellation before matching each level. Preserve storage,
+    /// work and strict reduction failures term by term.
     pub fn value(
         &self,
         value: &RecursiveQuadraticValue,
     ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+        check_arithmetic_work()?;
         match value.data.as_ref() {
             RecursiveQuadraticValueData::Base {
                 field, expression, ..
@@ -3378,6 +3412,7 @@ impl RecursiveQuadraticField {
         sources: Vec<AlgebraicRootRepresentation>,
         axes: Vec<usize>,
     ) -> Classification<Option<(Self, RecursiveQuadraticRebase)>> {
+        decided!(Classification::from(check_arithmetic_work()));
         let base = self.retained_base();
         if axes.len() != base.sources.len() || axes.iter().any(|&axis| axis >= sources.len()) {
             return Classification::Decided(None);

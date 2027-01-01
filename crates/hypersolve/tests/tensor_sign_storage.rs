@@ -11441,3 +11441,35 @@ fn represented_coordinate_dispatch() {
         assert_eq!(trace.path_count("real", "mul", "exact-rational"), products);
     }
 }
+
+/// Interrupt the last witnessed equation copy, both before and after
+/// the refinement cache exists. A retry must return the same selection.
+#[test]
+fn source_box_cancellation_during_witness_copy() {
+    use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
+    let source = sqrt2();
+    let unit = support::constant(1, Real::one());
+    let field = support::decided(RecursiveQuadraticField::base(
+        vec![source.clone()],
+        unit.clone(),
+        unit,
+    ))
+    .unwrap();
+    let base = field.retained_base();
+    let witness = base.source_real_witnesses()[0].as_ref().unwrap();
+    for steps in [0, 8, 8] {
+        cancel_row::<Real>(source.polynomial_coefficients.len(), || {
+            assert_eq!(
+                base.source_box(steps).unwrap_err(),
+                UncertaintyReason::BudgetExhausted
+            );
+        });
+        let roots = base.source_box(steps).unwrap();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(
+            roots[0].polynomial_coefficients,
+            source.polynomial_coefficients
+        );
+        assert_eq!(roots[0].exact_point_witness(), Some(witness));
+    }
+}

@@ -27,7 +27,7 @@ use hypersolve::{
 };
 use support::*;
 
-/// A rank-one base over `x = sqrt2` with constant squared speeds 2 and 3.
+/// Retain the positive square root of two as the sole axis with squared speeds 2 and 3.
 fn sqrt_two_base() -> RecursiveQuadraticField {
     support::decided(RecursiveQuadraticField::base(
         vec![sqrt_two_root()],
@@ -37,7 +37,7 @@ fn sqrt_two_base() -> RecursiveQuadraticField {
     .unwrap()
 }
 
-/// `sqrt_two_base()(sqrt(1 + x))`.
+/// Adjoin the positive square root of one plus the selected axis to the fixture base.
 fn sqrt_two_tower() -> (RecursiveQuadraticField, RecursiveQuadraticField) {
     let base = sqrt_two_base();
     let x = decided(base.retained_root_value(&sqrt_two_root())).unwrap();
@@ -1034,7 +1034,7 @@ fn ordered_field_context_separates_exact_witness_zeros() {
         context.sign_if_separated(&zero).unwrap(),
         Some(Ordering::Equal)
     );
-    // A hidden zero without a witness is not separated cheaply.
+    // The cheap route may certify this cancellation or defer to the complete pass.
     let cube_field = support::decided(RecursiveQuadraticField::base(
         vec![cube_root_two()],
         constant_tensor(1, real(2)),
@@ -1282,4 +1282,142 @@ fn foreign_speed_integrity_keeps_the_target_base() {
         )
         .is_none()
     );
+}
+
+/// Even a constant polynomial must establish membership before an
+/// identically-zero report can be used as a selected-root certificate.
+#[test]
+fn coefficient_owner_is_checked_before_isolation_discards_a_zero() {
+    let field = sqrt_two_base();
+    let foreign = sqrt_two_base();
+    let zero = foreign.constant(real(0)).unwrap();
+    let isolate = |value, context: &mut RecursiveQuadraticOrderedFieldContext<_>| {
+        isolate_ordered_field_polynomial_roots(
+            vec![value],
+            &real(-1),
+            &real(1),
+            OrderedFieldRootIsolationConfig::default(),
+            context,
+        )
+    };
+    let mut context = ordered_context(&field);
+    assert!(matches!(
+        isolate(zero.clone(), &mut context),
+        Err(RecursiveQuadraticOrderedFieldError::Context(
+            TestError::Field(_)
+        ))
+    ));
+    let (_, map) = decided(foreign.rebase(base_arc(&field), vec![0])).unwrap();
+    let mapped = map.value(&zero).unwrap();
+    assert_eq!(
+        isolate(mapped, &mut context).unwrap().status,
+        OrderedFieldRootIsolationStatus::IdenticallyZero
+    );
+}
+
+/// An ancestor and a separately built isomorphic tower both require
+/// transport. Even two compatible operands cannot change the context.
+#[test]
+fn coefficient_owner_is_checked_before_arithmetic_and_signs() {
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+    let tower = Tower::new();
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        let mut context = RecursiveQuadraticOrderedFieldContext {
+            field: tower.first.clone(),
+            policy,
+        };
+        for other in [&tower.base, &Tower::new().first] {
+            let value = other.constant(real(4)).unwrap();
+            let local = context.constant(&real(6)).unwrap();
+            let mut row = [local.clone(), value.clone()];
+            for result in [
+                context.copy_coefficient(&value).map(drop),
+                context.add(&value, &value).map(drop),
+                context.multiply(&value, &value).map(drop),
+                context.scale(&value, &real(0)).map(drop),
+                context.normalize_positive_scale(&mut row),
+                context.sign(&value).map(drop),
+                context.sign_if_separated(&value).map(drop),
+            ] {
+                assert!(matches!(
+                    result,
+                    Err(RecursiveQuadraticOrderedFieldError::Context(
+                        TestError::Field(_)
+                    ))
+                ));
+            }
+            assert!(local.shares_storage(&row[0]));
+            assert!(value.shares_storage(&row[1]));
+            let token = CancellationToken::new();
+            token.cancel();
+            let stopped = with_cancellable_budget(WorkBudget::ZERO, &token, || {
+                assert!(matches!(
+                    context.sign(&value),
+                    Err(RecursiveQuadraticOrderedFieldError::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            });
+            assert!(stopped.result.is_err());
+        }
+        let lifted = tower
+            .first
+            .lift(&tower.base.constant(real(4)).unwrap())
+            .unwrap();
+        assert_eq!(context.sign(&lifted).unwrap(), Ordering::Greater);
+        assert_eq!(context.policy.approximations(), 0);
+    }
+}
+
+/// A cancelled map cannot report a missing coordinate, incompatible
+/// polynomial or unrelated value. An active retry can distinguish them.
+#[test]
+fn map_integrity_stopped_mismatches_are_retryable() {
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+    let source = sqrt_two_base();
+    let target = sqrt_two_base();
+    let (_, map) = decided(source.rebase(base_arc(&target), vec![0])).unwrap();
+    let (_, foreign) = decided(
+        recursive_embed_foreign_field(&source, vec![0], target.clone(), &TestContext::strict())
+            .unwrap(),
+    )
+    .unwrap();
+    let wrong = target.constant(real(1)).unwrap();
+    let scalar = constant_tensor(0, real(1));
+    let attempt = || {
+        [
+            map.value(&wrong).unwrap_err(),
+            foreign.value(&wrong, &target).unwrap_err(),
+            foreign.base_polynomial(&scalar).unwrap_err(),
+        ]
+    };
+    let missing = || source.rebase_over_sources(vec![], vec![0]);
+    let token = CancellationToken::new();
+    token.cancel();
+    let stopped = with_cancellable_budget(WorkBudget::ZERO, &token, || {
+        assert_eq!(attempt(), [UncertaintyReason::BudgetExhausted; 3]);
+        assert!(matches!(
+            missing(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        ));
+    });
+    assert!(stopped.result.is_err());
+    assert_eq!(attempt(), [UncertaintyReason::Unsupported; 3]);
+    assert!(decided(missing()).is_none());
+}
+
+/// A rejected owner must reach neither an interval filter nor a scalar
+/// sign proof. Check both routes on a positive, directly decidable value.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn coefficient_owner_rejection_performs_no_scalar_dispatch() {
+    use hyperreal::dispatch_trace;
+    let mut context = ordered_context(&quadratic_base(2, 3));
+    let foreign = quadratic_base(2, 3).constant(real(1)).unwrap();
+    dispatch_trace::reset();
+    let (full, cheap) = dispatch_trace::with_recording(|| {
+        (context.sign(&foreign), context.sign_if_separated(&foreign))
+    });
+    assert!(dispatch_trace::take().is_empty());
+    assert!(full.is_err() && cheap.is_err());
 }
