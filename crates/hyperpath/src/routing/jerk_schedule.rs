@@ -4,8 +4,16 @@
 //! linearly from `a0` to `a1` over an exact time `T`. The retained route
 //! supplies exact path length, while `hypersolve` replays the kinematic
 //! equalities and process inequalities without sampled controller traces.
-//! Constructed numeric schedules remain candidates until
-//! exact algebraic predicates certify them.
+//! Inspect the complete report before using a proposal. A successful call
+//! can return violated or undecided rows. The verdict checks the original
+//! counts, retained indices, row kinds and statuses. It cannot authenticate
+//! edited values or substituted records. Repeat replay after edits.
+//!
+//! A schedule buffer that exceeds the host layout gives
+//! [`RouteCertificationError::ReportTooLarge`]. A refused reservation gives
+//! [`RouteCertificationError::StorageUnavailable`]. These checks cover the
+//! phase proposals and span, element, phase and continuity report arrays.
+//! Allocations inside scalar operations and solver models are separate.
 //!
 //! The equations are the constant-jerk span identities used in jerk-limited
 //! CNC trajectory generation, e.g. Erkorkmaz and Altintas, "High speed CNC
@@ -22,14 +30,14 @@ use hypersolve::{
     context_from_problem,
 };
 
-use super::RouteCertificationError;
 use super::feed::FeedPathElement;
+use super::{RouteCertificationError, report_buffer};
 use crate::routing::feed::element_length;
 use crate::routing::feed::require_nonnegative_feed;
 use crate::routing::feed::require_positive_acceleration;
 use crate::routing::feed::require_positive_feed;
 use crate::routing::feed::require_positive_jerk;
-use crate::solve::replay_satisfied;
+use crate::solve::{first_incomplete_row, replay_satisfied};
 
 /// Exact constant-jerk proposal for one retained path span.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,6 +80,8 @@ pub struct JerkRampSpanReport {
 pub struct JerkRampFeedScheduleReport {
     /// Per-route-element jerk-ramp certifications.
     pub spans: Vec<JerkRampSpanReport>,
+    /// Number of route elements at replay time, independent of later changes to the list.
+    expected_spans: usize,
 }
 
 /// Exact constant-jerk phase proposal inside one retained route element.
@@ -109,6 +119,8 @@ pub struct JerkRampElementPhaseReport {
     pub route_length: Real,
     /// Per-phase constant-jerk replay reports.
     pub phases: Vec<JerkRampPhaseReport>,
+    /// Number of phases in this element at replay time, independent of later changes to the list.
+    expected_phases: usize,
     /// Exact replay that phase lengths sum to [`Self::route_length`].
     pub length_certification: CandidateCertificationReport,
     /// Exact replay that adjacent phase feed and acceleration states match.
@@ -120,6 +132,8 @@ pub struct JerkRampElementPhaseReport {
 pub struct MultiPhaseJerkRampFeedScheduleReport {
     /// Per-route-element multi-phase certifications.
     pub elements: Vec<JerkRampElementPhaseReport>,
+    /// Number of route elements at replay time, independent of later changes to the list.
+    expected_elements: usize,
 }
 
 /// Conservative zero-acceleration-boundary transition and its independent
@@ -194,14 +208,15 @@ fn ramp_satisfied(report: &CandidateCertificationReport, ramp: &JerkRampSpanProp
 }
 
 impl JerkRampFeedScheduleReport {
-    /// Require a nonempty sequence of ordered spans with proved kinematic rows.
+    /// Require proved kinematic rows for every original span, in order.
+    /// Rerun replay after numeric edits. This check inspects retained evidence.
     pub fn all_satisfied(&self) -> bool {
         !self.spans.is_empty() && self.first_unsatisfied_span().is_none()
     }
 
-    /// Return the first retained span out of order or lacking a complete local replay.
+    /// Locate the first missing, extra, misplaced or uncertified span.
     pub fn first_unsatisfied_span(&self) -> Option<usize> {
-        self.spans.iter().enumerate().position(|(i, span)| {
+        first_incomplete_row(&self.spans, self.expected_spans, |i, span| {
             span.index != i as u64 || !ramp_satisfied(&span.certification, &span.proposal)
         })
     }
@@ -220,27 +235,26 @@ impl JerkRampElementPhaseReport {
                 .all(|pair| replay_satisfied(pair, &[ConstraintKind::Equality; 2]))
     }
 
-    /// Return the first out-of-order or unproved phase. Length and continuity
+    /// Locate the first missing, extra, misplaced or unproved phase. Length and continuity
     /// belong to the element and can fail even when this returns `None`.
     pub fn first_unsatisfied_phase(&self) -> Option<usize> {
-        self.phases.iter().enumerate().position(|(i, phase)| {
+        first_incomplete_row(&self.phases, self.expected_phases, |i, phase| {
             phase.index != i as u64 || !ramp_satisfied(&phase.certification, &phase.proposal.ramp)
         })
     }
 }
 
 impl MultiPhaseJerkRampFeedScheduleReport {
-    /// Require a nonempty sequence of ordered elements with proved phase chains.
+    /// Require the original number of ordered elements with proved phase chains.
     pub fn all_satisfied(&self) -> bool {
         !self.elements.is_empty() && self.first_unsatisfied_element().is_none()
     }
 
-    /// Return the first retained element out of order or lacking a complete replay.
+    /// Locate the first missing, extra, misplaced or uncertified element.
     pub fn first_unsatisfied_element(&self) -> Option<usize> {
-        self.elements
-            .iter()
-            .enumerate()
-            .position(|(i, element)| element.index != i as u64 || !element.all_satisfied())
+        first_incomplete_row(&self.elements, self.expected_elements, |i, element| {
+            element.index != i as u64 || !element.all_satisfied()
+        })
     }
 }
 
@@ -301,7 +315,8 @@ pub fn plan_monotonic_jerk_transition(
     let first_length = (&phase_time * (Real::from(5) * &start_feed + &end_feed) / Real::from(6))
         .map_err(|_| RouteCertificationError::UnsupportedDivision)?;
     let second_length = &path_length - &first_length;
-    let phases = vec![
+    let mut phases = report_buffer(2)?;
+    phases.extend([
         JerkRampPhaseProposal {
             path_length: first_length,
             ramp: JerkRampSpanProposal {
@@ -322,7 +337,7 @@ pub fn plan_monotonic_jerk_transition(
                 traversal_time: phase_time,
             },
         },
-    ];
+    ]);
     let construction_certification =
         certify_monotonic_transition_construction(&phases, start_feed.clone(), end_feed.clone());
     let mut report = certify_multi_phase_jerk_ramp_feed_schedule(
@@ -365,7 +380,9 @@ pub fn plan_monotonic_jerk_transition(
 /// Input signs require certified decisions under either policy. For valid inputs,
 /// inspect [`JerkRampFeedScheduleReport::all_satisfied`] for the replay verdict.
 /// The report checks each element independently. A caller assembling elements
-/// must also establish continuity at their joins.
+/// must also establish continuity at their joins. Both slices must have
+/// the same nonzero length. Feeds must be nonnegative and durations and
+/// caps strictly positive. A refused span array gives `StorageUnavailable`.
 pub fn certify_jerk_ramp_feed_schedule(
     route: &[FeedPathElement],
     proposals: &[JerkRampSpanProposal],
@@ -385,7 +402,7 @@ pub fn certify_jerk_ramp_feed_schedule(
     require_positive_acceleration(&max_acceleration, policy)?;
     require_positive_jerk(&max_jerk, policy)?;
 
-    let mut spans = Vec::with_capacity(route.len());
+    let mut spans = report_buffer(route.len())?;
     for (index, (element, proposal)) in route.iter().zip(proposals).enumerate() {
         validate_proposal(proposal, policy)?;
         let path_length = element_length(element, policy)?;
@@ -407,22 +424,27 @@ pub fn certify_jerk_ramp_feed_schedule(
         });
     }
 
-    Ok(JerkRampFeedScheduleReport { spans })
+    Ok(JerkRampFeedScheduleReport {
+        spans,
+        expected_spans: route.len(),
+    })
 }
 
 /// Certify a retained multi-phase constant-jerk feed schedule.
 ///
 /// This is the multi-phase counterpart of [`certify_jerk_ramp_feed_schedule`].
-/// The caller supplies an exact phase chain for each retained route element.
-/// Every phase is certified by the constant-jerk rows from Erkorkmaz and
-/// Altintas (2001), then the element report replays two additional exact
-/// facts: phase lengths sum to the retained path length, and adjacent phases
-/// have identical feed and acceleration states. Following Yap's exact
-/// computation paradigm, a controller's phase decomposition remains a
-/// candidate until all local kinematic, continuity, and path-length predicates
-/// are certified exactly. Continuity rows link phases *within* each element.
+/// Supply a nonempty phase chain for each element of a nonempty route.
+/// Phase lengths and times must be positive. The same feed, acceleration
+/// and jerk caps apply to every phase. The solver checks the kinematic
+/// rows, the sum of lengths for each element and agreement of feed and
+/// signed acceleration at successive phase boundaries within that element.
+/// Callers must check continuity between elements separately.
+///
 /// Check [`MultiPhaseJerkRampFeedScheduleReport::all_satisfied`] before using
-/// the proposal. An undecided input sign returns `PredicateUnresolved`.
+/// the proposal. A missing input sign gives `PredicateUnresolved`. A
+/// refused report array or length variable table gives `StorageUnavailable`
+/// without a partial result. Each element needs one solver symbol per
+/// phase. Exceeding the symbol index range gives `PhaseCountTooLarge`.
 pub fn certify_multi_phase_jerk_ramp_feed_schedule(
     route: &[FeedPathElement],
     phases: &[Vec<JerkRampPhaseProposal>],
@@ -442,10 +464,11 @@ pub fn certify_multi_phase_jerk_ramp_feed_schedule(
     require_positive_acceleration(&max_acceleration, policy)?;
     require_positive_jerk(&max_jerk, policy)?;
 
-    let mut elements = Vec::with_capacity(route.len());
+    let mut elements = report_buffer(route.len())?;
     for (index, (element, element_phases)) in route.iter().zip(phases).enumerate() {
         let route_length = element_length(element, policy)?;
-        let mut phase_reports = Vec::with_capacity(element_phases.len());
+        let length_problem = phase_length_problem(element_phases.len())?;
+        let mut phase_reports = report_buffer(element_phases.len())?;
         for (phase_index, phase) in element_phases.iter().enumerate() {
             validate_phase(phase, policy)?;
             let certification = certify_jerk_ramp_span_candidate(
@@ -462,21 +485,23 @@ pub fn certify_multi_phase_jerk_ramp_feed_schedule(
             });
         }
         let length_certification =
-            certify_phase_length_sum(route_length.clone(), element_phases.iter());
-        let continuity = element_phases
-            .windows(2)
-            .map(certify_phase_continuity)
-            .collect();
+            certify_phase_length_sum(length_problem, route_length.clone(), element_phases);
+        let mut continuity = report_buffer(element_phases.len() - 1)?;
+        continuity.extend(element_phases.windows(2).map(certify_phase_continuity));
         elements.push(JerkRampElementPhaseReport {
             index: index as u64,
             route_length,
             phases: phase_reports,
+            expected_phases: element_phases.len(),
             length_certification,
             continuity,
         });
     }
 
-    Ok(MultiPhaseJerkRampFeedScheduleReport { elements })
+    Ok(MultiPhaseJerkRampFeedScheduleReport {
+        elements,
+        expected_elements: route.len(),
+    })
 }
 
 /// Builds the endpoint, integral, midpoint and whole-phase feed checks for one fixed proposal.
@@ -577,7 +602,7 @@ fn certify_jerk_ramp_span_candidate(
             &(Real::from(2) * max_feed_rate - twice_middle_feed),
         );
     }
-    certify_problem(problem)
+    certify_problem(&problem)
 }
 
 /// Completes the nonnegativity test for a quadratic in Bernstein form.
@@ -606,14 +631,27 @@ fn add_quadratic_feed_bound(
     });
 }
 
-/// Replays the sum of the assigned scalar phase lengths against the measured route element.
-fn certify_phase_length_sum<'a>(
-    route_length: Real,
-    phases: impl Iterator<Item = &'a JerkRampPhaseProposal>,
-) -> CandidateCertificationReport {
+/// Admit a distinct solver symbol per phase before replaying the element.
+/// Reserve the variable table once so its growth cannot abort a long sum.
+fn phase_length_problem(phases: usize) -> Result<Problem, RouteCertificationError> {
     let mut problem = Problem::default();
+    problem
+        .check_variable_capacity(phases)
+        .map_err(|_| RouteCertificationError::PhaseCountTooLarge { phases })?;
+    problem.variables = report_buffer(phases)?;
+    Ok(problem)
+}
+
+/// Sum the assigned lengths in traversal order against the measured element.
+/// The caller reserves one variable for each phase. Preserve left association
+/// so symbolic cancellation and solver replay see the original expression.
+fn certify_phase_length_sum(
+    mut problem: Problem,
+    route_length: Real,
+    phases: &[JerkRampPhaseProposal],
+) -> CandidateCertificationReport {
     let mut sum = Expr::real(Real::zero());
-    for (index, phase) in phases.enumerate() {
+    for (index, phase) in phases.iter().enumerate() {
         let name = format!("phase_{index}_length");
         let variable = problem.add_variable(name.clone(), phase.path_length.clone());
         sum = sum + Expr::symbol(variable.into(), name);
@@ -622,7 +660,17 @@ fn certify_phase_length_sum<'a>(
         "multi phase jerk length sum",
         sum - Expr::real(route_length),
     ));
-    certify_problem(problem)
+    let report = certify_problem(&problem);
+    // Solver evaluation is iterative, but dropping a boxed Expr is recursive.
+    // Each right operand is a single symbol or the measured length. Release
+    // the left operands one at a time, using constant call stack space.
+    for row in problem.constraints {
+        let mut residual = row.residual;
+        while let Expr::Sub(left, _) | Expr::Add(left, _) = residual {
+            residual = *left;
+        }
+    }
+    report
 }
 
 /// Checks both feed and signed acceleration at the shared boundary of two consecutive phases.
@@ -652,7 +700,7 @@ fn certify_phase_continuity(pair: &[JerkRampPhaseProposal]) -> CandidateCertific
                 "second_start_acceleration",
             ),
     ));
-    certify_problem(problem)
+    certify_problem(&problem)
 }
 
 /// Checks the requested boundary states, equal durations and the order of the shared feed for the two-phase planner.
@@ -722,7 +770,7 @@ fn certify_monotonic_transition_construction(
         weight: Real::one(),
         active: true,
     });
-    certify_problem(problem)
+    certify_problem(&problem)
 }
 
 /// Requires the endpoint feed to stay at or below the supplied positive cap.
@@ -885,20 +933,14 @@ fn validate_phase(
     phase: &JerkRampPhaseProposal,
     policy: PredicatePolicy,
 ) -> Result<(), RouteCertificationError> {
-    match classify_real_sign(&phase.path_length, policy).value() {
-        Some(Sign::Negative | Sign::Zero) => {
-            return Err(RouteCertificationError::UnsupportedRouteGeometry);
-        }
-        Some(Sign::Positive) => {}
-        None => return Err(RouteCertificationError::PredicateUnresolved),
-    }
+    require_positive_length(&phase.path_length, policy)?;
     validate_proposal(&phase.ramp, policy)
 }
 
 /// Evaluates the active constraint rows at the supplied variable values with the default bounded solver replay.
-fn certify_problem(problem: Problem) -> CandidateCertificationReport {
+fn certify_problem(problem: &Problem) -> CandidateCertificationReport {
     let analysis = problem.analyze();
-    let context = context_from_problem(&problem);
+    let context = context_from_problem(problem);
     certify_candidate(&analysis, &context)
 }
 
@@ -911,5 +953,17 @@ fn require_positive_length(
         Some(Sign::Negative | Sign::Zero) => Err(RouteCertificationError::UnsupportedRouteGeometry),
         Some(Sign::Positive) => Ok(()),
         None => Err(RouteCertificationError::PredicateUnresolved),
+    }
+}
+
+/// The solver uses 32-bit variable identifiers. Check the first unaddressable
+/// count on hosts that can express it without allocating the phase array.
+#[test]
+fn reject_phase_count_beyond_the_solver_handle_space() {
+    if let Ok(phases) = usize::try_from(u64::from(u32::MAX) + 2) {
+        assert_eq!(
+            phase_length_problem(phases).unwrap_err(),
+            RouteCertificationError::PhaseCountTooLarge { phases }
+        );
     }
 }

@@ -407,3 +407,194 @@ fn a_span_verdict_requires_the_retained_kinematic_rows() {
         assert!(!report.all_satisfied());
     }
 }
+
+/// A one-second constant feed covers exactly that many length units.
+fn constant_phase(feed: i64) -> JerkRampPhaseProposal {
+    JerkRampPhaseProposal {
+        path_length: feed.into(),
+        ramp: JerkRampSpanProposal {
+            start_feed: feed.into(),
+            end_feed: feed.into(),
+            start_acceleration: Real::zero(),
+            end_acceleration: Real::zero(),
+            traversal_time: Real::one(),
+        },
+    }
+}
+
+/// The second span is too long for its feed. Its length violation cannot
+/// disappear by retaining only the first, valid span.
+#[test]
+fn a_jerk_schedule_needs_every_original_span() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut report = certify_jerk_ramp_feed_schedule(
+            &[line(1), line(2)],
+            &[constant_phase(1).ramp, constant_phase(1).ramp],
+            2.into(),
+            1.into(),
+            1.into(),
+            policy,
+        )
+        .unwrap();
+        assert_eq!(report.first_unsatisfied_span(), Some(1));
+        assert!(
+            report
+                .spans
+                .pop()
+                .unwrap()
+                .certification
+                .has_certified_violation()
+        );
+        assert!(report.spans[0].certification.all_satisfied());
+        assert!(!report.all_satisfied());
+        assert_eq!(report.first_unsatisfied_span(), Some(1));
+    }
+}
+
+/// Each single phase is locally valid but the final element needs two units.
+#[test]
+fn a_phase_schedule_needs_every_original_element() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut report = certify_multi_phase_jerk_ramp_feed_schedule(
+            &[line(1), line(2)],
+            &[vec![constant_phase(1)], vec![constant_phase(1)]],
+            2.into(),
+            1.into(),
+            1.into(),
+            policy,
+        )
+        .unwrap();
+        assert_eq!(report.first_unsatisfied_element(), Some(1));
+        let last = report.elements.pop().unwrap();
+        assert_eq!(last.first_unsatisfied_phase(), None);
+        assert!(last.length_certification.has_certified_violation());
+        assert!(!report.all_satisfied());
+        assert_eq!(report.first_unsatisfied_element(), Some(1));
+    }
+}
+
+/// Removing a phase and its failed boundary leaves a consistent prefix
+/// with a stale, successful length sum for the longer chain.
+#[test]
+fn paired_phase_and_continuity_deletions_cannot_hide_a_jump() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut report = certify_multi_phase_jerk_ramp_feed_schedule(
+            &[line(3)],
+            &[vec![constant_phase(1), constant_phase(2)]],
+            2.into(),
+            1.into(),
+            1.into(),
+            policy,
+        )
+        .unwrap();
+        assert_eq!(report.first_unsatisfied_element(), Some(0));
+        let element = &mut report.elements[0];
+        assert!(element.length_certification.all_satisfied());
+        assert!(element.continuity.pop().unwrap().has_certified_violation());
+        assert!(element.phases.pop().unwrap().certification.all_satisfied());
+        assert!(!element.all_satisfied());
+        assert_eq!(element.first_unsatisfied_phase(), Some(1));
+        assert_eq!(report.first_unsatisfied_element(), Some(0));
+    }
+}
+
+/// Inject one refusal for a known schedule allocation on the current thread.
+#[path = "../../hypermesh/src/test_allocation.rs"]
+mod test_allocation;
+
+/// Deny exactly the parent failure's 17-span reservation. Retry the same inputs.
+#[test]
+fn rejected_jerk_span_storage_is_retryable() {
+    use hyperpath::JerkRampSpanReport;
+    let route = vec![line(1); 17];
+    let proposals = vec![constant_phase(1).ramp; route.len()];
+    let layout = std::alloc::Layout::array::<JerkRampSpanReport>(route.len()).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let build = || {
+            certify_jerk_ramp_feed_schedule(
+                &route,
+                &proposals,
+                1.into(),
+                1.into(),
+                1.into(),
+                policy,
+            )
+        };
+        assert_eq!(
+            test_allocation::refuse(Some(layout), 0, build).unwrap_err(),
+            RouteCertificationError::StorageUnavailable {
+                elements: route.len(),
+                element_bytes: size_of::<JerkRampSpanReport>(),
+            }
+        );
+        let retry = build().unwrap();
+        assert_eq!(retry.spans.len(), route.len());
+        assert!(retry.all_satisfied());
+    }
+}
+
+/// Deny each outer array in turn. Refusing continuity storage after all
+/// local checks succeeded must still prevent publication of the element.
+#[test]
+fn rejected_phase_tables_cannot_yield_a_partial_schedule() {
+    use hyperpath::{JerkRampElementPhaseReport, JerkRampPhaseReport};
+    use hypersolve::{CandidateCertificationReport, Variable};
+    use std::alloc::Layout;
+    let route = [line(18)];
+    let phases = [vec![constant_phase(1); 18]];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let build = || {
+            certify_multi_phase_jerk_ramp_feed_schedule(
+                &route,
+                &phases,
+                1.into(),
+                1.into(),
+                1.into(),
+                policy,
+            )
+        };
+        for (elements, layout) in [
+            (1, Layout::new::<JerkRampElementPhaseReport>()),
+            (18, Layout::array::<Variable>(18).unwrap()),
+            (18, Layout::array::<JerkRampPhaseReport>(18).unwrap()),
+            (
+                17,
+                Layout::array::<CandidateCertificationReport>(17).unwrap(),
+            ),
+        ] {
+            assert_eq!(
+                test_allocation::refuse(Some(layout), 0, build).unwrap_err(),
+                RouteCertificationError::StorageUnavailable {
+                    elements,
+                    element_bytes: layout.size() / elements,
+                }
+            );
+            let retry = build().unwrap();
+            assert_eq!(retry.elements[0].continuity.len(), 17);
+            assert!(retry.all_satisfied());
+        }
+    }
+}
+
+/// Even a passing local replay is surplus after the original final phase.
+#[test]
+fn extra_phase_with_a_complete_boundary_still_changes_the_chain() {
+    let mut report = certify_multi_phase_jerk_ramp_feed_schedule(
+        &[line(2)],
+        &[vec![constant_phase(1); 2]],
+        1.into(),
+        1.into(),
+        1.into(),
+        PredicatePolicy::STRICT,
+    )
+    .unwrap();
+    assert!(report.all_satisfied());
+    let element = &mut report.elements[0];
+    let mut copy = element.phases[1].clone();
+    copy.index = 2;
+    element.phases.push(copy);
+    element.continuity.push(element.continuity[0].clone());
+    assert_eq!(element.first_unsatisfied_phase(), Some(2));
+    assert_eq!(report.first_unsatisfied_element(), Some(0));
+    assert!(!report.all_satisfied());
+}

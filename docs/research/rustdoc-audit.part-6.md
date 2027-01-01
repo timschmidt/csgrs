@@ -23601,3 +23601,98 @@ digest `0733bfb07355d76fa7b0b22d4771bf10f7b82a14ac9efbcfd04ccaa6daf57eb5`).
 - Whole-file SHA-256 `crates/hyperpath/tests/tangent_certification.rs` `03f79749f1629ee6501ed8d278d39b68a9079cb3c91402678dc1adc9e075ae54`
 - Whole-file SHA-256 `crates/hyperpath/tests/g1_solver_boundary.rs` `d06ed27ee5bfc5616bc6d7817a9783f6a9382590044aaa12b44ae2324708f8b5`
 - Whole-file SHA-256 `crates/hyperpath/src/solve.rs` `75b873bbc012dfb7fe00919cdf644f573230d390f1cd290a4f436276ee046299`
+
+## Jerk schedule evidence and cleanup (31 December 2026)
+
+Reviewed Hyperpath's constant-jerk implementation, its regression and
+depth tests, and the revised sections of routing, lookahead and the feed
+schedule tests against `89d621319f180d4a00986cf59bf38009d67a1603`.
+Traced the primitive tests, routing benchmark, feed fuzz inputs and
+performance atlas callers. Hyperpath owns the ordered proposals, original
+counts, buffer reservations and lifetime of its sum expression. Hypersolve
+owns variable handles, residual evaluation and statuses (P4, P6, P8–P11,
+P30, P35–P37). See [the migration](../MIGRATIONS.md#jerk-schedule-replay-2026-12-31).
+
+The parent passed 46 focused tests. It accepted a passing prefix after
+removal of a failed span or element. Removing a phase together with its
+failed continuity record also produced a false success. Erasing the
+positive component and its transitions concealed required motion. A
+separate refusal of an 8,568-byte span array aborted the parent process.
+
+- Require the original span, element and phase counts. The first missing
+  row can be at the current vector length. Retain the distinction between
+  a failed local phase, a length mismatch and a discontinuity. Continuity
+  is checked within each element. Inter-element transitions need separate
+  evidence. These structural checks cannot bind edited values or substituted
+  rows to their original expressions. Repeat replay after edits.
+- The planner now refines one list of positive components in place.
+  Each run covers the adjacent spans on both sides, clipped to the route.
+  A stop separates successive runs, so the covered ranges are disjoint.
+  Check both original run count and total coverage at the verdict. A span
+  stopped at both ends still needs a separate rest-to-rest profile.
+- Refusing span, element, length variable, phase, continuity or transition
+  storage returned a typed error and retry succeeded. One lookahead case
+  exhausted its zero-halving budget, reached a refused transition buffer
+  with one halving, then certified after retry. The size preflight also
+  rejected the first phase count beyond the solver's 32-bit handle space
+  on this host. This does not cover allocations inside scalar operations,
+  solver analysis, names or expression nodes.
+- Parent chains of 2,048 and 8,192 phases passed. A chain of 32,768
+  unit moves overflowed the stack. An isolated length check printed a
+  satisfied result before recursive destruction failed. Release the left
+  operands iteratively, preserving addition order and individual phase
+  symbols. The full test passed on stable, Rust 1.95 and WASI. The stable
+  debug test also passed with a 512 KiB test-thread stack in 23.54 s
+  with 94,460 KiB peak RSS. This result covers the constructed sum shape.
+  See [the tradeoff ledger](feature-tradeoffs.md#jerk-schedule-evidence-and-cleanup-31-december-2026)
+  for the matched 2,048-phase samples and size changes.
+
+The independent consumer tested 243 four-phase chains under each policy.
+Only three had both the correct total distance and no jumps. The 486
+boundary violations matched integer expectations. Of 288 monotonic
+transitions per policy, 230 passed and replayed. Integer bounds on
+the speed difference predicted every result. Three full debug runs took
+2.49–2.60 s with 4,904–4,916 KiB peak RSS. The separate short schedule
+probe matched all parent dispatch rows under both policies, including
+110 structural sign decisions. No comparative speed claim.
+
+Also reviewed the translated-square regression, shared oracle and fuzz
+driver. Across all 64 translation pairs the oracle requires both face
+walks, signed doubled areas, squared lengths and axial facts. Overlapping
+enclosures of distinct translates cannot prove equality.
+
+Passed 795 all-feature Hyperpath tests including doctests, 53 selected
+default tests, 56 each on Rust 1.95 and WASI, ten Hypercircuit layout
+and 42 HyperDRC tests. The first WASI invocation could not locate Node.
+Restoring the installed runner to PATH fixed it. Passed formatting,
+all-target Hyperpath Clippy, private docs, three README tests, the basic
+and schedule examples, 196 benchmark smoke cases and eight fuzz drivers
+with Clippy and 260 fixed inputs each. Full workflows were waived.
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) agreed
+with the archived observations. No new upstream run or finding.
+
+Nightly checked 1,386 private and 602 public pages, 1,311 fields, 1,270
+private and 1,095 public derived methods. Verified expanded docs for 25
+unit, 449 primitive, three routing replay, eleven axis, sixteen feed,
+fourteen jerk, one depth, two representation, five tangent and four G1
+tests, the benchmark, the schedule example and 22 fuzz binaries. Verified
+separate notes for 68 generated Eq methods still missing direct prose on
+hidden unit pages. Of 106,967 parsed declarations, 104,960 had literal
+docs, 2,004 resolved to inner modules and three to included READMEs.
+All 1,303 block-local declarations and 115 integration digests passed.
+Whole-file records cover 84 of 120 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-jerk-20261231` at
+`60d34d29306a7076ffca460094ec17b2cde78852` retains
+`docs/evidence/2026-12-31-jerk` (135 files, 539,745 bytes,
+digest `17831a256666809255afdc591ce6ab456da03cf6ef34c1a34009fe6ca80caacf`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/routing/jerk_schedule.rs` `9fd97afe48f3ac8f29718e5debb4531968efa8ca3c52e6f0359bdc2a9c1d4670`
+- Whole-file SHA-256 `crates/hyperpath/tests/jerk_schedule_certainty.rs` `50e1ea5baa10df86e41ba89595d9a46c352e93907dccd0de4aca1a0be77d0129`
+- Whole-file SHA-256 `crates/hyperpath/tests/jerk_schedule_depth.rs` `5c9b311360060525554f73fd3d2739f58d6231f6703c5579a10cc1a879f518f7`
+- Whole-file SHA-256 `crates/hyperpath/src/routing.rs` `79fc0ddc03703a8a25963a07cf0437b8a50dc97c4253513e1be4a42c71b49416`
+- Whole-file SHA-256 `crates/hyperpath/src/routing/lookahead.rs` `61ad3d2f238e424d370a912b31bd19c9860466b039a070da69626d1abce790df`
+- Whole-file SHA-256 `crates/hyperpath/tests/feed_schedule_certainty.rs` `bb07138b871e6fe6ec5825254a8e12973cb2c01f396ee1e3e69dc20d5d26c13b`
+- Whole-file SHA-256 `crates/hyperpath/tests/representation_replay.rs` `e98e57222664990900b1f46dca84a7e2421b8bcc2dc9e64407874534ff37311b`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/hyperreal_representations.rs` `c226b3f9dcc7a61c933f9df37b3780157e7b816734e97e4ba4f56279024fab1b`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/hyperreal_representations.rs` `15a26dda3f2b2b7d8df2c645cb09240582b2e9f60adcfb2f9e6b6c7739a814a3`

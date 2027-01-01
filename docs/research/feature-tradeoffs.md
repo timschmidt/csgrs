@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Jerk schedule evidence and cleanup (31 December 2026)
+
+Keep [the schedule counts and iterative cleanup](rustdoc-audit.part-6.md#jerk-schedule-evidence-and-cleanup-31-december-2026).
+The parent `89d621319` accepted incomplete replays and overflowed the
+stack after proving a 32,768-phase length sum. The complete public case
+now passes with a 512 KiB test-thread stack. The planner updates one
+component list in place and no longer stores a second array of ranges.
+
+On Linux x86-64 the single-phase schedule, multi-phase schedule and
+element report each gained eight inline bytes. The jerk lookahead plan
+gained sixteen. The phase report stayed at 360 bytes. On four alternating
+2,048-phase debug runs the peak RSS ranges were 9,856–10,436 KiB before
+and 9,876–10,712 KiB after. Elapsed times were 1.232–1.255 s before and
+1.212–1.226 s after. These observations do not establish a speedup.
+
+Library source grew by 80 lines. The matched development test executable
+grew by 31,544 bytes, including 12,592 bytes in `.text`. Static disassembly
+of that section gained 3,029 instruction lines. These figures apply to
+the debug test, with no shipped binary or dynamic instruction count claim.
+
 ### Checked ring views (31 December 2026)
 
 Keep [the indexed diagnostics and qualified outcomes](rustdoc-audit.part-6.md#checked-ring-predicates-31-december-2026).

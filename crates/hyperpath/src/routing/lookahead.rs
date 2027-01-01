@@ -26,12 +26,12 @@ use hypersolve::{
 
 use crate::tangent::{TangentSpan, classify_tangent_join};
 
-use super::RouteCertificationError;
 use super::feed::{
     CornerLookaheadJoinClass, CornerLookaheadJoinReport, CornerLookaheadLimitReport,
     FeedPathElement,
 };
 use super::jerk_schedule::{PlannedMonotonicJerkTransition, plan_monotonic_jerk_transition};
+use super::{RouteCertificationError, report_buffer};
 use crate::routing::feed::element_length;
 use crate::routing::feed::require_nonnegative_feed;
 use crate::routing::feed::require_positive_acceleration;
@@ -152,11 +152,17 @@ pub struct PlannedJerkFeasibleLookaheadSchedule {
     /// One entry per element. Two zero boundary feeds give `None`; traversal
     /// of such an element requires a separate rest-to-rest profile.
     pub span_transitions: Vec<Option<PlannedMonotonicJerkTransition>>,
+    /// Original number of positive runs, including runs at route endpoints.
+    expected_components: usize,
+    /// Number of spans touching those runs before any report edits.
+    expected_transitions: usize,
 }
 
 impl PlannedJerkFeasibleLookaheadSchedule {
     /// Require both plans to cover the same spans and a proved transition
-    /// exactly where a retained positive component touches a span.
+    /// exactly where a retained positive component touches a span. Check
+    /// the original counts of components and transitions. Rerun planning
+    /// after edits to values or positions to establish their correspondence.
     /// A zero/zero element still needs a separate rest-to-rest profile.
     pub fn all_satisfied(&self) -> bool {
         let count = self.span_transitions.len();
@@ -174,7 +180,11 @@ impl PlannedJerkFeasibleLookaheadSchedule {
     /// ranges cannot overlap because runs are separated by a stop.
     fn transitions_satisfied(&self) -> bool {
         let spans = &self.span_transitions;
+        if self.positive_node_components.len() != self.expected_components {
+            return false;
+        }
         let mut next = 0;
+        let mut covered = 0;
         for component in &self.positive_node_components {
             let (Ok(first), Ok(last)) = (
                 usize::try_from(component.first_node_index),
@@ -195,9 +205,10 @@ impl PlannedJerkFeasibleLookaheadSchedule {
             {
                 return false;
             }
+            covered += end - start;
             next = end;
         }
-        spans[next..].iter().all(Option::is_none)
+        covered == self.expected_transitions && spans[next..].iter().all(Option::is_none)
     }
 }
 
@@ -323,11 +334,11 @@ pub fn plan_lookahead_feed_schedule(
     require_positive_feed(&max_feed_rate, policy)?;
     require_positive_acceleration(&max_acceleration, policy)?;
 
-    let path_lengths = route
-        .iter()
-        .map(|element| element_length(element, policy))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut effective_node_feed_limits = Vec::with_capacity(route.len().saturating_add(1));
+    let mut path_lengths = report_buffer(route.len())?;
+    for element in route {
+        path_lengths.push(element_length(element, policy)?);
+    }
+    let mut effective_node_feed_limits = report_buffer(route.len() + 1)?;
     effective_node_feed_limits.push(minimum_real(
         limits.maximum_entry_feed.clone(),
         max_feed_rate.clone(),
@@ -369,7 +380,7 @@ pub fn plan_lookahead_feed_schedule(
     )?);
 
     let doubled_acceleration = Real::from(2) * &max_acceleration;
-    let mut forward_node_feeds = effective_node_feed_limits.clone();
+    let mut forward_node_feeds = copy_node_values(&effective_node_feed_limits)?;
     for edge in 0..route.len() {
         let reachable = (&forward_node_feeds[edge] * &forward_node_feeds[edge]
             + &doubled_acceleration * &path_lengths[edge])
@@ -379,7 +390,7 @@ pub fn plan_lookahead_feed_schedule(
             minimum_real(forward_node_feeds[edge + 1].clone(), reachable, policy)?;
     }
 
-    let mut selected_node_feeds = forward_node_feeds.clone();
+    let mut selected_node_feeds = copy_node_values(&forward_node_feeds)?;
     for edge in (0..route.len()).rev() {
         let reachable = (&selected_node_feeds[edge + 1] * &selected_node_feeds[edge + 1]
             + &doubled_acceleration * &path_lengths[edge])
@@ -389,13 +400,8 @@ pub fn plan_lookahead_feed_schedule(
             minimum_real(selected_node_feeds[edge].clone(), reachable, policy)?;
     }
 
-    let schedule = LookaheadFeedSchedule {
-        entry_feed: selected_node_feeds[0].clone(),
-        corner_feeds: selected_node_feeds[1..route.len()].to_vec(),
-        corner_radii: limits.corner_radii.clone(),
-        exit_feed: selected_node_feeds[route.len()].clone(),
-    };
-    let caller_limit_certifications = certify_caller_node_limits(&selected_node_feeds, limits);
+    let schedule = schedule_from_node_feeds(&selected_node_feeds, &limits.corner_radii)?;
+    let caller_limit_certifications = certify_caller_node_limits(&selected_node_feeds, limits)?;
     let certification = certify_lookahead_feed_schedule(
         route,
         spans,
@@ -437,10 +443,10 @@ pub fn plan_lookahead_feed_schedule(
 /// After the final allowed attempt an uncertified component yields
 /// [`RouteCertificationError::JerkRefinementBudgetExceeded`].
 ///
-/// This is deliberately conservative rather than time-optimal. It couples the
-/// current monotonic transition primitive to lookahead without solving a
-/// floating cubic, sampling a controller trajectory, or treating a sharp
-/// corner as retained blend geometry.
+/// This conservative construction makes no optimality claim. A refused
+/// node, component, phase or transition buffer returns `StorageUnavailable`
+/// immediately. The halving budget applies only to failed jerk proposals.
+/// Scalar and solver allocations have separate resource requirements.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_jerk_feasible_lookahead_schedule(
     route: &[FeedPathElement],
@@ -462,14 +468,16 @@ pub fn plan_jerk_feasible_lookahead_schedule(
         max_acceleration.clone(),
         policy,
     )?;
-    let mut selected_node_feeds = schedule_node_feeds(&acceleration_plan.schedule);
-    let component_ranges = positive_node_components(&selected_node_feeds, policy)?;
-    let mut positive_node_components = Vec::with_capacity(component_ranges.len());
-
-    for (first_node, last_node) in component_ranges {
+    let mut selected_node_feeds = schedule_node_feeds(&acceleration_plan.schedule)?;
+    let mut components = positive_node_components(&selected_node_feeds, policy)?;
+    let mut expected_transitions = 0;
+    for component in &mut components {
+        let first_node = component.first_node_index as usize;
+        let last_node = component.last_node_index as usize;
         let first_span = first_node.saturating_sub(1);
         let last_span = last_node.min(route.len().saturating_sub(1));
-        let mut uniform_halvings = 0_u32;
+        // A stop separates runs, so their covered span ranges are disjoint.
+        expected_transitions += last_span + 1 - first_span;
         loop {
             let mut component_certifies = true;
             for span_index in first_span..=last_span {
@@ -496,28 +504,19 @@ pub fn plan_jerk_feasible_lookahead_schedule(
             if component_certifies {
                 break;
             }
-            if uniform_halvings == maximum_component_halvings {
+            if component.uniform_halvings == maximum_component_halvings {
                 return Err(RouteCertificationError::JerkRefinementBudgetExceeded);
             }
             for feed in &mut selected_node_feeds[first_node..=last_node] {
                 *feed = (&*feed / Real::from(2))
                     .map_err(|_| RouteCertificationError::UnsupportedDivision)?;
             }
-            uniform_halvings += 1;
+            component.uniform_halvings += 1;
         }
-        positive_node_components.push(JerkFeasibleNodeComponent {
-            first_node_index: first_node as u64,
-            last_node_index: last_node as u64,
-            uniform_halvings,
-        });
     }
 
-    let schedule = schedule_from_node_feeds(
-        &selected_node_feeds,
-        limits.corner_radii.clone(),
-        route.len(),
-    );
-    let caller_limit_certifications = certify_caller_node_limits(&selected_node_feeds, limits);
+    let schedule = schedule_from_node_feeds(&selected_node_feeds, &limits.corner_radii)?;
+    let caller_limit_certifications = certify_caller_node_limits(&selected_node_feeds, limits)?;
     let lookahead_certification = certify_lookahead_feed_schedule(
         route,
         spans,
@@ -526,21 +525,18 @@ pub fn plan_jerk_feasible_lookahead_schedule(
         max_acceleration.clone(),
         policy,
     )?;
-    let span_transitions = route
-        .iter()
-        .enumerate()
-        .map(|(index, element)| {
-            plan_span_monotonic_transition(
-                element,
-                &selected_node_feeds[index],
-                &selected_node_feeds[index + 1],
-                max_feed_rate.clone(),
-                max_acceleration.clone(),
-                max_jerk.clone(),
-                policy,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut span_transitions = report_buffer(route.len())?;
+    for (index, element) in route.iter().enumerate() {
+        span_transitions.push(plan_span_monotonic_transition(
+            element,
+            &selected_node_feeds[index],
+            &selected_node_feeds[index + 1],
+            max_feed_rate.clone(),
+            max_acceleration.clone(),
+            max_jerk.clone(),
+            policy,
+        )?);
+    }
     if !caller_limit_certifications
         .iter()
         .all(CandidateCertificationReport::all_satisfied)
@@ -555,7 +551,9 @@ pub fn plan_jerk_feasible_lookahead_schedule(
 
     Ok(PlannedJerkFeasibleLookaheadSchedule {
         acceleration_plan,
-        positive_node_components,
+        expected_components: components.len(),
+        expected_transitions,
+        positive_node_components: components,
         schedule,
         caller_limit_certifications,
         lookahead_certification,
@@ -617,7 +615,7 @@ pub fn certify_lookahead_feed_schedule(
         policy,
     )?;
 
-    let mut span_reports = super::report_buffer(route.len())?;
+    let mut span_reports = report_buffer(route.len())?;
     for (index, element) in route.iter().enumerate() {
         let path_length = element_length(element, policy)?;
         let start_feed = if index == 0 {
@@ -664,7 +662,7 @@ fn certify_local_corner_limits(
     policy: PredicatePolicy,
 ) -> Result<CornerLookaheadLimitReport, RouteCertificationError> {
     let expected_joins = spans.len() - 1;
-    let mut joins = super::report_buffer(expected_joins)?;
+    let mut joins = report_buffer(expected_joins)?;
     for (index, pair) in spans.windows(2).enumerate() {
         let tangent_join = classify_tangent_join(
             &pair[0].end,
@@ -783,33 +781,44 @@ fn certify_span_transition_candidate(
     certify_problem(problem)
 }
 
-/// Collects entry, internal and exit feeds in route-node order.
-fn schedule_node_feeds(schedule: &LookaheadFeedSchedule) -> Vec<Real> {
-    std::iter::once(schedule.entry_feed.clone())
-        .chain(schedule.corner_feeds.iter().cloned())
-        .chain(std::iter::once(schedule.exit_feed.clone()))
-        .collect()
+/// Copy speeds or radii in node order after reserving the full destination.
+fn copy_node_values(values: &[Real]) -> Result<Vec<Real>, RouteCertificationError> {
+    let mut result = report_buffer(values.len())?;
+    result.extend_from_slice(values);
+    Ok(result)
 }
 
-/// Splits a validated route_len + 1 node vector back into entry, corner and exit feeds.
+/// Collect entry, internal and exit feeds in route order for component refinement.
+fn schedule_node_feeds(
+    schedule: &LookaheadFeedSchedule,
+) -> Result<Vec<Real>, RouteCertificationError> {
+    let mut nodes = report_buffer(schedule.corner_feeds.len() + 2)?;
+    nodes.push(schedule.entry_feed.clone());
+    nodes.extend_from_slice(&schedule.corner_feeds);
+    nodes.push(schedule.exit_feed.clone());
+    Ok(nodes)
+}
+
+/// Split the validated node sequence into endpoints and one feed per radius.
 fn schedule_from_node_feeds(
     node_feeds: &[Real],
-    corner_radii: Vec<Real>,
-    route_len: usize,
-) -> LookaheadFeedSchedule {
-    LookaheadFeedSchedule {
+    corner_radii: &[Real],
+) -> Result<LookaheadFeedSchedule, RouteCertificationError> {
+    let exit = node_feeds.len() - 1;
+    Ok(LookaheadFeedSchedule {
         entry_feed: node_feeds[0].clone(),
-        corner_feeds: node_feeds[1..route_len].to_vec(),
-        corner_radii,
-        exit_feed: node_feeds[route_len].clone(),
-    }
+        corner_feeds: copy_node_values(&node_feeds[1..exit])?,
+        corner_radii: copy_node_values(corner_radii)?,
+        exit_feed: node_feeds[exit].clone(),
+    })
 }
 
-/// Finds inclusive ranges of consecutive certified positive feeds between stops.
+/// Record each inclusive run of positive feeds before refinement. Allocate
+/// only as runs are found, so a schedule of stops needs no component storage.
 fn positive_node_components(
     node_feeds: &[Real],
     policy: PredicatePolicy,
-) -> Result<Vec<(usize, usize)>, RouteCertificationError> {
+) -> Result<Vec<JerkFeasibleNodeComponent>, RouteCertificationError> {
     let mut components = Vec::new();
     let mut node_index = 0;
     while node_index < node_feeds.len() {
@@ -823,7 +832,17 @@ fn positive_node_components(
         {
             node_index += 1;
         }
-        components.push((first_node, node_index));
+        components
+            .try_reserve(1)
+            .map_err(|_| RouteCertificationError::StorageUnavailable {
+                elements: components.len() + 1,
+                element_bytes: std::mem::size_of::<JerkFeasibleNodeComponent>(),
+            })?;
+        components.push(JerkFeasibleNodeComponent {
+            first_node_index: first_node as u64,
+            last_node_index: node_index as u64,
+            uniform_halvings: 0,
+        });
         node_index += 1;
     }
     Ok(components)
@@ -873,16 +892,18 @@ fn feed_is_positive(
 fn certify_caller_node_limits(
     selected_node_feeds: &[Real],
     limits: &LookaheadFeedPlanningLimits,
-) -> Vec<CandidateCertificationReport> {
+) -> Result<Vec<CandidateCertificationReport>, RouteCertificationError> {
     let caller_node_limits = std::iter::once(&limits.maximum_entry_feed)
         .chain(limits.maximum_corner_feeds.iter())
         .chain(std::iter::once(&limits.maximum_exit_feed));
-    selected_node_feeds
-        .iter()
-        .cloned()
-        .zip(caller_node_limits.cloned())
-        .map(|(candidate, maximum)| certify_node_limit_candidate(candidate, maximum))
-        .collect()
+    let mut reports = report_buffer(selected_node_feeds.len())?;
+    for (candidate, maximum) in selected_node_feeds.iter().zip(caller_node_limits) {
+        reports.push(certify_node_limit_candidate(
+            candidate.clone(),
+            maximum.clone(),
+        ));
+    }
+    Ok(reports)
 }
 
 /// Checks that the selected feed leaves nonnegative headroom under its caller ceiling.

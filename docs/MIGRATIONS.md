@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Jerk schedule replay (2026-12-31)
+
+Use the planning and certification functions to obtain
+`JerkRampFeedScheduleReport`, `JerkRampElementPhaseReport`,
+`MultiPhaseJerkRampFeedScheduleReport` and
+`PlannedJerkFeasibleLookaheadSchedule`. They now retain private counts
+from the original inputs. Removing a failed suffix or removing a phase
+together with its continuity record invalidates the verdict. A missing
+record can have an index equal to the current list length. Use `get`
+when inspecting a failure. Repeat replay after editing numeric values.
+
+Handle `RouteCertificationError::PhaseCountTooLarge { phases }` if the
+solver cannot assign distinct symbols to all phase lengths of one
+element. Planning arrays, jerk reports and the length variable table
+can also return `ReportTooLarge` or `StorageUnavailable`. These errors
+propagate immediately, independently of the component halving limit.
+Allocations inside scalar operations and solver evaluation have their
+own resource requirements.
+
 ## Projection and join replay (2026-12-31)
 
 Obtain `AxisProjectedMotionLimitsReport`, `CornerLookaheadLimitReport`,

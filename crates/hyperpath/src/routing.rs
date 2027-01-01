@@ -700,9 +700,14 @@ pub enum RouteCertificationError {
     AxisProjectionProposalUncertified,
     /// A required sign or comparison lacks a certified decision.
     PredicateUnresolved,
-    /// A projection grid or replay buffer exceeds the host's addressable layout.
+    /// One element has more phase lengths than the solver can bind to distinct symbols.
+    PhaseCountTooLarge {
+        /// Number of phases in the rejected element.
+        phases: usize,
+    },
+    /// A projection grid or routing buffer exceeds the host's addressable layout.
     ReportTooLarge,
-    /// A projection or lookahead buffer could not reserve its requested storage.
+    /// A routing buffer could not reserve its requested storage.
     StorageUnavailable {
         /// Requested number of entries, including those already retained.
         elements: usize,
@@ -711,7 +716,7 @@ pub enum RouteCertificationError {
     },
 }
 
-/// Reserve a known number of replay records before evaluating the first row.
+/// Reserve storage for a known number of planning or replay records.
 /// Report layout overflow separately from a refused allocation. Nested solver
 /// and scalar allocations are outside this check.
 fn report_buffer<T>(elements: usize) -> Result<Vec<T>, RouteCertificationError> {

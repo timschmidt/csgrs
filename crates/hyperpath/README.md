@@ -247,6 +247,11 @@ Freeform curved pocket trimming is not inferred from these rectangular APIs.
 - Projection, corner and tangent reports retain the expected number of
   rows. Their verdicts reject missing or extra records. Run the original
   classifier or solver again after changing inputs or editing values.
+- `certify_jerk_ramp_feed_schedule` checks one constant-jerk proposal per
+  route element. `certify_multi_phase_jerk_ramp_feed_schedule` also checks
+  the phase length sum and the feed and acceleration at each internal
+  boundary. Check continuity between route elements separately. Inspect
+  the aggregate verdict before using a returned schedule.
 - `plan_monotonic_jerk_transition` constructs a conservative two-phase
   constant-jerk profile across one retained element when at least one boundary
   feed is positive. Feed changes monotonically, endpoint acceleration is zero,
@@ -255,13 +260,14 @@ Freeform curved pocket trimming is not inferred from these rectangular APIs.
 - `plan_jerk_feasible_lookahead_schedule` partitions the acceleration-only
   result at exact zero nodes, then uniformly divides each positive component by
   two until every adjacent monotonic transition independently certifies. The
-  caller bounds those exact refinement passes; exhaustion fails closed. This
-  preserves every retained stop and relative feed inside a component, but is a
-  deliberately conservative coupling rather than a time-optimal jerk solve.
+  caller bounds those refinements separately for each component. A refused
+  schedule buffer returns a storage error immediately. The plan preserves
+  each stop and relative feed inside a component. A span with two stopped
+  endpoints still needs a rest-to-rest profile.
 
 Use the aggregate verdict on the whole report. For example, two individually
 valid phases can still disagree on the feed at their shared endpoint.
-`first_unsatisfied_phase()` only identifies a local phase failure.
+`first_unsatisfied_phase()` locates a missing, extra or failed phase.
 The element's `all_satisfied()` also checks the length sum and continuity.
 
 Verdicts inspect stored evidence. They can detect a missing join between

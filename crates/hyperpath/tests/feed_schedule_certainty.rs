@@ -565,3 +565,96 @@ fn a_refused_lookahead_report_is_retryable() {
         }
     }
 }
+
+/// The moving component covers both spans. Losing either its whole range or
+/// the final transition and the matching positive endpoint must fail replay.
+#[test]
+fn transition_removal_cannot_be_hidden_by_editing_the_component_list() {
+    let lines = [unit_line(0), unit_line(1)];
+    let spans = lines.each_ref().map(TangentSpan::from_line_segment);
+    let route = lines.map(FeedPathElement::Line);
+    let limits = LookaheadFeedPlanningLimits {
+        maximum_entry_feed: 1.into(),
+        maximum_corner_feeds: vec![1.into()],
+        corner_radii: vec![0.into()],
+        maximum_exit_feed: 1.into(),
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut plan = plan_jerk_feasible_lookahead_schedule(
+            &route,
+            &spans,
+            &limits,
+            2.into(),
+            4.into(),
+            4.into(),
+            0,
+            policy,
+        )
+        .unwrap();
+        assert!(plan.all_satisfied());
+        assert_eq!(plan.positive_node_components.len(), 1);
+        assert!(plan.span_transitions.iter().all(Option::is_some));
+        let mut erased = plan.clone();
+        erased.positive_node_components.clear();
+        erased.span_transitions.fill(None);
+        assert!(!erased.all_satisfied());
+        plan.positive_node_components[0].last_node_index = 0;
+        plan.span_transitions[1] = None;
+        assert!(!plan.all_satisfied());
+    }
+}
+
+/// Refusing the transition table is a storage failure even if refinement
+/// succeeds on its final allowed attempt. A retry can reuse the same inputs.
+#[test]
+fn jerk_transition_storage_is_independent_of_the_halving_budget() {
+    use hyperpath::PlannedMonotonicJerkTransition;
+    use std::alloc::Layout;
+    let lines = (0..17).map(unit_line).collect::<Vec<_>>();
+    let spans = lines
+        .iter()
+        .map(TangentSpan::from_line_segment)
+        .collect::<Vec<_>>();
+    let route = lines
+        .into_iter()
+        .map(FeedPathElement::Line)
+        .collect::<Vec<_>>();
+    let limits = LookaheadFeedPlanningLimits {
+        maximum_entry_feed: 1.into(),
+        maximum_corner_feeds: vec![0.into(); 16],
+        corner_radii: vec![0.into(); 16],
+        maximum_exit_feed: 0.into(),
+    };
+    let layout = Layout::array::<Option<PlannedMonotonicJerkTransition>>(route.len()).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let build = |budget| {
+            plan_jerk_feasible_lookahead_schedule(
+                &route,
+                &spans,
+                &limits,
+                2.into(),
+                2.into(),
+                (Real::one() / Real::from(2)).unwrap(),
+                budget,
+                policy,
+            )
+        };
+        assert_eq!(
+            build(0).unwrap_err(),
+            RouteCertificationError::JerkRefinementBudgetExceeded
+        );
+        assert_eq!(
+            test_allocation::refuse(Some(layout), 0, || build(1)).unwrap_err(),
+            RouteCertificationError::StorageUnavailable {
+                elements: route.len(),
+                element_bytes: layout.size() / route.len(),
+            }
+        );
+        let retry = build(1).unwrap();
+        assert!(retry.all_satisfied());
+        assert_eq!(retry.positive_node_components[0].uniform_halvings, 1);
+        assert_eq!(retry.span_transitions.len(), route.len());
+        assert!(retry.span_transitions[0].is_some());
+        assert!(retry.span_transitions[1..].iter().all(Option::is_none));
+    }
+}
