@@ -24,8 +24,9 @@ use crate::bezier_arrangement::{
     LineCubicBezierAlgebraicSupportRoot, LineCubicBezierIntersection,
     LineCubicBezierIntersectionClass, LineCubicBezierIntersectionReport,
     LineCubicBezierInverseBoundaryRoots, LineCubicBezierInverseBoundarySource,
-    LineCubicBezierSupportOverlap, compare_contact_roots, cubic_coordinates, derivative_cubic_real,
-    image_in_closed_interval, intersect_line_cubic_bezier, transformed_image_representation,
+    LineCubicBezierSupportOverlap, compare_contact_roots, cubic_coordinates,
+    cubic_point_coordinate_polynomial, derivative_cubic_real, image_in_closed_interval,
+    intersect_line_cubic_bezier, transformed_image_representation,
 };
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, WalkMode, arrangement_buffer,
@@ -1588,6 +1589,9 @@ fn algebraic_cubic_overlap_boundary_point_interval(
 /// proof. On an unsupported scalar map, use the support incidence
 /// and one varying coordinate to transport its selected root. Failed
 /// coefficient division yields no report. No resource refusal is retried.
+/// Keep projection scratch out of the caller’s stack frame while
+/// the same schedule isolates support roots.
+#[inline(never)]
 fn algebraic_line_parameter_image(
     line: &LinePathSegment,
     curve: &CubicBezier,
@@ -1636,56 +1640,28 @@ fn algebraic_line_parameter_image(
 }
 
 /// For direction D and origin A form dot(B(t)−A,D)/dot(D,D) in ascending powers.
-/// Decline any failed division by the squared length.
+/// Translate only the constant term. Form all four numerators before
+/// dividing in power order, declining the first failed division.
+/// No coefficient list is published on a partial result.
 fn cubic_line_parameter_polynomial(
     line: &LinePathSegment,
     curve: &CubicBezier,
-) -> Option<Vec<Real>> {
+) -> Option<[Real; 4]> {
     let dx = line.end().x.clone() - line.start().x.clone();
     let dy = line.end().y.clone() - line.start().y.clone();
     let denominator = dx.clone() * dx.clone() + dy.clone() * dy.clone();
-    let x = cubic_coordinate_power_coefficients(
-        &curve.start().x,
-        &curve.control0().x,
-        &curve.control1().x,
-        &curve.end().x,
-    );
-    let y = cubic_coordinate_power_coefficients(
-        &curve.start().y,
-        &curve.control0().y,
-        &curve.control1().y,
-        &curve.end().y,
-    );
-    let mut numerator = Vec::with_capacity(4);
-    for index in 0..4 {
-        let x_coefficient = if index == 0 {
-            x[index].clone() - line.start().x.clone()
-        } else {
-            x[index].clone()
-        };
-        let y_coefficient = if index == 0 {
-            y[index].clone() - line.start().y.clone()
-        } else {
-            y[index].clone()
-        };
-        numerator.push(x_coefficient * dx.clone() + y_coefficient * dy.clone());
-    }
-    numerator
-        .into_iter()
-        .map(|coefficient| coefficient / denominator.clone())
-        .collect::<Result<Vec<_>, _>>()
-        .ok()
-}
-
-/// Convert four Bernstein ordinates to ascending power coefficients for the
-/// projection.
-fn cubic_coordinate_power_coefficients(p0: &Real, p1: &Real, p2: &Real, p3: &Real) -> [Real; 4] {
-    [
-        p0.clone(),
-        Real::from(3) * (p1.clone() - p0.clone()),
-        Real::from(3) * p0.clone() - Real::from(6) * p1.clone() + Real::from(3) * p2.clone(),
-        -p0.clone() + Real::from(3) * p1.clone() - Real::from(3) * p2.clone() + p3.clone(),
-    ]
+    let mut x = cubic_point_coordinate_polynomial(curve, Axis::X);
+    let mut y = cubic_point_coordinate_polynomial(curve, Axis::Y);
+    x[0] = x[0].clone() - line.start().x.clone();
+    y[0] = y[0].clone() - line.start().y.clone();
+    let [d, c, b, a] =
+        std::array::from_fn(|i| x[i].clone() * dx.clone() + y[i].clone() * dy.clone());
+    Some([
+        (d / denominator.clone()).ok()?,
+        (c / denominator.clone()).ok()?,
+        (b / denominator.clone()).ok()?,
+        (a / denominator).ok()?,
+    ])
 }
 
 /// Require curve parameter, point image and projected parameter to agree on inclusion. Any
@@ -2041,12 +2017,12 @@ fn algebraic_cubic_interval_interior_extrema(
     // withheld instead of publishing a possibly incomplete box. This is the
     // conservative construction boundary required by Yap (1997).
     let mut extrema = Vec::new();
-    for root in cubic_derivative_roots(curve, CubicCoordinate::X, policy)? {
+    for root in cubic_derivative_roots(curve, Axis::X, policy)? {
         if real_in_closed_interval(&root, parameter_lower, parameter_upper, policy)? {
             extrema.push(PointInterval::exact(&eval_cubic_real(curve, &root)));
         }
     }
-    for root in cubic_derivative_roots(curve, CubicCoordinate::Y, policy)? {
+    for root in cubic_derivative_roots(curve, Axis::Y, policy)? {
         if real_in_closed_interval(&root, parameter_lower, parameter_upper, policy)? {
             extrema.push(PointInterval::exact(&eval_cubic_real(curve, &root)));
         }
@@ -2094,50 +2070,17 @@ fn algebraic_cubic_boundary_point_interval(
     }
 }
 
-/// Axis whose stationary parameters may enlarge a span box.
-#[derive(Clone, Copy)]
-enum CubicCoordinate {
-    /// Locate horizontal extent using zeros of dx/dt.
-    X,
-    /// Locate vertical extent using zeros of dy/dt.
-    Y,
-}
-
 /// Solve 3at²+2bt+c for all stationary parameters of one coordinate before clipping
 /// to a span.
 fn cubic_derivative_roots(
     curve: &CubicBezier,
-    coordinate: CubicCoordinate,
+    coordinate: Axis,
     policy: PredicatePolicy,
 ) -> Option<Vec<Real>> {
-    let (a, b, c, _) = cubic_extrema_coordinate_power_coefficients(curve, coordinate);
+    let [_, c, b, a] = cubic_point_coordinate_polynomial(curve, coordinate);
     let qa = Real::from(3) * a;
     let qb = Real::from(2) * b;
     solve_quadratic_or_linear_roots(qa, qb, c, policy)
-}
-
-/// Return descending power coefficients of the chosen coordinate, with the constant
-/// last so differentiation can drop it.
-fn cubic_extrema_coordinate_power_coefficients(
-    curve: &CubicBezier,
-    coordinate: CubicCoordinate,
-) -> (Real, Real, Real, Real) {
-    let p0 = cubic_coordinate(curve.start(), coordinate);
-    let p1 = cubic_coordinate(curve.control0(), coordinate);
-    let p2 = cubic_coordinate(curve.control1(), coordinate);
-    let p3 = cubic_coordinate(curve.end(), coordinate);
-    let a = -p0.clone() + Real::from(3) * p1.clone() - Real::from(3) * p2.clone() + p3;
-    let b = Real::from(3) * p0.clone() - Real::from(6) * p1.clone() + Real::from(3) * p2;
-    let c = Real::from(3) * (p1 - p0.clone());
-    (a, b, c, p0)
-}
-
-/// Read the selected ordinate of a control or endpoint without numerical conversion.
-fn cubic_coordinate(point: &Point2, coordinate: CubicCoordinate) -> Real {
-    match coordinate {
-        CubicCoordinate::X => point.x.clone(),
-        CubicCoordinate::Y => point.y.clone(),
-    }
 }
 
 /// Certify the derivative degree before choosing the linear or quadratic solve.
@@ -2561,4 +2504,32 @@ fn fragment_exact_facts(
         .iter()
         .flat_map(|fragment| cubic_coordinates(&fragment.curve));
     Real::exact_set_facts(endpoints.chain(controls))
+}
+
+/// The two Cartesian images and both directed line parameters must
+/// keep the same four power slots. For D = (3,4) the dot product with
+/// B(t)−(1,2) gives 6t + 84t² − 51t³. Reversal sends s to 1−s.
+#[test]
+fn cubic_projection_keeps_power_slots() {
+    let point = |x: i32, y: i32| Point2::new(x.into(), y.into());
+    let curve = CubicBezier::new(point(1, 2), point(3, 1), point(5, 7), point(10, 5));
+    let x: [Real; 4] = cubic_point_coordinate_polynomial(&curve, Axis::X);
+    let y: [Real; 4] = cubic_point_coordinate_polynomial(&curve, Axis::Y);
+    assert_eq!(x, [1, 6, 0, 3].map(Real::from));
+    assert_eq!(y, [2, -3, 21, -15].map(Real::from));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let project = |a, b| {
+            let line = LinePathSegment::new(a, b, policy).unwrap();
+            let coefficients: [Real; 4] = cubic_line_parameter_polynomial(&line, &curve).unwrap();
+            coefficients.map(|c| c * Real::from(25))
+        };
+        assert_eq!(
+            project(point(1, 2), point(4, 6)),
+            [0, 6, 84, -51].map(Real::from)
+        );
+        assert_eq!(
+            project(point(4, 6), point(1, 2)),
+            [25, -6, -84, 51].map(Real::from)
+        );
+    }
 }

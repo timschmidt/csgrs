@@ -28,8 +28,8 @@ use crate::arrangement::{ExplicitArcArrangementFragment, LineArrangementFragment
 use crate::bezier_arrangement::{
     CubicBezierArrangementFragment, HomogeneousPoint2, QuadraticBezierArrangementFragment,
     RationalQuadraticBezierArrangementFragment, conic_image_misses_segment,
-    cubic_hodograph_controls, cubic_same_support, cubic_turns_on_side, eval_quadratic_at_real,
-    solve_linear_root, solve_quadratic_roots,
+    cubic_hodograph_controls, cubic_point_coordinate_polynomial, cubic_same_support,
+    cubic_turns_on_side, eval_quadratic_at_real, solve_linear_root, solve_quadratic_roots,
 };
 use crate::mixed_bezier_arrangement::{
     MixedLineArrangementFragment, QuadraticBezierRealBreakpoint, QuadraticBezierRealFragment,
@@ -2755,12 +2755,21 @@ fn algebraic_cubic_ray_crossing(
         Ok(roots) => roots,
         Err(reason) => return RayCrossingResult::Unknown(reason),
     };
-    let x_coefficients = cubic_coordinate_image_coefficients(
-        fragment.curve.start().x.clone(),
-        fragment.curve.control0().x.clone(),
-        fragment.curve.control1().x.clone(),
-        fragment.curve.end().x.clone(),
-    );
+    classify_cubic_ray_roots(point, fragment, roots, triple_root, policy)
+}
+
+/// Count only in-domain visits to the right of the query. At a shared
+/// abscissa return boundary immediately. Keep the fixed coefficient
+/// arrays out of the root isolation stack frame.
+#[inline(never)]
+fn classify_cubic_ray_roots(
+    point: &Point2,
+    fragment: &CubicBezierRealFragment,
+    roots: Vec<AlgebraicRootRepresentation>,
+    triple_root: Option<Real>,
+    policy: PredicatePolicy,
+) -> RayCrossingResult {
+    let x_coefficients = cubic_point_coordinate_polynomial(&fragment.curve, Axis::X);
     let dy_coefficients = cubic_y_derivative_image_coefficients(fragment);
     let ddy_coefficients = cubic_y_second_derivative_image_coefficients(fragment);
     let d3y = cubic_y_third_derivative(fragment);
@@ -3085,55 +3094,24 @@ fn eval_power_polynomial(coefficients: &[Real], parameter: &Real) -> Real {
     image
 }
 
-/// Convert one cubic Bernstein coordinate to ascending powers for the root-image
-/// solver.
-fn cubic_coordinate_image_coefficients(p0: Real, p1: Real, p2: Real, p3: Real) -> Vec<Real> {
-    let a = -p0.clone() + Real::from(3) * p1.clone() - Real::from(3) * p2.clone() + p3;
-    let b = Real::from(3) * p0.clone() - Real::from(6) * p1.clone() + Real::from(3) * p2;
-    let c = Real::from(3) * (p1 - p0.clone());
-    vec![p0, c, b, a]
-}
-
-/// Differentiate the power-basis ordinate for simple-root detection at a represented
-/// parameter.
-fn cubic_y_derivative_image_coefficients(fragment: &CubicBezierRealFragment) -> Vec<Real> {
-    let coefficients = cubic_coordinate_image_coefficients(
-        fragment.curve.start().y.clone(),
-        fragment.curve.control0().y.clone(),
-        fragment.curve.control1().y.clone(),
-        fragment.curve.end().y.clone(),
-    );
-    vec![
-        coefficients[1].clone(),
-        Real::from(2) * coefficients[2].clone(),
-        Real::from(3) * coefficients[3].clone(),
-    ]
+/// Differentiate the ordinate for simple-root detection. Each derivative
+/// image uses its own conversion to preserve the scalar dispatch sequence.
+fn cubic_y_derivative_image_coefficients(fragment: &CubicBezierRealFragment) -> [Real; 3] {
+    let [_, c, b, a] = cubic_point_coordinate_polynomial(&fragment.curve, Axis::Y);
+    [c, Real::from(2) * b, Real::from(3) * a]
 }
 
 /// Form the linear second derivative used to distinguish a double root from a triple
 /// root.
-fn cubic_y_second_derivative_image_coefficients(fragment: &CubicBezierRealFragment) -> Vec<Real> {
-    let coefficients = cubic_coordinate_image_coefficients(
-        fragment.curve.start().y.clone(),
-        fragment.curve.control0().y.clone(),
-        fragment.curve.control1().y.clone(),
-        fragment.curve.end().y.clone(),
-    );
-    vec![
-        Real::from(2) * coefficients[2].clone(),
-        Real::from(6) * coefficients[3].clone(),
-    ]
+fn cubic_y_second_derivative_image_coefficients(fragment: &CubicBezierRealFragment) -> [Real; 2] {
+    let [_, _, b, a] = cubic_point_coordinate_polynomial(&fragment.curve, Axis::Y);
+    [Real::from(2) * b, Real::from(6) * a]
 }
 
 /// Multiply the leading ordinate coefficient by six to certify a triple crossing.
 fn cubic_y_third_derivative(fragment: &CubicBezierRealFragment) -> Real {
-    let coefficients = cubic_coordinate_image_coefficients(
-        fragment.curve.start().y.clone(),
-        fragment.curve.control0().y.clone(),
-        fragment.curve.control1().y.clone(),
-        fragment.curve.end().y.clone(),
-    );
-    Real::from(6) * coefficients[3].clone()
+    let [_, _, _, a] = cubic_point_coordinate_polynomial(&fragment.curve, Axis::Y);
+    Real::from(6) * a
 }
 
 /// Solve Y − yW in homogeneous coordinates. Project each admitted root and use

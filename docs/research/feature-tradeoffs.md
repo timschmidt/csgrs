@@ -14,6 +14,56 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Cubic coefficients and derivative signs (31 December 2026)
+
+Keep [the shared four coefficients and three signs](rustdoc-audit.part-6.md#cubic-coefficients-and-derivative-signs-31-december-2026).
+The two diagonal overlaps each avoided one allocation. Requests matching
+four Real values fell from 16 to 14 for a cubic image and from 21 to
+17 for its arrangement. Scalar and solver storage remain. Five query
+traces and four ordinary schedules retained dispatch counts under both
+policies. The ordinary reports matched byte for byte in debug output.
+
+On Linux x86-64 the first inline arrays increased the release probe’s
+stack use from 39,384 to 39,624 bytes. Separate projected root images
+and ray classification from their callers. The final probe used 38,008
+bytes with three fill patterns. In separate runs ordinary and translated
+cases stayed at 33,560 bytes and the lens fell from 39,416 to 38,040.
+These are deepest changed bytes on an 8 MiB worker stack from startup
+through return. Untouched reservations and other stacks are unmeasured.
+
+Two passes over the ordinary, translated and lens cases requested
+2,295,316 bytes in 15,785 calls, down 29,592 bytes and 168 calls from
+`7a23f5deb`. Peak and retained Rust heap stayed at 110,342 and 26,760
+bytes through thread join. The probe counts logical allocator requests,
+including replacement buffers. It excludes allocator overhead and C
+storage. Its optimized executable shrank by 11,992 bytes, its text
+section by 8,736 and the sum of text symbol sizes matching
+`hyperpath::` by 7,998. Inlining limits attribution. The three library
+files shrank by 64 lines.
+
+Four alternating debug pairs of ten repetitions per policy took
+120.95–128.13 ms before and 121.26–123.04 ms after. Both peaked at
+19,660 KiB RSS. Separate unpinned debug Criterion runs gave slower
+candidate estimates. With incremental compilation forced on, four
+all-feature release estimates rose 0.81–4.91%. Rebuilding in place
+with identical dependencies reproduced the binaries and slower cubic
+results. The same binaries also ran two unchanged quadratic controls
+2.98% and 10.06% slower. With default features three incremental
+estimates fell and cubic overlap rose 1.13%.
+
+The standard nonincremental `cargo bench` builds used a fixed CPU
+per pair, one checkout and shared dependencies. In order of conic
+overlap, cubic overlap, cubic image and cubic breakpoint promotion,
+changes in the means of two Criterion estimates per revision were
+−2.10%, −0.56%, +0.17% and +0.32% with default features and −1.42%,
++0.58%, −0.19% and −0.08% with all features. The increases are
+within Criterion’s 1% noise threshold in both standard builds.
+Retain the storage reduction on those results. The incremental
+timing differences remain unexplained.
+These development builds establish no general speed or shipped size
+claim. The csgrs dependency tree for successive operations excludes
+Hyperpath.
+
 ### Symbolic quadratic cuts and line departures (31 December 2026)
 
 Keep [the shared ordinates, unit weights and line orders](rustdoc-audit.part-6.md#symbolic-quadratic-cuts-and-line-departures-31-december-2026).

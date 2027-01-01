@@ -1,4 +1,7 @@
-//! Analytic face integrals and contact witnesses for exact Bézier arrangements.
+//! Analytic witnesses for exact Bézier arrangements. Check which
+//! parameter visits survive restriction, how outgoing branches order
+//! the face walks and when incomplete incidence, area or containment
+//! proofs must prevent a topology decision.
 
 #[path = "../../hyperreal/tests/support/real_order.rs"]
 mod fixture_order;
@@ -37,7 +40,7 @@ fn check_faces(graph: &CurveArrangementCellGraph, twice: Real) {
     }
 }
 
-/// The height above the chord is 16t(1-t) and dx = 8 dt. Twice the
+/// The height above the chord is 16t(1−t) and |dx/dt| = 8. Twice the
 /// enclosed area is 128/3 in every translated frame and either direction.
 #[test]
 fn quadratic_chord_integrals_are_translation_invariant() {
@@ -58,7 +61,8 @@ fn quadratic_chord_integrals_are_translation_invariant() {
     }
 }
 
-/// At unit weight the same parameterization has homogeneous denominator one.
+/// At unit weight the denominator is one. Translating or reflecting
+/// the arch preserves its two directed walks with doubled areas ±128/3.
 #[test]
 fn conic_chord_integrals_are_translation_invariant() {
     for policy in POLICIES {
@@ -83,7 +87,8 @@ fn conic_chord_integrals_are_translation_invariant() {
 }
 
 /// Two translated parabolic caps give twice the area of a single cap.
-/// Subdivide each at a different interior parameter and replay all fragments.
+/// Split at different interior parameters. The conic restrictions must
+/// have unit weights and match the polynomial controls before replay.
 #[test]
 fn split_lenses_retain_both_cap_integrals() {
     for policy in POLICIES {
@@ -110,12 +115,26 @@ fn split_lenses_retain_both_cap_integrals() {
                 .cell_graph,
             rq(256, 3),
         );
-        check_faces(
-            &arrange_rational_quadratic_beziers(&conics, &events, policy)
-                .unwrap()
-                .cell_graph,
-            rq(256, 3),
-        );
+        let report = arrange_rational_quadratic_beziers(&conics, &events, policy).unwrap();
+        check_faces(&report.cell_graph, rq(256, 3));
+        assert_eq!(report.fragments.len(), 4);
+        assert_eq!(report.fragments.len(), fragments.len());
+        let mut replay = Vec::new();
+        for (span, quadratic) in report.fragments.into_iter().zip(fragments) {
+            let [a, b, c] = [span.start_control, span.control, span.end_control].map(|h| {
+                assert_eq!(h.w, r(1));
+                Point2::new(h.x, h.y)
+            });
+            assert_eq!(
+                [&a, &b, &c],
+                [quadratic.start(), quadratic.control(), quadratic.end()]
+            );
+            replay.push(RationalQuadraticBezier::new(a, b, c, r(1), policy).unwrap());
+        }
+        let replayed =
+            arrange_rational_quadratic_beziers(&replay, &vec![vec![]; replay.len()], policy)
+                .unwrap();
+        check_faces(&replayed.cell_graph, rq(256, 3));
     }
 }
 
@@ -1131,6 +1150,8 @@ fn selected_cubic_clip_reuses_coordinates_for_radical_lines() {
 /// The cubic line equation 3t(2t²−1)=0 has three selections.
 /// Only t=√2/2 reaches [1,3√2/2]. Its projection equals the included
 /// endpoint even when both the x and line isolators straddle the cut.
+/// Revalidate the isolator and check that it contains the expected
+/// root. The polynomial alone also vanishes at other selections.
 #[test]
 fn selected_cubic_clip_includes_radical_endpoints() {
     use hyperpath::{LineCubicAlgebraicPointDomain, arrange_line_segments_with_cubic_beziers};
@@ -1151,6 +1172,12 @@ fn selected_cubic_clip_includes_radical_endpoints() {
             assert_eq!(visit.cubic_parameter, roots[2].parameter);
             let projection = visit.line_parameter.representation.as_ref().unwrap();
             assert_eq!(projection.interval_index, roots[2].parameter.interval_index);
+            assert_eq!(
+                hypersolve::validate_algebraic_root_representation(projection, policy).status,
+                hypersolve::AlgebraicRootValidationStatus::Valid
+            );
+            assert!(real_order(&projection.interval.lower, &boundary).is_le());
+            assert!(real_order(&boundary, &projection.interval.upper).is_le());
             let residual = Real::eval_poly(&projection.polynomial_coefficients, &boundary);
             assert_eq!(
                 hyperlimit::compare_reals(&residual, &r(0), policy).value(),
@@ -1613,8 +1640,9 @@ fn direct_zero_weight_conic_overlaps_in_both_line_directions() {
     }
 }
 
-/// Both lines cross the vertical image transversely. A quadratic
-/// turnaround at the origin makes the support root double in parameter.
+/// Both lines meet the retraced vertical image at its lower endpoint.
+/// The turnaround makes the parameter root double even though the
+/// outgoing ray is transverse to the line.
 #[test]
 fn direct_stationary_quadratic_contact_is_transverse() {
     for policy in POLICIES {
@@ -1790,8 +1818,9 @@ fn direct_point_segment_has_no_tangent_direction() {
     }
 }
 
-/// Read the target of each branch from the common origin, independent
-/// of input indices and the choice of forward half-edge.
+/// Locate the stored vertex at `at` by structural equality. Read each
+/// outgoing branch’s destination in graph order, independent of input
+/// indices and the choice of forward half-edge.
 fn departures(graph: &CurveArrangementCellGraph, at: &Point2) -> Vec<Point2> {
     let origin = graph.vertices.iter().find(|v| &v.point == at).unwrap();
     origin
@@ -1967,7 +1996,8 @@ fn coincident_bezier_sources_preserve_each_retraced_visit() {
 }
 
 /// The split return follows the same chord in both directions. The cap
-/// above it has width three and height 6t(1−t), hence doubled area six.
+/// above it has x = 3−4t+t² and y = 6t(1−t). Integrating y(4−2t)
+/// over the unit interval gives area three.
 /// The coincident departures must keep both nonzero walks intact.
 #[test]
 fn retraced_chord_preserves_cap_walks() {
@@ -3375,7 +3405,7 @@ fn mixed_stationary_returns_require_both_coordinates_and_an_interior_turn() {
     }
 }
 
-/// Two returns on opposing coordinate axes retain three incident
+/// Two returns on perpendicular coordinate axes retain three incident
 /// legs each. Cross-source records carry all nine endpoint pairings.
 /// Sibling records preserve the source even after both expansions.
 #[test]

@@ -24519,3 +24519,84 @@ digest `3d58c2aac83b4399b18447286cc4f720b37c346c33f39b01520d8d89019fa4f3`).
 - Whole-file SHA-256 `crates/hyperpath/src/bezier_arrangement.rs` `3540c1294d4d94ba726a0465e64d110b82cbee1bcf7f7323622602513f3c557d`
 - Whole-file SHA-256 `crates/hyperpath/src/mixed_conic_arrangement.rs` `d984d0ceeeb55f738116f9e2e7e410be8f66f37aa3d98ad882c3aeb0dd4897e7`
 - Whole-file SHA-256 `crates/hyperpath/src/curve_cell.rs` `cd679a924915dfe720d787a8d908f5e8eb2cf6692e705557a0e4cf2a75c935c9`
+
+## Cubic coefficients and derivative signs (31 December 2026)
+
+Reviewed the complete Bézier cell suite, including the closing cubic
+integral, conic cap bounds, translated and retraced walks, cusps,
+stationary returns, near coincidences, endpoint multiplicity and mixed
+source ownership. Traced axial and oblique cuts, inverse ordering,
+rational recognition, selected images, ray failures and retry through
+the arrangements. Refreshed the three implementation files and the
+contact storage suite. Hyperpath owns the curve parameterizations,
+projections and graph. Hypersolve validates selected roots. Hyperlimit
+decides signs under the caller's policy (P4, P6, P8–P11, P18–P19,
+P30, P35–P37).
+
+- On `7a23f5deb` a diagonal cubic and a weight-two conic each allocated
+  one three-sign row to prove a monotone overlap. The regression
+  reproduced both requests. Read the three signs inline in order and
+  stop on the first undecided control. The classifiers retain their
+  separate reversal tests. Under both policies the two calls now
+  request no such rows. The tests pin zero and one construction counts
+  at 37 and 2 for the cubic and 50 and 13 for the conic, with no
+  exact-set scans. Both existing storage tests still require a positive
+  count before skipping matching requests.
+- Use the existing axis and the same four ascending power coefficients
+  for cubic root images, line projection, extrema and ray predicates.
+  Form all dot products before dividing by the squared direction length.
+  For D = (3,4) the test checks 25s = 6t + 84t² − 51t³ and the reverse
+  25(1−s), including zero slots in the Cartesian images. The area
+  integral retains its own arithmetic grouping. Computing the ordinate
+  only once changed a pinned lens dispatch count from 912 to 892.
+  Rejected that version. Keep independent derivative conversions and
+  separate ray isolation from classification to limit stack use.
+- A vertical turnaround can touch a line at an endpoint with transverse
+  outgoing direction. The double parameter root alone cannot establish
+  a crossing. Corrected this description and the signed traversal and
+  cap formulas. The split lens now compares all four unit-weight conic
+  restrictions against polynomial controls, then arranges the pieces
+  again and checks both walks and doubled areas ±256/3. For the cubic
+  cut at √2/2 the test validates the projected root and checks that
+  its isolator contains the endpoint. A zero residual alone could
+  select another root.
+
+All five instrumented queries matched every dispatch row with no
+approximate events. Four ordinary schedules retained their complete
+debug reports and dispatch counts. An external caller split
+(u+3t, v+8t³) at t = 1/2 in three translated frames, both line
+directions and both policies. Checked retained controls and graph
+incidence. See [the measurements](feature-tradeoffs.md#cubic-coefficients-and-derivative-signs-31-december-2026).
+
+Passed 841 all-feature Hyperpath tests including doctests, 291 selected
+default tests, 346 each on Rust 1.95 and WASI, and 17 focused release
+tests. Passed formatting, all-target Hyperpath Clippy, private docs,
+README tests, basic and schedule examples and 196 benchmark smoke cases.
+Repeated downstream checks after the stack changes. Passed 181
+Hypercircuit tests, affected Clippy and private docs, and 42 HyperDRC
+tests. Four arrangement fuzz drivers passed Clippy and replayed 256
+fixed inputs each without sanitizer or coverage guidance. Full
+workflows were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived observations. No new upstream run or finding.
+
+Nightly checks covered 1,392 private and 602 public Hyperpath pages,
+1,325 fields, 1,268 private and 1,095 public derived methods, 795
+expanded unit and integration tests, five atlas tests, the benchmark,
+schedule example and 22 fuzz binaries. Checked supplementary notes for
+69 generated Eq methods without direct prose in the hidden unit build.
+Of 107,036 parsed declarations, 105,027 had literal docs, 2,006
+resolved to inner modules and three to included READMEs. All 1,303
+block-local declarations and 115 integration digests passed. Whole-file
+records cover 119 of 120 Hyperpath Rust files. Only
+`tests/path_primitives.rs` remains open in this crate.
+
+Local evidence branch `rustdoc-cubic-coefficients-20261231` at
+`ce98153df195ed1f29883cb9d91ff40108a3ea09` retains
+`docs/evidence/2026-12-31-cubic-coefficients` (167 files, 789,061 bytes,
+digest `4f6fdf576e95d5ff97f312ecbf89e0f28b690b959368b6a1b5b9faa93e8472e6`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/bezier_arrangement.rs` `307fdf894cf6d07346f0bdf7fceae84cc188d2049faa40608cb11cba0fbe08a8`
+- Whole-file SHA-256 `crates/hyperpath/src/mixed_cubic_arrangement.rs` `0a13042d7e23674247bc1664f71373d0cf5f8e9598b041fc3f1ec750e2609e88`
+- Whole-file SHA-256 `crates/hyperpath/src/curve_cell.rs` `cfef612f01c5307c42396ab97b1050e06c79d04e0a159e60c6e501abd1e9b5c5`
+- Whole-file SHA-256 `crates/hyperpath/tests/contact_storage.rs` `1a7da9afdda412aa898069a5531e426b2b9bd0db8987d32e0752d0f5d8d681ff`
+- Whole-file SHA-256 `crates/hyperpath/tests/bezier_cells.rs` `1cdfcc386d7048718d98461af534742ab7208cc9c62d5b4b99b2b2bb24655ae3`

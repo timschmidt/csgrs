@@ -1787,37 +1787,20 @@ fn cubic_implicit_line_polynomial(
     (a, b, c, d)
 }
 
-/// Output coordinate for polynomial evaluation at a selected parameter.
-#[derive(Clone, Copy)]
-enum PointCoordinate {
-    /// Horizontal position in the input frame.
-    X,
-    /// Vertical position in the input frame.
-    Y,
-}
-
-/// Return one Cartesian coordinate in ascending powers for evaluation as a polynomial
-/// image of an isolated root.
-fn cubic_point_coordinate_polynomial(
-    curve: &CubicBezier,
-    coordinate: PointCoordinate,
-) -> Vec<Real> {
-    let p0 = point_coordinate(curve.start(), coordinate);
-    let p1 = point_coordinate(curve.control0(), coordinate);
-    let p2 = point_coordinate(curve.control1(), coordinate);
-    let p3 = point_coordinate(curve.end(), coordinate);
+/// Convert the selected Cartesian coordinate to ascending powers of
+/// the source parameter. For controls P₀ through P₃ the four entries
+/// are P₀, 3ΔP₀, 3Δ²P₀ and Δ³P₀. Keep all four inline even when the
+/// degree drops. Root images, projection, extrema and horizontal ray
+/// tests all use these coefficients. Scalar arithmetic can still allocate.
+pub(crate) fn cubic_point_coordinate_polynomial(curve: &CubicBezier, axis: Axis) -> [Real; 4] {
+    let p0 = varying_coordinate(curve.start(), axis);
+    let p1 = varying_coordinate(curve.control0(), axis);
+    let p2 = varying_coordinate(curve.control1(), axis);
+    let p3 = varying_coordinate(curve.end(), axis);
     let a = -p0.clone() + Real::from(3) * p1.clone() - Real::from(3) * p2.clone() + p3;
     let b = Real::from(3) * p0.clone() - Real::from(6) * p1.clone() + Real::from(3) * p2;
     let c = Real::from(3) * (p1 - p0.clone());
-    vec![p0, c, b, a]
-}
-
-/// Copy the chosen Cartesian component, independent of the line direction.
-fn point_coordinate(point: &Point2, coordinate: PointCoordinate) -> Real {
-    match coordinate {
-        PointCoordinate::X => point.x.clone(),
-        PointCoordinate::Y => point.y.clone(),
-    }
+    [p0, c, b, a]
 }
 
 /// Retain selections of the axial support equation and clip their varying coordinate
@@ -1959,12 +1942,12 @@ fn cubic_axis_algebraic_point_image(
     // (1853), Collins and Loos (1982), and Yap (1997).
     let x = transform_algebraic_root_polynomial_image(
         root,
-        &cubic_point_coordinate_polynomial(curve, PointCoordinate::X),
+        &cubic_point_coordinate_polynomial(curve, Axis::X),
         policy,
     );
     let y = transform_algebraic_root_polynomial_image(
         root,
-        &cubic_point_coordinate_polynomial(curve, PointCoordinate::Y),
+        &cubic_point_coordinate_polynomial(curve, Axis::Y),
         policy,
     );
     let segment_domain = classify_algebraic_point_segment_domain(&x, &y, segment, axis, policy)?;
@@ -1991,12 +1974,12 @@ fn cubic_general_line_algebraic_point_image(
     // See Sylvester (1853), Collins and Loos (1982), and Yap (1997).
     let x = transform_algebraic_root_polynomial_image(
         root,
-        &cubic_point_coordinate_polynomial(curve, PointCoordinate::X),
+        &cubic_point_coordinate_polynomial(curve, Axis::X),
         policy,
     );
     let y = transform_algebraic_root_polynomial_image(
         root,
-        &cubic_point_coordinate_polynomial(curve, PointCoordinate::Y),
+        &cubic_point_coordinate_polynomial(curve, Axis::Y),
         policy,
     );
     let segment_domain = classify_algebraic_point_segment_box_domain(&x, &y, segment, policy)?;
@@ -3068,6 +3051,18 @@ fn cubic_scalar_hodograph_controls(controls: &[Real; 4]) -> [Real; 3] {
     ]
 }
 
+/// Read the three derivative signs in control order, stopping at the
+/// first undecided comparison. The cubic and conic classifiers use
+/// different reversal tests once these signs are known.
+fn hodograph_signs(controls: &[Real; 3], policy: PredicatePolicy) -> Option<[Ordering; 3]> {
+    let sign = |value: &Real| compare_reals(value, &Real::zero(), policy).value();
+    Some([
+        sign(&controls[0])?,
+        sign(&controls[1])?,
+        sign(&controls[2])?,
+    ])
+}
+
 /// Test the quadratic derivative in Bernstein form. When the middle
 /// control opposes both nonzero end controls, the derivative can retain
 /// its sign exactly when the squared middle value is at most the product
@@ -3077,13 +3072,9 @@ fn classify_cubic_hodograph_controls(
     controls: &[Real; 3],
     policy: PredicatePolicy,
 ) -> LineCubicBezierSupportOverlapMonotonicity {
-    let mut signs = Vec::with_capacity(3);
-    for control in controls {
-        let Some(sign) = compare_reals(control, &Real::zero(), policy).value() else {
-            return LineCubicBezierSupportOverlapMonotonicity::Unknown;
-        };
-        signs.push(sign);
-    }
+    let Some(signs) = hodograph_signs(controls, policy) else {
+        return LineCubicBezierSupportOverlapMonotonicity::Unknown;
+    };
     let nonnegative = signs.iter().all(|sign| *sign != Ordering::Less);
     let nonpositive = signs.iter().all(|sign| *sign != Ordering::Greater);
     let nonconstant = signs.iter().any(|sign| *sign != Ordering::Equal);
@@ -3668,13 +3659,9 @@ fn classify_rational_quadratic_hodograph_controls(
     controls: &[Real; 3],
     policy: PredicatePolicy,
 ) -> LineRationalQuadraticBezierSupportOverlapMonotonicity {
-    let mut signs = Vec::with_capacity(3);
-    for control in controls {
-        let Some(sign) = compare_reals(control, &Real::zero(), policy).value() else {
-            return LineRationalQuadraticBezierSupportOverlapMonotonicity::Unknown;
-        };
-        signs.push(sign);
-    }
+    let Some(signs) = hodograph_signs(controls, policy) else {
+        return LineRationalQuadraticBezierSupportOverlapMonotonicity::Unknown;
+    };
     let nonnegative = signs.iter().all(|sign| *sign != Ordering::Less);
     let nonpositive = signs.iter().all(|sign| *sign != Ordering::Greater);
     let nonconstant = signs.iter().any(|sign| *sign != Ordering::Equal);

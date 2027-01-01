@@ -1159,9 +1159,7 @@ fn contact_requests<T>(layout: Layout, contact: impl FnOnce() -> T) -> usize {
     ROW.set(Some((layout, usize::MAX)));
     let _report = contact();
     let (_, remaining) = ROW.take().unwrap();
-    let count = usize::MAX - remaining;
-    assert!(count > 0);
-    count
+    usize::MAX - remaining
 }
 
 /// A single represented crossing needs a visit, four spans and four
@@ -1221,6 +1219,7 @@ fn algebraic_inverse_storage() {
         let skip = contact_requests(boundaries, || {
             hyperpath::intersect_line_cubic_bezier(&lines[0], &curves[0], policy)
         });
+        assert!(skip > 0);
         for (layout, skip) in [
             (
                 Layout::array::<LineCubicBezierAlgebraicOverlapBreakpoint>(6).unwrap(),
@@ -1289,6 +1288,7 @@ fn algebraic_retrace_storage() {
         let skip = contact_requests(boundaries, || {
             hyperpath::intersect_line_rational_quadratic_bezier(&lines[0], &curves[0], policy)
         });
+        assert!(skip > 0);
         for (layout, skip) in [
             (
                 Layout::array::<LineRationalQuadraticBezierAlgebraicBreakpoint>(4).unwrap(),
@@ -1449,5 +1449,45 @@ fn contact_solver_analysis() {
             [1, 4]
         );
         assert_eq!(retry.algebraic_overlap_source_spans.len(), 6);
+    }
+}
+
+/// Both diagonal overlaps have positive derivative controls.
+/// Certifying all three signs must need no three-entry allocation.
+/// The conic has nonunit weight and a nonlinear traversal.
+#[test]
+fn inline_hodograph_signs() {
+    use hyperpath::{
+        LineCubicBezierIntersectionClass, LineRationalQuadraticBezierIntersectionClass,
+        RationalQuadraticBezier, intersect_line_cubic_bezier,
+        intersect_line_rational_quadratic_bezier,
+    };
+    let signs = Layout::new::<[std::cmp::Ordering; 3]>();
+    let cubic = CubicBezier::new(p(0, 0), p(1, 1), p(2, 2), p(3, 3));
+    for policy in POLICIES {
+        let diagonal = line(policy)(0, 0, 3, 3);
+        let conic = RationalQuadraticBezier::new(p(0, 0), p(1, 1), p(3, 3), r(2), policy).unwrap();
+        let polynomial = || intersect_line_cubic_bezier(&diagonal, &cubic, policy);
+        let weighted = || intersect_line_rational_quadratic_bezier(&diagonal, &conic, policy);
+        assert_eq!(
+            polynomial().class,
+            LineCubicBezierIntersectionClass::Overlap
+        );
+        assert_eq!(
+            weighted().class,
+            LineRationalQuadraticBezierIntersectionClass::Overlap
+        );
+        assert_eq!(
+            [
+                contact_requests(signs, polynomial),
+                contact_requests(signs, weighted)
+            ],
+            [0, 0]
+        );
+        #[cfg(feature = "dispatch-trace")]
+        {
+            check(polynomial, 37, 2, 0);
+            check(weighted, 50, 13, 0);
+        }
     }
 }
