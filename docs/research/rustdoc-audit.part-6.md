@@ -28262,3 +28262,65 @@ digest `a1905e8558b161fbd603d6f5607808afa426a0ad9780659cb481e4973c36c71d`).
 - Whole-file SHA-256 `crates/hypersolve/src/domain/mod.rs` `4d8ccb868be014de0f1e864b119d44450a87d34b735efe58262067e7cc711d4c`
 - Whole-file SHA-256 `crates/hypersolve/src/domain/geometry.rs` `b5ed8e55519e8683f4b544bf5449b091e2c5e87e9e2c25f9659489dc4ee71828`
 - Whole-file SHA-256 `crates/hypersolve/src/curve_substitution/basis.rs` `6c65965f3045bd0650cd313e78a58ff118e83d147db53a8320fddbedfd313b5a`
+
+## Nonnegative tangent dot product (1 January 2027)
+
+Hypersolve's symbolic geometry builder owns one inequality on two
+planar variable pairs. P1, P6, P18, P19 and P37 apply. At 2cf323eee
+the old name promised a common direction even though the existing
+test certified the row for (1, 0) against (0, 1) and (0, 0). The
+builder creates an active unit-weight row with residual ax·bx + ay·by
+and lower bound zero. It supplies no parallelism or regularity proof.
+
+The [renamed builder](../MIGRATIONS.md#hypersolve-tangent-inequality-2027-01-01)
+states that condition in the name at both export paths. Updated all
+Rust callers directly. The sketch operations with their own paired
+direction tests are separate. Read the geometry builders in full and
+checked the changed export and smoke cases. Only the listed files
+receive whole-file credit.
+
+Against (1, 0), the independent cross and dot tests now include
+(−1, 1), for which both rows fail. Before and after the rename the
+builder dispatched exactly once to construct the unit weight. The
+trace test also checks the name, active flag and inequality kind.
+
+The release probe reproduced the complete symbolic row and equal
+example section sizes (1,032,069 text, 19,616 data and 3,346 BSS bytes).
+Eight batches of 100,000 constructions on CPU 17 had median times
+of 24.926 ms before and 24.742 ms after. The ranges overlapped.
+Local checks ran concurrently. No speed or heap improvement is claimed.
+
+Read the handle capacity and finite difference suites in full against
+the model, sketch lowering and Jacobian implementations. Capacity
+checks account for the host length and last occupied u32 index before
+insertion. The tests exercise ordered denials and preserve parameter
+names, symbols and row attribution on retry. Forward differences use
+the current bindings for active variables. The independent polynomial
+expansions cover signed steps, fixed and unused columns, signed zero
+and an unbound active symbol. These estimates carry no proof of a
+root.
+
+The three suites passed 226 all-feature and 225 no-default-feature
+cases. All 43 doctests passed. Focused Clippy with warnings denied,
+workspace formatting, release lockfile and integration digest checks
+passed. Stable private documentation built with both configurations.
+Nightly checked 9,787 items and 2,341 fields. All 2,479 private and
+1,097 public pages passed link checks. Verified the two export paths,
+inequality and regularity wording on both surfaces. Expanded builds
+documented 757 unit tests and 226 integration tests. The 101
+compiler-generated Eq checks missing prose on the raw unit pages
+had their supplementary annotations verified against the signatures.
+The source inventory found literal documentation on 105,305 of
+107,359 declarations, with 2,050 inner module docs and four README
+inclusions. All 1,298 block-local items and 115 integration digests
+passed.
+Full CI was waived for this session.
+
+Local evidence branch `rustdoc-tangentdot-20270101` at
+`5fb01bb7148a9c52729defaf35ef1a159ddebcca` retains
+`docs/evidence/2027-01-01-tangentdot` (54 files, 190,768 bytes,
+digest `18f8db93232e539b4ffb4d371ac1aa704e0837ad1100e0109eb6cb6cab678703`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/domain/geometry.rs` `e5293efd66d502c128e255efd30f24bb294ada5899c70029cd1756811cf25eb8`
+- Whole-file SHA-256 `crates/hypersolve/tests/handle_capacity.rs` `cb0a4d3bbf87bf237c2b26446aa8cbdd3b6310377b1e5dfd93bc8a057a715b1c`
+- Whole-file SHA-256 `crates/hypersolve/tests/finite_difference_proposals.rs` `cee09645174b5b74509be96cee76861a8b4f4a537a89a56c5add73e5d89b23d1`

@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve tangent inequality (2027-01-01)
+
+Replace `tangent_same_direction_constraint` with
+`tangent_nonnegative_dot_constraint` at the crate root and in
+`hypersolve::domain::geometry`. The argument order and the
+unit-weight inequality are unchanged. The row accepts perpendicular
+vectors and any pair containing a zero vector.
+
+To establish a common direction for two nonzero tangents, also add
+`tangent_parallel_equation`. The cross product then vanishes and the
+nonnegative dot product excludes opposite directions. Check regularity
+separately when either vector may vanish.
+
 ## Hypersolve quadratic signs (2027-01-01)
 
 `RecursiveQuadraticValue::exact_real_witness_sign_through` returns

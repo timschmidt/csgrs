@@ -126,13 +126,13 @@ pub fn tangent_parallel_equation(
     named_equation(name, tangent_cross_expr(candidate, target))
 }
 
-/// Build a same-direction tangent inequality using the exact dot product.
+/// Build the exact inequality `candidate · target ≥ 0` for planar tangents.
 ///
-/// The active, unit-weight row accepts a nonnegative dot product, including
-/// perpendicular vectors and a zero tangent. Paired with
-/// [`tangent_parallel_equation`] on two nonzero vectors, it selects the
-/// parallel orientation. Neither row normalizes its inputs.
-pub fn tangent_same_direction_constraint(
+/// The active, unit-weight row accepts acute and right angles and any
+/// pair containing a zero vector. To require the same direction, also
+/// impose [`tangent_parallel_equation`] and establish that both tangents
+/// are nonzero. Neither row normalizes its inputs.
+pub fn tangent_nonnegative_dot_constraint(
     name: impl Into<String>,
     candidate: Point2,
     target: Point2,

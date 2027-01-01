@@ -54,7 +54,7 @@ use hypersolve::{
     sketch_tangency_builders, sketch_workplane_frame, solve_damped_least_squares,
     solve_direct_affine_equalities, solve_direct_affine_system,
     solve_direct_univariate_quadratic_equalities, squared_distance_equation,
-    tangent_parallel_equation, tangent_same_direction_constraint, validate_equality_substitutions,
+    tangent_nonnegative_dot_constraint, tangent_parallel_equation, validate_equality_substitutions,
 };
 
 /// Embed an integer fixture coordinate or coefficient as an exact rational scalar.
@@ -10744,7 +10744,7 @@ fn geometry_domain_builds_exact_distance_and_tangent_residuals() {
 
     problem.add_constraint(squared_distance_equation("3-4-5 distance", a, b, real(25)));
     problem.add_constraint(tangent_parallel_equation("parallel tangent", a, b));
-    problem.add_constraint(tangent_same_direction_constraint(
+    problem.add_constraint(tangent_nonnegative_dot_constraint(
         "same direction tangent",
         b,
         b,
@@ -10760,7 +10760,7 @@ fn geometry_domain_builds_exact_distance_and_tangent_residuals() {
     let cy = reversed.add_variable("cy", real(4));
     let dx = reversed.add_variable("dx", real(-6));
     let dy = reversed.add_variable("dy", real(-8));
-    reversed.add_constraint(tangent_same_direction_constraint(
+    reversed.add_constraint(tangent_nonnegative_dot_constraint(
         "opposite tangent rejected",
         SolverPoint2::new(cx, cy),
         SolverPoint2::new(dx, dy),
@@ -10771,9 +10771,33 @@ fn geometry_domain_builds_exact_distance_and_tangent_residuals() {
     );
 }
 
+/// Building the dot inequality records the variables symbolically.
+/// Only its unit weight requires a scalar constructor.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn geometry_domain_dot_row_defers_scalar_evaluation() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::VariableId;
+    let a = SolverPoint2::new(VariableId(0), VariableId(1));
+    let b = SolverPoint2::new(VariableId(2), VariableId(3));
+    dispatch_trace::reset();
+    let row = dispatch_trace::with_recording(|| tangent_nonnegative_dot_constraint("dot", a, b));
+    let counts = dispatch_trace::take();
+    assert_eq!(counts.len(), 1);
+    let entry = &counts[0];
+    assert_eq!(
+        (entry.layer, entry.operation, entry.path, entry.count),
+        ("real", "constructor", "one", 1)
+    );
+    assert_eq!(row.name, "dot");
+    assert_eq!(row.kind, ConstraintKind::GreaterOrEqual);
+    assert_eq!(row.weight, Real::one());
+    assert!(row.active);
+}
+
 /// Against the positive x tangent, the cross row tests y = 0 and the dot
 /// row tests x ≥ 0. Check their independent truth values at the axes and
-/// at a nonparallel acute direction, including the degenerate zero vector.
+/// at acute and obtuse angles. Include the degenerate zero vector.
 #[test]
 fn geometry_domain_tangent_rows_certify_their_individual_residuals() {
     for ((x, y), parallel, forward) in [
@@ -10781,6 +10805,7 @@ fn geometry_domain_tangent_rows_certify_their_individual_residuals() {
         ((-1, 0), true, false),
         ((0, 1), false, true),
         ((1, 1), false, true),
+        ((-1, 1), false, false),
         ((0, 0), true, true),
     ] {
         for (cross, expected) in [(true, parallel), (false, forward)] {
@@ -10796,7 +10821,7 @@ fn geometry_domain_tangent_rows_certify_their_individual_residuals() {
             problem.add_constraint(if cross {
                 tangent_parallel_equation("cross", a, b)
             } else {
-                tangent_same_direction_constraint("dot", a, b)
+                tangent_nonnegative_dot_constraint("dot", a, b)
             });
             let result = certify_candidate(&problem.analyze(), &context_from_problem(&problem));
             assert_eq!(result.all_satisfied(), expected);

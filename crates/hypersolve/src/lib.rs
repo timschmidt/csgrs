@@ -918,12 +918,12 @@ pub use domain::geometry::tangent_cross_expr;
 /// Forms the unnormalized scalar product of two directions.
 ///
 pub use domain::geometry::tangent_dot_expr;
+/// Requires nonnegative dot product, admitting perpendicular and zero vectors.
+///
+pub use domain::geometry::tangent_nonnegative_dot_constraint;
 /// Requires zero cross product and allows either orientation or a zero tangent.
 ///
 pub use domain::geometry::tangent_parallel_equation;
-/// Requires nonnegative dot product, admitting perpendicular and zero vectors.
-///
-pub use domain::geometry::tangent_same_direction_constraint;
 
 /// Collects mathematical domain checks for the candidate's active expressions.
 ///
