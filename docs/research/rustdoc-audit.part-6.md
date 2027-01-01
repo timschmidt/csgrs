@@ -27653,3 +27653,110 @@ digest `700b871cbea63e9d92117a8df5b61319c8e620ec7746cf80e89901027722bae3`).
 - Whole-file SHA-256 `crates/hyperreal/src/computable/node/exp_relation_reuse_tests.rs` `85e763c84d56a08ef60a2ad256822287d4448abb7316463d848a5c25fc8adc66`
 - Whole-file SHA-256 `crates/hyperreal/src/computable/node/exp_relation.rs` `aa68ec540494ccb855a718f6ab3adf860d17c2b34900d9a17e0bc026261416bf`
 - Whole-file SHA-256 `crates/hyperreal/src/computable/node/exp_relation_tests.rs` `e2eed82be4bf61d5808f7d9cd189219ff18fa2b3228a339136965962dea9825f`
+
+## Binary scales in angle order (1 January 2027)
+
+Reviewed the listed sources against `34353c13c` and the final patch.
+For P2–P6 and P35–P37, the [direct sign reader](../../crates/hyperreal/src/computable/node/algebra.rs)
+declined the principal identity atan(1) = π/4 at the minimum
+binary shift. It also declined a retained three-term sum at shift
+256. Only sign projections can drop a common strictly positive
+multiplier. Every intermediate form represents its original value
+times a known inverse power of two. Negation and rational scaling
+act on the coefficients. Addition keeps the common exponent closest
+to zero between the two exponents and restores the residual factors
+before adding. This preserves the whole angle, including full turns,
+up to that positive factor. Identity queries retain the original
+coefficients. No query changes the serialized graph.
+
+The first implementation handled equal exponents but missed a
+one-bit difference at the negative limit. The final implementation
+aligns deferred shifts through a gap of 255 bits under the dot
+guard. It checks the gap even for zero weights. Nested shifts use
+checked sums in a wider integer. The 32-level sign reader can
+still decline unsupported leaves, excessive guarded gaps or an
+unrecognized combination. Unequal unguarded powers, fallback
+projections and distinct atan lists can still consume substantial
+time and memory. This change supplies no total work bound.
+
+The four new regressions cover extremes, relative weights, full
+turns, nested shifts, gaps of 255 and 256 and exact identity recovery.
+Ten direct tests passed in a process limited to four seconds and
+240,000 KiB of virtual address space. On the original and scaled
+complementary dots, a cold query made three dot visits, a repeat
+made none and neither refined. LLVM observed 262/262 executable
+lines across thirteen named functions. Branch coverage remains
+separate. The [matched probes](feature-tradeoffs.md#binary-scales-in-angle-order-1-january-2027)
+include the cost on small unshifted sums.
+
+The [public fixture](../../crates/hyperreal/tests/torus_angles.rs)
+uses the two acute angles of a 3–4–5 triangle. Scaling all three
+lanes by 2⁻⁶⁰⁰ leaves residuals of zero and ±π × 2⁻¹²⁰⁰ when the
+π weight is perturbed by zero and ±2⁻⁶⁰⁰. Both dot orientations
+passed. A fresh process read the same three JSON definitions.
+At floor zero three parent unknowns became structural certificates
+with the expected signs. Repeated serialization preserved bytes
+and inversion rejected zero. [Point equality and order](../../crates/hyperlimit/tests/point_equality.rs)
+kept exact certainty through strict, approximate-512 and strict
+queries, including the ordinate tie breaker.
+
+Read the quick start, its tests and the manifest together. Both
+version checks required obsolete release wording. The
+[README](../../crates/hyperreal/README.md#quick-start) now uses
+the checkout for the unreleased API. Tests bind the declaration,
+package and minimum Rust versions, path command, headings and
+example source. The example ran from the workspace and from a
+fresh external Cargo project with its own lockfile.
+
+Reviewed the reciprocal boundary corpus through all six routes,
+both native representations and child-process cancellation.
+Checked the normal window and interrupted retry, independent
+radical identities, and JSON and CBOR admission including missing
+opaque definitions under a zero scale. Traced the verification
+entry point, dependency package, included bounds and cache models
+and normal-build proof erasure. The five dependency identity tests
+and private dependency docs passed. No Verus proof run or claim
+about atomic cache synchronization follows from this review.
+
+With all features and without defaults respectively, 117 and 106
+focused Hyperreal unit tests, 23 and 17 angle integrations, 17
+additional unit tests each, 20 and 10 additional integrations
+and five README tests each passed. Both doctest groups passed
+(53 and 6). Clippy denied warnings on both Hyperreal configurations
+and the all-feature Hyperlimit point suite. Both point configurations
+passed separately. The downstream run passed 62 Hyperlimit tests
+and one B-rep chart test.
+
+Private docs and links passed for Hyperreal and Hyperlimit in both
+configurations. The paired Hyperreal inventory checked 3,900 items
+including 320 generated members, 557 fields, 813 private pages and
+141 public pages. Checked 1,330 expanded unit test descriptions,
+eleven integration suites, the point suite and the example. Verified
+separate annotations for all 30 generated Eq methods missing prose
+on raw test pages. Workspace and changed-file formatting passed.
+Of 107,305 parsed declarations, 105,253 had literal documentation,
+2,048 used inner docs and four included READMEs. All 1,298 block-local
+declarations and 115 integration digests checked out.
+Full CI was waived by the owner.
+
+Local evidence branch `rustdoc-angleorder-20270101` at
+`a2687f3e7a92d366e5017b2b66ac2e69d255cea9` retains
+`docs/evidence/2027-01-01-angleorder` (120 files, 330,257 bytes,
+digest `d9e1638811ff03feb48d673c36f253cb80e37c75d9bbdd9de7edffcf9c8ce8f1`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/algebra.rs` `80af18e7ba702ef2b19f763bf8aa84d61db1173dbee32c44c98326eda1c18149`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/facts.rs` `63dd31f3660cf10eb67c678dd025f59b7ea8bd803b0ab94adcd4c1718700c799`
+- Whole-file SHA-256 `crates/hyperreal/tests/torus_angles.rs` `0d851cb68af37c7d7ee80570a9461723492d59fe2bbb8e8a4fe3b14864406989`
+- Whole-file SHA-256 `crates/hyperlimit/tests/point_equality.rs` `f9ccd9a5d616d631f294668cb6a322ea6595a64d27388d9b0f0b9feb93f6ed03`
+- Whole-file SHA-256 `crates/hyperreal/tests/normal_window.rs` `8af2ba46a9b513ded6ef60b72ffed08bf392368aeb5eb9615077aa7e4f2e69cd`
+- Whole-file SHA-256 `crates/hyperreal/tests/reciprocal_exponent_boundary.rs` `dd0d4b81bebab053d4e4abcd5ad354b9a6e233cc805e4af63393101cb9687a79`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_payload.rs` `9027465e5f82ed3c42a266f0277ca17d3476edab12d8139ed4ad0cc1b73e811f`
+- Whole-file SHA-256 `crates/hyperreal/tests/multiquadratic_normal_form.rs` `46370a886c54fc361fe69e81b3f1d4b37190f4a4e9669f0dac0874daefc500e7`
+- Whole-file SHA-256 `crates/hyperreal/tests/readme.rs` `fa65dcec87939b9e6ff6c94ad7832629ab70cbb090ed78f8b72fd2b83f38d9a5`
+- Whole-file SHA-256 `crates/hyperreal/tests/readme_metadata.rs` `aab61067e3b9bc22e3b777a4be5865c6d32053b13ab8bf05621bf873204072d7`
+- Whole-file SHA-256 `crates/hyperreal/examples/readme_quickstart.rs` `2d8c133e24cfd7c91f71113e08802c3f1e056d88cbd9041681557dab1502647a`
+- Whole-file SHA-256 `crates/hyperreal/verification/dependencies/src/lib.rs` `4af60141ff11d9ed94de53d5d8ed09be34ddb4d05442d685a2c74b6072fac59e`
+- Whole-file SHA-256 `crates/hyperreal/verification/lib.rs` `c68c6ef70e05169fb1ab4887b86383f7661c55194a77935d24c0ebcea0ed946a`
+- Whole-file SHA-256 `crates/hyperreal/verification/computable_cache.rs` `f54dc9f906c6a81815619ca4fe2a66126e5131ec1f51f0367121a5957d1cf829`
+- Whole-file SHA-256 `crates/hyperreal/verification/computable_bounds.rs` `3a8deceb0904194c657fc29a3e4c3b244d50c8278ab3bf4f5628cbf3defb6787`
+- Whole-file SHA-256 `crates/hyperreal/src/verified/mod.rs` `cd61c3b8a43fe76ca04dcf2359641e32f472c2c990e40849065b9cc49a2942f7`

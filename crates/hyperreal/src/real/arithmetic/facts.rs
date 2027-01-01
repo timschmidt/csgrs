@@ -1604,9 +1604,12 @@ impl Real {
     /// admit an exact sign even at floor zero. For example, the acute
     /// angles asin(3/5) and asin(4/5) sum to π/2. The direct angle
     /// recognizer inspects up to 32 levels, including zero-weight lanes.
-    /// After reaching a dot product it declines binary offsets of magnitude
-    /// 256 or more. This guard applies only to that projection. Other
-    /// sign routes and rational arithmetic can still require large allocations.
+    /// For signs it can factor a common positive power of two out of
+    /// the sum. It defers shifts of magnitude 256 or more and, after
+    /// reaching a dot product, declines to align deferred exponents
+    /// separated by 256 bits or more. Full turns still count for order.
+    /// Other sign routes and rational arithmetic can still require
+    /// large allocations.
     ///
     /// The floor constrains outer refinement requests, not child guard bits, prior
     /// cached precision or total work/memory. Structural analysis and numerical

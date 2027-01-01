@@ -96,7 +96,8 @@ fn quadratic_tangents_and_wrong_quadrants_keep_their_branch() {
 
 /// The acute angles of a 3–4–5 triangle sum to π/2. Perturb only
 /// the π coefficient by ±2⁻⁶⁰⁰. Require the retained dot product to
-/// prove the sign at floor zero, including after loss of cached facts.
+/// prove the sign at floor zero, including after loss of cached facts
+/// and with all three angles scaled by a further positive 2⁻⁶⁰⁰.
 #[test]
 fn retained_dot_product_preserves_complementary_angles() {
     use hyperreal::RealSign;
@@ -111,18 +112,24 @@ fn retained_dot_product_preserves_complementary_angles() {
         (1, RealSign::Positive),
     ] {
         let weight = q(-1, 2) + Real::from(side) * &tiny;
-        for (angles, scales) in [
-            ([&a, &b, &pi], [&one, &one, &weight]),
-            ([&one, &one, &weight], [&a, &b, &pi]),
-        ] {
-            let delta = Real::active_dot3_refs(angles, scales);
-            assert_eq!(delta.refine_sign_until(0), Some(expected));
-            #[cfg(feature = "serde")]
-            {
-                let wire = delta.to_json();
-                assert!(wire.contains("LinearCombination3"));
-                let replay = Real::from_json(&wire).unwrap();
-                assert_eq!(replay.refine_sign_until(0), Some(expected));
+        for factor in [&one, &tiny] {
+            let [a, b, pi] = [&a, &b, &pi].map(|angle| angle * factor);
+            for (angles, scales) in [
+                ([&a, &b, &pi], [&one, &one, &weight]),
+                ([&one, &one, &weight], [&a, &b, &pi]),
+            ] {
+                let delta = Real::active_dot3_refs(angles, scales);
+                assert_eq!(delta.refine_sign_until(0), Some(expected));
+                #[cfg(feature = "serde")]
+                {
+                    let wire = delta.to_json();
+                    assert!(wire.contains("LinearCombination3"));
+                    if factor == &tiny {
+                        assert_eq!(wire.matches("Offset").count(), 3);
+                    }
+                    let replay = Real::from_json(&wire).unwrap();
+                    assert_eq!(replay.refine_sign_until(0), Some(expected));
+                }
             }
         }
     }

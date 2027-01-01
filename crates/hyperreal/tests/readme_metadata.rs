@@ -1,14 +1,19 @@
 //! Check public version, dependency and benchmark catalog claims against shipped metadata.
 
-/// Match the version displayed in the README to the package compiled for this test.
+/// Bind the quick start to this package, its minimum Rust version and
+/// the local dependency path used before publication.
 #[test]
-fn readme_version_matches_crate_version() {
+fn quick_start_matches_local_package() {
     let readme = include_str!("../README.md");
-    let expected = format!("Version `{}`", env!("CARGO_PKG_VERSION"));
-    assert!(
-        readme.contains(&expected),
-        "README.md should mention the current crate version as {expected}"
+    let section = readme.split_once("## Quick start\n").unwrap().1;
+    let quick_start = section.split_once("\n## ").unwrap().0;
+    let expected = format!(
+        "Hyperreal {} requires Rust {} or newer.",
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_RUST_VERSION")
     );
+    assert!(quick_start.contains(&expected), "expected {expected}");
+    assert!(quick_start.contains("`cargo add --path /path/to/csgrs/crates/hyperreal`"));
 }
 
 /// Keep the named GMP binding in the development dependency table, outside the

@@ -279,7 +279,8 @@ fn replayed_acos_orders_points_around_two_thirds_pi() {
 
 /// A retained weighted sum of complementary angles defines an exact
 /// abscissa. A displacement smaller than 2⁻⁵¹² must take priority over
-/// the ordinate, which breaks the tie only at zero.
+/// the ordinate, which breaks the tie only at zero. Repeat after
+/// scaling the entire abscissa by 2⁻⁶⁰⁰ to exercise binary offsets.
 #[test]
 fn retained_angle_dot_product_orders_points() {
     use core::cmp::Ordering;
@@ -288,32 +289,36 @@ fn retained_angle_dot_product_orders_points() {
     let tiny = Real::from(2).powi_i64(-600).unwrap();
     for side in [0, -1, 1] {
         let weight = Real::from(side) * &tiny - (Real::one() / Real::from(2)).unwrap();
-        let x =
-            Real::active_dot3_refs([&a, &b, &Real::pi()], [&Real::one(), &Real::one(), &weight]);
-        let point = Point2::new(x, Real::zero());
-        let target = Point2::new(Real::zero(), Real::zero());
-        let lower = Point2::new(Real::zero(), -Real::one());
-        for policy in [
-            PredicatePolicy::STRICT,
-            PredicatePolicy::APPROXIMATE_512,
-            PredicatePolicy::STRICT,
-        ] {
-            let equal = hyperlimit::point2_equal(&point, &target, policy);
-            assert!(
-                matches!(equal,
-                    PredicateOutcome::Decided { value, certainty: Certainty::Exact, .. }
-                        if value == (side == 0)
-                ),
-                "{equal:?}"
+        for scale in [Real::one(), tiny.clone()] {
+            let x = Real::active_dot3_refs(
+                [&(&a * &scale), &(&b * &scale), &(Real::pi() * &scale)],
+                [&Real::one(), &Real::one(), &weight],
             );
-            let order = hyperlimit::compare_point2_lexicographic(&point, &lower, policy);
-            assert!(
-                matches!(order,
-                    PredicateOutcome::Decided { value, certainty: Certainty::Exact, .. }
-                        if value == side.cmp(&0).then(Ordering::Greater)
-                ),
-                "{order:?}"
-            );
+            let point = Point2::new(x, Real::zero());
+            let target = Point2::new(Real::zero(), Real::zero());
+            let lower = Point2::new(Real::zero(), -Real::one());
+            for policy in [
+                PredicatePolicy::STRICT,
+                PredicatePolicy::APPROXIMATE_512,
+                PredicatePolicy::STRICT,
+            ] {
+                let equal = hyperlimit::point2_equal(&point, &target, policy);
+                assert!(
+                    matches!(equal,
+                        PredicateOutcome::Decided { value, certainty: Certainty::Exact, .. }
+                            if value == (side == 0)
+                    ),
+                    "{equal:?}"
+                );
+                let order = hyperlimit::compare_point2_lexicographic(&point, &lower, policy);
+                assert!(
+                    matches!(order,
+                        PredicateOutcome::Decided { value, certainty: Certainty::Exact, .. }
+                            if value == side.cmp(&0).then(Ordering::Greater)
+                    ),
+                    "{order:?}"
+                );
+            }
         }
     }
 }

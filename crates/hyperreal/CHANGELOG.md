@@ -5,6 +5,19 @@
 `Real::sum_results` streams fallible terms in order and propagates the
 first error. Long and unknown-length streams use balanced addition.
 
+### Exact signs across wide binary shifts
+
+[Sign queries](src/real/arithmetic/facts.rs) can now certify some
+principal-angle sums even when their common power of two would be
+too large to construct. Multiplying both sides of an angle comparison
+by the same positive scale preserves order. The sign reader keeps
+full turns and checks the gap between deferred exponents when
+combining dot-product lanes. Unrelated shifts can still require
+large allocations.
+
+The [quick start](README.md#quick-start) uses the local checkout for
+the unreleased API.
+
 ### Exact signs for retained angle dot products
 
 [Sign queries](src/real/arithmetic/facts.rs) now recognize selected

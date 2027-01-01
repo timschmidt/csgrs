@@ -1,4 +1,4 @@
-//! Keep the published quick start and release line in sync with the crate being tested.
+//! Keep the README example and unreleased API declaration in sync with this checkout.
 
 /// Package README bytes embedded when the test harness is compiled.
 const README: &str = include_str!("../README.md");
@@ -22,14 +22,14 @@ fn readme_quickstart_matches_the_runnable_example() {
     assert_eq!(README[start..end].trim(), QUICKSTART.trim());
 }
 
-/// Require the manifest version in the release declaration and full lines for the navigation headings.
+/// Require the exact unreleased API declaration and full lines for the navigation headings.
 #[test]
-fn readme_release_metadata_matches_the_manifest() {
+fn readme_unreleased_api_matches_the_manifest() {
     let version = env!("CARGO_PKG_VERSION");
-    let declaration = format!("Version `{version}` is the release this README describes.");
+    let declaration = format!("This README describes the unreleased `{version}` API.");
     assert!(
         README.lines().any(|line| line == declaration),
-        "README must show the current package version"
+        "README must identify the unreleased API for {version}"
     );
     for heading in [
         "## Primary types",

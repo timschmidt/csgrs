@@ -217,8 +217,8 @@ mod quarter_turn_atan_tests {
         }
     }
 
-    /// Certify the complementary dot once, then reuse its exact
-    /// sign without a second projection or a numeric sample.
+    /// Certify the original and binary-scaled complementary dots once
+    /// each. Reuse each sign without further projection or sampling.
     #[cfg(feature = "dispatch-trace")]
     #[test]
     fn direct_angle_dot_dispatch() {
@@ -228,28 +228,131 @@ mod quarter_turn_atan_tests {
                 Rational::fraction(n, 5).unwrap(),
             ))
         };
-        let dot = Computable::linear_combination3(
-            [asin(3), asin(4), Computable::pi()],
-            [Rational::one(), Rational::one(), -HALF_RATIONAL.clone()],
-        );
-        for count in [1, 0] {
-            reset();
-            assert_eq!(with_recording(|| dot.sign_until(0)), Some(RealSign::Zero));
-            let trace = take_trace();
-            assert_eq!(
-                trace.path_count("computable", "sign_until", "exact-sign-cache"),
-                1
+        let angles = || [asin(3), asin(4), Computable::pi()];
+        for lanes in [
+            angles(),
+            angles().map(|a| raw(Approximation::Offset(a, -600))),
+        ] {
+            let dot = Computable::linear_combination3(
+                lanes,
+                [Rational::one(), Rational::one(), -HALF_RATIONAL.clone()],
             );
-            assert_eq!(
-                trace.path_count("computable", "sign_until", "precision-refinement"),
-                0
-            );
-            assert_eq!(
-                trace.path_count("computable", "direct_angle", "dot"),
-                count * 3
-            );
-            assert!(dot.cached().is_none());
+            for count in [1, 0] {
+                reset();
+                assert_eq!(with_recording(|| dot.sign_until(0)), Some(RealSign::Zero));
+                let trace = take_trace();
+                assert_eq!(
+                    trace.path_count("computable", "sign_until", "exact-sign-cache"),
+                    1
+                );
+                assert_eq!(
+                    trace.path_count("computable", "sign_until", "precision-refinement"),
+                    0
+                );
+                assert_eq!(
+                    trace.path_count("computable", "direct_angle", "dot"),
+                    count * 3
+                );
+                assert!(dot.cached().is_none());
+            }
         }
+    }
+
+    /// The same positive binary scale on every retained lane leaves
+    /// the 3–4–5 complementary identity and its signed perturbations
+    /// unchanged, even at the extreme representable shift counts.
+    #[test]
+    fn direct_angle_common_dot_shift() {
+        for n in [256, -600, i32::MIN, i32::MAX] {
+            for (numerator, sign) in [(1, Sign::Plus), (-1, Sign::NoSign), (-5, Sign::Minus)] {
+                let asin = |x| {
+                    raw(Approximation::AsinRational(
+                        Rational::fraction(x, 5).unwrap(),
+                    ))
+                };
+                let dot = Computable::linear_combination3(
+                    [asin(3), asin(4), Computable::pi()].map(|a| raw(Approximation::Offset(a, n))),
+                    [
+                        Rational::one(),
+                        Rational::one(),
+                        Rational::fraction(numerator, 2).unwrap(),
+                    ],
+                );
+                assert_eq!(dot.inverse_trig_linear_sign(), Some(sign), "shift {n}");
+                assert!(dot.cached().is_none());
+            }
+        }
+    }
+
+    /// Compare atan(1) with π/4 at an extreme scale without constructing
+    /// the scale itself. Two full turns must still change the sign.
+    #[test]
+    fn direct_angle_common_atan_shift() {
+        for n in [i32::MIN, i32::MAX] {
+            let shift = |x| raw(Approximation::Offset(x, n));
+            for (weight, sign) in [
+                (-1, RealSign::Zero),
+                (-9, RealSign::Negative),
+                (7, RealSign::Positive),
+            ] {
+                let atan = raw(Approximation::AtanRational(Rational::one()));
+                let pi = Computable::pi().multiply_rational(Rational::fraction(weight, 4).unwrap());
+                let sum = raw(Approximation::Add(shift(atan), shift(pi)));
+                assert!(sum.inverse_trig_linear_sign().is_some());
+                assert_eq!(sum.sign_until(0), Some(sign));
+                assert!(sum.cached().is_none());
+            }
+        }
+    }
+
+    /// A one-bit difference between huge binary exponents is a factor
+    /// of two. Preserve it through a shared dot lane, including the
+    /// negative exponent boundary where direct negation would overflow.
+    #[test]
+    fn direct_angle_relative_shift() {
+        for n in [i32::MIN, -601, 256, i32::MAX - 1] {
+            let a = raw(Approximation::Offset(Computable::pi(), n));
+            let b = raw(Approximation::Offset(Computable::pi(), n + 1));
+            for (copies, expected) in [(1, Sign::Plus), (2, Sign::NoSign), (3, Sign::Minus)] {
+                let dot = Computable::linear_combination3(
+                    [a.clone(), b.clone(), a.clone()],
+                    [
+                        Rational::new(-1),
+                        Rational::one(),
+                        Rational::new(1 - copies),
+                    ],
+                );
+                assert_eq!(dot.inverse_trig_linear_sign(), Some(expected));
+            }
+        }
+    }
+
+    /// Two nested shifts can exceed the stored exponent range. Check
+    /// both sides of the dot alignment limit and that identity queries
+    /// still recover the full weight of an ordinary shifted π.
+    #[test]
+    fn direct_angle_nested_shift_boundary() {
+        for n in [i32::MIN, i32::MAX] {
+            let lane = |gap| {
+                let inner = raw(Approximation::Offset(Computable::pi(), n));
+                raw(Approximation::Offset(inner, n - n.signum() * gap))
+            };
+            for gap in [255, 256] {
+                let dot = Computable::linear_combination3(
+                    [lane(0), lane(gap), lane(0)],
+                    [Rational::one(), Rational::new(-1), Rational::zero()],
+                );
+                let expected = if n > 0 { Sign::Plus } else { Sign::Minus };
+                assert_eq!(
+                    dot.inverse_trig_linear_sign(),
+                    (gap == 255).then_some(expected)
+                );
+                assert!(dot.cached().is_none());
+            }
+        }
+        let angle = raw(Approximation::Offset(Computable::pi(), -600));
+        let weight = Rational::new(2).powi((-600).into()).unwrap();
+        assert_eq!(angle.retained_pi_rational_multiple(2), Some(weight));
     }
 
     /// Native arcsine retains rational arguments at half and one. Prove
@@ -1233,6 +1336,75 @@ enum AngleUse {
     Sign,
 }
 
+/// One direct angle form times a strictly positive power of two.
+/// Only sign queries can leave a scale outstanding. In particular
+/// these weights are never reduced modulo a full turn.
+#[derive(Clone)]
+struct WeightedAngle<F> {
+    /// Coefficients before applying the outstanding binary scale.
+    form: F,
+    /// Sum of deferred wide shifts along a path, including nested offsets.
+    shift: i64,
+    /// Limit alignment after a dot product or an unnegatable exponent.
+    guarded: bool,
+}
+
+/// Propagate common scales through an ordered linear combination.
+impl<F> WeightedAngle<F> {
+    /// Apply a rational coefficient without disturbing the binary factor.
+    fn scaled(mut self, q: Rational, scale: impl Fn(F, Rational) -> F) -> Self {
+        self.form = scale(self.form, q);
+        self
+    }
+
+    /// Apply only the residual shift after extracting a shared factor.
+    /// Use the existing rational shift operation in representable steps.
+    /// As with ordinary offsets, allocation can grow with the shift.
+    fn expanded(mut self, scale: impl Fn(F, Rational) -> F) -> Option<F> {
+        while self.shift != 0 {
+            let step = self.shift.clamp(-i64::from(i32::MAX), i64::from(i32::MAX)) as i32;
+            self.form = scale(self.form, Computable::power_of_two_rational(step)?);
+            self.shift -= i64::from(step);
+        }
+        Some(self.form)
+    }
+
+    /// Keep the exponent closest to zero between the two powers.
+    /// For like signs only the difference needs expansion. For
+    /// opposite signs neither operand grows beyond its original scale.
+    /// Check the gap before expanding either guarded scale, even for
+    /// a zero lane.
+    #[inline]
+    fn combine(
+        self,
+        other: Self,
+        add: impl Fn(F, F) -> Option<F>,
+        scale: impl Fn(F, Rational) -> F + Copy,
+    ) -> Option<Self> {
+        let guarded = self.guarded || other.guarded;
+        if self.shift == other.shift {
+            return Some(Self {
+                form: add(self.form, other.form)?,
+                shift: self.shift,
+                guarded,
+            });
+        }
+        let mut left = self;
+        let mut right = other;
+        if guarded && left.shift.abs_diff(right.shift) >= AtanRotation::MAX_WEIGHT_BITS {
+            return None;
+        }
+        let shift = 0_i64.clamp(left.shift.min(right.shift), left.shift.max(right.shift));
+        left.shift -= shift;
+        right.shift -= shift;
+        Some(Self {
+            form: add(left.expanded(scale)?, right.expanded(scale)?)?,
+            shift,
+            guarded: guarded && shift != 0,
+        })
+    }
+}
+
 /// Temporary direct projection of a defined angle. The form F determines
 /// the admissible leaves, exact scaling and ordered addition. Each walk
 /// belongs to one root, one interpretation and one query.
@@ -1246,7 +1418,7 @@ struct AngleWalk<F> {
     visits: usize,
     /// Successful shared subexpressions keyed by live node, depth and shift guard.
     /// Operands remain borrowed from the input throughout the query.
-    shared: std::collections::HashMap<(*const Node, usize, bool), F>,
+    shared: std::collections::HashMap<(*const Node, usize, bool), WeightedAngle<F>>,
 }
 
 /// Preserve grouping, including the first retained operand used for
@@ -1262,6 +1434,19 @@ impl<F: Clone> AngleWalk<F> {
         }
     }
 
+    /// Return exact identity coefficients or a sign-equivalent form.
+    /// Only at the root can the common positive multiplier be omitted.
+    fn read(
+        &mut self,
+        value: &Computable,
+        depth: usize,
+        leaf: impl Fn(&Computable) -> Option<F> + Copy,
+        add: impl Fn(F, F) -> Option<F> + Copy,
+        scale: impl Fn(F, Rational) -> F + Copy,
+    ) -> Option<F> {
+        Some(self.project(value, depth, leaf, add, scale)?.form)
+    }
+
     /// Visit the left branch first, using either exact rational factor
     /// of a product in left-to-right preference order. Inspect all three
     /// dot lanes, even at zero weight. Decline unsupported leaves and
@@ -1273,14 +1458,14 @@ impl<F: Clone> AngleWalk<F> {
     /// same remaining depth and guard. A hit still contributes once per edge.
     /// Depth limits recursion only. The table, coefficients, structural
     /// comparisons and nested helpers have no aggregate resource cap.
-    fn read(
+    fn project(
         &mut self,
         value: &Computable,
         depth: usize,
         leaf: impl Fn(&Computable) -> Option<F> + Copy,
         add: impl Fn(F, F) -> Option<F> + Copy,
         scale: impl Fn(F, Rational) -> F + Copy,
-    ) -> Option<F> {
+    ) -> Option<WeightedAngle<F>> {
         let next = depth.checked_sub(1)?;
         let shared = self.visits >= 64 && Arc::strong_count(&value.internal) > 1;
         let key = (Arc::as_ptr(&value.internal), depth, self.saw_dot);
@@ -1288,33 +1473,41 @@ impl<F: Clone> AngleWalk<F> {
             return Some(form.clone());
         }
         self.visits = self.visits.saturating_add(1);
-        let mut child = |node: &Computable| self.read(node, next, leaf, add, scale);
+        let mut child = |node: &Computable| self.project(node, next, leaf, add, scale);
         let form = match &value.internal.approximation {
             Approximation::Add(a, b) => {
                 let left = child(a)?;
                 // Both edges have the same depth. Reuse the left
                 // projection only if the shift guard also stayed fixed.
-                let right = if Arc::ptr_eq(&a.internal, &b.internal) && self.saw_dot == key.2 {
-                    left.clone()
+                if Arc::ptr_eq(&a.internal, &b.internal) && self.saw_dot == key.2 {
+                    WeightedAngle {
+                        form: add(left.form.clone(), left.form)?,
+                        ..left
+                    }
                 } else {
-                    self.read(b, next, leaf, add, scale)?
-                };
-                add(left, right)?
-            }
-            Approximation::Negate(a) => scale(child(a)?, Rational::new(-1)),
-            Approximation::Offset(a, n) => {
-                let form = child(a)?;
-                if self.saw_dot && u64::from(n.unsigned_abs()) >= AtanRotation::MAX_WEIGHT_BITS {
-                    return None;
+                    left.combine(self.project(b, next, leaf, add, scale)?, add, scale)?
                 }
-                scale(form, Computable::power_of_two_rational(*n)?)
+            }
+            Approximation::Negate(a) => child(a)?.scaled(Rational::new(-1), scale),
+            Approximation::Offset(a, n) => {
+                let mut part = child(a)?;
+                if self.purpose == AngleUse::Sign
+                    && u64::from(n.unsigned_abs()) >= AtanRotation::MAX_WEIGHT_BITS
+                {
+                    part.shift = part.shift.checked_add(i64::from(*n))?;
+                    part.guarded =
+                        part.shift != 0 && (part.guarded || self.saw_dot || *n == i32::MIN);
+                    part
+                } else {
+                    part.scaled(Computable::power_of_two_rational(*n)?, scale)
+                }
             }
             Approximation::Multiply(a, b) => {
                 if let Some(q) = a.exact_rational() {
-                    scale(child(b)?, q)
+                    child(b)?.scaled(q, scale)
                 } else {
                     let q = b.exact_rational()?;
-                    scale(child(a)?, q)
+                    child(a)?.scaled(q, scale)
                 }
             }
             Approximation::LinearCombination3(dot) => {
@@ -1324,12 +1517,18 @@ impl<F: Clone> AngleWalk<F> {
                 self.saw_dot = true;
                 crate::trace_dispatch!("computable", "direct_angle", "dot");
                 let mut lane = |i: usize| {
-                    let form = self.read(&dot.coefficients[i], next, leaf, add, scale)?;
-                    Some(scale(form, dot.values[i].clone()))
+                    let form = self.project(&dot.coefficients[i], next, leaf, add, scale)?;
+                    Some(form.scaled(dot.values[i].clone(), scale))
                 };
-                add(add(lane(0)?, lane(1)?)?, lane(2)?)?
+                lane(0)?
+                    .combine(lane(1)?, add, scale)?
+                    .combine(lane(2)?, add, scale)?
             }
-            _ => leaf(value)?,
+            _ => WeightedAngle {
+                form: leaf(value)?,
+                shift: 0,
+                guarded: false,
+            },
         };
         if shared {
             self.shared.insert(key, form.clone());
@@ -1675,7 +1874,7 @@ impl Computable {
     /// Recognize a rational offset plus rational multiples of pi and one principal atan.
     /// At positive depth, try rational metadata, direct pi and retained atan operands,
     /// including Add, Negate, Offset and products with an exact-rational child.
-    /// Sign queries also admit three-term sums under AngleWalk's shift guard.
+    /// Sign queries also admit three-term sums and factor out common wide binary shifts.
     /// Distinct atan operands must merge structurally; multiplication prefers the left
     /// rational scale. Unsupported forms or depth zero decline without refinement.
     /// Budget limits recursive depth, not aggregate visits, coefficient growth or nested
@@ -1880,7 +2079,8 @@ impl Computable {
     /// exact negative rational x. The complement tag stores acos(-r)=pi-acos(r).
     ///
     /// Recurse through Add, Negate, Offset and exact-rational products. Sign
-    /// queries also admit guarded three-term sums. Form addition
+    /// queries also admit guarded three-term sums and may omit a common
+    /// positive power of two. Form addition
     /// may use the nonnegative rational unit-circle complement relation. Principal
     /// real domains must already be admitted. Depth bounds do not meter aggregate or
     /// nested work, rational size or allocations, and no signal poll occurs here.
@@ -2019,7 +2219,8 @@ impl Computable {
     /// Collect rational offset/pi terms and a linear list of retained principal-atan operands.
     /// Follow the direct linear reader's rational/pi/atan precedence and supported
     /// Add, Negate, Offset, rational products and guarded three-term sums. Preserve distinct arguments
-    /// for later monotonicity and sign deductions. Addition merges structural matches.
+    /// for later sign deductions up to a common positive power of two.
+    /// Addition merges structural matches.
     /// Depth zero or an unsupported branch declines. Depth does not cap list size,
     /// aggregate traversal or coefficient work, and this reader does not poll cancellation.
     fn pi_atan_terms_form(&self, budget: usize) -> Option<PiAtanTermsForm> {
@@ -2114,6 +2315,10 @@ impl Computable {
     }
 
     /// Prove selected signs using principal inverse-angle ranges and retained argument signs.
+    /// Direct readers can factor out a common binary scale at shifts of
+    /// magnitude 256 or more. The sign is homogeneous in all coefficients,
+    /// including the constant. Never use periodic reduction for ordering.
+    /// Deferred shifts at least 256 bits apart under the dot guard decline.
     /// For zero-offset forms, try the atan-term list, a single atan basis, then direct
     /// or Laurent acos bases, using depth 32. Atan cases include exact cancellation,
     /// monotonicity for opposite equal coefficients, aligned signs, and pi dominance.

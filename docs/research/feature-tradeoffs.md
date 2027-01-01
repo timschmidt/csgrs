@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Binary scales in angle order (1 January 2027)
+
+Keep the [factored sign projection](rustdoc-audit.part-6.md#binary-scales-in-angle-order-1-january-2027)
+for exact order on extreme inputs. For a positive atan(3/4) + π
+scaled by 2³²⁷⁶⁸, 200 queries took 78.6–79.5 µs against 177.7–185.6 µs
+and requested 72,000 bytes against 1,758,400. At shift 600, 5,000
+queries took 1.97–2.00 ms against 3.14–3.16 ms. Each run proved
+the same positive sign. These are eight release batches per version
+with graph construction excluded and cumulative allocation requests.
+
+Unshifted controls cost more. With seven shared doublings, 5,000
+queries took 5.33–5.36 ms against 5.22–5.24 ms. The first attempt
+took 6.21–6.31 ms. Bypassing alignment for equal shifts brought that
+to 5.70–5.71 ms. Reusing the exponent directly for identical siblings
+gave the retained result. With one doubling, 20,000 queries took
+7.15–7.51 ms against 6.88–7.15 ms. Leaf timings overlapped.
+Allocation counts on these controls stayed equal. Matched test
+executable text grew by 12,416 bytes. Revisit the small-input cost.
+Peak memory, shipped size and general throughput remain unmeasured.
+
 ### Direct angle projections (1 January 2027)
 
 Keep [shared traversal and sibling reuse](rustdoc-audit.part-6.md#direct-angle-projections-1-january-2027).

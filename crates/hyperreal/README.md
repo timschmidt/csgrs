@@ -80,15 +80,18 @@ explain their representations in more depth.
 
 ## Quick start
 
-Add `hyperreal` 0.14.0 to a project with `cargo add hyperreal`; it requires Rust
-1.95 or newer. From the root of a [CSGRS source checkout](../../readme.md), run
-the checked-in example:
+Hyperreal 0.14.0 requires Rust 1.95.0 or newer. To try the unreleased API
+in your own project, run `cargo add --path /path/to/csgrs/crates/hyperreal`
+from your project directory, replacing `/path/to/csgrs` with your
+[CSGRS checkout](../../readme.md).
+
+You can also run the example from the root of that checkout.
 
 ```sh
 cargo run -p hyperreal --example readme_quickstart
 ```
 
-The example is:
+The example checks exact fraction addition and the sign of √2.
 
 <!-- quickstart:start -->
 ```rust
