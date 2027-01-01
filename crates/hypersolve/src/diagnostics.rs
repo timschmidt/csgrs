@@ -1,5 +1,6 @@
 //! Route selection, preprocessing evidence and termination of numerical proposals.
 
+use crate::direct::{DirectSolveError, EqualitySubstitutionValidation};
 use crate::eval::ResidualEvaluation;
 use crate::linalg::{LinearAdapterKind, LinearAdapterPrecision, LinearSolveReport};
 
@@ -36,10 +37,58 @@ impl ProposalEngineKind {
     }
 }
 
-/// Exact seed discovery and initial drag checks for a proposal.
-/// An assignment supplies a starting value. Replay the complete problem
-/// to check whether the assignments satisfy the source constraints.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// A pass that stopped during preprocessing. Discovery inspects the initial
+/// problem. Each seeding pass analyzes the problem with earlier assignments
+/// installed, so even the same source row can fail in two distinct passes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProposalPreprocessingFailure {
+    /// Initial drag projection observed cancellation before discovery began.
+    DragCancelled,
+    /// Could not count unit-difference equalities.
+    SubstitutionDiscovery(
+        /// First row whose coefficient sign was unknown.
+        DirectSolveError,
+    ),
+    /// Could not count isolated affine solutions.
+    AffineDiscovery(
+        /// First failed coefficient decision or division.
+        DirectSolveError,
+    ),
+    /// Could not count quadratic rows and construct their real roots.
+    QuadraticDiscovery(
+        /// First failed decision or root construction.
+        DirectSolveError,
+    ),
+    /// The affine pass could not produce its batch of assignments.
+    AffineSeeding(
+        /// First failed decision or division before applying any affine root.
+        DirectSolveError,
+    ),
+    /// The quadratic pass could not produce its batch of root sets.
+    QuadraticSeeding(
+        /// First failed decision or construction after affine seeding.
+        DirectSolveError,
+    ),
+    /// Could not extract substitution edges for the final pass.
+    SubstitutionSeeding(
+        /// First unresolved coefficient after the two root passes.
+        DirectSolveError,
+    ),
+    /// Extracted edges could not be assembled into consistent classes.
+    SubstitutionValidation(
+        /// Graph evidence distinguishing inconsistent offsets from undecided ones.
+        EqualitySubstitutionValidation,
+    ),
+}
+
+/// Exact seed discovery, application and initial drag checks for a proposal.
+/// Discovery stops at its first failure. Counts for that pass and subsequent
+/// discovery passes stay zero. Unless drag projection cancelled, each seeding
+/// pass still runs independently. Its assignment counts can therefore be
+/// positive even when the corresponding discovery count is zero.
+///
+/// Replay the complete problem to check whether a candidate is feasible.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ProposalPreprocessingReport {
     /// Whether the requested proposal route asked for this preprocessing.
     pub requested: bool,
@@ -56,7 +105,7 @@ pub struct ProposalPreprocessingReport {
     pub substitution_seed_assignments: usize,
     /// Number of active one-variable affine equality rows solved exactly.
     pub affine_soluble_alone_rows: usize,
-    /// Number of active univariate quadratic equality rows inspected exactly.
+    /// Quadratic rows found during discovery, including proved empty root sets.
     pub quadratic_soluble_alone_rows: usize,
     /// Number of exact affine soluble-alone assignments applied as initial
     /// proposal seeds.
@@ -68,20 +117,30 @@ pub struct ProposalPreprocessingReport {
     /// initial proposal seeds. A quadratic row is branch-safe when it has a
     /// repeated root or exact variable bounds admit exactly one real root.
     pub quadratic_seed_assignments: usize,
-    /// Number of quadratic-root candidates rejected before seeding.
+    /// Quadratic rows proved to have no real root during seed application,
+    /// even if an earlier pass already assigned the variable.
+    pub no_real_root_rows: usize,
+    /// Nonempty quadratic rows skipped during seed application. Count once
+    /// per row, including fixed or already seeded variables, ambiguous roots
+    /// and bounds that excluded every root or could not be decided.
     pub rejected_quadratic_seed_assignments: usize,
     /// Number of drag requests accepted at the initial point before seeding.
     pub dragged_parameter_weights: usize,
     /// Number of dragged-parameter proposal weights rejected before numerical
     /// iteration.
     pub invalid_dragged_parameter_weights: usize,
-    /// Whether initial drag projection avoided cancellation and all three
-    /// discovery passes returned counts. Also true if no work was requested.
-    /// Individual seed assignments can still be rejected.
-    pub completed: bool,
+    /// Failures in execution order. An individual rejected seed or invalid
+    /// drag weight contributes only to its own counter.
+    pub failures: Vec<ProposalPreprocessingFailure>,
 }
 
 impl ProposalPreprocessingReport {
+    /// Whether all requested passes finished, also true when none were requested.
+    /// This allows empty root sets, skipped seeds and later numerical failure.
+    pub fn completed(&self) -> bool {
+        self.failures.is_empty()
+    }
+
     /// Return zero counts for a method that skips preprocessing.
     pub const fn not_requested() -> Self {
         Self {
@@ -95,10 +154,11 @@ impl ProposalPreprocessingReport {
             affine_seed_assignments: 0,
             rejected_affine_seed_assignments: 0,
             quadratic_seed_assignments: 0,
+            no_real_root_rows: 0,
             rejected_quadratic_seed_assignments: 0,
             dragged_parameter_weights: 0,
             invalid_dragged_parameter_weights: 0,
-            completed: true,
+            failures: Vec::new(),
         }
     }
 }

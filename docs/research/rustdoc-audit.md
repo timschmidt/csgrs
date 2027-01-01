@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,937 Rust files match explicit versions and 1,809
+At this checkpoint 1,938 Rust files match explicit versions and 1,809
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66957,7 +66957,10 @@ covers retained point and ball evidence, fixture validation and the
 substitution consistency tests.
 The [direct solver review](rustdoc-audit.part-6.md#direct-solver-evidence-1-january-2027)
 covers affine and quadratic reductions, class application and branch
-evidence. Trace failed seed discovery through proposal preprocessing.
+evidence.
+The [proposal review](rustdoc-audit.part-6.md#proposal-preprocessing-evidence-1-january-2027)
+covers failed discovery and seed passes, substitution graph evidence,
+and empty quadratic root sets.
 Continue with the remaining sketch module, smoke tests, storage harness
 and certification driver.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)

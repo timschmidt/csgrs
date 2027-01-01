@@ -2,6 +2,8 @@
 
 ## [0.4.0] - Unreleased
 
+- Keep [proposal preprocessing failures](../../docs/MIGRATIONS.md#proposal-preprocessing-evidence-2027-01-01)
+  in pass order. Count empty real root sets separately from skipped seeds.
 - Preserve [direct solver evidence](../../docs/MIGRATIONS.md#direct-solver-evidence-2027-01-01)
   when a scalar sign proof excludes real roots or a checked operation fails.
   Affine, substitution and branch queries now inspect retained rows.

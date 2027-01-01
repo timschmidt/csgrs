@@ -6019,7 +6019,7 @@ proptest! {
 
         prop_assert_eq!(report.reason, ConvergenceReason::MaxIterations);
         prop_assert!(report.preprocessing.requested);
-        prop_assert!(report.preprocessing.completed);
+        prop_assert!(report.preprocessing.completed());
         prop_assert_eq!(report.preprocessing.equality_substitutions, 1);
         prop_assert_eq!(report.preprocessing.substitution_seed_classes, 1);
         prop_assert_eq!(report.preprocessing.rejected_substitution_seed_classes, 0);

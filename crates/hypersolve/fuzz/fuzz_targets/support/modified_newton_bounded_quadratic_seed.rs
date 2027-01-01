@@ -43,8 +43,9 @@ pub(super) fn check(data: [i16; 3]) {
     assert_eq!(report.residuals.len(), 1);
     assert_eq!(report.residuals[0].value, Real::zero());
     assert!(report.preprocessing.requested);
-    assert!(report.preprocessing.completed);
+    assert!(report.preprocessing.completed());
     assert_eq!(report.preprocessing.quadratic_soluble_alone_rows, 1);
+    assert_eq!(report.preprocessing.no_real_root_rows, 0);
     assert_eq!(report.preprocessing.quadratic_seed_assignments, 1);
     assert_eq!(report.preprocessing.rejected_quadratic_seed_assignments, 0);
 }

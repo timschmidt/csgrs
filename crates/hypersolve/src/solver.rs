@@ -5,8 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hyperreal::Real;
 
+use crate::analysis::ProblemAnalysis;
 use crate::diagnostics::{
-    ConvergenceReason, ProposalEngineKind, ProposalPreprocessingReport, SolveReport,
+    ConvergenceReason, ProposalEngineKind, ProposalPreprocessingFailure,
+    ProposalPreprocessingReport, SolveReport,
 };
 use crate::direct::{
     equality_substitution_classes, find_equality_substitutions, solve_direct_affine_equalities,
@@ -107,7 +109,9 @@ fn evaluation_stop(error: EvalError) -> ConvergenceReason {
 /// A zero iteration budget still allows preprocessing and control checks.
 /// [`SolveReport::proposal_engine`] identifies the configuration even when
 /// no direction is computed. Inspect [`SolveReport::linear_reports`] for
-/// completed directions.
+/// completed directions. Seed failures remain in
+/// [`ProposalPreprocessingReport::failures`] even if a later pass succeeds
+/// or the numerical iteration converges.
 ///
 /// If an active weighted residual cannot be projected, the report retains the
 /// evaluated exact rows and stops before testing convergence or solving a step.
@@ -141,7 +145,7 @@ pub fn run_proposal(mut state: SolverState) -> SolveReport {
                 linear_reports,
                 preprocessing: ProposalPreprocessingReport {
                     requested: true,
-                    completed: false,
+                    failures: vec![ProposalPreprocessingFailure::DragCancelled],
                     dragged_parameter_weights: rows.residuals.len(),
                     invalid_dragged_parameter_weights: rows.invalid_count,
                     ..ProposalPreprocessingReport::not_requested()
@@ -339,90 +343,37 @@ fn proposal_preprocessing_report(
     config: &SolverConfig,
     dragged_rows: &DraggedParameterDenseRows,
 ) -> ProposalPreprocessingReport {
-    let requested = config.proposal_engine;
-    if requested != ProposalEngineKind::SeededDampedLeastSquares {
+    if config.proposal_engine != ProposalEngineKind::SeededDampedLeastSquares {
         return ProposalPreprocessingReport::not_requested();
     }
-    let analysis = problem.analyze();
-    let substitutions = match find_equality_substitutions(&analysis) {
-        Ok(substitutions) => substitutions.len(),
-        Err(_) => {
-            return ProposalPreprocessingReport {
-                requested: true,
-                equality_substitutions: 0,
-                substitution_seed_classes: 0,
-                rejected_substitution_seed_classes: 0,
-                substitution_seed_assignments: 0,
-                affine_soluble_alone_rows: 0,
-                quadratic_soluble_alone_rows: 0,
-                affine_seed_assignments: 0,
-                rejected_affine_seed_assignments: 0,
-                quadratic_seed_assignments: 0,
-                rejected_quadratic_seed_assignments: 0,
-                dragged_parameter_weights: dragged_rows.residuals.len(),
-                invalid_dragged_parameter_weights: dragged_rows.invalid_count,
-                completed: false,
-            };
-        }
-    };
-    let affine_soluble = match solve_direct_affine_equalities(&analysis) {
-        Ok(solutions) => solutions.len(),
-        Err(_) => {
-            return ProposalPreprocessingReport {
-                requested: true,
-                equality_substitutions: substitutions,
-                substitution_seed_classes: 0,
-                rejected_substitution_seed_classes: 0,
-                substitution_seed_assignments: 0,
-                affine_soluble_alone_rows: 0,
-                quadratic_soluble_alone_rows: 0,
-                affine_seed_assignments: 0,
-                rejected_affine_seed_assignments: 0,
-                quadratic_seed_assignments: 0,
-                rejected_quadratic_seed_assignments: 0,
-                dragged_parameter_weights: dragged_rows.residuals.len(),
-                invalid_dragged_parameter_weights: dragged_rows.invalid_count,
-                completed: false,
-            };
-        }
-    };
-    let quadratic_soluble = match solve_direct_univariate_quadratic_equalities(&analysis) {
-        Ok(solutions) => solutions.len(),
-        Err(_) => {
-            return ProposalPreprocessingReport {
-                requested: true,
-                equality_substitutions: substitutions,
-                substitution_seed_classes: 0,
-                rejected_substitution_seed_classes: 0,
-                substitution_seed_assignments: 0,
-                affine_soluble_alone_rows: affine_soluble,
-                quadratic_soluble_alone_rows: 0,
-                affine_seed_assignments: 0,
-                rejected_affine_seed_assignments: 0,
-                quadratic_seed_assignments: 0,
-                rejected_quadratic_seed_assignments: 0,
-                dragged_parameter_weights: dragged_rows.residuals.len(),
-                invalid_dragged_parameter_weights: dragged_rows.invalid_count,
-                completed: false,
-            };
-        }
-    };
-    ProposalPreprocessingReport {
+    let mut report = ProposalPreprocessingReport {
         requested: true,
-        equality_substitutions: substitutions,
-        substitution_seed_classes: 0,
-        rejected_substitution_seed_classes: 0,
-        substitution_seed_assignments: 0,
-        affine_soluble_alone_rows: affine_soluble,
-        quadratic_soluble_alone_rows: quadratic_soluble,
-        affine_seed_assignments: 0,
-        rejected_affine_seed_assignments: 0,
-        quadratic_seed_assignments: 0,
-        rejected_quadratic_seed_assignments: 0,
         dragged_parameter_weights: dragged_rows.residuals.len(),
         invalid_dragged_parameter_weights: dragged_rows.invalid_count,
-        completed: true,
+        ..ProposalPreprocessingReport::not_requested()
+    };
+    if let Err(failure) = discover_seeds(&problem.analyze(), &mut report) {
+        report.failures.push(failure);
     }
+    report
+}
+
+/// Publish a count only after scanning the entire batch. The failed stage
+/// identifies the first unavailable count in the initial inspection.
+fn discover_seeds(
+    analysis: &ProblemAnalysis<'_>,
+    report: &mut ProposalPreprocessingReport,
+) -> Result<(), ProposalPreprocessingFailure> {
+    report.equality_substitutions = find_equality_substitutions(analysis)
+        .map_err(ProposalPreprocessingFailure::SubstitutionDiscovery)?
+        .len();
+    report.affine_soluble_alone_rows = solve_direct_affine_equalities(analysis)
+        .map_err(ProposalPreprocessingFailure::AffineDiscovery)?
+        .len();
+    report.quadratic_soluble_alone_rows = solve_direct_univariate_quadratic_equalities(analysis)
+        .map_err(ProposalPreprocessingFailure::QuadraticDiscovery)?
+        .len();
+    Ok(())
 }
 
 /// Assign direct affine roots to free variables with certified admissible bounds and
@@ -440,8 +391,14 @@ fn apply_affine_seeds(
         let analysis = problem.analyze();
         solve_direct_affine_equalities(&analysis)
     };
-    let Ok(solutions) = solutions else {
-        return seeded;
+    let solutions = match solutions {
+        Ok(value) => value,
+        Err(error) => {
+            preprocessing
+                .failures
+                .push(ProposalPreprocessingFailure::AffineSeeding(error));
+            return seeded;
+        }
     };
     for solution in solutions {
         let Some(variable_index) = problem
@@ -485,10 +442,20 @@ fn apply_quadratic_seeds(
         let analysis = problem.analyze();
         solve_direct_univariate_quadratic_equalities(&analysis)
     };
-    let Ok(solutions) = solutions else {
-        return;
+    let solutions = match solutions {
+        Ok(value) => value,
+        Err(error) => {
+            preprocessing
+                .failures
+                .push(ProposalPreprocessingFailure::QuadraticSeeding(error));
+            return;
+        }
     };
     for solution in solutions {
+        if solution.roots.is_empty() {
+            preprocessing.no_real_root_rows += 1;
+            continue;
+        }
         if seeded_symbols.contains(&solution.symbol) {
             preprocessing.rejected_quadratic_seed_assignments += 1;
             continue;
@@ -555,13 +522,24 @@ fn apply_substitution_seeds(
     }
     let classes = {
         let analysis = problem.analyze();
-        let Ok(substitutions) = find_equality_substitutions(&analysis) else {
-            return;
+        let substitutions = match find_equality_substitutions(&analysis) {
+            Ok(value) => value,
+            Err(error) => {
+                preprocessing
+                    .failures
+                    .push(ProposalPreprocessingFailure::SubstitutionSeeding(error));
+                return;
+            }
         };
-        let Ok(classes) = equality_substitution_classes(&substitutions) else {
-            return;
-        };
-        classes
+        match equality_substitution_classes(&substitutions) {
+            Ok(value) => value,
+            Err(error) => {
+                preprocessing
+                    .failures
+                    .push(ProposalPreprocessingFailure::SubstitutionValidation(error));
+                return;
+            }
+        }
     };
     let symbol_to_variable = problem
         .variables
@@ -1139,3 +1117,6 @@ fn substitution_preserves_prior_seed_and_requires_anchor_proof() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

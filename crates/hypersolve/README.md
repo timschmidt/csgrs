@@ -753,6 +753,16 @@ comparison.
   seed and substitution counts. The report contains the last evaluated
   residuals, which can precede the final update on exhaustion. It does
   not return new coordinates.
+- Check `preprocessing.requested` to see whether the solver tried to seed
+  the proposal. `preprocessing.completed()` is true when every requested
+  pass finished, including when none were requested. Read
+  `preprocessing.failures` in order. Discovery stops at its first error,
+  but each seed pass can still run. A failed pass can coexist with numerical
+  convergence. Replay the candidate independently to test feasibility.
+- For a quadratic such as `x² + 1 = 0`, seed application counts one
+  `no_real_root_rows` entry. For `x² = 4` without bounds, it counts one
+  rejected assignment because both roots are admissible. An exhausted
+  square-root decision leaves the root count unknown and records a failure.
 - `SolverConfig` selects the iteration limit, tolerances and method.
   Each numerical control must have a binary64 projection. Only
   `SeededDampedLeastSquares` attempts exact seeding and uses drag

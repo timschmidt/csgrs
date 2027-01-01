@@ -9450,7 +9450,7 @@ fn seeded_least_squares_route_reports_named_lossy_adapter() {
         LinearAdapterPrecision::LossyF64
     );
     assert!(report.preprocessing.requested);
-    assert!(report.preprocessing.completed);
+    assert!(report.preprocessing.completed());
     assert_eq!(report.preprocessing.affine_seed_assignments, 1);
     assert!(report.linear_reports.is_empty());
 }
@@ -9485,7 +9485,7 @@ fn seeded_preprocessing_reports_substitution_and_soluble_alone_rows() {
 
     assert_eq!(report.reason, ConvergenceReason::MaxIterations);
     assert!(report.preprocessing.requested);
-    assert!(report.preprocessing.completed);
+    assert!(report.preprocessing.completed());
     assert_eq!(report.preprocessing.equality_substitutions, 1);
     assert_eq!(report.preprocessing.substitution_seed_classes, 1);
     assert_eq!(report.preprocessing.rejected_substitution_seed_classes, 0);

@@ -794,6 +794,9 @@ pub use diagnostics::ConvergenceReason;
 /// Selects the method used to propose candidate coordinates.
 ///
 pub use diagnostics::ProposalEngineKind;
+/// Identifies interrupted seed passes and retains their scalar or graph evidence.
+///
+pub use diagnostics::ProposalPreprocessingFailure;
 /// Surfaces exact reductions performed before proposing a numerical step.
 ///
 pub use diagnostics::ProposalPreprocessingReport;

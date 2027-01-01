@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Proposal preprocessing evidence (1 January 2027)
+
+Keep the [typed failures](rustdoc-audit.part-6.md#proposal-preprocessing-evidence-1-january-2027)
+so callers can distinguish a broken substitution graph from an undecided
+offset even after numerical convergence. On this host the preprocessing
+report grew from 104 to 136 bytes and the solve report from 168 to 200.
+The failure vector allocated only on the conflicting graph in these runs.
+The graph itself moves into the report. Retained storage can grow with the
+validation evidence until the caller drops the report.
+
+| Proposal | Median ns before → after | Requested bytes before → after | Peak live bytes both |
+| --- | ---: | ---: | ---: |
+| Unseeded | 530.9 → 523.1 | 691 → 691 | 691 |
+| Affine | 8,729.3 → 8,490.4 | 5,319 → 5,319 | 1,870 |
+| No real roots | 17,274.1 → 17,165.1 | 18,367 → 18,367 | 4,013 |
+| Two admissible roots | 18,696.5 → 18,561.8 | 18,559 → 18,559 | 4,013 |
+| Consistent duplicate edges | 15,172.4 → 15,280.5 | 13,159 → 13,159 | 5,176 |
+| Conflicting edges | 14,919.2 → 15,046.7 | 12,673 → 12,801 | 5,178 |
+
+The no-default-feature release probe cloned a prepared two-variable state,
+ran zero numerical iterations, checked termination and dropped the report.
+Six alternating samples per revision on one pinned CPU measured 5,000 calls
+each. Separate allocation runs used 32 calls. Timing ranges overlapped for
+every pair. The development executable grew by 1,400 bytes including 312
+bytes of text. Revisit storage on larger failing graphs at phase close.
+
 ### Direct solver evidence (1 January 2027)
 
 Keep the [direct solver checks](rustdoc-audit.part-6.md#direct-solver-evidence-1-january-2027).

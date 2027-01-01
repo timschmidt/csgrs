@@ -774,7 +774,11 @@ fn interrupted_drag_stops_before_preprocessing_completes() {
         });
         assert_eq!(report.reason, ConvergenceReason::Cancelled);
         assert_eq!(report.preprocessing.invalid_dragged_parameter_weights, 0);
-        assert!(!report.preprocessing.completed);
+        assert!(!report.preprocessing.completed());
+        assert_eq!(
+            report.preprocessing.failures,
+            [hypersolve::ProposalPreprocessingFailure::DragCancelled]
+        );
     }
 }
 

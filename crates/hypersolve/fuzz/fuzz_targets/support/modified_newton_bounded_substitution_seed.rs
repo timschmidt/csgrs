@@ -45,7 +45,7 @@ pub(super) fn check(data: [i16; 4]) {
     assert_eq!(report.residuals.len(), 1);
     assert_eq!(report.residuals[0].value, Real::zero());
     assert!(report.preprocessing.requested);
-    assert!(report.preprocessing.completed);
+    assert!(report.preprocessing.completed());
     assert_eq!(report.preprocessing.equality_substitutions, 1);
     assert_eq!(report.preprocessing.affine_seed_assignments, 0);
     assert_eq!(report.preprocessing.substitution_seed_classes, 1);

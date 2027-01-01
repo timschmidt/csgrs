@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Proposal preprocessing evidence (2027-01-01)
+
+Replace `report.preprocessing.completed` with
+`report.preprocessing.completed()`. Check `requested` separately.
+An interrupted drag, a failed discovery or seeding pass, or a failure
+to validate the substitution graph now leaves a
+`ProposalPreprocessingFailure` in `failures`. The same row can appear
+during discovery and again during seeding. Inspect the retained
+`DirectSolveError` for the source index and cause. For
+`SubstitutionValidation`, use `has_inconsistency()` and
+`has_undecided_offsets()` on the graph report. The retained offsets
+make `ProposalPreprocessingReport` comparable with `PartialEq` only.
+
+When constructing a report, initialize `failures` and `no_real_root_rows`.
+For methods that skip seeding, use
+`ProposalPreprocessingReport::not_requested()`. Discovery includes
+proved empty root sets in `quadratic_soluble_alone_rows`. During seed
+application, count those rows in `no_real_root_rows`. Count only skipped
+rows with real roots in `rejected_quadratic_seed_assignments`. Discovery
+and application use separate scans and can fail independently.
+
 ## Direct solver evidence (2027-01-01)
 
 Handle an empty real root set even when the radicand initially lacks a

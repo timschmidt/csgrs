@@ -29389,3 +29389,62 @@ digest `7a028e2cfb777e6199521c161588a3ac1da4445eeb458eb90757bd9c2f609c73`).
 - Whole-file SHA-256 `crates/hypersolve/src/direct.rs` `816a3056990e5fc44687a1ccda154df033bfdc0c93188386a2ccc7a20733223a`
 - Whole-file SHA-256 `crates/hypersolve/src/branches.rs` `8fdcca011a01151d77ea6a0a9e9225bc36471f06226c52c532220350f9909482`
 - Whole-file SHA-256 `crates/hypersolve/src/direct/tests.rs` `90f826b4f3d3f3de94e41f67d08523e40d592083151b4c4c0d19dccda9bfa622`
+
+## Proposal preprocessing evidence (1 January 2027)
+
+Read [proposal iteration](../../crates/hypersolve/src/solver.rs),
+[diagnostics](../../crates/hypersolve/src/diagnostics.rs),
+[seed regressions](../../crates/hypersolve/src/solver/tests.rs)
+and the two bounded seed fuzz helpers. Carried the prior whole-file
+reviews of the crate root and dense proposal tests forward through the
+checked export and cancellation changes. Reviewed the affected smoke
+and property test callers only. P6, P9, P11, P19 and P30 govern the
+distinction between a failed construction, an empty solution set, a
+proposed assignment and a numerical stopping condition.
+
+On `22920e342`, `x² + 1 = 0` counted one rejected assignment with no
+real candidate. Discovery found both edges of `x = y` and `x = y + 1`,
+yet the solver reported completion after discarding the graph error.
+Both tests failed against that revision. The two radical formulas also
+dropped the scalar cause when a sine addition identity exhausted sign
+refinement.
+
+The [report](../MIGRATIONS.md#proposal-preprocessing-evidence-2027-01-01)
+keeps the first failed discovery and each failed application in order.
+An independent pass can still install seeds. The graph payload retains
+undecided offsets separately from contradictory ones. With a tolerance
+of three, initial residuals −1 and −2 suffice for numerical convergence
+despite the contradiction. Neither convergence nor a completed seed
+pass establishes feasibility. The tests also cover cancellation,
+repeated calls, empty root sets on seeded variables, ambiguous pairs
+and the source row and column of an unknown coefficient.
+
+Library, selected integration and documentation tests passed in
+both configurations, with 1,140 passes under all features and 1,117
+without defaults. Both passed Clippy, private docs and 86 certification
+benchmark checks. The two fuzz targets compiled.
+Six prepared proposal traces and twelve dispatch summaries matched
+the parent. Three dispatch counts are now pinned in unit tests.
+The [measurements](feature-tradeoffs.md#proposal-preprocessing-evidence-1-january-2027)
+cover the larger report and the cost of retaining a validation error.
+
+Formatting and release lockfile checks passed. Paired documentation
+checks covered 2,367 fields and links on 1,096 public and 2,489 private
+pages. All 777 expanded unit and 382 integration tests had documentation.
+With hidden items visible, 100 compiler-generated `Eq::assert_fields_are_eq`
+methods lacked prose. Verified supplementary annotations on a separate
+copy. The source scan covered 1,299 local declarations and resolved
+2,067 module declarations and four README inclusions separately.
+
+Local evidence branch `rustdoc-seeds-20270101` at
+`42200ed5b6f48fe2e1bafe20f3c0c3d324ad058b` retains
+`docs/evidence/2027-01-01-seeds` (68 files, 261,980 bytes,
+digest `8472e85f83c39a103e113379d346a9fbbac31ee36b64187e1363a1d0d5324475`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/solver.rs` `e6e9f311995d3327d0b7ebae49cfebee1116a14295f87f1d51fd18c2459cd014`
+- Whole-file SHA-256 `crates/hypersolve/src/diagnostics.rs` `89f273dd3baf07bcb5489bd7745f51c46e0f623c3a6ea9c2f559e19f23e3e9ea`
+- Whole-file SHA-256 `crates/hypersolve/src/solver/tests.rs` `6eae8640677973b4710cb9c1a722ae91c736df0d59a98f8c1c9dea70f44fbb01`
+- Whole-file SHA-256 `crates/hypersolve/src/lib.rs` `163a54e6a9f33c4b1902fa38e602598643665f149a7a363d115775f9bbf18560`
+- Whole-file SHA-256 `crates/hypersolve/tests/dense_proposal_steps.rs` `d19640ba43146f7cab5bbdf57825d2251af7d1f5b44f3b984041726a0fe5bd57`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_quadratic_seed.rs` `2f4013965065fe140d3c2765628ed757fa7d0d08a0a2fcc8ee4980da4a0cc987`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_substitution_seed.rs` `9b14c9b79c3d95c1330fb0f32bc55eeb9fbbb2134009e21eb79475e09510cabe`
