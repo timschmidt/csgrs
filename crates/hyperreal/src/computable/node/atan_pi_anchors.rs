@@ -88,6 +88,21 @@ impl AtanPiAnchor {
         }
     }
 
+    /// Exact first-quadrant cosine for this angle. The positive root
+    /// of 1/(1+tan²) gives 1/2, √2/2 or √3/2 directly. Leave reflection
+    /// across π/2 to the principal arccosine comparison.
+    fn cosine(self) -> Computable {
+        match self {
+            Self::SqrtThree => Computable::rational(HALF_RATIONAL.clone()),
+            Self::Unit => Computable::sqrt_constant(2)
+                .expect("sqrt(2) is canonical")
+                .shift_right(1),
+            Self::InverseSqrtThree => Computable::sqrt_constant(3)
+                .expect("sqrt(3) is canonical")
+                .shift_right(1),
+        }
+    }
+
     /// Construct tan(qπ) only at the signed principal angles with reduced
     /// denominators 3, 4, 6, 8 or 12. Never reduce q modulo a period here.
     /// Outside (−1/2, 1/2) tangent cannot order a principal atan against qπ.

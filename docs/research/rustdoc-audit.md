@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,781 Rust files match explicit versions and 1,946
+At this checkpoint 1,787 Rust files match explicit versions and 1,940
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66902,8 +66902,10 @@ cost of deferred non-dyadics. The [angle review](rustdoc-audit.part-6.md#princip
 covers the fallible principal-angle migration and refinement across
 the vertical axis. The [arctangent review](rustdoc-audit.part-6.md#retained-arctangent-comparisons-1-january-2027)
 covers retained angle comparisons and the exponent-range repair.
-Review the remaining linear-sign cases, the direct and Laurent readers
-and the inverse hyperbolic kernels. Check the unreachable large exact
+The [inverse-angle review](rustdoc-audit.part-6.md#retained-inverse-sine-and-cosine-1-january-2027)
+covers the linear sign readers, Laurent arithmetic and inverse
+hyperbolic kernels. Check the shadowed single-atan returns and the
+cost of revisiting shared angle graphs. Check the unreachable large exact
 acosh route under the refactoring gates. Retain the recorded atan
 surd dispatch counts. Measure repeated work on unresolved coordinates.
 Continue with represented-root suites and the tensor storage corpus.

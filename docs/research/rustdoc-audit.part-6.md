@@ -27359,3 +27359,94 @@ digest `e027a923d19925be97e623bfdc4a8bad21bb9ee47b2abd31435e912c02e08eb9`).
 - Whole-file SHA-256 `crates/hyperreal/tests/atan_eighth_turns.rs` `b76482c65ec2d44833c06eb7a3562519b8ffc0935fafc02dc4ba69fd031bd957`
 - Whole-file SHA-256 `crates/hyperreal/tests/atan_quarter_turns.rs` `039870ce5a0863f8bdb81d779d4b40e2b6f09e25f71dad816e55cc0b93fa0722`
 - Whole-file SHA-256 `crates/hyperreal/tests/trig_certificate_composition.rs` `60c9b37f3d35b8fc2cb346de3b56ca79796b9971b1a4e2b2737add693e0a1079`
+
+## Retained inverse sine and cosine (1 January 2027)
+
+Reviewed the files listed below against `29e971e5f` and the final
+patch. The [scalar owner](../../crates/hyperreal/src/computable/node/algebra.rs)
+covers exact rational and radical coefficients, Laurent recognition,
+inverse-angle readers, construction and cancellation, checked inverses,
+normal distribution recipes and abort flags. Traced the Add sign
+query through exact-sign publication, reciprocal admission and
+[point comparisons](../../crates/hyperlimit/tests/point_equality.rs).
+Read the inverse hyperbolic reductions and their dispatch, including
+the sample margins at 1/2 and 1/8 and the rational fallback outside
+the series range. Reviewed the MPFR and import fixtures for asinh
+and negative rational acos. Range checks assume admitted real domains.
+Intermediate precision and coefficient sizes still limit evaluations.
+
+For P2–P6 and P35, the parent returned unknown at precision zero for
+asin(1/2) − π/6. A scaled half-turn comparison lost a positive sign.
+A replayed negative rational acos also left point equality undecided.
+For already defined arguments, the direct or Laurent form supplies
+aπ + b acos(x). If b vanishes, a alone decides. With opposing terms,
+q = −a/b is positive. Strict decrease on [0, π] gives the sign of
+acos(x) − qπ from cos(qπ) − x when q ≤ 1. Multiply by the sign of b.
+Above one, π dominates strictly. This rule never wraps an angle.
+
+Half turns now use the opposite argument sign at any rational scale.
+For q = 1, or thirds, quarters and sixths with their reflections,
+the existing quadratic projection must decide the difference. The
+[anchor table](../../crates/hyperreal/src/computable/node/atan_pi_anchors.rs)
+supplies first-quadrant cosines. Nonzero rational offsets and unsupported
+projections can still decline. The direct depth limit and 512 Laurent
+visit charges leave coefficient growth, shared subgraph revisits in
+direct readers and cancellation latency unbounded. See the
+[tradeoff record](feature-tradeoffs.md#retained-inverse-sine-and-cosine-1-january-2027)
+for measured allocations, development text size and control timings.
+
+Eight scalar regressions exercise positive and negative multipliers,
+36 exact and neighboring comparisons at displacement 2⁻⁶⁰⁰,
+endpoint and domination cases, cancellation, refusal and retry.
+Checked reciprocal admission reports division by zero at equality.
+One cold inverse-sine query used one cosine comparison and its repeat
+used none. Neither refined. Eighteen parent expressions changed from
+unknown to six negative, six zero and six positive signs at floor zero.
+Their JSON bytes, constructor traces and samples at −128 matched.
+A separate reader process verified all signs on the parent bytes.
+The replayed point fixture requires exact equality and order through
+strict, approximate-512 and strict policies.
+
+The final focused unit runs passed 128 all-feature tests and 125
+without defaults. Both configurations passed the angle, numerical
+reference and point suites. Eight all-feature replay and composition
+suites and both doctest groups (53 and 6) passed. Clippy passed with
+warnings denied for both Hyperreal test configurations and the
+all-feature Hyperlimit point target. The downstream run passed 60
+Hyperlimit, 20 complex atanh, 11 spatial inverse and one B-rep chart
+test. The point suite was rerun with the new sixth all-feature test.
+
+The first LLVM run covered 20/23 executable lines of the Laurent acos
+reader. The added cases preserve a surviving π term and reject radicals,
+higher powers and nonlinear angle coefficients. Final focused line
+counts were 23/23 Laurent, 89/89 direct, 10/10 cosine and 115/121
+for inverse_trig_linear_sign. The remaining lines include single-atan
+returns preceded by the list reader and an out-of-domain acos guard.
+These counts do not establish branch completeness.
+
+Private documentation and link checks passed for Hyperreal and
+Hyperlimit under both configurations. Paired Hyperreal builds checked
+3,867 items including 316 generated members, 547 fields and 809 private
+and 141 public pages. The expanded suite documented 1,314/1,314 tests.
+Verified separate annotations for 30 generated Eq methods without
+prose on raw test pages. Checked expanded docs, fields and links for
+three owner integrations and the point suite. Workspace formatting
+passed. Algebra retained its one preexisting standalone formatting
+difference. Of 107,256 parsed declarations, 105,204 had literal docs,
+2,048 used inner docs and four included READMEs. All 1,298 block-local
+declarations and 115 integration digests checked out. Full CI was
+waived by the owner.
+
+Local evidence branch `rustdoc-invsign-20270101` at
+`7b83885a600400894537b8434cebee6fac22c935` retains
+`docs/evidence/2027-01-01-invsign` (86 files, 250,806 bytes,
+digest `beca73025338cf0ec1d9f0fdc3d926be61574ffcf3380749045ab6adba92af66`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/algebra.rs` `b3ebc298df39926a3d14e13d97e4b17a620f4ef7c5800dbf3e9c136a600358a7`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/atan_pi_anchors.rs` `9ab90ad2de1c9586bed8b94ec45967b20d0e1a830829afa52a62ff03e93f0fde`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/inverse_hyperbolic.rs` `25e2252d5d4f02782f083c5d2c8abdc9e25596c5cfa01b422acf0b85822916f9`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/acos_complement_range_tests.rs` `c4cc5a85c104e946dbad776558f854165fd42940f8c51a7a89014f4ff42d2d92`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_acos_complement_ranges.rs` `1bc577f834b305713492a1cc321008b2d9e37b061c35558be294d0b2493b217c`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/asinh_range_tests.rs` `e2c85acb07f1922435c664bd144100bb69215109a3ff71f696ea82c393f2e246`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_asinh_ranges.rs` `7dad5399311fcb3a669016b871a52f9862156271051a4a9994c050263de397f0`
+- Whole-file SHA-256 `crates/hyperlimit/tests/point_equality.rs` `66bfdfb30c520f800a049d87f8145f1746c86631914c679c02ad37a6e06d0e10`

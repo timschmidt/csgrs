@@ -5,6 +5,14 @@
 `Real::sum_results` streams fallible terms in order and propagates the
 first error. Long and unknown-length streams use balanced addition.
 
+### Exact comparisons for retained inverse sine and cosine
+
+A [Computable sum](src/computable/node/algebra.rs) can now certify
+`asin(1/2) − π/6` as zero without sampling. The same proof orders
+selected scaled or replayed angles against rational multiples of π
+using the original argument. Unsupported comparisons can still
+require refinement or remain undecided.
+
 ### Exact arctangent comparisons and range reduction
 
 Sign queries can now compare a retained principal arctangent with

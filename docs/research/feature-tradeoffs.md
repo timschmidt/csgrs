@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained inverse sine and cosine (1 January 2027)
+
+Keep the [principal cosine comparison](rustdoc-audit.part-6.md#retained-inverse-sine-and-cosine-1-january-2027).
+Four release batches of 100 constructions and sign queries at −128
+proved asin(1/2) − π/6 equal to zero. Each batch requested
+138,400–138,784 cumulative bytes and took 0.29–0.40 ms. The parent
+returned unknown. Repeating the proved query allocated nothing.
+The endpoint and aligned controls retained 2,400 and 1,000 allocation
+requests. The unlisted turn control still completed by refinement
+in 9.62–9.84 ms against 10.50–11.35 ms. Other builds ran concurrently.
+These probes establish no general speedup. The development executable
+gained 1,120 text bytes. Measure coefficient division on large inputs
+and repeated failed projections separately.
+
 ### Retained arctangent comparisons (1 January 2027)
 
 Keep the [principal tangent proof and rational range repair](rustdoc-audit.part-6.md#retained-arctangent-comparisons-1-january-2027).

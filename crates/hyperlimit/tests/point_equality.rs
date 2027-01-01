@@ -227,3 +227,52 @@ fn quadratic_atan_abscissa_controls_lexicographic_order() {
         }
     }
 }
+
+/// A stored negative rational acos retains its magnitude even when
+/// direct construction would fold the angle to 2π/3. Increasing that
+/// magnitude increases the angle. Require both point predicates to
+/// distinguish displacements of 2⁻⁶⁰⁰ across policy changes.
+#[cfg(feature = "serde")]
+#[test]
+fn replayed_acos_orders_points_around_two_thirds_pi() {
+    use hyperreal::Rational;
+    use serde_json::json;
+
+    let tiny = Rational::new(2).powi((-600).into()).unwrap();
+    for side in [-1, 0, 1] {
+        let magnitude = Rational::fraction(1, 2).unwrap() + Rational::new(side) * &tiny;
+        let wire = json!({
+            "rational": Rational::one(),
+            "class": "Irrational",
+            "computable": {"internal": {"AcosNegativeRational": magnitude}},
+        });
+        let angle = Real::from_json(&wire.to_string()).unwrap();
+        let left = Point2::new(angle, Real::zero());
+        let right = Point2::new(
+            (Real::pi() * Real::from(2) / Real::from(3)).unwrap(),
+            Real::zero(),
+        );
+        for policy in [
+            PredicatePolicy::STRICT,
+            PredicatePolicy::APPROXIMATE_512,
+            PredicatePolicy::STRICT,
+        ] {
+            let equal = hyperlimit::point2_equal(&left, &right, policy);
+            assert!(
+                matches!(equal,
+                    PredicateOutcome::Decided { value, certainty: Certainty::Exact, .. }
+                    if value == (side == 0)
+                ),
+                "{equal:?}"
+            );
+            let order = hyperlimit::compare_point2_lexicographic(&left, &right, policy);
+            assert!(
+                matches!(order,
+                    PredicateOutcome::Decided { value, certainty: Certainty::Exact, .. }
+                    if value == side.cmp(&0)
+                ),
+                "{order:?}"
+            );
+        }
+    }
+}

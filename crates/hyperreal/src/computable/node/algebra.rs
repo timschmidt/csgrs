@@ -15,7 +15,7 @@ struct PiAtanLinearForm {
     argument: Option<Computable>,
 }
 
-/// Exact trigonometric composition fixtures for recognized quarter and diagonal rotations.
+/// Test retained inverse-angle comparisons, quarter turns and diagonal rotations.
 /// Raw reconstruction, refusal/retry, and optional same-process serde replay exercise
 /// the retained angle without sampling its root. These tests do not build a geometric
 /// pcurve or establish fresh-process replay or universal recognition completeness.
@@ -34,6 +34,224 @@ mod quarter_turn_atan_tests {
                 ExactSignCache::Unknown,
             )),
             signal: None,
+        }
+    }
+
+    /// Native arcsine retains rational arguments at half and one. Prove
+    /// the principal identities before sampling and reuse them for checked
+    /// reciprocal admission, including after serialization strips the cache.
+    #[test]
+    fn asin_retained_principal_equalities() {
+        for (numerator, denominator, sixths) in [(1, 2, 1), (-1, 2, -1), (1, 1, 3), (-1, 1, -3)] {
+            let x = Computable::rational(Rational::fraction(numerator, denominator).unwrap());
+            let delta = x
+                .asin()
+                .add(Computable::pi().multiply_rational(Rational::fraction(-sixths, 6).unwrap()));
+            assert_eq!(delta.sign_until(0), Some(RealSign::Zero));
+            assert!(delta.cached().is_none());
+            #[cfg(feature = "serde")]
+            let delta: Computable =
+                serde_json::from_str(&serde_json::to_string(&delta).unwrap()).unwrap();
+            assert!(matches!(
+                delta.clone().inverse_until(-16),
+                Err(crate::Problem::DivideByZero)
+            ));
+            assert!(delta.cached().is_none());
+        }
+    }
+
+    /// Multiplication by pi and its reciprocal hides the acos term from
+    /// the direct reader. The Laurent reader must recover the same ordering
+    /// around pi/2, with both signs of a nonunit rational multiplier.
+    #[test]
+    fn acos_retained_scaled_half_turn_order() {
+        for (n, side) in [(-1, Sign::Plus), (0, Sign::NoSign), (1, Sign::Minus)] {
+            let x = Computable::rational(Rational::fraction(n, 5).unwrap());
+            let angle = raw(Approximation::AsinDeferred(x)).negate();
+            let acos = raw(Approximation::Add(Computable::pi().shift_right(1), angle));
+            let wrapped = raw(Approximation::Multiply(
+                raw(Approximation::Multiply(acos.clone(), Computable::pi())),
+                Computable::pi_inverse_constant(),
+            ));
+            assert!(wrapped.pi_acos_linear_form(32).is_none());
+            for value in [acos, wrapped] {
+                for k in [3, -3] {
+                    let delta = raw(Approximation::Add(
+                        value
+                            .clone()
+                            .multiply_rational(Rational::fraction(k, 5).unwrap()),
+                        Computable::pi().multiply_rational(Rational::fraction(-k, 10).unwrap()),
+                    ));
+                    assert_eq!(delta.exact_sign(), Some(if k > 0 { side } else { -side }));
+                    assert!(delta.cached().is_none());
+                }
+            }
+        }
+    }
+
+    /// Compare acos(x) to π/3, π/4 and π/6 and their reflections.
+    /// Form x from the positive square root of 1/4, 1/2 or 3/4,
+    /// reflect as needed and perturb by ±2⁻⁶⁰⁰. Strict decrease fixes
+    /// both neighboring signs independently of the angle recognizer.
+    #[test]
+    fn acos_retained_principal_neighbors() {
+        for (square, denominator) in [(1, 3), (2, 4), (3, 6)] {
+            let root = Computable::sqrt_rational(Rational::fraction(square, 4).unwrap());
+            for reflected in [false, true] {
+                let q = Rational::fraction(1, denominator).unwrap();
+                let (base, q) = if reflected {
+                    (root.clone().negate(), Rational::one() - q)
+                } else {
+                    (root.clone(), q)
+                };
+                for (step, side) in [(-1, Sign::Plus), (0, Sign::NoSign), (1, Sign::Minus)] {
+                    let x = raw(Approximation::Add(
+                        base.clone(),
+                        Computable::rational(Rational::new(step)).shift_right(600),
+                    ));
+                    let angle = if reflected {
+                        Computable::pi()
+                            .shift_right(1)
+                            .add(Computable::asin_deferred(x).negate())
+                    } else {
+                        Computable::acos_positive(x)
+                    };
+                    for scale in [5, -5] {
+                        let b = Rational::new(scale);
+                        let delta = angle
+                            .clone()
+                            .multiply_rational(b.clone())
+                            .add(Computable::pi().multiply_rational(-&q * b));
+                        let expected = Some(if scale > 0 { side } else { -side });
+                        assert_eq!(delta.exact_sign(), expected);
+                        assert!(delta.cached().is_none());
+                        let _ = delta.approx(-64);
+                        assert_eq!(delta.exact_sign(), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Preserve equality at the closed endpoint π. A larger comparison
+    /// angle strictly dominates, while an unlisted interior turn or a
+    /// rational offset must leave the optional recognizer undecided.
+    #[test]
+    fn acos_retained_range_and_refusals() {
+        let x = raw(Approximation::Negate(Computable::one()));
+        let endpoint = Computable::pi()
+            .shift_right(1)
+            .add(Computable::asin_deferred(x).negate());
+        for (n, expected) in [(1, Sign::NoSign), (2, Sign::Minus)] {
+            let delta = endpoint
+                .clone()
+                .add(Computable::pi().multiply_rational(Rational::new(-n)));
+            assert_eq!(delta.inverse_trig_linear_sign(), Some(expected));
+            assert!(delta.cached().is_none());
+        }
+        let angle = Computable::acos_positive(Computable::rational(HALF_RATIONAL.clone()));
+        for other in [
+            Computable::pi().multiply_rational(Rational::fraction(-1, 5).unwrap()),
+            Computable::pi()
+                .multiply_rational(Rational::fraction(-1, 3).unwrap())
+                .add(Computable::one().shift_right(600)),
+        ] {
+            let delta = angle.clone().add(other);
+            assert_eq!(delta.inverse_trig_linear_sign(), None);
+            assert!(delta.cached().is_none());
+        }
+    }
+
+    /// A zero coefficient removes the need to sign the argument at
+    /// all. Aligned π and acos terms also decide immediately. Two
+    /// independent radicals in the cosine residual exceed this proof.
+    #[test]
+    fn acos_retained_cancellation_and_mixed_radicals() {
+        let x = Computable::sqrt_constant(2).unwrap().shift_right(1);
+        let angle = Computable::acos_positive(x);
+        let zero = raw(Approximation::Add(angle.clone(), angle.clone().negate()));
+        assert_eq!(zero.inverse_trig_linear_sign(), Some(Sign::NoSign));
+        for term in [zero, angle.clone()] {
+            let sum = raw(Approximation::Add(term, Computable::pi()));
+            assert_eq!(sum.inverse_trig_linear_sign(), Some(Sign::Plus));
+            assert!(sum.cached().is_none());
+        }
+        let mixed =
+            angle.add(Computable::pi().multiply_rational(Rational::fraction(-1, 6).unwrap()));
+        assert_eq!(mixed.inverse_trig_linear_sign(), None);
+        assert!(mixed.cached().is_none());
+    }
+
+    /// Recover the π term after cancellation of shared factors, even
+    /// when it survives Laurent expansion. Reject a surviving radical,
+    /// a π² term and a π coefficient that still contains an angle.
+    #[test]
+    fn acos_retained_laurent_projection_preserves_only_linear_terms() {
+        let angle = raw(Approximation::AcosNegativeRational(HALF_RATIONAL.clone()));
+        let product = raw(Approximation::Multiply(angle.clone(), Computable::pi()));
+        let wrapped = raw(Approximation::Multiply(
+            product.clone(),
+            Computable::pi_inverse_constant(),
+        ));
+        let expected = Computable::pi().multiply_rational(Rational::fraction(-2, 3).unwrap());
+        let delta = raw(Approximation::Add(wrapped, expected));
+        assert!(delta.pi_acos_linear_form(32).is_none());
+        assert!(delta.pi_acos_laurent_form(1).is_none());
+        assert_eq!(delta.exact_sign(), Some(Sign::NoSign));
+        assert!(delta.cached().is_none());
+        for term in [
+            Computable::sqrt_constant(2).unwrap(),
+            Computable::pi().square(),
+            product,
+        ] {
+            let sum = raw(Approximation::Add(angle.clone(), term));
+            assert!(sum.pi_acos_laurent_form(32).is_none());
+            assert!(sum.inverse_trig_linear_sign().is_none());
+            assert!(sum.cached().is_none());
+        }
+    }
+
+    /// A single remaining atan inherits its coefficient's orientation.
+    /// With two opposing arguments the strict principal range proves
+    /// π − atan(2) − atan(3) positive even at the sum-of-bounds threshold.
+    #[test]
+    fn atan_retained_term_cancellation_and_strict_dominance() {
+        let a = Computable::atan_rational_deferred(Rational::new(2));
+        let b = Computable::atan_rational_deferred(Rational::new(3));
+        let sum = raw(Approximation::Add(a.clone().negate(), b.clone().negate()));
+        let remaining = raw(Approximation::Add(sum.clone(), b));
+        let dominated = raw(Approximation::Add(sum, Computable::pi()));
+        for (angle, sign) in [(remaining, Sign::Minus), (dominated, Sign::Plus)] {
+            assert_eq!(angle.inverse_trig_linear_sign(), Some(sign));
+            assert!(angle.cached().is_none());
+        }
+    }
+
+    /// Certify the inverse-sine identity once. The repeated public sign
+    /// query must use the shared proof without rebuilding the comparison.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn asin_retained_comparison_is_cached() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        let delta = Computable::rational(HALF_RATIONAL.clone())
+            .asin()
+            .add(Computable::pi().multiply_rational(Rational::fraction(-1, 6).unwrap()));
+        for count in [1, 0] {
+            reset();
+            assert_eq!(with_recording(|| delta.sign_until(0)), Some(RealSign::Zero));
+            let trace = take_trace();
+            assert_eq!(
+                trace.path_count("computable", "inverse_trig_linear_sign", "acos-order"),
+                count
+            );
+            assert_eq!(
+                trace.path_count("computable", "sign_until", "exact-sign-cache"),
+                1
+            );
+            assert_eq!(
+                trace.path_count("computable", "sign_until", "precision-refinement"),
+                0
+            );
         }
     }
 
@@ -1606,7 +1824,11 @@ impl Computable {
     /// For a nonzero pi coefficient,
     /// 2*abs(pi_coefficient)>=sum(abs(atan_coefficients)) gives a strict sign because
     /// abs(atan(x))<pi/2 for every finite x. Acos cases use its nonnegative principal
-    /// range, the endpoint x=1, aligned pi/acos coefficients and signed half-pi shifts.
+    /// range and both endpoints. For opposing coefficients write the angle
+    /// as b(acos(x) − qπ). Above q=1 the difference is negative. At q=1/2
+    /// use the opposite sign of x. For q in {1/6, 1/4, 1/3, 2/3, 3/4,
+    /// 5/6, 1}, require the bounded quadratic projection to sign
+    /// cos(qπ) − x. Every comparison includes the sign of b.
     ///
     /// Return a proved Sign or None, which means this search did not decide. Some
     /// required missing argument signs end the search early; do not infer that every
@@ -1721,7 +1943,10 @@ impl Computable {
             .or_else(|| self.pi_acos_laurent_form(32))
             && form.constant.sign() == Sign::NoSign
         {
-            if form.pi.sign() == Sign::NoSign {
+            if form.acos.is_zero() {
+                return Some(form.pi.sign());
+            }
+            if form.pi.is_zero() {
                 let endpoint_distance = Self::one().add(form.argument?.negate()).exact_sign()?;
                 return match endpoint_distance {
                     Sign::Plus => Some(form.acos.sign()),
@@ -1729,31 +1954,32 @@ impl Computable {
                     Sign::Minus => None,
                 };
             }
-            if form.acos.sign() == Sign::NoSign {
-                return Some(form.pi.sign());
-            }
             if form.pi.sign() == form.acos.sign() {
                 return Some(form.pi.sign());
             }
-            let half = Rational::fraction(1, 2).expect("two is nonzero");
-            let orientation = if form.acos.is_one() && form.pi == -half.clone() {
-                Some(Sign::Plus)
-            } else if form.acos.is_minus_one() && form.pi == half {
-                Some(Sign::Minus)
+            // Opposite coefficients give q > 0. On [0, π], cosine
+            // reverses order, including equality at the closed endpoints.
+            // Beyond π the π term strictly dominates without any reduction.
+            let q = (-form.pi).checked_div(&form.acos).ok()?;
+            let argument = form.argument?;
+            let side = if q > Rational::one() {
+                Sign::Minus
+            } else if q == *HALF_RATIONAL {
+                -argument.exact_sign()?
             } else {
-                None
+                let cosine = if q.is_one() {
+                    Self::one().negate()
+                } else if q > *HALF_RATIONAL {
+                    AtanPiAnchor::from_positive_turn(&(Rational::one() - q))?
+                        .cosine()
+                        .negate()
+                } else {
+                    AtanPiAnchor::from_positive_turn(&q)?.cosine()
+                };
+                cosine.add(argument.negate()).exact_quadratic_surd_sign()?
             };
-            if let Some(orientation) = orientation {
-                let argument_sign = form.argument?.exact_sign()?;
-                return Some(product_sign(
-                    orientation,
-                    match argument_sign {
-                        Sign::Plus => Sign::Minus,
-                        Sign::Minus => Sign::Plus,
-                        Sign::NoSign => Sign::NoSign,
-                    },
-                ));
-            }
+            crate::trace_dispatch!("computable", "inverse_trig_linear_sign", "acos-order");
+            return Some(product_sign(form.acos.sign(), side));
         }
         None
     }
@@ -2520,6 +2746,18 @@ impl Computable {
     /// signal; returning a surviving operand retains its own controls. Affine probes
     /// use local eight-visit budgets, not a bound on all nested arithmetic, comparison,
     /// allocation or construction work. This method adds no cancellation outcome.
+    ///
+    /// A retained sum can still have a provable sign. For instance,
+    /// principal asin(1/2) equals π/6. The comparison can use the exact
+    /// cosine of π/3 even when construction leaves both terms in place.
+    ///
+    /// ```
+    /// use hyperreal::{Computable, Rational, RealSign};
+    /// let half = Computable::rational(Rational::fraction(1, 2).unwrap());
+    /// let sixth = Computable::rational(Rational::fraction(1, 6).unwrap());
+    /// let delta = half.asin().add(Computable::pi().multiply(sixth).negate());
+    /// assert_eq!(delta.sign_until(0), Some(RealSign::Zero));
+    /// ```
     #[allow(clippy::should_implement_trait)]
     pub fn add(self, other: Computable) -> Computable {
         if let Some(value) = self.jacobi_square_sum(&other) {
