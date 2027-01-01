@@ -3146,7 +3146,7 @@ fn sum_owned_with_former_per_value_clone(values: Vec<Real>) -> Real {
 ///
 /// Batched clones exclude source preparation and output destruction. Setup
 /// requires the domain error for atanh(sqrt(2)). Timed unwraps check outcome
-/// polarity. The atan2 rows construct results, including the
+/// polarity. The atan2 rows require success, including the
 /// library's defined origin behavior. No numerical approximation is requested.
 fn bench_exact_transcendental_special_forms(c: &mut Criterion) {
     let mut group = c.benchmark_group("exact_transcendental_special_forms");
@@ -3279,42 +3279,42 @@ fn bench_exact_transcendental_special_forms(c: &mut Criterion) {
     group.bench_function("atan2_origin", |b| {
         b.iter_batched(
             || (zero.clone(), zero.clone()),
-            |(y, x)| black_box(y.atan2(x)),
+            |(y, x)| black_box(y.atan2(x).unwrap()),
             BatchSize::SmallInput,
         )
     });
     group.bench_function("atan2_axis_positive_y", |b| {
         b.iter_batched(
             || (positive_one.clone(), zero.clone()),
-            |(y, x)| black_box(y.atan2(x)),
+            |(y, x)| black_box(y.atan2(x).unwrap()),
             BatchSize::SmallInput,
         )
     });
     group.bench_function("atan2_axis_negative_x", |b| {
         b.iter_batched(
             || (zero.clone(), negative_one.clone()),
-            |(y, x)| black_box(y.atan2(x)),
+            |(y, x)| black_box(y.atan2(x).unwrap()),
             BatchSize::SmallInput,
         )
     });
     group.bench_function("atan2_quadrant_one_unit_diagonal", |b| {
         b.iter_batched(
             || (positive_one.clone(), positive_one.clone()),
-            |(y, x)| black_box(y.atan2(x)),
+            |(y, x)| black_box(y.atan2(x).unwrap()),
             BatchSize::SmallInput,
         )
     });
     group.bench_function("atan2_quadrant_two_pi_correction", |b| {
         b.iter_batched(
             || (positive_one.clone(), negative_two.clone()),
-            |(y, x)| black_box(y.atan2(x)),
+            |(y, x)| black_box(y.atan2(x).unwrap()),
             BatchSize::SmallInput,
         )
     });
     group.bench_function("atan2_quadrant_three_negative_pi", |b| {
         b.iter_batched(
             || (negative_one.clone(), negative_two.clone()),
-            |(y, x)| black_box(y.atan2(x)),
+            |(y, x)| black_box(y.atan2(x).unwrap()),
             BatchSize::SmallInput,
         )
     });

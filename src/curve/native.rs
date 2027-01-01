@@ -1326,6 +1326,8 @@ pub fn involute_gear(
 /// module and clearance before capacity and derived radii. The selected root cutoff,
 /// endpoint separation and radial transition decisions remain in the receipt;
 /// failed scalar constructions and unresolved predicates propagate as errors.
+/// If the tip or root quadrant cannot be certified, the scalar error
+/// propagates before any tooth is published.
 pub fn cycloidal_gear(
     module: impl IntoReal,
     teeth: usize,
@@ -2027,8 +2029,10 @@ fn sampled_cycloidal_gear(
     right_hypo.extend(hypo.iter().map(rotate));
     let right_tip_point = right_epi.last().expect("validated flank has an endpoint");
     let right_root_point = right_hypo.last().expect("validated flank has an endpoint");
-    let right_tip = right_tip_point[1].clone().atan2(right_tip_point[0].clone());
-    let right_root = right_root_point[1].clone().atan2(right_root_point[0].clone());
+    let right_tip = right_tip_point[1].clone().atan2(right_tip_point[0].clone())?;
+    let right_root = right_root_point[1]
+        .clone()
+        .atan2(right_root_point[0].clone())?;
     let left_tip = -right_tip.clone();
     let left_root = -right_root.clone();
     let next_right_root = angular_pitch.clone() + right_root.clone();

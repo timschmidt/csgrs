@@ -169,8 +169,6 @@ const SEPARATELY_CLASSIFIED_NAMES: &[&str] = &[
     "reciprocal_domain",
     "refine_sign_until",
     "sqrt_domain",
-    "try_atan2",
-    "try_atan2_until",
     "try_compare_to_until",
     // Certified predicates and retained exact/filtered geometry queries.
     "certified_affine_det2_sign",

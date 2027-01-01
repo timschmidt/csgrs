@@ -25,6 +25,7 @@ class FunctionCoverageTests(unittest.TestCase):
     def test_functions_are_independent_of_unrelated_file_lines(self):
         report = self.report()
         self.assertEqual(report["native_atan2"]["physical_executable_lines"], {"count":4,"covered":4,"percent":100.0})
+        self.assertEqual(report["computable_atan2"]["physical_executable_lines"], {"count":2,"covered":2,"percent":100.0})
         self.assertEqual(report["native_atan_deferred"]["physical_executable_lines"], {"count":2,"covered":2,"percent":100.0})
         coverage.check_native_function_coverage(report)
 

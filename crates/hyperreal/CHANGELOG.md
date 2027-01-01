@@ -5,6 +5,14 @@
 `Real::sum_results` streams fallible terms in order and propagates the
 first error. Long and unknown-length streams use balanced addition.
 
+### Checked principal angles
+
+Both scalar types now expose a single fallible `atan2`. The Real
+method returns a result. The Computable method takes an explicit
+sign floor and returns an option. Both can now use a refined nonzero
+ordinate when the sign of x remains unknown. See the
+[migration](../../docs/MIGRATIONS.md#principal-angles-2027-01-01).
+
 ### Structural equality and numerical order
 
 - Replace `Real` ordering operators with explicit certified comparisons.
@@ -247,7 +255,7 @@ first error. Long and unknown-length streams use balanced addition.
   `powi_i64`, `pow_rational`, `exp2`, `exp10`, `expm1`, `ln_1p`/`log1p`,
   `ln_1m`/`log1m`, `softplus`, `sigmoid`, `logit`, `logaddexp`, `logsubexp`,
   `cot`, `sin_pi`, `cos_pi`, `tan_pi`, `cot_pi`, `sinc`, `sinc_pi`, `cosc`,
-  `try_atan2`, `sqrt1pm1`, `sqrt1m1`, `hypot_minus`, `hypot2`, `hypot3`,
+  `atan2`, `sqrt1pm1`, `sqrt1m1`, `hypot_minus`, `hypot2`, `hypot3`,
   `mul_add`, `sum_products`, `diff_of_products`, `eval_poly` and
   `eval_rational_poly`.
 - Probability and special functions on `Real`: the error-function family
@@ -289,7 +297,7 @@ first error. Long and unknown-length streams use balanced addition.
   `perfect_nth_root` and `is_perfect_power`. `Real` implements `Product` and
   gains `Real::integer` and `Real::average_pair`. `Problem` implements `Eq`.
   `Computable` gains the error and normal-distribution kernels, `expm1`,
-  `near_integer`, `try_atan2_until` and `try_compare_to_until`.
+  `near_integer`, `atan2` and `try_compare_to_until`.
 - The `simple` expression language and `hyperreal` calculator binary accept
   the new elementary, probability and special functions.
 - `Real::representation_size` reports the stored size of a value as a
@@ -367,8 +375,8 @@ first error. Long and unknown-length streams use balanced addition.
   data. The format is unchanged and live flags are never serialized.
 
 - `Real::atan` and `Real::atanh` retain the input's cancellation flag
-  through exact reductions and deferred evaluation. `Real::try_atan2` and
-  `Real::atan2` retain a single flag supplied by either or both coordinates.
+  through exact reductions and deferred evaluation. `Real::atan2` retains
+  a single flag supplied by either or both coordinates.
   Distinct flags continue to follow the selected arithmetic path.
 
 - Compact retained line parameters promote to arbitrary-size rational parts when

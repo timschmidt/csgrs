@@ -3575,65 +3575,36 @@ impl Real {
         Ok(self.make_computable(Computable::atan))
     }
 
-    /// Two-argument arctangent of `(self, x)`, returning the angle of the
-    /// point `(x, self)` measured counterclockwise from the positive `x`
-    /// axis in the principal range `(-pi, pi]`.
+    /// Principal angle of the point `(x, self)` in radians, measured
+    /// counterclockwise from the positive x-axis in `(-π, π]`.
     ///
-    /// `self` is the `y` coordinate and `x` is the `x` coordinate, matching
-    /// the argument order of `f64::atan2`. For certified nonzero x the
-    /// implementation applies [`Real::atan`] to the ratio and adds a signed π
-    /// correction on the left. Exact special forms (such as
-    /// `atan(1) = pi/4` or `atan(sqrt(3)) = pi/3`) flow through unchanged
-    /// when the ratio `self / x` lands on one of them. Certified axes return
-    /// exact π multiples, including zero at the origin. Other cases and
-    /// cancellation follow [`Real::try_atan2`].
+    /// The receiver is y. Known axes give exact multiples of π, with zero
+    /// at the origin by convention. For positive x, use `atan(y / x)` even
+    /// when y's sign is unresolved. For negative x, the sign of y selects
+    /// the correction by π. If x remains unresolved, a certified nonzero
+    /// y permits the continuous half-angle formula across the vertical axis.
     ///
-    /// # Example
+    /// # Errors
     ///
-    /// ```
-    /// use hyperreal::Real;
-    /// // atan2(1, 1) == pi / 4
-    /// assert_eq!(
-    ///     Real::one().atan2(Real::one()),
-    ///     (Real::pi() / Real::from(4_i32)).unwrap(),
-    /// );
-    /// // atan2(0, -1) == pi
-    /// assert_eq!(Real::zero().atan2(-Real::one()), Real::pi());
-    /// // atan2(1, 0) == pi / 2
-    /// assert_eq!(
-    ///     Real::one().atan2(Real::zero()),
-    ///     (Real::pi() / Real::from(2_i32)).unwrap(),
-    /// );
-    /// ```
-    ///
-    /// # Panics
-    ///
-    /// Panics if bounded exact-real refinement cannot certify a required axis
-    /// or quadrant. Use [`Real::try_atan2`] to preserve that uncertainty.
-    #[inline]
-    pub fn atan2(self, x: Real) -> Real {
-        self.try_atan2(x).expect(
-            "atan2 quadrant could not be certified; use Real::try_atan2 to handle uncertainty",
-        )
-    }
-
-    /// Checked counterpart to [`Real::atan2`].
-    ///
-    /// Returns [`Problem::Exhausted`] when bounded exact-real refinement cannot
-    /// certify a required axis or quadrant decision. This is necessary because
-    /// `atan2` is discontinuous on the negative x-axis: treating an unresolved
-    /// sign as zero can silently select an angle on the wrong side of the branch
-    /// cut. On the positive x half-plane, only x's sign is required:
-    /// the exact analytic expression `atan(self / x)` also covers unresolved y.
-    /// For unresolved x and certified nonzero y, the computable half-angle
-    /// formula can still select a continuous branch. Division errors propagate.
+    /// Returns [`Problem::Exhausted`] when a required sign remains unknown
+    /// at [`Self::DEFAULT_COMPARISON_FLOOR`]. In particular an unknown y
+    /// on the left cannot be treated as zero at the branch cut. Errors
+    /// from division and [`Self::atan`] propagate. The floor limits sign
+    /// refinement precision. It imposes no total work or memory bound.
     ///
     /// A single [stop flag](Self::abort) attached to either or both inputs
     /// follows the result through axis and quadrant reductions. With distinct
-    /// flags, signal handling depends on the selected arithmetic path. There
-    /// is no combined controller or total-work bound.
+    /// flags, signal handling depends on the selected arithmetic path.
+    ///
+    /// ```
+    /// use hyperreal::Real;
+    /// assert_eq!(Real::one().atan2(Real::one())?, (Real::pi() / Real::from(4))?);
+    /// assert_eq!(Real::zero().atan2(-Real::one())?, Real::pi());
+    /// assert_eq!(Real::one().atan2(Real::zero())?, (Real::pi() / Real::from(2))?);
+    /// # Ok::<(), hyperreal::Problem>(())
+    /// ```
     #[inline]
-    pub fn try_atan2(self, x: Real) -> Result<Real, Problem> {
+    pub fn atan2(self, x: Real) -> Result<Real, Problem> {
         let signal = match (self.abort_signal(), x.abort_signal()) {
             (Some(y), Some(x)) if !Arc::ptr_eq(y, x) => None,
             (y, x) => y.or(x).cloned(),
@@ -3672,7 +3643,7 @@ impl Real {
             // unresolved x through its continuous half-angle expression.
             let value = self
                 .fold()
-                .try_atan2_until(x.fold(), Self::DEFAULT_COMPARISON_FLOOR)
+                .atan2(x.fold(), Self::DEFAULT_COMPARISON_FLOOR)
                 .ok_or(Problem::Exhausted)?;
             return Ok(Self::irrational_from_computable(value));
         };

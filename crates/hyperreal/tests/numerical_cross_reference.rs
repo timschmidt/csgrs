@@ -486,11 +486,11 @@ fn atan2_matches_f64_in_every_quadrant_and_under_scaling() {
     for y in -8_i64..=8 {
         for x in -8_i64..=8 {
             let expected = (y as f64).atan2(x as f64);
-            let actual = rational(y, 4).atan2(rational(x, 4));
+            let actual = rational(y, 4).atan2(rational(x, 4)).unwrap();
             assert_close(actual, expected, &format!("atan2({y}, {x})"));
 
             if x != 0 || y != 0 {
-                let scaled = rational(y * 7, 12).atan2(rational(x * 7, 12));
+                let scaled = rational(y * 7, 12).atan2(rational(x * 7, 12)).unwrap();
                 assert_close(scaled, expected, &format!("scaled atan2({y}, {x})"));
             }
         }

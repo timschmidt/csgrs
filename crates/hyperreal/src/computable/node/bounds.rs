@@ -21,10 +21,6 @@ pub open spec fn checked_metadata_exponent(value: int) -> Option<i32> {
 /// The shared word type does not make those roles interchangeable or guarantee
 /// that every i32 request is affordable or supported by every arithmetic path.
 pub type Precision = i32;
-/// Default outer sign-refinement floor for the convenience atan2 quadrant decision.
-/// Failure to decide at this floor makes that wrapper panic; the fallible entry point
-/// accepts a caller-selected floor. This is not a total-work or nested-precision bound.
-const ATAN2_SIGN_REFINEMENT_FLOOR: Precision = -4096;
 /// Default outer refinement floor for fallible exact comparison.
 /// Structural proofs can decide below this scale without refinement; unresolved
 /// comparison returns None. Nested evaluation work and precision are not capped here.

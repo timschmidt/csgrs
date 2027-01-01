@@ -1,5 +1,27 @@
 # atan2 on the positive half-plane
 
+## Principal-angle API (1 January 2027)
+
+[`Real::atan2`](../src/real/arithmetic/elementary_functions.rs) now returns
+`Result<Real, Problem>`. The lower [Computable operation](../src/computable/node/roots_inverse_hyperbolic.rs)
+takes the caller's sign floor and returns an option. See the
+[migration](../../../docs/MIGRATIONS.md#principal-angles-2027-01-01).
+The baseline below records the earlier API and its measurements.
+
+When x remains unresolved and y lacks a structural sign, try to certify y
+at the same floor. For nonzero y, `sqrt(x² + y²) > |x|`. Thus
+`2 atan(y / (sqrt(x² + y²) + x))` is defined and continuous on the
+chosen open half-plane and retains both coordinates. An unknown or zero
+y cannot supply this proof. A second sign query can increase the cost
+of an unresolved result.
+
+The regression uses x = ±10⁻¹⁵⁰⁰ and y = ±10⁻¹⁰⁰ hidden by algebraically
+zero trigonometric expressions. It checks the displacement from signed π/2
+at a finer grid than the sign floor to reject a spurious exact axis.
+The measured cost and test scope are in the [audit](../../../docs/research/rustdoc-audit.part-6.md#principal-angle-decisions-1-january-2027).
+
+## Original positive half-plane admission
+
 Baseline `7042b1ef2`, branch `hyperspatial`; Hyperreal owns the quadrant decision.
 P2–P7 and P18–P20 apply. The new complex atanh test reproduces a panic at
 `atan2` for x=1-(1/4)^2-y^2 and y=2*(sin(e)^2+cos(e)^2-1), although x can be
@@ -70,8 +92,7 @@ establish native total-work or heap bounds.
 The original deferred-node regression covers only one route. Exact-angle
 substitution, reciprocal reduction, logarithmic identities and quadrant
 correction can replace the graph root. `Real::atan` and `Real::atanh` carry
-the operand's flag to the result. `Real::try_atan2` and its infallible wrapper
-carry a flag attached to one coordinate or shared by both. Distinct flags
+the operand's flag to the result. `Real::atan2` carries a flag attached to one coordinate or shared by both. Distinct flags
 follow the underlying arithmetic without a combined controller.
 
 The stop request applies to refinement. An exact rational enclosure can

@@ -2020,14 +2020,14 @@ fn bench_real_geometry_polynomial_substrate(c: &mut Criterion) {
     group.bench_function("atan2_axis", |b| {
         b.iter_batched(
             || (zero.clone(), minus_one.clone()),
-            |(y, x)| black_box(y.atan2(x)),
+            |(y, x)| black_box(y.atan2(x).unwrap()),
             BatchSize::SmallInput,
         )
     });
     group.bench_function("atan2_quadrant", |b| {
         b.iter_batched(
             || (one.clone(), minus_one.clone()),
-            |(y, x)| black_box(y.atan2(x)),
+            |(y, x)| black_box(y.atan2(x).unwrap()),
             BatchSize::SmallInput,
         )
     });

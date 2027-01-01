@@ -27139,3 +27139,114 @@ digest `d649dc4b2373f29ffe0f74f12963b0fd8ba9d09e18df67abe133f6d4499a91eb`).
 - Whole-file SHA-256 `crates/hyperreal/tests/support/magnitude.rs` `a378157432fc03ae4623f86f5dbb664296c02dc1d61a1de42b6e5bf0531f25c8`
 - Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic.rs` `fd77f6e66d22ee96250d3a22aee7c3d2beb62a130710a08ca1816bc112dcd8fc`
 - Whole-file SHA-256 `crates/hyperreal/benches/borrowed_ops.rs` `fe021608a6c9b7e2d52da473ec9873712170fd875158bf4e6da65b93958670c1`
+
+## Principal angle decisions (1 January 2027)
+
+Hyperreal owns the choice of principal angle for defined finite real
+coordinates (P1–P6). At `8098c7b89` both convenience methods could
+panic on a required unresolved sign. The checked methods also rejected
+a point near the vertical when x stayed unresolved and only refinement
+could prove y nonzero. In the regression each coordinate adds
+sin²(e) + cos²(e) − 1 to a small decimal. Earlier exponential probes
+already had structural signs in some cases.
+
+The [migration](../MIGRATIONS.md#principal-angles-2027-01-01)
+leaves one fallible operation on each receiver. Real uses its −2048
+comparison floor. Computable takes an explicit floor and suggests
+−4096. The origin remains zero. For positive x the sign of y is
+irrelevant. For negative x it determines the branch and remains
+mandatory. Only when x is unresolved and the ordinate lacks a sign
+do we now refine y for the half-angle formula. A nonzero y proves
+the denominator positive. An unknown or zero y cannot do so.
+The [admission note](../../crates/hyperreal/docs/admission-atan2-right-half-plane.md)
+gives the identity. The floor bounds outer sign refinement. Neither
+the option nor the coarse exhaustion error supplies a separate stop
+receipt or a limit on nested work.
+
+Reviewed the computable root and inverse operations, sign and
+magnitude metadata including the ghost models, principal-angle and
+numerical reference tests, spatial inverse and fixtures, complex
+elementary functions, DRC measurements and B-rep charts. Checked
+where planning exponents are separated from certified magnitudes,
+where approximation may be deferred and where callers require
+principal or periodic output. The ghost models were read only.
+For scalar_micro, gmp_api, gmp_api_coverage, closed_edges and
+Hyperpath arc, the hashes below combine prior full readings of the
+parent with review of every changed line in context. Other caller,
+benchmark, scalar and test edits carry no new whole-file claim.
+The sampled cycloidal gear now propagates either endpoint failure.
+The B-rep chart still permits a periodic lift only for periodic use.
+
+A −64 refusal followed by a −2048 retry on the same graph exercises
+cache reuse. For x = ±10⁻¹⁵⁰⁰ and y = ±10⁻¹⁰⁰ the Real tests check
+both the coarse enclosure and the side and magnitude of the deviation
+from signed π/2 on grid −4800. With t = 10⁻¹⁴⁰⁰ the absolute deviation
+is atan(t), between t/2 and 2t by integration of 1/(1+s²).
+An initial coverage pass missed refined zeros. The new nested radical
+fixtures prove exact differences from axis values, replacing a trial
+comparison of rounded samples that differed by one unit. Focused LLVM
+runs with all features and with just serde and dispatch-trace both
+covered 45/45 executable lines of the two Real functions, 38/38
+of Computable atan2 and 13/13 of deferred atan. This measures lines
+in those ranges only. Seven controller tests passed.
+
+For 25 signed pairs, full recorded dispatch counts, Real JSON and
+−128 intervals and Computable samples matched the parent byte for
+byte. The new half-angle routes have separate trace assertions.
+With both signs unresolved, the second search roughly doubled time
+and cumulative allocation requests in a three-run release probe.
+See the [measurements](feature-tradeoffs.md#principal-angle-decisions-1-january-2027).
+They include the new success and the size increase of the probe.
+No shipped size, peak memory or general throughput claim follows.
+
+The angle target passed 18 all-feature and 16 no-default tests.
+Both configurations also passed 20 filtered owner tests, 13 metadata
+cases and 11 spatial inverse tests. Spatial checks include exact
+receipts, ECEF replay and branch-cut refusal under both STRICT and
+APPROXIMATE_512. All-feature checks passed two related internal
+tests, 14 GMP coverage tests, 16 numerical reference tests and both
+doctest groups (51 and 6). Focused Clippy passed with warnings denied.
+Built five benchmarks and exercised angle rows, dispatch output and
+adversarial setup. The 109 downstream tests covered complex atanh,
+spatial inverse, contour construction, path sweeps, DRC contours,
+routing, rational seams, strict charts and gear profiles. All nine
+packages passed all-feature all-target checking. Cargo flagged
+csgrs-wasm-docs and doc-image-embed as unused in the root manifest.
+Their references are documentation gated.
+
+All nine private library builds passed with warnings denied and
+their rendered links checked cleanly. Hyperreal and Hyperspatial
+also passed both checks without default features. Hyperreal inventories
+covered 3,865 items including 316 generated members, 547 fields
+and 809 private and 141 public pages. Verified 1,299 expanded unit
+test docs and separate annotations for the 30 generated Eq methods
+without prose in the raw unit pages. Checked expanded test docs
+for the three owner integrations and spatial inverse, plus fields
+and links across those and all five benchmarks. Workspace formatting
+passed. The included elementary fragment retained its parent's 53
+standalone differences with identical changed lines. The source
+inventory found 105,183 literal docs in 107,235 parsed declarations,
+2,048 inner docs, four README inclusions, 1,298 documented block-local
+declarations and 115 matching integration digests. The owner waived
+full CI for this session.
+
+Local evidence branch `rustdoc-atan-20270101` at
+`721a7f7c7ac11246f1a7719c9126eeaeb77b33a4` retains
+`docs/evidence/2027-01-01-atan` (97 files, 357,579 bytes,
+digest `c2a682748049213dfc81cfd0eac9c8be3e52137cbe970bf1f031c898a3cc174f`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/roots_inverse_hyperbolic.rs` `0b06caa80b17da65d484091b72667a7fbc461c0ce4b369aa7a4afc7186119241`
+- Whole-file SHA-256 `crates/hyperreal/tests/atan2_right_half_plane.rs` `7bf6ecb03af1bdcd6db408a4c13f88d1fdf3e5ae381c149ffdf4a45e809a6175`
+- Whole-file SHA-256 `crates/hyperspatial/src/inverse.rs` `835c6433390a6c00d82b1e84416fa85f2994eee27e6f65ed25dd3720a958f6c5`
+- Whole-file SHA-256 `crates/hyperspatial/tests/inverse.rs` `37e4d9b638cd55628e9b2a1330aa7f7e10f03df8daddf9a612725bbcdf5226c4`
+- Whole-file SHA-256 `crates/hyperspatial/tests/common/mod.rs` `4697206c1279963ed4db7111d8623e85617adc72f5d260be6810e95bb1b94e78`
+- Whole-file SHA-256 `crates/hyperdrc/src/checks/measurements.rs` `f34647f5e79bc6ba609cb0d9a0a6f4564d6a2bc149f0dcdf56c03d900db947d8`
+- Whole-file SHA-256 `crates/hyperlattice/src/complex/elementary.rs` `a366f839656bca3facd4144e76f1de2cd4c698db8f990b1cc01d42b3777083dc`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/angle.rs` `d75863deb06a12b87fe5daf78b15e0f49d66c1ebbe768984c3e595338e948ff6`
+- Whole-file SHA-256 `crates/hyperreal/benches/scalar_micro.rs` `bca63e25f0eee15e38d7caedda9aabc5bfd485bf79ffdf35a634e7cf3b222c37`
+- Whole-file SHA-256 `crates/hyperreal/benches/gmp_api.rs` `2356324eec035963fd87350d09686ee32ff9622d7034eb39753f007df18a1367`
+- Whole-file SHA-256 `crates/hyperreal/tests/gmp_api_coverage.rs` `1dfe0ef21ebffe0f0c878608ccf7019e093c53ad0244fe0e6579218d1781395f`
+- Whole-file SHA-256 `crates/hyperbrep/tests/closed_edges.rs` `6942cb70a6672aedd6176af0dcaa9a1e152c072820f9a6a39a8edb0c8658a6c3`
+- Whole-file SHA-256 `crates/hyperpath/src/arc.rs` `c018eb196cea91bd9187120e55cbfb521c19f8442bfd40aa3c29ceb0bd5e143d`
+- Whole-file SHA-256 `crates/hyperreal/tests/numerical_cross_reference.rs` `a3c6a3333c76820d26165db8d0377767b2fe3b22b739e18ba6b78172552e604b`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/bounds.rs` `b0d4e5c1ac841c33e6b73b111ca20cd2cd9a97adfd7a416f02b5b532fdb586fb`

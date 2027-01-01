@@ -592,13 +592,13 @@ fn collect_real_cases(out: &mut Vec<TimedCase<'static>>) {
         "real",
         "atan2_axis_build",
         "zero_negative_x".to_owned(),
-        || zero.clone().atan2(-one.clone()),
+        || zero.clone().atan2(-one.clone()).unwrap(),
     ));
     out.push(time_case(
         "real",
         "atan2_quadrant_build",
         "positive_y_negative_x".to_owned(),
-        || one.clone().atan2(-one.clone()),
+        || one.clone().atan2(-one.clone()).unwrap(),
     ));
     out.push(time_case("real", "hypot2_build", "3_4".to_owned(), || {
         Real::hypot2(&real(Rational::new(3)), &real(Rational::new(4)))

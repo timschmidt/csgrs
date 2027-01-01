@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Principal angle decisions (1 January 2027)
+
+Keep the [fallible principal angles](rustdoc-audit.part-6.md#principal-angle-decisions-1-january-2027).
+With x unresolved, a second sign search can now admit nonzero y.
+The new successful example including a −160 enclosure requested
+2,681,200 bytes. Its parent failed before evaluation. When both
+coordinates were opaque zeros, the same refusal rose from 2,211,000
+to 4,395,456 cumulative requested bytes and from 5.87–5.92 to
+11.52–11.55 ms in three release probes. Allocation counts matched
+for known unit quadrants and for a negative-axis refusal. Linked
+development probe text grew by 9,840 bytes. Revisit repeated sign
+work for unresolved coordinates while preserving the new successes.
+
 ### Scalar benchmark inputs (1 January 2027)
 
 Keep the [matched controls and exact fixture checks](rustdoc-audit.part-6.md#scalar-benchmark-inputs-1-january-2027).

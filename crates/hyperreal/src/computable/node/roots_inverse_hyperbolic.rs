@@ -473,43 +473,27 @@ impl Computable {
             .add(self.inverse().atan().negate())
     }
 
-    /// Retain the angle of `(x,self)` counterclockwise from the positive x axis.
-    /// The principal range is `(-pi,pi]`, with self denoting y. Axes produce exact
-    /// zero, +/-pi/2 or pi; the origin is defined as zero. These real values do not
-    /// distinguish IEEE signed-zero cases. Known quadrants use atan(y/x) with a
-    /// pi correction, while a known nonzero y permits a half-angle fallback when
-    /// x's sign remains unresolved.
-    ///
-    /// Use the sign-refinement floor -4096 through [`Self::try_atan2_until`]. That
-    /// floor is not a total-work/memory bound. Both inputs must be defined finite
-    /// reals; this constructor has no typed domain or cancellation receipt, and
-    /// axis constants do not inherit operand signals.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the bounded sign search and half-angle fallback cannot establish
-    /// an applicable branch. Use [`Self::try_atan2_until`] to retain that uncertainty.
-    #[inline]
-    pub fn atan2(self, x: Computable) -> Computable {
-        self.try_atan2_until(x, ATAN2_SIGN_REFINEMENT_FLOOR).expect(
-            "atan2 quadrant could not be certified; use Computable::try_atan2_until to handle uncertainty",
-        )
-    }
+    /// Suggested binary precision floor for [`Self::atan2`] sign decisions.
+    /// Callers can select another floor. A more negative value allows finer
+    /// refinement and can require substantially more work.
+    pub const DEFAULT_ATAN2_FLOOR: Precision = -4096;
 
-    /// Construct principal atan2 with a chosen binary sign-refinement floor.
-    /// Inspect structural signs and exact axes first. Refine x only if needed;
-    /// positive x needs no y sign, whereas negative/zero x requires y's sign.
-    /// When x remains unresolved, an already-known nonzero y permits the exact
-    /// half-angle identity without selecting a quadrant from a rounded sample.
-    /// Otherwise return None, never an axis value inferred from an unknown sign.
+    /// Retain the principal angle of `(x, self)` in radians, counterclockwise
+    /// from the positive x-axis in `(-π, π]`. The receiver is y. Recognized
+    /// axes give zero, ±π/2 or π, with zero at the origin by convention.
     ///
-    /// For defined finite operands, successful results have the same principal
-    /// branch and zero-origin convention as [`Self::atan2`]. The floor limits sign
-    /// refinement precision, not total work, allocations or cancellation latency.
-    /// There is no separate abort receipt or domain validation; result controls
-    /// follow the chosen composition and axis constants have no attached signal.
+    /// Require defined finite inputs. After structural axis checks, refine
+    /// x if necessary. Positive x needs no y sign. Negative or zero x
+    /// requires y's sign. When x remains unresolved, proof that y is nonzero
+    /// permits the continuous half-angle formula. Otherwise return `None`.
+    /// Never infer an axis from a failed sign decision.
+    ///
+    /// `min_precision` bounds the outer [`Self::sign_until`] queries, not
+    /// total work, allocation or internal precision. A refusal does not
+    /// distinguish interruption from insufficient sign evidence. Signals
+    /// follow the chosen composition. Axis constants have no attached flag.
     #[inline]
-    pub fn try_atan2_until(self, x: Computable, min_precision: Precision) -> Option<Computable> {
+    pub fn atan2(self, x: Computable, min_precision: Precision) -> Option<Computable> {
         let y_sign = self.structural_facts().sign.map(private_sign);
         let x_sign = x.structural_facts().sign.map(private_sign);
         match (y_sign, x_sign) {
@@ -564,15 +548,21 @@ impl Computable {
                     Sign::Minus => Some(Self::pi().shift_right(1).negate()),
                 }
             }
-            None if y_sign == Some(Sign::Plus) => {
-                crate::trace_dispatch!("computable", "atan2", "half-angle-positive-y");
+            None => {
+                // Only a nonzero ordinate proves that sqrt(x² + y²) + x
+                // is positive for either sign of x.
+                let sign = y_sign.or_else(|| self.sign_until(min_precision).map(private_sign))?;
+                match sign {
+                    Sign::Plus => {
+                        crate::trace_dispatch!("computable", "atan2", "half-angle-positive-y");
+                    }
+                    Sign::Minus => {
+                        crate::trace_dispatch!("computable", "atan2", "half-angle-negative-y");
+                    }
+                    Sign::NoSign => return None,
+                }
                 Some(Self::atan2_half_angle(self, x))
             }
-            None if y_sign == Some(Sign::Minus) => {
-                crate::trace_dispatch!("computable", "atan2", "half-angle-negative-y");
-                Some(Self::atan2_half_angle(self, x))
-            }
-            None => None,
         }
     }
 

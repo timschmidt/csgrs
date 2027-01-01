@@ -1762,7 +1762,7 @@ fn explicit_arc_minor_angle(arc: &ExplicitCircularArc) -> Option<Real> {
             .facts
             .radial_cross
             .abs()
-            .try_atan2(arc.facts.radial_dot.clone())
+            .atan2(arc.facts.radial_dot.clone())
             .ok(),
         Err(_) => None,
     }

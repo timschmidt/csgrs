@@ -75,7 +75,7 @@ impl Complex {
             None => (upper / lower)?.ln()?,
         };
         let argument_x = Real::diff_of_products(&minus, &plus, &self.im, &self.im);
-        let angle = (Real::from(2) * self.im).try_atan2(argument_x)?;
+        let angle = (Real::from(2) * self.im).atan2(argument_x)?;
         Ok(Self::new(
             (logarithm / Real::from(4))?,
             (angle / Real::from(2))?,

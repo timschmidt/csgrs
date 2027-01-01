@@ -29,7 +29,7 @@ fn seam_model(x: Real, y: Real, turns: i32, anchored: bool) -> Result<Model, Bui
         (
             Vector3::x(),
             Vector3::y(),
-            y.clone().try_atan2(x.clone()).unwrap() + shift,
+            y.clone().atan2(x.clone()).unwrap() + shift,
         )
     };
     let circle = Curve3::circle_arc(

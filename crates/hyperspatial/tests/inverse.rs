@@ -174,13 +174,11 @@ fn spherical_inverse_uses_the_radial_normal_at_negative_height() {
         .to_geodetic_closest(sphere, PoleMeridian::Reject, &mut ctx)
         .unwrap();
     equal(result.height().as_metres(), &Real::from(-3));
-    let latitude = Real::from(6)
-        .try_atan2(Real::from(13).sqrt().unwrap())
-        .unwrap();
+    let latitude = Real::from(6).atan2(Real::from(13).sqrt().unwrap()).unwrap();
     enclosed(result.latitude().angle().as_radians(), &latitude);
     enclosed(
         result.longitude().angle().as_radians(),
-        &Real::from(3).try_atan2(2.into()).unwrap(),
+        &Real::from(3).atan2(2.into()).unwrap(),
     );
     let evaluated = independent_forward(&result, &mut ctx);
     for (actual, expected) in [
@@ -246,7 +244,7 @@ fn analytical_normal_offsets_select_the_same_surface_foot_inside_and_outside() {
                 .to_geodetic_closest(ellipsoid.clone(), PoleMeridian::Reject, &mut ctx)
                 .unwrap();
             let expected_latitude = Real::from(sign * normal_z)
-                .try_atan2(normal_rho.into())
+                .atan2(normal_rho.into())
                 .unwrap();
             enclosed(result.latitude().angle().as_radians(), &expected_latitude);
             equal(&result.longitude().angle().as_degrees(), &Real::from(-90));
@@ -289,7 +287,7 @@ fn deep_unique_interior_uses_the_real_trigonometric_cubic_branch() {
             .unwrap();
         enclosed(
             result.latitude().angle().as_radians(),
-            &Real::from(nz).try_atan2(nr.into()).unwrap(),
+            &Real::from(nz).atan2(nr.into()).unwrap(),
         );
         enclosed(result.height().as_metres(), &height);
         let negative_discriminant = result
@@ -347,7 +345,7 @@ fn far_normal_offset_has_no_float_range_or_spherical_shortcut() {
         .unwrap();
     enclosed(
         result.latitude().angle().as_radians(),
-        &Real::from(5).try_atan2(4.into()).unwrap(),
+        &Real::from(5).atan2(4.into()).unwrap(),
     );
     enclosed(result.height().as_metres(), &h);
 }
@@ -484,6 +482,39 @@ fn inverse_batches_publish_only_complete_results() {
                 &mut limited
             ),
             Err(Error::ResourceExhausted(_))
+        ));
+    }
+}
+
+/// Near the vertical meridian the sign of a separated y suffices to
+/// determine longitude. Near the negative x-axis its sign is essential.
+/// A scalar refusal must reach the caller under either predicate policy.
+#[test]
+fn longitude_refinement_distinguishes_the_vertical_axis_from_the_cut() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut ctx = Context::new(policy, Limits::default());
+        let sphere = surface(1, 1, &mut ctx);
+        for sign in [-1, 1] {
+            let x = unresolved_zero() + r("1e-1500");
+            let y = unresolved_zero() + Real::from(sign) * r("1e-100");
+            assert_eq!(x.structural_facts().sign, None);
+            assert_eq!(y.structural_facts().sign, None);
+            let point = cartesian(x, y, Real::zero(), &mut ctx);
+            let result = point
+                .to_geodetic_closest(sphere.clone(), PoleMeridian::Reject, &mut ctx)
+                .unwrap();
+            let expected = (Real::from(sign) * Real::pi() / Real::from(2)).unwrap();
+            enclosed(result.longitude().angle().as_radians(), &expected);
+            assert_eq!(result.receipt().certainty(), Certainty::Exact);
+            assert_eq!(
+                result.to_ecef(&mut ctx).unwrap().coordinates(),
+                point.coordinates()
+            );
+        }
+        let cut = cartesian(-Real::one(), unresolved_zero(), Real::zero(), &mut ctx);
+        assert!(matches!(
+            cut.to_geodetic_closest(sphere, PoleMeridian::Reject, &mut ctx),
+            Err(Error::Scalar(hyperreal::Problem::Exhausted))
         ));
     }
 }

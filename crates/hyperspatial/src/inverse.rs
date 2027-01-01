@@ -52,6 +52,11 @@ impl EcefPosition {
     /// excluded; their unique cusp endpoints are included. A pole requires an
     /// explicit meridian. Elsewhere longitude is normalized to [-pi, pi).
     ///
+    /// The longitude uses the checked principal scalar angle. Failure to
+    /// resolve a required quadrant propagates as [`Error::Scalar`] even
+    /// when the context permits approximate predicate decisions. The
+    /// scalar refinement floor does not bound total inverse work.
+    ///
     /// The reference frame/epoch is retained, with no datum conversion. Branch
     /// decisions and the original Cartesian point survive subsequent operations.
     pub fn to_geodetic_closest(
@@ -99,7 +104,7 @@ impl EcefPosition {
             (latitude, z.abs() - b, longitude.clone(), Some(longitude))
         } else {
             let longitude = Longitude::wrap_signed(
-                Angle::radians(point.y.clone().try_atan2(point.x.clone())?),
+                Angle::radians(point.y.clone().atan2(point.x.clone())?),
                 context,
             )?;
             let (latitude, height) = if z_sign == Ordering::Equal {
@@ -117,10 +122,7 @@ impl EcefPosition {
                 }
                 (Real::zero(), &rho - a)
             } else if shape == Ordering::Equal {
-                (
-                    z.clone().try_atan2(rho.clone())?,
-                    Real::hypot2(&rho, z)? - a,
-                )
+                (z.clone().atan2(rho.clone())?, Real::hypot2(&rho, z)? - a)
             } else {
                 general_inverse(&rho, z, a, b, shape, context, &mut decisions)?
             };
@@ -201,7 +203,7 @@ fn general_inverse(
         // p,q and eccentricity4 are positive, so this selected t is nonzero.
         &r + &t + (&r2 / t)?
     } else {
-        let angle = (-discriminant).sqrt()?.try_atan2(-(&s + &r3))?;
+        let angle = (-discriminant).sqrt()?.atan2(-(&s + &r3))?;
         &r + Real::from(2) * &r * (angle / Real::from(3))?.cos()
     };
     context.checkpoint()?;
@@ -219,7 +221,7 @@ fn general_inverse(
     } else {
         (&k - &eccentricity2, k)
     };
-    let latitude = (z / &k1)?.try_atan2((rho / &k2)?)?;
+    let latitude = (z / &k1)?.atan2((rho / &k2)?)?;
     let d = ((&k1 * rho) / &k2)?;
     let height = (Real::one() - (&complement / &k1)?) * Real::hypot2(&d, z)?;
     context.checkpoint()?;

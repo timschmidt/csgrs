@@ -618,12 +618,14 @@ by the adjacent face-local pcurves.
 Unknown predicate outcomes remain errors. Unsupported tuples are rejected
 during construction rather than published with an optimistic flag.
 
-All kernel quadrant construction uses one checked `certified_atan2` path. It
-decides both coordinate signs through the exact comparison policy, returns
-axis angles structurally, and applies the exact single-argument arctangent
-only after the quadrant is certified. Symbolic cancellation therefore becomes
-an exact axis result or a typed predicate/scalar error; it cannot
-panic through `Real::atan2`'s convenience refinement floor.
+[`AngleChart`](../src/geometry/angle.rs) checks both coordinate signs
+under the strict predicate policy. The principal chart uses the range
+`(-π, π]` with zero at the origin. A known nonzero y allows the equivalent
+expression `sign(y) π/2 − atan(x/y)` even if the sign of x is unresolved.
+On the right both charts use `atan(y/x)` without requiring the sign of y.
+On the left only the periodic chart can use `π + atan(y/x)` when the sign
+of y remains unresolved. The principal chart propagates the decision
+failure at that cut. Checked scalar errors propagate from either chart.
 
 Fallible scalar division, elementary functions and homogeneous transforms
 retain their `hyperreal::Problem` in `GeometryError::Numeric`. Domain errors,

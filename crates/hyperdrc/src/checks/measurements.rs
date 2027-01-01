@@ -18,7 +18,7 @@ pub(super) fn unsigned_angle_degrees(
 ) -> Result<Scalar, hyperreal::Problem> {
     let cross = Scalar::diff_of_products(ax, by, ay, bx);
     let dot = Scalar::dot2_refs([ax, ay], [bx, by]);
-    Ok(cross.abs().try_atan2(dot)?.to_degrees())
+    Ok(cross.abs().atan2(dot)?.to_degrees())
 }
 
 /// Halve a nonnegative diameter, including zero. A negative diameter or

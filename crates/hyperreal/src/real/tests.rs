@@ -1746,7 +1746,7 @@ mod tests {
         let flank_cosine = flank_rotation.cos();
         let rotated_x = x.clone() * flank_cosine.clone() - y.clone() * flank_sine.clone();
         let rotated_y = x * flank_sine + y * flank_cosine;
-        let right_root = rotated_y.atan2(rotated_x);
+        let right_root = rotated_y.atan2(rotated_x).unwrap();
         let left_root = -right_root.clone();
         let next_right_root = angular_pitch + right_root;
         let value = left_root - next_right_root;
@@ -2738,7 +2738,9 @@ mod tests {
             .acos()
             .unwrap();
         let tip_parameter = phase.clone() * Real::new(Rational::fraction(1, 8).unwrap());
-        let tip_argument = (-phase.clone().sin()).atan2(Real::from(9_i8) - phase.cos());
+        let tip_argument = (-phase.clone().sin())
+            .atan2(Real::from(9_i8) - phase.cos())
+            .unwrap();
         let right = -(tip_parameter + tip_argument + pi_fraction(1, 32));
         let left = -right.clone();
         for sample in 1..=32 {
@@ -5819,26 +5821,26 @@ mod tests {
     /// Record the library convention that the angle at the origin is zero.
     #[test]
     fn atan2_origin_returns_zero() {
-        assert_eq!(Real::zero().atan2(Real::zero()), Real::zero());
+        assert_eq!(Real::zero().atan2(Real::zero()).unwrap(), Real::zero());
     }
 
     /// Require zero angle along the positive horizontal axis.
     #[test]
     fn atan2_positive_x_axis_is_zero() {
-        assert_eq!(Real::zero().atan2(Real::from(3_i32)), Real::zero());
+        assert_eq!(Real::zero().atan2(Real::from(3_i32)).unwrap(), Real::zero());
     }
 
     /// Select positive π on the negative horizontal axis.
     #[test]
     fn atan2_negative_x_axis_is_pi() {
-        assert_eq!(Real::zero().atan2(Real::from(-5_i32)), Real::pi());
+        assert_eq!(Real::zero().atan2(Real::from(-5_i32)).unwrap(), Real::pi());
     }
 
     /// Require π/2 on the upward vertical ray.
     #[test]
     fn atan2_positive_y_axis_is_half_pi() {
         assert_eq!(
-            Real::from(7_i32).atan2(Real::zero()),
+            Real::from(7_i32).atan2(Real::zero()).unwrap(),
             (Real::pi() / Real::from(2_i32)).unwrap(),
         );
     }
@@ -5847,7 +5849,7 @@ mod tests {
     #[test]
     fn atan2_negative_y_axis_is_minus_half_pi() {
         assert_eq!(
-            Real::from(-9_i32).atan2(Real::zero()),
+            Real::from(-9_i32).atan2(Real::zero()).unwrap(),
             -(Real::pi() / Real::from(2_i32)).unwrap(),
         );
     }
@@ -5857,7 +5859,7 @@ mod tests {
     fn atan2_quadrant_one_uses_atan_special_form() {
         // atan2(1, 1) = pi/4 exactly via Real::atan's exact special form.
         assert_eq!(
-            Real::one().atan2(Real::one()),
+            Real::one().atan2(Real::one()).unwrap(),
             (Real::pi() / Real::from(4_i32)).unwrap(),
         );
     }
@@ -5866,7 +5868,7 @@ mod tests {
     #[test]
     fn atan2_quadrant_two_uses_atan_plus_pi() {
         assert_eq!(
-            Real::one().atan2(-Real::one()),
+            Real::one().atan2(-Real::one()).unwrap(),
             Real::pi() * Real::new(Rational::fraction(3, 4).unwrap()),
         );
     }
@@ -5875,7 +5877,7 @@ mod tests {
     #[test]
     fn atan2_quadrant_three_uses_atan_minus_pi() {
         assert_eq!(
-            (-Real::one()).atan2(-Real::one()),
+            (-Real::one()).atan2(-Real::one()).unwrap(),
             Real::pi() * Real::new(Rational::fraction(-3, 4).unwrap()),
         );
     }
@@ -5884,7 +5886,7 @@ mod tests {
     #[test]
     fn atan2_quadrant_four_uses_negative_atan() {
         assert_eq!(
-            (-Real::one()).atan2(Real::one()),
+            (-Real::one()).atan2(Real::one()).unwrap(),
             (Real::pi() / Real::from(-4_i32)).unwrap(),
         );
     }
@@ -5961,7 +5963,7 @@ mod tests {
         // atan2(sqrt(3), 1) = pi/3 exactly via Real::atan's sqrt(3) anchor.
         let sqrt_three = Real::from(3_i32).sqrt().unwrap();
         assert_eq!(
-            sqrt_three.atan2(Real::one()),
+            sqrt_three.atan2(Real::one()).unwrap(),
             (Real::pi() / Real::from(3_i32)).unwrap(),
         );
     }
@@ -6194,9 +6196,13 @@ mod tests {
                             .to_string()
                             .parse::<num::BigInt>()
                             .unwrap();
-                        let angle = Real::from(y).atan2(Real::from(x));
+                        let angle = Real::from(y).atan2(Real::from(x)).unwrap();
                         let direct = Computable::rational(Rational::from(y))
-                            .atan2(Computable::rational(Rational::from(x)));
+                            .atan2(
+                                Computable::rational(Rational::from(x)),
+                                Computable::DEFAULT_ATAN2_FLOOR,
+                            )
+                            .unwrap();
                         for (path, actual) in [
                             ("Real", angle.fold_ref().approx(-128)),
                             ("Computable", direct.approx(-128)),
@@ -6230,7 +6236,7 @@ mod tests {
         for (y, x) in cases {
             let y_real = Real::from(y);
             let x_real = Real::from(x);
-            let got = y_real.atan2(x_real).to_f64_lossy().unwrap();
+            let got = y_real.atan2(x_real).unwrap().to_f64_lossy().unwrap();
             let want = (y as f64).atan2(x as f64);
             assert!(
                 (got - want).abs() < 1e-12,
@@ -6253,8 +6259,8 @@ mod tests {
         let y = (Real::pi() + tiny.clone()) - Real::pi();
         assert_eq!(y.structural_facts().sign, Some(RealSign::Positive));
 
-        let got = y.atan2(Real::one());
-        let expected = tiny.atan2(Real::one());
+        let got = y.atan2(Real::one()).unwrap();
+        let expected = tiny.atan2(Real::one()).unwrap();
         assert_ne!(got, Real::zero());
         assert_eq!(got.to_f64_lossy(), expected.to_f64_lossy());
     }
@@ -6266,8 +6272,12 @@ mod tests {
         let y = Real::from(1_i32);
         let x = Real::from(-3_i32);
         let scale = Real::from(11_i32);
-        let unscaled = y.clone().atan2(x.clone()).to_f64_lossy().unwrap();
-        let scaled = (y * scale.clone()).atan2(x * scale).to_f64_lossy().unwrap();
+        let unscaled = y.clone().atan2(x.clone()).unwrap().to_f64_lossy().unwrap();
+        let scaled = (y * scale.clone())
+            .atan2(x * scale)
+            .unwrap()
+            .to_f64_lossy()
+            .unwrap();
         assert!((unscaled - scaled).abs() < 1e-12);
     }
 
@@ -6275,9 +6285,9 @@ mod tests {
     /// rays.
     #[test]
     fn rational_atan2_axes_and_origin() {
-        assert_eq!(Real::zero().atan2(Real::zero()), Real::zero());
-        assert_eq!(Real::zero().atan2(Real::from(2)), Real::zero());
-        assert_eq!(Real::zero().atan2(Real::from(-2)), Real::pi());
+        assert_eq!(Real::zero().atan2(Real::zero()).unwrap(), Real::zero());
+        assert_eq!(Real::zero().atan2(Real::from(2)).unwrap(), Real::zero());
+        assert_eq!(Real::zero().atan2(Real::from(-2)).unwrap(), Real::pi());
     }
 
     /// Compare two products of π and e in opposite orders with their expanded sum
@@ -6314,11 +6324,17 @@ mod tests {
         use num::Zero;
         // Axis cases are validated through approximations because these values
         // exercise the symbolic zero branches in the computable kernel.
-        let zero_plus = Computable::zero().atan2(Computable::one());
+        let zero_plus = Computable::zero()
+            .atan2(Computable::one(), Computable::DEFAULT_ATAN2_FLOOR)
+            .unwrap();
         assert!(zero_plus.approx(-30).is_zero());
-        let zero_minus = Computable::zero().atan2(Computable::one().negate());
+        let zero_minus = Computable::zero()
+            .atan2(Computable::one().negate(), Computable::DEFAULT_ATAN2_FLOOR)
+            .unwrap();
         assert_eq!(zero_minus.approx(-30), Computable::pi().approx(-30));
-        let plus_y = Computable::one().atan2(Computable::zero());
+        let plus_y = Computable::one()
+            .atan2(Computable::zero(), Computable::DEFAULT_ATAN2_FLOOR)
+            .unwrap();
         let half_pi = Computable::pi().multiply(Computable::one().add(Computable::one()).inverse());
         assert_eq!(plus_y.approx(-30), half_pi.approx(-30));
     }
@@ -6334,7 +6350,10 @@ mod tests {
             let y_c = Computable::rational(Rational::new(y));
             let x_c = Computable::rational(Rational::new(x));
             // approx returns a BigInt scaled by 2^p; using p=-60 buys ~18 decimal digits.
-            let scaled = y_c.atan2(x_c).approx(-60);
+            let scaled = y_c
+                .atan2(x_c, Computable::DEFAULT_ATAN2_FLOOR)
+                .unwrap()
+                .approx(-60);
             let got_f = scaled.to_f64().expect("BigInt fits in f64") * 2_f64.powi(-60);
             let want = (y as f64).atan2(x as f64);
             assert!(
@@ -6361,9 +6380,13 @@ mod tests {
             .add(Computable::pi().negate());
         assert_eq!(y.sign_until(0), Some(RealSign::Positive));
 
-        let got = y.atan2(Computable::one()).approx(-2600);
+        let got = y
+            .atan2(Computable::one(), Computable::DEFAULT_ATAN2_FLOOR)
+            .unwrap()
+            .approx(-2600);
         let expected = Computable::rational(tiny)
-            .atan2(Computable::one())
+            .atan2(Computable::one(), Computable::DEFAULT_ATAN2_FLOOR)
+            .unwrap()
             .approx(-2600);
         assert!(!got.is_zero());
         assert_eq!(got, expected);
@@ -6385,10 +6408,14 @@ mod tests {
             .add(Computable::pi().negate());
         assert_eq!(y.sign_until(0), Some(RealSign::Negative));
 
-        let got = y.atan2(Computable::one().negate()).approx(-2600);
+        let got = y
+            .atan2(Computable::one().negate(), Computable::DEFAULT_ATAN2_FLOOR)
+            .unwrap()
+            .approx(-2600);
         let expected = Computable::rational(tiny)
             .negate()
-            .atan2(Computable::one().negate())
+            .atan2(Computable::one().negate(), Computable::DEFAULT_ATAN2_FLOOR)
+            .unwrap()
             .approx(-2600);
         assert_eq!(got, expected);
     }
@@ -6420,7 +6447,7 @@ mod tests {
         assert!(
             opaque_positive
                 .clone()
-                .try_atan2_until(Computable::one().negate(), -4096)
+                .atan2(Computable::one().negate(), -4096)
                 .is_none()
         );
 
@@ -6450,10 +6477,7 @@ mod tests {
             (Real::one() + value.clone()).acos(),
             Err(Problem::Exhausted)
         );
-        assert_eq!(
-            value.clone().try_atan2(-Real::one()),
-            Err(Problem::Exhausted)
-        );
+        assert_eq!(value.clone().atan2(-Real::one()), Err(Problem::Exhausted));
         // Strict monotonicity of exp proves exp(pi + 2t) - exp(pi + t) > 0 for t = 2^-5000.
         assert_eq!(
             value.certified_sign_until(-6144).sign(),

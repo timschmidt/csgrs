@@ -1109,7 +1109,7 @@ fn append_existing_copper_obstacles(
                         })?
                         + &route.width;
                     let degrees = dy
-                        .try_atan2(dx)
+                        .atan2(dx)
                         .map_err(|source| TscircuitRoutingError::Scalar {
                             field: format!("{prefix}.ccwRotationDegrees"),
                             source,

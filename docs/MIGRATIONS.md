@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Principal angles (2027-01-01)
+
+Use the fallible `atan2` on each receiver. There is no panicking
+convenience method. The receiver remains y and angles are in radians.
+
+- For `Real`, replace `y.try_atan2(x)?` with `y.atan2(x)?`. Calls
+  that previously assumed success must handle `Result<Real, Problem>`.
+  A required unresolved quadrant gives `Problem::Exhausted`.
+- For `Computable`, replace `y.try_atan2_until(x, floor)` with
+  `y.atan2(x, floor)`. To keep the old one-argument method's sign
+  budget, pass `Computable::DEFAULT_ATAN2_FLOOR` (−4096). Handle
+  `None` when the branch cannot be established.
+
+The range remains (−π, π] with zero at the origin. When x stays
+unresolved, both layers can now certify a nonzero y by refinement
+and use the [half-angle formula](../crates/hyperreal/docs/admission-atan2-right-half-plane.md).
+
 ## Hyperreal magnitude benchmarks (2027-01-01)
 
 Four `Rational` methods now return their existing success values in

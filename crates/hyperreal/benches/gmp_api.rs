@@ -1214,9 +1214,14 @@ fn bench_real_elementary_api(c: &mut Criterion) {
     unary_result!("gamma", 3.5, gamma, gamma);
     unary_result!("lgamma", 3.5, lgamma, ln_gamma);
 
-    bench_real_binary(&mut group, "atan2", 0.75, -0.5, Real::atan2, |y, x| {
-        y.atan2(&x)
-    });
+    bench_real_binary(
+        &mut group,
+        "atan2",
+        0.75,
+        -0.5,
+        |y, x| y.atan2(x).unwrap(),
+        |y, x| y.atan2(&x),
+    );
     bench_real_binary(
         &mut group,
         "logaddexp",
@@ -2389,7 +2394,10 @@ fn bench_computable_api(c: &mut Criterion) {
     );
     binary!(
         "atan2",
-        h_lhs.clone().atan2(h_rhs.clone()),
+        h_lhs
+            .clone()
+            .atan2(h_rhs.clone(), Computable::DEFAULT_ATAN2_FLOOR)
+            .unwrap(),
         g_lhs.clone().atan2(&g_rhs)
     );
 

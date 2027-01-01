@@ -110,8 +110,11 @@ def native_function_ranges(root):
             ("crates/hyperreal/src/computable/node/ring_quotient.rs", "    fn expand_quotient_uncached(", "    fn invert_admitted_quotient("),
         ],
         "native_atan2": [
-            ("crates/hyperreal/src/real/arithmetic/elementary_functions.rs", "    pub fn atan2(", "    /// Checked counterpart"),
-            ("crates/hyperreal/src/real/arithmetic/elementary_functions.rs", "    pub fn try_atan2(", "    /// The hyperbolic sine"),
+            ("crates/hyperreal/src/real/arithmetic/elementary_functions.rs", "    pub fn atan2(", "    /// Resolve structural axes first"),
+            ("crates/hyperreal/src/real/arithmetic/elementary_functions.rs", "    fn atan2_value(", "    /// The hyperbolic sine"),
+        ],
+        "computable_atan2": [
+            ("crates/hyperreal/src/computable/node/roots_inverse_hyperbolic.rs", "    pub fn atan2(", "    /// Construct `2*atan("),
         ],
         "native_atan_deferred": [
             ("crates/hyperreal/src/computable/node/roots_inverse_hyperbolic.rs", "    fn atan_deferred(", "    fn asin_rational_deferred("),

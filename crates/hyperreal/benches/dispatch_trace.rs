@@ -577,8 +577,8 @@ fn collect_rows(filters: &[String]) -> BTreeMap<String, hyperreal::dispatch_trac
             black_box(tiny.clone().sinc().unwrap());
             black_box(half.clone().sinc_pi().unwrap());
             black_box(tiny.clone().cosc().unwrap());
-            black_box(Real::zero().atan2(-Real::one()));
-            black_box(Real::one().atan2(-Real::one()));
+            black_box(Real::zero().atan2(-Real::one()).unwrap());
+            black_box(Real::one().atan2(-Real::one()).unwrap());
             black_box(Real::hypot2(&Real::from(3_i32), &Real::from(4_i32)).unwrap());
             black_box(
                 Real::hypot3(&Real::from(2_i32), &Real::from(3_i32), &Real::from(6_i32)).unwrap(),
