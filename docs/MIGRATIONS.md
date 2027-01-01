@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Projection and join replay (2026-12-31)
+
+Obtain `AxisProjectedMotionLimitsReport`, `CornerLookaheadLimitReport`,
+`TangentChainReport` and `G1ChainCertificationReport` from the planner,
+classifier or replay functions. They now store their original dimensions
+internally. Struct literals outside the owning crate cannot supply this
+evidence. Missing or surplus records invalidate the verdict even when the
+remaining prefix passes. A missing final join can give a failure index
+equal to the current vector length. Use `get` to inspect that position.
+Rerun the operation after edits to values or geometry.
+
+Handle `RouteCertificationError::ReportTooLarge` for host layout overflow
+and `StorageUnavailable { elements, element_bytes }` for a failed
+reservation. These diagnostics cover the dense grid, deferred axis
+comparisons and the lookahead join and span report buffers. Scalar,
+solver and other planning allocations have separate limits.
+
+A later axis or geometric corner bound can now settle the minimum when
+two weaker caps cannot be ordered. Axis projection rejects a proved
+invalid input even after an unresolved sign. It still requires proof of
+the first minimizing row for each of the three scalar limits.
+
 ## Meander contact and side selection (2026-12-31)
 
 `obstacle_aware_detour_meander` and `keepout_aware_detour_meander`

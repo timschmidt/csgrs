@@ -128,3 +128,20 @@ fn a_g1_replay_needs_the_strict_direction_row() {
     assert!(!chain.all_certified());
     assert_eq!(chain.first_uncertified_join(), Some(0));
 }
+
+/// A deleted join differs from the vacuous replay of a single source span.
+#[test]
+fn a_solver_chain_cannot_discard_a_reversed_join() {
+    let span = |t| TangentSpan {
+        start: axial(0),
+        end: axial(0),
+        start_tangent: axial(t),
+        end_tangent: axial(t),
+    };
+    assert!(certify_g1_chain(&[]).all_certified());
+    let mut report = certify_g1_chain(&[span(1), span(1), span(-1)]);
+    assert_eq!(report.first_uncertified_join(), Some(1));
+    assert!(report.joins.pop().unwrap().has_certified_violation());
+    assert!(!report.all_certified());
+    assert_eq!(report.first_uncertified_join(), Some(1));
+}

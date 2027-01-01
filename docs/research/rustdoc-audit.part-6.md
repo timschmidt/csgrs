@@ -23507,3 +23507,97 @@ digest `9fb1c4585c205b70f8e4a964384d2565afee96d6ea2f149a46d7090c7f0b1d21`).
 - Whole-file SHA-256 `crates/hyperpath/tests/keepout_dispatch.rs` `9ce608b8aef822e3e1dfdec0c98b18530a5911da871c8e2cbf62f220255f70c5`
 - Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/cam.rs` `b2c3b88fd9c678cf0eb09ea48ad6725b871d67c65a08f8f312043f64a1721e44`
 - Whole-file SHA-256 `crates/hyperpath/examples/certified_schedule.rs` `31c70a7bbcb170fae650a029487493aed302eefe490e74ed7c93b1691df25dfc`
+
+## Motion limits and complete join replay (31 December 2026)
+
+Reviewed Hyperpath's affine projection, feed, lookahead and tangent
+modules and their axis, schedule, tangent and G1 solver tests against
+`f87a69134f24db6e22d47e6d3cf7a4d8d798b64d`. Rechecked changed sections
+of the previously reviewed routing root and solver helpers. Followed
+the affected primitive and performance atlas calls. Hyperlimit owns
+certified order and signs. Hyperpath owns motion ceilings, report shape
+and tangent classification. Hypersolve checks residuals (P4, P6, P8–P11,
+P30, P35–P37).
+
+Eight focused tests passed on the parent. Nine new cases failed there.
+An isolated refusal of the 4,624-byte grid on this host aborted the
+parent process. The [migration](../MIGRATIONS.md#projection-and-join-replay-2026-12-31)
+covers the new error variants and the report constructors.
+
+- Both public axis operations now defer a missing sign while checking
+  the remaining domain. A proved negative, zero cap, stationary span or
+  shape error rejects the input. An undecided derivative by itself proves
+  neither motion nor a stationary span.
+- For each scalar dimension the first minimizing row bounds every
+  processed quotient except the deferred ones. A smaller leader inherits
+  those comparisons by transitivity. The second pass checks deferred
+  quotients against the leader, preserving the earliest span and axis on
+  certified ties. Each quotient costs at most two comparisons and each
+  deferred entry retains a quotient and its source location. The hidden
+  difference of 2⁻²⁰⁴⁸ between two loose limits need not be ordered to
+  certify a later minimum of 1/2. All axis inequalities and three limiting
+  equalities still replay. A required unresolved tie still fails.
+- A geometric speed cap proved no larger than both the caller and global
+  caps can settle their minimum at a reversal or radius-limited join.
+  The planner still requires the effective node limits themselves before
+  the acceleration and deceleration passes.
+- A smaller grid or prefix could erase all violations. The projection,
+  corner, tangent and G1 reports retain original dimensions. Lookahead
+  checks span count against the original join count even after both
+  lists lose a suffix. Missing and extra records invalidate a verdict.
+  These structural checks cannot authenticate numeric edits, replacement
+  rows or correspondence of a tangent span to a metric element. Repeat
+  classification or solver replay after changes.
+- Refusing the complete arrays for 17 projection rows, 16 joins or
+  17 span reports now gives the requested count and element size.
+  Retrying succeeded. These tests do not cover every nested allocation
+  or the growth of the deferred list. Existing rational projection and
+  join dispatch assertions passed. Every dispatch row of a separate
+  cold projection, corner and lookahead probe matched the parent for
+  both policies, including 31 rational and four certified real orders.
+
+The standalone consumer checked 225 grids under each policy. Integer
+cross products identified every minimum including the first row for
+151 ties. A separate proposal gave 840 violated inequalities per policy
+as predicted. Three tangent classes, five caller caps, four machine
+caps and five radii gave 300 join cases per policy including 156 stops.
+Sixteen-unit legs at unit acceleration admit every tested speed from
+rest. Replaying each planned schedule succeeded. Three complete debug
+runs took 1.15–1.18 s with 5,280–5,288 KiB peak RSS on this host. No
+comparative speed claim.
+
+Passed 785 all-feature Hyperpath tests including doctests, 43 selected
+default tests, 45 each on Rust 1.95 and WASI, ten Hypercircuit layout
+and 42 HyperDRC tests. Passed formatting, all-target Hyperpath Clippy,
+private docs, three README tests, basic and schedule examples, 196
+benchmark smoke cases and seven fuzz drivers with Clippy and 260 fixed
+inputs each. Full workflows were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+agrees with archived probes. No new upstream run or finding.
+
+Nightly checked 1,384 private and 602 public pages, 1,305 fields and
+1,270 private and 1,095 public derived methods. Verified expanded docs
+for 24 unit, 449 primitive, three routing replay, eleven axis, fourteen
+feed, eight jerk, five tangent and four G1 tests, the benchmark, the
+schedule example and 22 fuzz binaries. The raw hidden unit check found
+68 local Eq methods without direct prose. The new one checks both size
+fields of `RouteCertificationError::StorageUnavailable`. Verified the
+separate notes for all 68. Of 106,946 parsed declarations, 104,939 had
+literal docs, 2,004 resolved to inner modules and three to included
+READMEs. All 1,303 block-local declarations and 115 integration digests
+passed. Whole-file records cover 79 of 119 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-axis-20261231` at
+`428f98967549b66f432245527e0bf9cccfbb3fd0` retains
+`docs/evidence/2026-12-31-axis` (117 files, 482,622 bytes,
+digest `0733bfb07355d76fa7b0b22d4771bf10f7b82a14ac9efbcfd04ccaa6daf57eb5`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/routing/axis_projection.rs` `6517cfea4beae8fe17bb2876938c0d0e1a260bd80ab46e719da679728c27e9ab`
+- Whole-file SHA-256 `crates/hyperpath/tests/axis_projection_certainty.rs` `2998159565d47e8d5ca64747386ac52b6e08859c098f98c94f085cdd04a3e1fa`
+- Whole-file SHA-256 `crates/hyperpath/src/routing/feed.rs` `b574fb3d435e8a305775ab5d0a1adc26b0b8520ea9eb70449e55fb2139eec731`
+- Whole-file SHA-256 `crates/hyperpath/src/routing/lookahead.rs` `dff9a3ffc4e98459197b8fcfa39a8cb083652bb4890faa01cdd21b70aaebc066`
+- Whole-file SHA-256 `crates/hyperpath/tests/feed_schedule_certainty.rs` `2e19364c1d4c966fcbf21378df0d67f8e8950675c6cc7b148e6ab7cf3ffa8a35`
+- Whole-file SHA-256 `crates/hyperpath/src/routing.rs` `de017634ca8631e7f594d9b73a288d89ceae4bbaade13c6aa3e433c6319e7e73`
+- Whole-file SHA-256 `crates/hyperpath/src/tangent.rs` `9b7ca4c08e4aea1234e505cfbc9124feffb234cf71fee47d64106a5dd493f1cd`
+- Whole-file SHA-256 `crates/hyperpath/tests/tangent_certification.rs` `03f79749f1629ee6501ed8d278d39b68a9079cb3c91402678dc1adc9e075ae54`
+- Whole-file SHA-256 `crates/hyperpath/tests/g1_solver_boundary.rs` `d06ed27ee5bfc5616bc6d7817a9783f6a9382590044aaa12b44ae2324708f8b5`
+- Whole-file SHA-256 `crates/hyperpath/src/solve.rs` `75b873bbc012dfb7fe00919cdf644f573230d390f1cd290a4f436276ee046299`

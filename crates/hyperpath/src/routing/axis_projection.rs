@@ -24,6 +24,7 @@ use hypersolve::{
 };
 
 use super::RouteCertificationError;
+use super::feed::{require_positive_acceleration, require_positive_feed, require_positive_jerk};
 
 /// Exact positive dynamic limits for one dense machine axis.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,24 +83,22 @@ pub struct AxisProjectedMotionLimitsReport {
     pub maximum_path_jerk: Real,
     /// One three-row replay for every affine span/axis pair, including zeros.
     pub rows: Vec<AxisProjectionRowReport>,
+    /// Span and axis counts supplied to replay. A shorter rectangle is incomplete.
+    dimensions: (usize, usize),
 }
 
 impl AxisProjectedMotionLimitsReport {
     /// Require three proved inequalities at each position of a nonempty
-    /// rectangular grid in span-major order. Replay against the original
-    /// inputs to detect a change in dimensions or numeric values.
+    /// span-major grid of the original dimensions. This checks the retained
+    /// solver statuses. Replay against the source after any numeric edit.
     pub fn all_satisfied(&self) -> bool {
         self.certified_dimensions().is_some()
     }
 
-    /// Infer the width from span zero, then verify every row in the retained rectangle.
+    /// Validate the grid against its input dimensions before indexing bottlenecks.
     fn certified_dimensions(&self) -> Option<(u64, u64)> {
-        let width = self
-            .rows
-            .iter()
-            .take_while(|row| row.span_index == 0)
-            .count();
-        if width == 0 || !self.rows.len().is_multiple_of(width) {
+        let (height, width) = self.dimensions;
+        if height == 0 || width == 0 || self.rows.len() != height.checked_mul(width)? {
             return None;
         }
         for (span, rows) in self.rows.chunks_exact(width).enumerate() {
@@ -115,7 +114,7 @@ impl AxisProjectedMotionLimitsReport {
                 }
             }
         }
-        Some(((self.rows.len() / width) as u64, width as u64))
+        Some((height as u64, width as u64))
     }
 }
 
@@ -167,11 +166,16 @@ impl PlannedAxisProjectedMotionLimits {
 /// candidate. Certified zero derivatives contribute no limit. The exact
 /// minimum is selected independently for velocity, acceleration, and jerk;
 /// ties retain the first span/axis row for deterministic evidence.
-/// Signs and comparisons must be certified, including the equality used to
-/// retain a tied row. Both inputs must be nonempty. Each span must have the
-/// same number of derivatives as there are axis limits and at least one moving
-/// axis. Limits must be strictly positive. An unresolved sign or comparison
-/// returns `PredicateUnresolved` even under an approximate-requested policy.
+/// A weaker pair of limits can remain unordered if a tighter limit is
+/// proved against both. A tie for first place requires certified equality.
+/// Each dimension retains one quotient per undecided comparison for a
+/// second pass. Every quotient is compared at most twice.
+///
+/// Both inputs must be nonempty. Each span must have one nonnegative
+/// derivative per axis and at least one moving axis. All axis limits must
+/// be positive. A proved domain error takes precedence over a missing sign.
+/// If an input sign or the first minimizing row cannot be proved, both
+/// policies return `PredicateUnresolved`.
 /// Unavailable division returns `UnsupportedDivision`; failure to certify
 /// the selected proposal or its limiting equalities returns `AxisProjectionProposalUncertified`.
 pub fn plan_axis_projected_motion_limits(
@@ -180,11 +184,11 @@ pub fn plan_axis_projected_motion_limits(
     policy: PredicatePolicy,
 ) -> Result<PlannedAxisProjectedMotionLimits, RouteCertificationError> {
     let policy = policy.certified_only();
-    validate_projection_inputs(projections, axis_limits, policy)?;
+    validate_projection_inputs(projections, axis_limits, None, policy)?;
 
-    let mut feed: Option<(Real, AxisProjectionBottleneck)> = None;
-    let mut acceleration: Option<(Real, AxisProjectionBottleneck)> = None;
-    let mut jerk: Option<(Real, AxisProjectionBottleneck)> = None;
+    let mut feed = ProjectionMinimum::default();
+    let mut acceleration = ProjectionMinimum::default();
+    let mut jerk = ProjectionMinimum::default();
     for (span_index, projection) in projections.iter().enumerate() {
         for (axis_index, derivative) in projection.absolute_axis_derivatives.iter().enumerate() {
             if !is_positive_projection(derivative, policy)? {
@@ -194,36 +198,16 @@ pub fn plan_axis_projected_motion_limits(
                 span_index: span_index as u64,
                 axis_index: axis_index as u64,
             };
-            feed = select_minimum(
-                feed,
-                (&axis_limits[axis_index].maximum_velocity / derivative)
-                    .map_err(|_| RouteCertificationError::UnsupportedDivision)?,
-                location,
-                policy,
-            )?;
-            acceleration = select_minimum(
-                acceleration,
-                (&axis_limits[axis_index].maximum_acceleration / derivative)
-                    .map_err(|_| RouteCertificationError::UnsupportedDivision)?,
-                location,
-                policy,
-            )?;
-            jerk = select_minimum(
-                jerk,
-                (&axis_limits[axis_index].maximum_jerk / derivative)
-                    .map_err(|_| RouteCertificationError::UnsupportedDivision)?,
-                location,
-                policy,
-            )?;
+            let limits = &axis_limits[axis_index];
+            feed.include(&limits.maximum_velocity, derivative, location, policy)?;
+            acceleration.include(&limits.maximum_acceleration, derivative, location, policy)?;
+            jerk.include(&limits.maximum_jerk, derivative, location, policy)?;
         }
     }
 
-    let (maximum_path_feed, feed_bottleneck) =
-        feed.ok_or(RouteCertificationError::DegenerateAxisProjection)?;
-    let (maximum_path_acceleration, acceleration_bottleneck) =
-        acceleration.ok_or(RouteCertificationError::DegenerateAxisProjection)?;
-    let (maximum_path_jerk, jerk_bottleneck) =
-        jerk.ok_or(RouteCertificationError::DegenerateAxisProjection)?;
+    let (maximum_path_feed, feed_bottleneck) = feed.finish(policy)?;
+    let (maximum_path_acceleration, acceleration_bottleneck) = acceleration.finish(policy)?;
+    let (maximum_path_jerk, jerk_bottleneck) = jerk.finish(policy)?;
     let certification = certify_axis_projected_motion_limits(
         projections,
         axis_limits,
@@ -265,7 +249,9 @@ pub fn plan_axis_projected_motion_limits(
 /// remains undecided. Check [`AxisProjectedMotionLimitsReport::all_satisfied`]
 /// before consuming those limits. The planner separately certifies maximality.
 /// Both policies require certified input signs. The residual replay uses
-/// Hypersolve's default bounded certification configuration.
+/// Hypersolve's default bounded certification configuration. Grid layout
+/// overflow gives `ReportTooLarge`. A refused grid allocation gives
+/// `StorageUnavailable` before any rows are published.
 ///
 /// On an axis with derivative two and velocity limit six, feed three is
 /// maximal. Feed two is also safe, while feed four gives a velocity violation.
@@ -297,27 +283,21 @@ pub fn certify_axis_projected_motion_limits(
     policy: PredicatePolicy,
 ) -> Result<AxisProjectedMotionLimitsReport, RouteCertificationError> {
     let policy = policy.certified_only();
-    validate_projection_inputs(projections, axis_limits, policy)?;
-    require_positive(
-        &maximum_path_feed,
-        RouteCertificationError::NegativeFeedRate,
-        RouteCertificationError::ZeroFeedRate,
+    validate_projection_inputs(
+        projections,
+        axis_limits,
+        Some([
+            &maximum_path_feed,
+            &maximum_path_acceleration,
+            &maximum_path_jerk,
+        ]),
         policy,
     )?;
-    require_positive(
-        &maximum_path_acceleration,
-        RouteCertificationError::NegativeAcceleration,
-        RouteCertificationError::ZeroAcceleration,
-        policy,
-    )?;
-    require_positive(
-        &maximum_path_jerk,
-        RouteCertificationError::NegativeJerk,
-        RouteCertificationError::ZeroJerk,
-        policy,
-    )?;
-
-    let mut rows = Vec::with_capacity(projections.len().saturating_mul(axis_limits.len()));
+    let count = projections
+        .len()
+        .checked_mul(axis_limits.len())
+        .ok_or(RouteCertificationError::ReportTooLarge)?;
+    let mut rows = super::report_buffer(count)?;
     for (span_index, projection) in projections.iter().enumerate() {
         for (axis_index, derivative) in projection.absolute_axis_derivatives.iter().enumerate() {
             rows.push(AxisProjectionRowReport {
@@ -340,73 +320,81 @@ pub fn certify_axis_projected_motion_limits(
         maximum_path_acceleration,
         maximum_path_jerk,
         rows,
+        dimensions: (projections.len(), axis_limits.len()),
     })
 }
 
-/// Checks nonempty dimensions, positive axis limits and one certified moving axis per span.
+/// Check the complete domain in axis, span and optional proposal order.
+/// Defer missing signs so a later domain violation can reject the input.
+/// An unresolved derivative alone cannot prove a span stationary.
 fn validate_projection_inputs(
     projections: &[AffineSpanAxisProjection],
     axis_limits: &[AxisMotionLimits],
+    proposal: Option<[&Real; 3]>,
     policy: PredicatePolicy,
 ) -> Result<(), RouteCertificationError> {
     if projections.is_empty() || axis_limits.is_empty() {
         return Err(RouteCertificationError::EmptyAxisProjection);
     }
+    let mut pending = false;
     for limits in axis_limits {
-        require_positive(
-            &limits.maximum_velocity,
-            RouteCertificationError::NegativeFeedRate,
-            RouteCertificationError::ZeroFeedRate,
+        check_caps(
+            [
+                &limits.maximum_velocity,
+                &limits.maximum_acceleration,
+                &limits.maximum_jerk,
+            ],
             policy,
-        )?;
-        require_positive(
-            &limits.maximum_acceleration,
-            RouteCertificationError::NegativeAcceleration,
-            RouteCertificationError::ZeroAcceleration,
-            policy,
-        )?;
-        require_positive(
-            &limits.maximum_jerk,
-            RouteCertificationError::NegativeJerk,
-            RouteCertificationError::ZeroJerk,
-            policy,
+            &mut pending,
         )?;
     }
     for projection in projections {
         if projection.absolute_axis_derivatives.len() != axis_limits.len() {
             return Err(RouteCertificationError::AxisProjectionShapeMismatch);
         }
-        let mut has_positive = false;
+        let mut stationary = true;
         for derivative in &projection.absolute_axis_derivatives {
-            match classify_real_sign(derivative, policy).value() {
-                Some(Sign::Negative) => {
-                    return Err(RouteCertificationError::NegativeAxisProjection);
+            match is_positive_projection(derivative, policy) {
+                Ok(true) => stationary = false,
+                Ok(false) => (),
+                Err(RouteCertificationError::PredicateUnresolved) => {
+                    pending = true;
+                    stationary = false;
                 }
-                Some(Sign::Zero) => {}
-                Some(Sign::Positive) => has_positive = true,
-                None => return Err(RouteCertificationError::PredicateUnresolved),
+                Err(error) => return Err(error),
             }
         }
-        if !has_positive {
+        if stationary {
             return Err(RouteCertificationError::DegenerateAxisProjection);
         }
     }
-    Ok(())
+    if let Some(caps) = proposal {
+        check_caps(caps, policy, &mut pending)?;
+    }
+    if pending {
+        Err(RouteCertificationError::PredicateUnresolved)
+    } else {
+        Ok(())
+    }
 }
 
-/// Uses the caller’s negative and zero diagnostics and preserves an undecided sign as a separate error.
-fn require_positive(
-    value: &Real,
-    negative: RouteCertificationError,
-    zero: RouteCertificationError,
+/// Apply the routing sign checks to axis or scalar caps in the same order.
+/// A zero or negative cap is decisive even after an unresolved sign.
+fn check_caps(
+    [feed, acceleration, jerk]: [&Real; 3],
     policy: PredicatePolicy,
+    pending: &mut bool,
 ) -> Result<(), RouteCertificationError> {
-    match classify_real_sign(value, policy).value() {
-        Some(Sign::Negative) => Err(negative),
-        Some(Sign::Zero) => Err(zero),
-        Some(Sign::Positive) => Ok(()),
-        None => Err(RouteCertificationError::PredicateUnresolved),
-    }
+    let mut check = |result| match result {
+        Err(RouteCertificationError::PredicateUnresolved) => {
+            *pending = true;
+            Ok(())
+        }
+        other => other,
+    };
+    check(require_positive_feed(feed, policy))?;
+    check(require_positive_acceleration(acceleration, policy))?;
+    check(require_positive_jerk(jerk, policy))
 }
 
 /// Distinguishes a moving axis from a certified zero derivative and rejects negative or undecided inputs.
@@ -422,20 +410,70 @@ fn is_positive_projection(
     }
 }
 
-/// Retains the first row on a certified tie and returns an error if the candidate cannot be ordered.
-fn select_minimum(
-    current: Option<(Real, AxisProjectionBottleneck)>,
-    candidate: Real,
-    location: AxisProjectionBottleneck,
-    policy: PredicatePolicy,
-) -> Result<Option<(Real, AxisProjectionBottleneck)>, RouteCertificationError> {
-    let Some((selected, selected_location)) = current else {
-        return Ok(Some((candidate, location)));
-    };
-    match compare_reals(&candidate, &selected, policy).value() {
-        Some(Ordering::Less) => Ok(Some((candidate, location))),
-        Some(Ordering::Equal | Ordering::Greater) => Ok(Some((selected, selected_location))),
-        None => Err(RouteCertificationError::PredicateUnresolved),
+/// One scalar cap and the first row attaining it. A smaller leader covers
+/// all earlier comparisons by transitivity, except for deferred candidates.
+#[derive(Default)]
+struct ProjectionMinimum {
+    /// First minimum among rows covered so far, absent until an axis moves.
+    leader: Option<(Real, AxisProjectionBottleneck)>,
+    /// Exact quotients still requiring proof against the final leader.
+    deferred: Vec<(Real, AxisProjectionBottleneck)>,
+}
+
+impl ProjectionMinimum {
+    /// Visit a moving row in span-major order. Keep the earlier row on a tie.
+    fn include(
+        &mut self,
+        limit: &Real,
+        derivative: &Real,
+        location: AxisProjectionBottleneck,
+        policy: PredicatePolicy,
+    ) -> Result<(), RouteCertificationError> {
+        let candidate =
+            (limit / derivative).map_err(|_| RouteCertificationError::UnsupportedDivision)?;
+        let Some((selected, _)) = &self.leader else {
+            self.leader = Some((candidate, location));
+            return Ok(());
+        };
+        match compare_reals(&candidate, selected, policy).value() {
+            Some(Ordering::Less) => self.leader = Some((candidate, location)),
+            Some(Ordering::Equal | Ordering::Greater) => (),
+            None => {
+                self.deferred.try_reserve(1).map_err(|_| {
+                    RouteCertificationError::StorageUnavailable {
+                        elements: self.deferred.len() + 1,
+                        element_bytes: std::mem::size_of::<(Real, AxisProjectionBottleneck)>(),
+                    }
+                })?;
+                self.deferred.push((candidate, location));
+            }
+        }
+        Ok(())
+    }
+
+    /// Prove every outstanding comparison. A deferred row may precede the
+    /// current leader, so compare source positions on a certified tie.
+    fn finish(
+        self,
+        policy: PredicatePolicy,
+    ) -> Result<(Real, AxisProjectionBottleneck), RouteCertificationError> {
+        let (mut selected, mut first) = self
+            .leader
+            .ok_or(RouteCertificationError::DegenerateAxisProjection)?;
+        for (candidate, location) in self.deferred {
+            match compare_reals(&candidate, &selected, policy).value() {
+                Some(Ordering::Less) => (selected, first) = (candidate, location),
+                Some(Ordering::Equal)
+                    if (location.span_index, location.axis_index)
+                        < (first.span_index, first.axis_index) =>
+                {
+                    (selected, first) = (candidate, location);
+                }
+                Some(Ordering::Equal | Ordering::Greater) => (),
+                None => return Err(RouteCertificationError::PredicateUnresolved),
+            }
+        }
+        Ok((selected, first))
     }
 }
 

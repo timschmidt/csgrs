@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,569 Rust files match explicit versions and 2,110
+At this checkpoint 1,576 Rust files match explicit versions and 2,103
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66849,12 +66849,14 @@ continue Hypertri shape and certainty handling through location, flips
 and edits. Trace the proofs supplied to the collinearity index from
 surface arrangement. Check closest-point constructions, SDF cell
 composition and how predicate-only reports project scalar failures.
-After [meander contact and side selection](rustdoc-audit.part-6.md#meander-contact-and-side-selection-31-december-2026),
-review axis projection and span ordering with partial bounds. Check
-feed profile and lookahead receipts, reuse of direction proofs in
-line offsets and square root and division errors during Bézier
-normalization. Trace segment bound
-refusals and the evidence available for unknown PCB spacing.
+After [motion limits and complete join replay](rustdoc-audit.part-6.md#motion-limits-and-complete-join-replay-31-december-2026),
+check for incomplete jerk ramp schedules after truncating spans, elements,
+or paired phase and continuity reports. Trace resource failures through
+component refinement and distinguish editable report contents from
+evidence about the original inputs. Check unresolved signs across the
+remaining feed APIs, reuse of direction proofs in line offsets and
+square root and division errors during Bézier normalization. Trace
+segment bound refusals and the evidence available for unknown PCB spacing.
 Check whether board line and arc clearance can prove a violation
 without ordering all distances. Check inset contact semantics, terminal
 MST ordering failures and keepout simplicity at the routing boundary.

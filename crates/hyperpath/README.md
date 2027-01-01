@@ -232,7 +232,9 @@ Freeform curved pocket trimming is not inferred from these rectangular APIs.
   `plan_axis_projected_motion_limits` converts exact constant `|dq_i/ds|`
   values for any number of dense axes and affine spans into route-wide scalar
   velocity, acceleration, and jerk limits. Every span/axis inequality and the
-  three selected bottleneck equalities replay through Hypersolve. Curved or
+  three selected bottleneck equalities replay through Hypersolve. A tighter
+  bound can settle two otherwise unordered limits. Ties require certified
+  equality and retain the first span and axis in traversal order. Curved or
   nonlinear kinematics require their higher-derivative terms to be certified
   separately and cannot claim this affine result.
   `plan_lookahead_feed_schedule` applies exact squared-speed forward/reverse
@@ -240,7 +242,11 @@ Freeform curved pocket trimming is not inferred from these rectangular APIs.
   then independently replays the proposal through Hypersolve. A zero radius at
   a true corner permits only zero feed; an exact G1 join can remain moving, a
   reversal always stops, and callers can impose a stop at any join with a zero
-  feed ceiling.
+  feed ceiling. A geometric cap can settle a join even if the caller and
+  machine caps cannot be ordered against each other.
+- Projection, corner and tangent reports retain the expected number of
+  rows. Their verdicts reject missing or extra records. Run the original
+  classifier or solver again after changing inputs or editing values.
 - `plan_monotonic_jerk_transition` constructs a conservative two-phase
   constant-jerk profile across one retained element when at least one boundary
   feed is positive. Feed changes monotonically, endpoint acceleration is zero,

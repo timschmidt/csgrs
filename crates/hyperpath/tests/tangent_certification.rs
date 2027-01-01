@@ -218,3 +218,29 @@ fn tangent_and_corner_verdicts_require_the_retained_join_facts() {
         assert_eq!(corners.first_unsatisfied_join(), Some(0));
     }
 }
+
+/// Removing a reversal from a classified chain leaves a passing prefix,
+/// while a genuinely empty or single-span input has no continuity obligations.
+#[test]
+fn a_tangent_chain_needs_every_original_join() {
+    let span = |x, y| TangentSpan {
+        start: point(x, 0),
+        end: point(y, 0),
+        start_tangent: point(y - x, 0),
+        end_tangent: point(y - x, 0),
+    };
+    let spans = [span(0, 1), span(1, 2), span(2, 1)];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for n in 0..=2 {
+            assert!(classify_tangent_chain(&spans[..n], policy).all_g1_continuous());
+        }
+        let mut report = classify_tangent_chain(&spans, policy);
+        assert_eq!(report.first_non_g1_join(), Some(1));
+        assert_eq!(
+            report.joins.pop().unwrap().class,
+            TangentJoinClass::ReversedTangent
+        );
+        assert!(!report.all_g1_continuous());
+        assert_eq!(report.first_non_g1_join(), Some(1));
+    }
+}

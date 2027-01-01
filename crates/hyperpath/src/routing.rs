@@ -698,8 +698,32 @@ pub enum RouteCertificationError {
     DegenerateAxisProjection,
     /// Independent replay rejected internally selected affine axis limits.
     AxisProjectionProposalUncertified,
-    /// The selected predicate policy could not certify a scalar sign.
+    /// A required sign or comparison lacks a certified decision.
     PredicateUnresolved,
+    /// A projection grid or replay buffer exceeds the host's addressable layout.
+    ReportTooLarge,
+    /// A projection or lookahead buffer could not reserve its requested storage.
+    StorageUnavailable {
+        /// Requested number of entries, including those already retained.
+        elements: usize,
+        /// Size of one entry, excluding any allocations it owns.
+        element_bytes: usize,
+    },
+}
+
+/// Reserve a known number of replay records before evaluating the first row.
+/// Report layout overflow separately from a refused allocation. Nested solver
+/// and scalar allocations are outside this check.
+fn report_buffer<T>(elements: usize) -> Result<Vec<T>, RouteCertificationError> {
+    std::alloc::Layout::array::<T>(elements)
+        .map_err(|_| RouteCertificationError::ReportTooLarge)?;
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(elements)
+        .map_err(|_| RouteCertificationError::StorageUnavailable {
+            elements,
+            element_bytes: std::mem::size_of::<T>(),
+        })?;
+    Ok(rows)
 }
 
 /// Create a one-bump rectangular meander from an exact extra length.

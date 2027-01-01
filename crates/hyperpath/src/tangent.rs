@@ -205,6 +205,8 @@ impl TangentSpan {
 pub struct TangentChainReport {
     /// Join reports in adjacent-span order.
     pub joins: Vec<TangentJoinReport>,
+    /// Number of adjacent pairs in the original chain, including failed joins.
+    expected_joins: usize,
 }
 
 /// Exact `hypersolve` replay report for a chain of G1 joins.
@@ -212,17 +214,20 @@ pub struct TangentChainReport {
 pub struct G1ChainCertificationReport {
     /// Per-adjacent-join certification reports.
     pub joins: Vec<CandidateCertificationReport>,
+    /// Number of adjacent pairs in the original chain, including failed joins.
+    expected_joins: usize,
 }
 
 impl TangentChainReport {
-    /// Allow an empty chain. Each retained join must have matching endpoints and same-direction tangents.
+    /// Require matching endpoints and same-direction tangents at every original
+    /// join. Chains of zero or one span satisfy this condition vacuously.
     pub fn all_g1_continuous(&self) -> bool {
         self.first_non_g1_join().is_none()
     }
 
-    /// Locate the first non-G1 join or inconsistent continuity record.
+    /// Locate the first missing, extra, inconsistent or non-G1 continuity record.
     pub fn first_non_g1_join(&self) -> Option<usize> {
-        self.joins.iter().position(|join| {
+        crate::solve::first_incomplete_row(&self.joins, self.expected_joins, |_, join| {
             join.class != TangentJoinClass::G1Continuous || !join.has_matching_alignment()
         })
     }
@@ -230,15 +235,15 @@ impl TangentChainReport {
 
 impl G1ChainCertificationReport {
     /// Require endpoint coincidence, collinearity and strict orientation rows
-    /// for every retained join. A chain of at most one span has no joins.
+    /// for every original join. A chain of at most one span has no joins.
     pub fn all_certified(&self) -> bool {
         self.first_uncertified_join().is_none()
     }
 
-    /// Return the first join with missing, malformed or unproved G1 rows.
+    /// Return the first missing or extra join, or one with malformed or unproved G1 rows.
     pub fn first_uncertified_join(&self) -> Option<usize> {
         use ConstraintKind::{Equality, GreaterThan};
-        self.joins.iter().position(|join| {
+        crate::solve::first_incomplete_row(&self.joins, self.expected_joins, |_, join| {
             !crate::solve::replay_satisfied(join, &[Equality, Equality, Equality, GreaterThan])
         })
     }
@@ -361,13 +366,10 @@ pub fn classify_tangent_join(
 
 /// Classify every adjacent tangent join in a retained path chain.
 ///
-/// This is the chain-level counterpart to [`classify_tangent_join`]. It does
-/// not infer tangents from sampled geometry; callers pass the exact span
-/// endpoint/tangent objects produced by lines, arcs, Beziers, or conics. This
-/// mirrors CGAL-style arrangement validation and Yap's exact object/predicate
-/// split: a path generator may propose a full chain, but each local join is
-/// certified before the chain is accepted for smoothing, toolpathing, or
-/// routing.
+/// Each adjacent pair contributes one [`classify_tangent_join`] result,
+/// including mismatches and undecided joins. An open chain of `n` spans
+/// has `n.saturating_sub(1)` joins. Closing the chain requires a separate
+/// last-to-first check. Reclassify after changing endpoints or tangents.
 pub fn classify_tangent_chain(
     spans: &[TangentSpan],
     policy: PredicatePolicy,
@@ -384,16 +386,19 @@ pub fn classify_tangent_chain(
             )
         })
         .collect();
-    TangentChainReport { joins }
+    TangentChainReport {
+        joins,
+        expected_joins: spans.len().saturating_sub(1),
+    }
 }
 
 /// Certify every adjacent G1 join in a retained path chain through `hypersolve`.
 ///
 /// Each adjacent pair lowers to [`g1_join_problem`] and is replayed by
-/// [`certify_g1_join_candidate`]. This is intentionally redundant with the
-/// direct predicate classifier: it gives solver-generated smooth chains the
-/// same exact residual replay boundary as individual tangent and length
-/// candidates before downstream CAM or routing accepts the chain.
+/// [`certify_g1_join_candidate`]. The bounded solver checks endpoint
+/// coordinates, a zero cross product and a strictly positive dot product
+/// independently of [`classify_tangent_chain`]. Inspect individual rows
+/// to distinguish a violated constraint from an undecided residual.
 pub fn certify_g1_chain(spans: &[TangentSpan]) -> G1ChainCertificationReport {
     let joins = spans
         .windows(2)
@@ -407,7 +412,10 @@ pub fn certify_g1_chain(spans: &[TangentSpan]) -> G1ChainCertificationReport {
             certify_g1_join_candidate(&model)
         })
         .collect();
-    G1ChainCertificationReport { joins }
+    G1ChainCertificationReport {
+        joins,
+        expected_joins: spans.len().saturating_sub(1),
+    }
 }
 
 /// Create a two-variable exact tangent-alignment residual.

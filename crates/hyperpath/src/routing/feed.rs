@@ -163,19 +163,23 @@ pub struct CornerLookaheadJoinReport {
 pub struct CornerLookaheadLimitReport {
     /// Per-adjacent-join reports in traversal order.
     pub joins: Vec<CornerLookaheadJoinReport>,
+    /// Number of adjacent pairs at replay time, even if rows are later removed.
+    pub(super) expected_joins: usize,
 }
 
 impl CornerLookaheadLimitReport {
-    /// Check each retained join in order. A one-span schedule has no joins.
+    /// Require a complete replay of the original join count in order.
+    /// Only a single-span schedule has a valid empty replay. Recompute
+    /// after numeric edits because this check does not evaluate the geometry.
     pub fn all_satisfied(&self) -> bool {
         self.first_unsatisfied_join().is_none()
     }
 
-    /// Locate the first misplaced join, inconsistent tangent class or
+    /// Locate the first missing, extra or misplaced join, inconsistent tangent class or
     /// incomplete proof of the feed cap and applicable corner constraint.
     pub fn first_unsatisfied_join(&self) -> Option<usize> {
         use ConstraintKind::{Equality, GreaterOrEqual};
-        self.joins.iter().enumerate().position(|(i, join)| {
+        crate::solve::first_incomplete_row(&self.joins, self.expected_joins, |i, join| {
             let kinds: &[_] = match join.class {
                 CornerLookaheadJoinClass::StraightThrough => &[GreaterOrEqual],
                 CornerLookaheadJoinClass::RadiusLimitedCorner => &[GreaterOrEqual, GreaterOrEqual],
@@ -358,6 +362,8 @@ pub fn certify_symmetric_jerk_limited_feed_time(
 /// tangents replay an exact stop row `v_corner = 0`. The constraints are kept
 /// denominator-free and algebraic so `hypersolve` can audit the caller's
 /// candidate speed under Yap's "construct then certify" model.
+/// A refused join buffer returns [`RouteCertificationError::StorageUnavailable`]
+/// before the first tangent comparison.
 ///
 /// The chain must contain at least two spans. A single strictly positive
 /// radius and one nonnegative candidate feed apply to every join. For
@@ -403,7 +409,8 @@ pub fn certify_corner_lookahead_limits(
     require_positive_acceleration(&max_acceleration, policy)?;
     require_positive_corner_radius(&corner_radius, policy)?;
 
-    let mut joins = Vec::with_capacity(spans.len().saturating_sub(1));
+    let expected_joins = spans.len() - 1;
+    let mut joins = super::report_buffer(expected_joins)?;
     for (index, pair) in spans.windows(2).enumerate() {
         let tangent_join = classify_tangent_join(
             &pair[0].end,
@@ -432,7 +439,10 @@ pub fn certify_corner_lookahead_limits(
         });
     }
 
-    Ok(CornerLookaheadLimitReport { joins })
+    Ok(CornerLookaheadLimitReport {
+        joins,
+        expected_joins,
+    })
 }
 
 /// Computes the peak feed and acceleration from the supplied duration, then

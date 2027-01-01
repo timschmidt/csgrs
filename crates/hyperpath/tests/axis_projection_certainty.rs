@@ -194,3 +194,206 @@ fn axis_verdict_requires_a_dense_grid_and_addressable_bottlenecks() {
         assert!(!plan.all_satisfied());
     }
 }
+
+/// The first two rows differ by a hidden positive amount. The next span
+/// puts both strictly above the minimum for all three limits.
+#[test]
+fn a_later_span_can_resolve_the_projection_without_ordering_weaker_limits() {
+    let high = Real::one() + hidden_positive();
+    let axes = [
+        AxisMotionLimits {
+            maximum_velocity: high.clone(),
+            maximum_acceleration: high.clone(),
+            maximum_jerk: high,
+        },
+        limits(),
+    ];
+    let spans = [
+        AffineSpanAxisProjection {
+            absolute_axis_derivatives: vec![1.into(), 1.into()],
+        },
+        AffineSpanAxisProjection {
+            absolute_axis_derivatives: vec![0.into(), 2.into()],
+        },
+    ];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let replay = certify_axis_projected_motion_limits(
+            &spans,
+            &axes,
+            half.clone(),
+            half.clone(),
+            half.clone(),
+            policy,
+        )
+        .unwrap();
+        assert!(replay.all_satisfied());
+        let plan = plan_axis_projected_motion_limits(&spans, &axes, policy).unwrap();
+        assert_eq!(plan.maximum_path_feed, half);
+        assert_eq!(plan.maximum_path_acceleration, half);
+        assert_eq!(plan.maximum_path_jerk, half);
+        for row in [
+            plan.feed_bottleneck,
+            plan.acceleration_bottleneck,
+            plan.jerk_bottleneck,
+        ] {
+            assert_eq!((row.span_index, row.axis_index), (1, 1));
+        }
+        assert!(plan.all_satisfied());
+        assert_eq!(plan.certification.rows.len(), 4);
+        assert_eq!(plan.bottleneck_certification.certified_satisfied_rows, 3);
+    }
+}
+
+/// A missing sign proof cannot hide a negative derivative or a span of proved zeros.
+#[test]
+fn axis_domain_checks_continue_after_an_unknown_sign() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (bad, expected) in [
+            (
+                vec![hidden_positive(), (-1).into()],
+                RouteCertificationError::NegativeAxisProjection,
+            ),
+            (
+                vec![0.into(), 0.into()],
+                RouteCertificationError::DegenerateAxisProjection,
+            ),
+            (
+                vec![1.into()],
+                RouteCertificationError::AxisProjectionShapeMismatch,
+            ),
+        ] {
+            let axes = [
+                AxisMotionLimits {
+                    maximum_velocity: hidden_positive(),
+                    ..limits()
+                },
+                limits(),
+            ];
+            let spans = span(bad);
+            assert_eq!(
+                plan_axis_projected_motion_limits(&spans, &axes, policy).unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                certify_axis_projected_motion_limits(
+                    &spans,
+                    &axes,
+                    1.into(),
+                    1.into(),
+                    1.into(),
+                    policy,
+                )
+                .unwrap_err(),
+                expected
+            );
+        }
+    }
+}
+
+/// Reject an invalid proposal even if an earlier positive input is unresolved.
+#[test]
+fn axis_candidate_checks_reject_a_later_zero_jerk() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let result = certify_axis_projected_motion_limits(
+            &span(vec![1.into()]),
+            &[limits()],
+            hidden_positive(),
+            1.into(),
+            0.into(),
+            policy,
+        );
+        assert_eq!(result.unwrap_err(), RouteCertificationError::ZeroJerk);
+    }
+}
+
+/// A prefix can look like a complete grid even after losing every violating row.
+#[test]
+fn axis_replay_cannot_discard_a_whole_span() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let spans = [1, 2].map(|d| AffineSpanAxisProjection {
+            absolute_axis_derivatives: vec![d.into()],
+        });
+        let mut report = certify_axis_projected_motion_limits(
+            &spans,
+            &[limits()],
+            1.into(),
+            1.into(),
+            1.into(),
+            policy,
+        )
+        .unwrap();
+        assert!(!report.all_satisfied());
+        assert_eq!(
+            report
+                .rows
+                .pop()
+                .unwrap()
+                .certification
+                .certified_violation_rows,
+            3
+        );
+        assert!(report.rows[0].certification.all_satisfied());
+        assert!(!report.all_satisfied());
+    }
+}
+
+/// Reuse the thread-local allocator to fail a selected layout only once.
+#[path = "../../hypermesh/src/test_allocation.rs"]
+mod test_allocation;
+
+/// The complete projection grid must fit before any individual row is emitted.
+#[test]
+fn a_refused_axis_grid_is_a_typed_error_and_retry_succeeds() {
+    use hyperpath::AxisProjectionRowReport;
+    use std::alloc::Layout;
+
+    let axes = vec![limits(); 17];
+    let spans = span(vec![Real::one(); axes.len()]);
+    let layout = Layout::array::<AxisProjectionRowReport>(axes.len()).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let build = || plan_axis_projected_motion_limits(&spans, &axes, policy);
+        assert_eq!(
+            test_allocation::refuse(Some(layout), 0, build).unwrap_err(),
+            RouteCertificationError::StorageUnavailable {
+                elements: axes.len(),
+                element_bytes: size_of::<AxisProjectionRowReport>(),
+            }
+        );
+        let retry = build().unwrap();
+        assert_eq!(retry.certification.rows.len(), axes.len());
+        assert!(retry.all_satisfied());
+    }
+}
+
+/// An axis of undecided sign is neither a proved stop nor evidence of motion.
+/// A resolved minimum in one dimension does not discharge another's tie.
+#[test]
+fn projection_requires_every_sign_and_each_first_minimum() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let spans = span(vec![0.into(), hidden_positive()]);
+        assert_eq!(
+            plan_axis_projected_motion_limits(&spans, &[limits(), limits()], policy).unwrap_err(),
+            RouteCertificationError::PredicateUnresolved
+        );
+        let high = Real::one() + hidden_positive();
+        let axes = [
+            limits(),
+            AxisMotionLimits {
+                maximum_velocity: high.clone(),
+                maximum_jerk: high,
+                ..limits()
+            },
+            AxisMotionLimits {
+                maximum_velocity: (Real::one() / Real::from(2)).unwrap(),
+                maximum_jerk: 2.into(),
+                ..limits()
+            },
+        ];
+        let spans = span(vec![Real::one(); 3]);
+        assert_eq!(
+            plan_axis_projected_motion_limits(&spans, &axes, policy).unwrap_err(),
+            RouteCertificationError::PredicateUnresolved
+        );
+    }
+}

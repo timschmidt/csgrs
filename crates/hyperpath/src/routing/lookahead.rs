@@ -235,22 +235,28 @@ pub struct LookaheadFeedScheduleReport {
 
 impl LookaheadFeedScheduleReport {
     /// Require a nonempty span chain and one certified corner per adjacent pair.
+    /// The corner replay retains the original pair count. Recompute after
+    /// changing numeric values or the correspondence between spans and joins.
     pub fn all_satisfied(&self) -> bool {
         self.spans.len().checked_sub(1) == Some(self.corners.joins.len())
             && self.corners.all_satisfied()
             && self.first_unsatisfied_span().is_none()
     }
 
-    /// Return the first out-of-order span or incomplete replay of its two
+    /// Return the first missing, extra or out-of-order span or incomplete replay of its two
     /// feed caps and both directions of the squared-speed travel bound.
     pub fn first_unsatisfied_span(&self) -> Option<usize> {
-        self.spans.iter().enumerate().position(|(i, span)| {
-            span.index != i as u64
-                || !crate::solve::replay_satisfied(
-                    &span.certification,
-                    &[ConstraintKind::GreaterOrEqual; 4],
-                )
-        })
+        crate::solve::first_incomplete_row(
+            &self.spans,
+            self.corners.expected_joins + 1,
+            |i, span| {
+                span.index != i as u64
+                    || !crate::solve::replay_satisfied(
+                        &span.certification,
+                        &[ConstraintKind::GreaterOrEqual; 4],
+                    )
+            },
+        )
     }
 
     /// Match internal node data and every caller ceiling to this retained span chain.
@@ -280,8 +286,10 @@ impl LookaheadFeedScheduleReport {
 /// additional stops or process caps.
 ///
 /// The caller must supply the tangent spans of the same route in the same
-/// order. Every speed sign and minimum comparison requires certified evidence
-/// under either policy. An undecided comparison returns `PredicateUnresolved`.
+/// order. Every speed sign and effective minimum requires certified evidence
+/// under either policy. A geometric cap proved no larger than both speed
+/// caps settles the join without ordering those caps. A missing decision
+/// needed for the forward or reverse pass returns `PredicateUnresolved`.
 /// This function constructs a candidate and then invokes
 /// [`certify_lookahead_feed_schedule`] as an independent replay. No sampled
 /// time step, floating proposal, or firmware behavior participates.
@@ -335,12 +343,24 @@ pub fn plan_lookahead_feed_schedule(
                 .map_err(|_| RouteCertificationError::UnsupportedRadical)?,
             CornerLookaheadJoinClass::ReversalStop => Real::zero(),
         };
-        let caller_and_global = minimum_real(
-            limits.maximum_corner_feeds[index].clone(),
-            max_feed_rate.clone(),
-            policy,
-        )?;
-        effective_node_feed_limits.push(minimum_real(caller_and_global, geometric_limit, policy)?);
+        let caller = &limits.maximum_corner_feeds[index];
+        let effective = match minimum_real(caller.clone(), max_feed_rate.clone(), policy) {
+            Ok(cap) => minimum_real(cap, geometric_limit, policy)?,
+            // A reversal or a tighter radius can settle the minimum even
+            // when the two looser ceilings cannot be ordered.
+            Err(RouteCertificationError::PredicateUnresolved)
+                if [caller, &max_feed_rate].into_iter().all(|cap| {
+                    matches!(
+                        compare_reals(&geometric_limit, cap, policy).value(),
+                        Some(Ordering::Less | Ordering::Equal)
+                    )
+                }) =>
+            {
+                geometric_limit
+            }
+            Err(error) => return Err(error),
+        };
+        effective_node_feed_limits.push(effective);
     }
     effective_node_feed_limits.push(minimum_real(
         limits.maximum_exit_feed.clone(),
@@ -546,7 +566,9 @@ pub fn plan_jerk_feasible_lookahead_schedule(
 /// Certify a local lookahead feed schedule for a retained mixed path.
 ///
 /// The caller must supply corresponding route and tangent spans in traversal
-/// order. Array shape is checked at entry. Signs and join classes must be
+/// order. Array shape is checked at entry. Refused join or span report
+/// storage returns [`RouteCertificationError::StorageUnavailable`].
+/// Signs and join classes must be
 /// certified under either policy. For well-formed inputs, inspect the returned
 /// [`LookaheadFeedScheduleReport::all_satisfied`] verdict. For each
 /// internal join, exact tangent predicates select whether the proposed corner
@@ -595,7 +617,7 @@ pub fn certify_lookahead_feed_schedule(
         policy,
     )?;
 
-    let mut span_reports = Vec::with_capacity(route.len());
+    let mut span_reports = super::report_buffer(route.len())?;
     for (index, element) in route.iter().enumerate() {
         let path_length = element_length(element, policy)?;
         let start_feed = if index == 0 {
@@ -641,7 +663,8 @@ fn certify_local_corner_limits(
     max_acceleration: Real,
     policy: PredicatePolicy,
 ) -> Result<CornerLookaheadLimitReport, RouteCertificationError> {
-    let mut joins = Vec::with_capacity(spans.len().saturating_sub(1));
+    let expected_joins = spans.len() - 1;
+    let mut joins = super::report_buffer(expected_joins)?;
     for (index, pair) in spans.windows(2).enumerate() {
         let tangent_join = classify_tangent_join(
             &pair[0].end,
@@ -669,7 +692,10 @@ fn certify_local_corner_limits(
             certification,
         });
     }
-    Ok(CornerLookaheadLimitReport { joins })
+    Ok(CornerLookaheadLimitReport {
+        joins,
+        expected_joins,
+    })
 }
 
 /// Replays the local speed cap and, where required, the centripetal inequality or exact zero-speed equality.

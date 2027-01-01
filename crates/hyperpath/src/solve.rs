@@ -30,6 +30,19 @@ pub(crate) fn replay_satisfied(
             })
 }
 
+/// Locate the first failed, missing or extra record in an ordered replay.
+pub(crate) fn first_incomplete_row<T>(
+    rows: &[T],
+    expected: usize,
+    failed: impl Fn(usize, &T) -> bool,
+) -> Option<usize> {
+    rows.iter()
+        .take(expected)
+        .enumerate()
+        .position(|(i, row)| failed(i, row))
+        .or_else(|| (rows.len() != expected).then_some(rows.len().min(expected)))
+}
+
 /// Collection of residuals produced by a PCB-specific model builder.
 #[derive(Clone, Debug, Default)]
 pub struct PcbConstraintSet {

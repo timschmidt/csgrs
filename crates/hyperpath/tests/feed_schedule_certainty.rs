@@ -429,3 +429,139 @@ fn jerk_lookahead_accounts_for_each_node_and_moving_span() {
         assert!(!plan.all_satisfied());
     }
 }
+
+/// The last join reverses. Removing its failed stop row must not turn
+/// the straight prefix into a certificate for the chain.
+#[test]
+fn corner_replay_cannot_discard_the_last_join() {
+    let reversal = LinePathSegment::new(
+        Point2::new(2.into(), 0.into()),
+        Point2::new(1.into(), 0.into()),
+        PredicatePolicy::STRICT,
+    )
+    .unwrap();
+    let spans = [unit_line(0), unit_line(1), reversal]
+        .each_ref()
+        .map(TangentSpan::from_line_segment);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut report =
+            certify_corner_lookahead_limits(&spans, 1.into(), 2.into(), 2.into(), 1.into(), policy)
+                .unwrap();
+        assert_eq!(report.first_unsatisfied_join(), Some(1));
+        assert!(
+            report
+                .joins
+                .pop()
+                .unwrap()
+                .certification
+                .has_certified_violation()
+        );
+        assert!(!report.all_satisfied());
+        assert_eq!(report.first_unsatisfied_join(), Some(1));
+    }
+}
+
+/// Neither cap near two can limit a reversal or a radius-one corner at unit acceleration.
+#[test]
+fn a_geometric_limit_can_settle_an_undecided_pair_of_speed_caps() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (x, y, expected) in [(0, 0, 0), (1, 1, 1)] {
+            let lines = [
+                unit_line(0),
+                LinePathSegment::new(
+                    Point2::new(1.into(), 0.into()),
+                    Point2::new(x.into(), y.into()),
+                    policy,
+                )
+                .unwrap(),
+            ];
+            let spans = lines.each_ref().map(TangentSpan::from_line_segment);
+            let route = lines.map(FeedPathElement::Line);
+            let limits = LookaheadFeedPlanningLimits {
+                maximum_entry_feed: 0.into(),
+                maximum_corner_feeds: vec![Real::from(2) + hidden_positive()],
+                corner_radii: vec![1.into()],
+                maximum_exit_feed: 0.into(),
+            };
+            let plan =
+                plan_lookahead_feed_schedule(&route, &spans, &limits, 2.into(), 1.into(), policy)
+                    .unwrap();
+            assert_eq!(plan.effective_node_feed_limits[1], Real::from(expected));
+            assert_eq!(plan.schedule.corner_feeds, [Real::from(expected)]);
+            assert!(plan.all_satisfied());
+        }
+    }
+}
+
+/// Removing an entire suffix must leave evidence of both missing reports.
+#[test]
+fn a_schedule_with_matching_prefix_lengths_is_still_incomplete() {
+    let lines = [unit_line(0), unit_line(1)];
+    let spans = lines.each_ref().map(TangentSpan::from_line_segment);
+    let route = lines.map(FeedPathElement::Line);
+    let schedule = LookaheadFeedSchedule {
+        entry_feed: 1.into(),
+        corner_feeds: vec![1.into()],
+        corner_radii: vec![0.into()],
+        exit_feed: 3.into(),
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut report =
+            certify_lookahead_feed_schedule(&route, &spans, &schedule, 2.into(), 2.into(), policy)
+                .unwrap();
+        assert_eq!(report.first_unsatisfied_span(), Some(1));
+        report.spans.pop();
+        report.corners.joins.pop();
+        assert!(!report.all_satisfied());
+        assert_eq!(report.first_unsatisfied_span(), Some(1));
+        assert_eq!(report.corners.first_unsatisfied_join(), Some(0));
+    }
+}
+
+/// Fail one reservation on the current thread without affecting parallel replay.
+#[path = "../../hypermesh/src/test_allocation.rs"]
+mod test_allocation;
+
+/// A refused corner or span report must not expose a partial schedule.
+#[test]
+fn a_refused_lookahead_report_is_retryable() {
+    use hyperpath::{CornerLookaheadJoinReport, LookaheadSpanTransitionReport};
+    use std::alloc::Layout;
+
+    let lines = (0..17).map(unit_line).collect::<Vec<_>>();
+    let spans = lines
+        .iter()
+        .map(TangentSpan::from_line_segment)
+        .collect::<Vec<_>>();
+    let route = lines
+        .into_iter()
+        .map(FeedPathElement::Line)
+        .collect::<Vec<_>>();
+    let schedule = LookaheadFeedSchedule {
+        entry_feed: 1.into(),
+        corner_feeds: vec![1.into(); 16],
+        corner_radii: vec![0.into(); 16],
+        exit_feed: 1.into(),
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let build = || {
+            certify_lookahead_feed_schedule(&route, &spans, &schedule, 2.into(), 2.into(), policy)
+        };
+        for (elements, layout) in [
+            (16, Layout::array::<CornerLookaheadJoinReport>(16).unwrap()),
+            (
+                17,
+                Layout::array::<LookaheadSpanTransitionReport>(17).unwrap(),
+            ),
+        ] {
+            assert_eq!(
+                test_allocation::refuse(Some(layout), 0, build).unwrap_err(),
+                RouteCertificationError::StorageUnavailable {
+                    elements,
+                    element_bytes: layout.size() / elements,
+                }
+            );
+            assert!(build().unwrap().all_satisfied());
+        }
+    }
+}
