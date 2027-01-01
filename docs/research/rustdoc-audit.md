@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,079 Rust files match explicit versions and 1,710
+At this checkpoint 2,088 Rust files match explicit versions and 1,702
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67009,6 +67009,8 @@ The [region query review](rustdoc-audit.part-6.md#region-query-bounds-and-native
 covers native loop conversion, bounds, cancellation and nesting.
 The [line traversal review](rustdoc-audit.part-6.md#directed-line-reconstruction-and-profile-storage-1-january-2027)
 covers materialized reversals, retained trims and detached profiles.
+The [filled-area review](rustdoc-audit.part-6.md#filled-area-of-repeated-boundaries-1-january-2027)
+covers repeated units, parity, qualified chords and failed proof storage.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
@@ -67871,13 +67873,18 @@ guard into endpoint subtraction.
 Follow temporary polynomial arithmetic in nested projections and frame
 construction. Check scalar payloads and the prepared interval table
 separately from the shared speed and norm owners.
-Follow retained line failures through `represented_boundary_loop_is_simple`
-in `bezier_region.rs`. The nonmaterialized branch currently maps every
-line blocker to unsupported. Test resource failures there, refusal
-of the curve table and copying a repeating unit for filled area.
-Check the exact and approximate receipts through repeated loops with
-both fill rules. Trace set-only line fits separately through Boolean
-carrier exclusion and pair dispatch.
+Follow the simplicity proof into `curve_path_intersection.rs`.
+The candidate and evidence vectors have checked reservations. Test
+the shared report and topology owners, their slices and individual
+split lists for refusal, cancellation and retry. Include an empty
+candidate table and a point-image component. Check that filled area
+receives the original failure. Trace set-only line fits separately
+through Boolean carrier exclusion and pair dispatch.
+In `reconstruct.rs`, promote the archived `finite-triangle.rs`
+reproduction to a test first. At zero tolerance, the samples
+(0,0), (h,h), (2h,0) incorrectly collapse to a single edge at
+h = 2⁻⁵⁴⁰ and 2⁻⁶⁰⁰. Repair the line deviation test, then check
+arc promotion, reversals, overflow, scaling and genuinely flat runs.
 In `native_loop_nesting_raw`, exercise the path table and each lazy
 curve row after the bounding pass. Distinguish disjoint boxes from
 intersecting boxes that require exact contacts. Check the retained

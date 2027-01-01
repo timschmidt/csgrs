@@ -1,4 +1,4 @@
-//! Exercise authored and regularized rational boundaries as offset and Boolean inputs.
+//! Exercise offsets and Booleans after public path admission has regularized the inputs.
 
 /// Run each geometry query under its explicit predicate policy.
 mod support;
@@ -50,10 +50,12 @@ fn rational_convex_cap() -> CurveRegion2 {
     .unwrap()
 }
 
-/// Run the round-offset checks after normalizing the cap.
+/// Explicit regularization of the admitted cap keeps its boundary before offsetting.
 #[test]
-fn normalized_rational_cap_round_offset_retains_exact_unit_directions() {
-    let cap = rational_convex_cap().regularized_region().unwrap();
+fn rational_cap_round_offset_after_regularization_replay() {
+    let original = rational_convex_cap();
+    let cap = original.regularized_region().unwrap();
+    assert_eq!(cap, original);
     assert_cap_round_offset(&cap);
 }
 
@@ -134,16 +136,26 @@ fn overlapping_material_rectangles() -> CurveRegion2 {
     .unwrap()
 }
 
-/// Zero distance regularizes both authored rectangles to one loop of area ten.
+/// Admission merges the rectangles. A zero offset must preserve the
+/// single material loop, including the interior of the overlap.
 #[test]
-fn zero_offset_regularizes_overlapping_authored_material() {
+fn zero_offset_preserves_regularized_material() {
     let region = overlapping_material_rectangles();
+    assert_eq!(region.boundary_loops().len(), 1);
+    assert_eq!(region.filled_area().unwrap(), Some(Real::from(10)));
     let result = crate::support::under(&PredicatePolicy::STRICT, || {
         region.offset(Real::zero(), &OffsetCornerStyle2::Round)
     })
     .unwrap();
     assert_eq!(result.certainty, CurveCertainty::Certified);
     assert_eq!(result.value.boundary_loops().len(), 1);
+    assert_eq!(
+        result
+            .value
+            .classify_point(&Point2::new(ratio(5, 2), Real::one()).into())
+            .unwrap(),
+        RegionPointLocation::Inside
+    );
     assert_eq!(
         crate::support::under(&PredicatePolicy::STRICT, || result.value.filled_area())
             .unwrap()
@@ -172,7 +184,7 @@ fn zero_offset_regularizes_overlapping_authored_material() {
 
 /// Check all four regularized Boolean operations in batch and individually with identical and empty operands.
 #[test]
-fn identical_and_empty_booleans_regularize_authored_winding() {
+fn identical_and_empty_booleans_preserve_regularized_material() {
     let region = overlapping_material_rectangles();
     let empty = CurveRegion2::empty();
     let policy = PredicatePolicy::STRICT;

@@ -6630,13 +6630,15 @@ impl CurveRegion2 {
     /// Unlike [`Self::signed_area`], this query uses explicit/nesting-derived
     /// loop roles and ignores authored orientation. Nested material islands add
     /// area while owned holes subtract it.
-    /// Per-loop fill rules are applied to repeated windings before role
-    /// accumulation. A retained algebraic or otherwise unsupported integral
-    /// returns `Ok(None)`. An exact empty region returns `Ok(Some(0))`.
-    /// The active policy must admit the retained normalization evidence. If exact
-    /// self-contact analysis cannot certify a non-repeated loop as simple, the
-    /// query remains explicitly uncertain instead of treating traversal
-    /// multiplicity as filled-set area.
+    /// An exact empty region returns `Ok(Some(0))`. The active policy must
+    /// admit the retained normalization evidence. Without a regularized
+    /// orientation proof, check simplicity of each loop or its shortest
+    /// structurally repeated unit. Count a simple unit once, except that
+    /// even repetitions cancel under [parity fill](FillRule::EvenOdd).
+    ///
+    /// A missing integral or a unit proved non-simple returns `Ok(None)`.
+    /// An inconclusive proof, refused workspace or interrupted operation
+    /// blocks the query. A later attempt can retry on the same region.
     pub fn filled_area(&self) -> crate::ExactCurveResult<Option<Real>> {
         crate::ExactCurveError::principal_query(
             crate::CurveOperation2::Classification,
@@ -6663,7 +6665,10 @@ impl CurveRegion2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Real>>> {
         self.validate_regularized_topology_policy(policy)?;
-        let mut magnitudes = Vec::with_capacity(self.data.boundary_loops.len());
+        let mut magnitudes = decided!(
+            crate::policy::classification_after_work(storage::workspace(self.len())),
+            Ok
+        );
         if self
             .data
             .authored_fill_rules()
@@ -6761,7 +6766,8 @@ impl CurveRegion2 {
 
 /// Require a simple loop or a simple repeating unit. Even repetitions cancel under even-
 /// odd fill. Otherwise count the absolute area of the unit once. A proved non-simple unit
-/// has no reduction here.
+/// has no reduction here. Copy and validate the unit before applying parity
+/// so a failed reservation or unresolved join cannot yield zero area.
 fn curve_region_loop_filled_area_magnitude(
     boundary_loop: &CurveRegionBoundaryLoop2,
     signed_area: Real,
@@ -6769,8 +6775,13 @@ fn curve_region_loop_filled_area_magnitude(
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Real>>> {
     if let Some(period) = repeated_boundary_fragment_period(boundary_loop.fragments()) {
-        let base_loop =
-            CurveRegionBoundaryLoop2::new(boundary_loop.fragments()[..period].to_vec(), policy)?;
+        let unit = decided!(
+            crate::policy::classification_after_work(storage::copy(
+                &boundary_loop.fragments()[..period]
+            )),
+            Ok
+        );
+        let base_loop = CurveRegionBoundaryLoop2::new(unit, policy)?;
         match represented_boundary_loop_is_simple(&base_loop, policy)? {
             Classification::Decided(true) => {}
             Classification::Decided(false) => return Ok(Classification::Decided(None)),
@@ -6826,13 +6837,17 @@ fn absolute_nonzero_area(area: Real, policy: &CurveContext) -> CurveResult<Class
 }
 
 /// Try to certify a simple represented loop by checking individual spans and pair
-/// contacts. Reject overlaps or contacts beyond the ordinary joins. Missing pair proofs
-/// remain uncertain.
+/// contacts. Reject overlaps or contacts beyond the ordinary joins. A retained
+/// span needs a directed line certificate. Keep the reason for a missing
+/// certificate or pair proof, including an interrupted projection.
 fn represented_boundary_loop_is_simple(
     boundary_loop: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    let mut curves = Vec::with_capacity(boundary_loop.fragments().len());
+    let mut curves = decided!(
+        crate::policy::classification_after_work(storage::workspace(boundary_loop.len())),
+        Ok
+    );
     for fragment in boundary_loop.fragments() {
         match fragment {
             BezierSplitFragment2::Materialized { curve, .. } => {
@@ -6847,12 +6862,10 @@ fn represented_boundary_loop_is_simple(
                 }
                 curves.push(Curve2::try_from(curve.clone())?);
             }
-            _ => match retained_line_fragment_segment(fragment, policy)? {
-                Classification::Decided(line) => curves.push(Curve2::try_from(line)?),
-                Classification::Uncertain(_) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                }
-            },
+            _ => {
+                let line = decided!(retained_line_fragment_segment(fragment, policy)?, Ok);
+                curves.push(Curve2::try_from(line)?);
+            }
         }
     }
     let path = match CurvePath2::try_new_raw(curves, policy) {

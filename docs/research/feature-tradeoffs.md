@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Filled area of repeated boundaries (1 January 2027)
+
+Keep the [checked area workspaces](rustdoc-audit.part-6.md#filled-area-of-repeated-boundaries-1-january-2027).
+Refusal now blocks the query before publication. The four completed
+queries kept their allocation counts, requested bytes and dispatch
+summaries under each policy. The normalized frame took an additional
+124–156 ns. The authored squares had slightly lower medians.
+
+| Warm query | Requests | Requested bytes | Strict ns | Approximate terminal permitted ns |
+| --- | ---: | ---: | ---: | ---: |
+| Single square | 149 | 56,001 | 119,522 → 118,250 | 122,231 → 120,680 |
+| Two laps, nonzero | 151 | 58,497 | 129,555.5 → 128,398 | 132,993.5 → 131,389 |
+| Two laps, parity | 151 | 58,497 | 125,885 → 124,941.5 | 129,326 → 127,931 |
+| Frame with one hole | 2 | 98 | 3,794 → 3,950 | 3,817 → 3,941 |
+
+Compare `ebbe69374` with the revision on CPU 17. Each median uses
+288 samples of eight calls, including receipt and exact area checks.
+The 24 groups each ran original, revised, revised, original release
+test processes. Neither policy consumed approximation. The development
+executable including the added tests grew 55,848 bytes. Cumulative
+requests and test executable size do not measure peak memory or
+shipped size.
+
 ### Directed line reconstruction and profile storage (1 January 2027)
 
 Keep the [directed traversal proof](rustdoc-audit.part-6.md#directed-line-reconstruction-and-profile-storage-1-january-2027)

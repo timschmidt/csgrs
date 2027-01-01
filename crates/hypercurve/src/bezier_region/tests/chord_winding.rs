@@ -328,3 +328,39 @@ fn represented_side_ray_validates_the_named_fragment() {
         assert_eq!(decided_ok(ray(2, 2)), [0]);
     }
 }
+
+/// The repeated bottom chord qualifies both the positive nonzero
+/// result and the parity cancellation. Neither result is reusable as
+/// an exact proof when permission is withdrawn.
+#[test]
+fn qualified_repeated_area() {
+    use crate::test_support::qualified_observation;
+    let source = square(true);
+    let lap = source.boundary_loops()[0].fragments();
+    for (rule, expected) in [(FillRule::EvenOdd, 0), (FillRule::NonZero, 4)] {
+        let boundary = qualified_observation(|| {
+            CurveRegionBoundaryLoop2::new([lap, lap].concat(), &CurveContext::APPROXIMATE_512)
+                .unwrap()
+        });
+        let region = CurveRegion2::try_new_with_loop_topology(
+            vec![boundary],
+            vec![CurveRegionLoopRole::Material],
+            vec![rule],
+            vec![CurveBoundaryInteriorSide2::Left],
+        )
+        .unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                qualified_observation(|| region.filled_area()).unwrap(),
+                Some(Real::from(expected))
+            );
+            let strict =
+                crate::evaluate_under(crate::PredicatePolicy::STRICT, || region.filled_area());
+            assert!(matches!(
+                strict.certified().unwrap(),
+                Err(ExactCurveError::Blocked(b)) if b.operation() == CurveOperation2::Classification
+                    && b.reason() == UncertaintyReason::Predicate
+            ));
+        }
+    }
+}

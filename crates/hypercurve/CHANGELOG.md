@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Report failed storage and interrupted proofs from `CurveRegion2::filled_area`.
+  A refused line projection now keeps its original blocker. Retrying a
+  repeated boundary preserves the fill rule and any required qualification.
+
 - Preserve reversals on straight Bézier boundaries. Directed contour
   reconstruction declines a fitted segment that would erase retracing.
   Linear profile queries report storage refusal and cancellation while

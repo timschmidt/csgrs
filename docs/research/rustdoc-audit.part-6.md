@@ -31581,3 +31581,114 @@ digest `b96f0016c179bf963b676fe49e5b51c5b79cd703da509b8e012d4f70a9c7c803`).
 - Whole-file SHA-256 `crates/hypercurve/tests/marching_squares.rs` `233411a6c0fa60b870437a6b97e30c7782b0c289e2a63d1352aaf4b5cf21d120`
 - Whole-file SHA-256 `crates/hypercurve/src/native_storage_tests.rs` `58e2f58e36276871d3f1149ef145d9fcde70c9ef6c75cbd0873f07b004daba9a`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs` `5fd125b6ab626552c80183a67926156d2b76ac12f297f6955313cf1894bd0711`
+
+## Filled area of repeated boundaries (1 January 2027)
+
+Hypercurve owns integration of a represented traversal and reduction
+of an authored loop to its filled contribution. P6, P13–P14 and
+P17–P20 require the original blocker and the dependencies of a
+completed answer. P35–P37 require separate regression and cost evidence.
+
+On `ebbe69374`, the signed and filled results already agreed with the
+square oracle. Three tests missed their intended reservations. A fourth
+test refused the affine projection of three homogeneous controls of
+the bottom edge. The simplicity check reported unsupported geometry
+instead of unavailable storage. This test exercises the internal check
+directly because the signed integral can warm the projection first.
+
+The query now reserves the magnitude table, the copy of a repeating
+unit and the working path of the simplicity check through the fallible
+storage layer. The canonicalization pass still validates the unit.
+The path receives the original reason for an inconclusive retained
+line proof. Tests refuse each table, including the second fragment
+row for canonicalization, and signal cancellation at each reservation.
+A retry on the same region must complete under either policy.
+
+The square of side two contributes signed area ±4 per lap. The tests
+check one through four laps in each direction, area and center
+membership. Nonzero winding fills the square once. Parity cancels
+even lap counts, after the unit passes its simplicity check. Both
+answers remain certified on rational inputs. A second square has
+a qualified bottom chord. Two laps produce 4 or 0 with an explicit
+approximation receipt. Strict policy blocks both replays, including
+after a successful qualified observation. These are internal authored
+loops. Public path construction already normalizes the boundary.
+
+Ten complete file reviews cover 4,373 lines. The region implementation
+and the main region test file received a partial review only.
+
+- Read the new area cases and the chord winding fixtures, including
+  source incidence, prepared rays and omitted crossings.
+- Traced path pair counts, filtering, evidence order, parameter
+  components, blockers and split lists through the path kernel and
+  benchmark. The shared report and topology owners still use
+  infallible allocations. This change covers the area tables only.
+- Checked orientation without an integral, retained cuts, malformed
+  loops, the exact parabolic lens under extreme translation and scale,
+  rational offsets, folds and Boolean identities. Corrected when the
+  closure check runs. Verified that path admission already merged the
+  rectangles before zero offset and that replay preserves the cap.
+- Reviewed finite and native imports, duplicate handling, binary64
+  line and arc fitting, profile admission, their tests and benchmark.
+  Recovered profiles define a new model. The area checks on that
+  model do not certify the geometry before sampling.
+
+The [timing and allocation record](feature-tradeoffs.md#filled-area-of-repeated-boundaries-1-january-2027)
+compares successful warm observations. Single, double nonzero and
+double parity squares used 1,293, 1,516 and 1,402 dispatch events
+and 77, 77 and 76 predicate events. The frame used 122 dispatch
+events under strict and 121 with approximation permitted, with two
+predicate events each. Both comparison series matched the parent
+within each policy. These measurements do not cover cold setup or
+all algebraic trims.
+
+The owner waived the full workflow matrix. Workspace formatting and
+the release lockfile check passed. No new CORE issue surfaced.
+
+- The inventory found literal docs on 105,777 of 107,875 declarations.
+  The rest resolved to 2,094 inner docs and four README inclusions.
+  All 1,296 local items had docs. All 115 integration digests matched.
+  The whole-file ledger now matches 2,088 of 3,790 Rust file versions.
+- Nightly scans covered 603 public and 4,213 private Hypercurve pages
+  with all features and 494 and 3,859 without defaults. Link and
+  derived-method checks passed. Field scans covered 3,447 and 3,313
+  fields. Expanded docs covered 4,023 and 3,900 library tests, 217
+  tests in eleven all-feature integration targets and the 15 local
+  functions in the two expanded benchmarks.
+- Private documentation built with warnings denied on native and
+  WASI targets. Hypercurve library and test Clippy checks passed
+  with warnings denied in both native feature configurations.
+- The final focused runs passed 103 and 101 native tests under
+  all features and without defaults respectively. The release
+  executable passed 97 focused tests. Node passed 101 WASI tests
+  without defaults. All four runs included the six new cases.
+- Release integration passed 119 and 117 cases across ten unfiltered
+  targets and eleven selected promotion cases per configuration.
+  Both reconstruction smoke runs returned segment counts 255, 384,
+  1, 1 and 8. All sixteen path workloads ran with their built-in
+  assertions. Their checksums alone cannot certify the results.
+
+Separate open finding in the finite import layer. The archived
+`finite-triangle.rs` probe used both release configurations with
+zero fitting tolerances. For (0,0), (h,h), (2h,0), the measured
+height should be h. Two edges survived for h = 1 and 2⁻⁵⁰⁰.
+At 2⁻⁵⁴⁰ and 2⁻⁶⁰⁰ the binary64 area product rounded to zero and
+the fitter emitted one edge. This is a reconstruction defect outside
+the area change. The probe records the discrepancy and is excluded
+from passing test counts.
+
+Local evidence branch `rustdoc-area-20270101` at
+`25c0b9a0935bff90e275fec98e7b892b2537e192` retains
+`docs/evidence/2027-01-01-area` (84 files, 230,609 bytes,
+digest `4810b49b6ad0b04dfd1e92649c1bf2c7c75f68f978d33caaf1fef69ffd1ee232`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/filled_area.rs` `7b91f4d301f0ea5b6da1922e121c4aa62b9a32acf35e69f80c9ebb3d1ee836b6`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/chord_winding.rs` `6393ff333ac9108361f9cd7079244f879887e42121bdb768bd11deed5a5d1567`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_path_intersection.rs` `a1939131c6d9f8d0321a70eebb81e1f4cd8525779f6183a3a554a9ade0a4fb73`
+- Whole-file SHA-256 `crates/hypercurve/tests/path_orientation.rs` `bd224c56491d37abbbfb27fbd9c34010f7dccfe27a9f35a4086de1ca035f07e1`
+- Whole-file SHA-256 `crates/hypercurve/tests/ray_filter_extreme_coordinates.rs` `6169fab5ed978e1a304b4b2796e49f0244dcfb46e2d14409ba177bb2c4d3e7d3`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_exact_closure.rs` `8407f4c1bd465ee38a02441e9b93c07508f00e82d04bdff01467f695398bd5f4`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_reconstruct.rs` `f876bf021ef67b75ebe70f9543d2104f172b14db23bbc9ba11994e3fc9bd4847`
+- Whole-file SHA-256 `crates/hypercurve/src/reconstruct.rs` `738df9ea6cdc7d1140a5c026d4663cf1a386355cf566466690128f7d73e6a4fb`
+- Whole-file SHA-256 `crates/hypercurve/benches/reconstruction.rs` `93829e363795cd5478588b95fc874acd7f05ccb6e556d049a307cf0e720cd146`
+- Whole-file SHA-256 `crates/hypercurve/benches/curve_path.rs` `314c16af885c4c2d4f0a735339cb7ad5f57a496f19b55c4aa680b1f63f254877`

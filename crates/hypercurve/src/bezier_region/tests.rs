@@ -5,6 +5,7 @@
 
 use super::*;
 
+mod filled_area;
 mod filled_sides;
 mod line_traversal;
 mod loop_roles;

@@ -111,8 +111,8 @@ fn orientation_keeps_selected_boolean_boundaries() {
 }
 
 /// Crossings, retraced edges and pinches block classification in either
-/// direction. An open chain fails construction. A subsequent counterclockwise
-/// square still admits a winding proof.
+/// direction. A connected open chain is a valid path, but its orientation
+/// query fails the closure check. A subsequent square still admits a winding proof.
 #[test]
 fn orientation_does_not_normalize_away_invalid_path_topology() {
     for points in [
