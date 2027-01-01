@@ -31234,3 +31234,133 @@ digest `04221ae7362aa2136afb251a250297c2c18e340ba0fbbe5934923edcbf7cfdf7`).
 - Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/points/tests.rs` `d3fcaf462d12ca0d7101d622715fa08f5b13f268ad846e1af9b71a457fcd6f07`
 - Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/fidelity.rs` `0ff7aa761c03abb7f7f60541e8a8fdf9c35255d5e9d1d441ed8460da63ddbe20`
 - Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/fidelity/tests.rs` `4825ae75b84173272481a51910a2a55c1d2a9c7496954db34447e76238d0a9af`
+
+## Selected offset spans and corner proofs (1 January 2027)
+
+### Failure and retry
+
+Hypercurve owns the oriented spans, corner preparation and exact
+quadratic certificate checked here. P4, P6, P8–P11, P15, P18–P20 and
+P35–P37 apply to retained constructions, work and storage, explicit
+failure, replay and documentation. The [admission protocol](../admission.md)
+applies. The owner waived full checks for this session.
+
+The parent `af8990f75` passed 41 focused tests. The first regression
+patch exposed four failures. The second isolated the bevel decision,
+wrapping its old optional answer as a completed classification. All
+five regressions pass on the revised code.
+
+- The displaced chord and selected semicircle bypassed the checked
+  fragment reservation. Both paths now allocate one slot for a
+  noncollapsed result. Refusal returns `StorageUnavailable` and
+  cancellation during reservation returns `BudgetExhausted` with a
+  cancellation receipt. A fresh attempt recovers the directed chord
+  from (1,1) to (3,1). The two clockwise semicircle constructions
+  move from radius 1 to 3/2 about (1/2,0). The retained endpoints
+  replay at (2,0) and (−1,0). A left distance of −1 instead leaves
+  the center at both ends with no tangent or fragment.
+- The incoming chord starts at the translated polynomial point
+  (0,−2) and reaches the origin before the path turns east. Refusing
+  the affine pullback for its X component used to select a different
+  chart. Ordinary lack of a component proof still permits another
+  chart. A resource failure stops the join. Retry selects increasing Y.
+- Refusing the three affine controls of the rational line x = 4t,
+  y = 0 used to look like a missing chord. The corner now keeps the
+  blocker on the requested chamfer or fillet. The middle half of the
+  curve recovers endpoints (1,0) and (3,0). The first successful
+  projection and repeat use six and zero exact rational multiplies
+  respectively, with no exact rational comparisons or terminal use.
+- The strict quadratic circle checker could reject a zero squared
+  radius after denial. It now checks work before the sign test and
+  before publishing the result. Cancellation while sharing the
+  equation leaves the input unchanged. With fresh work the zero
+  radius declines and the unit quarter circle recovers its center
+  and radius without inventing tangent contacts.
+
+The four span and corner tests run under both policies. The SVG
+checker uses the strict replay context. An isolated build also ran
+the refusal and retry through `append_exact_offset_join` and
+`CornerCarrierPreparation2::prepare`. The bevel wrote no edge on
+failure and one connected edge on retry. The corner retained source
+evidence on failure and selected the chord on retry. The five
+maintained tests target the individual decisions so a refusal in
+an earlier predicate cannot mask a regression.
+
+### Review and limits
+
+The 20 version records below cover 11,802 lines. The prior complete
+reviews of the offset spans, rational quadratic and circle certificate
+fixtures carry forward with their changed sections checked here.
+The parent region test module received a registration review only.
+The remaining review followed primitive fits, retained winding and
+box rejection, miter and tangent cases, boundary ownership, polynomial
+chamfers, graph definitions, native fidelity and SVG scalar handling.
+A control hull can establish segment coverage without establishing
+one-way traversal. Scalar-free graph inspection checks record framing.
+Strict replay separately checks the geometry. The box filters must
+keep possible contacts for exact predicates, including on overflow.
+The shared box slices in `query_bounds.rs` still use infallible owner
+conversion after the vector reservation. Denial and retry tests on
+the earlier workspaces do not cover those conversions.
+
+The repository inventory found literal documentation on 105,746 of
+107,842 parsed declarations, including all 1,296 block-local items.
+The separate review resolved 2,092 module declarations to inner docs
+and four items to README inclusions. All 115 integration digests matched.
+Explicit review versions now match 2,057 of 3,788 Rust files. The
+remaining 1,731 and other configurations remain open.
+
+### Verification
+
+- Stable formatting, focused Clippy with warnings denied, private
+  Rustdoc and native library tests covered all features and no defaults.
+  The two runs passed 61 and 53 cases plus 20 each for primitive fits,
+  winding and corner continuation. The optimized library selections
+  passed 85 cases and 28 additional bounds, ownership and winding cases
+  with overlap. The reduced WASI build passed 24 tests and private docs.
+- Nightly public and private pages had no broken links across 603 and
+  4,212 pages with all features, 494 and 3,858 without defaults. Field
+  checks covered 3,447 and 3,313 fields. Derived-method checks covered
+  671 public and 2,319 private methods, then 638 and 2,269. Expanded
+  inventories found documentation for 4,001 and 3,878 library tests
+  and 165 tests across eleven all-feature integration harnesses.
+- Eight release integration targets passed 144 cases with all
+  features and 118 without defaults. Both configurations exercised
+  a second chamfer on a generated chord. The SVG targets require
+  the feature and contributed no cases in the reduced run. Three
+  more all-feature targets passed 21 scalar, visibility and fidelity
+  cases. The optimized SVG selection passed 15 library cases.
+  HyperBrep passed 16 face-chart and nine reflected-chart tests.
+- The [measured tradeoffs](feature-tradeoffs.md#selected-offset-spans-and-corner-proofs-1-january-2027)
+  compare completed operations including result disposal. Warm
+  dispatch summaries matched under both policies across both runs.
+  The chord, circle, line and certificate probes recorded 5, 410,
+  68 and 156 dispatch events respectively. The release samples
+  cover specific small inputs. They establish neither an overall
+  speedup nor a bound on total work, memory or shipped size.
+
+Local evidence branch `rustdoc-joins-20270101` at
+`8cffc9355b15b7b87951dec7e1c0363bb4bdb53e` retains
+`docs/evidence/2027-01-01-joins` (82 files, 242,990 bytes,
+digest `495b8adb8835252e14f6631cfcad294ec8b4165cd1723e9725a8832a9b268a2e`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/offset_spans.rs` `3fefc2e2dbd82748f0cfee37f340f2646fc3922e22b0753db11b9d684b7102fd`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier.rs` `8d25c6aa387f4f0553ae1a916676dd236f87bccd56a579246c7be1edd4fd7626`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/circle_certificate_tests.rs` `acca2b14ed4f0bdabe42a44d361d6450c9f0da8fb8712a8e87355c91ad1e1c67`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/span_storage.rs` `ddeb3fd43d20e55000692fcd04907eb4024df00f57070e8a1a484dbb817c2196`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/miter_joins.rs` `42de76ba96b9da7deef3ad378fab90b89d1c15b55605c573bff1937c2fd5b008`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/tangent_joins.rs` `74171ce35f7d21c61292c096272871e096dbe4b7faa502089fac8e5de3cfe405`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_fit.rs` `ab355f6fc6ac06a10b663b9def434f197583291f9d87647b58c212989573250f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_fit/tests.rs` `66f817213a05611ff9cef2e6996162498e0cc20ff65b601aee2e3b8a73ebbb0f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/chord_winding.rs` `f9da20fce0ba5d4867212999f00432fc70cf8cc0c104fd7c4ed2b38085ceb4b8`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph.rs` `b6908d0551bf7830d801f2ae8f8e76b6b6d5bd665d29fc088e49099c30fba428`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_chamfer_corners.rs` `71d9f51f17d0fa9d9c56322ee91525c8cacc528d9bece87bb4729a3b8f2fb06a`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/native_fidelity.rs` `6f82ee3170adbeec1b493a117dd93aaf2b1099495c30c0dc0fac1d82941e8651`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/path_numbers.rs` `768dbfa062aa8f9d2c28778d83c171be80ae30fee2648323180da45002da82f7`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_scalar_failures.rs` `6ef8703d69ae267b113714a8327f4ec7e2f5d060402d7e1b1cc461eab305aab9`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_sampled_primitive_admission.rs` `42ea7f43817f11978dc80d7022d0f997457259cde981359588a71f9b00eda529`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/ownership_tests.rs` `b8b756c6c4cae7567d5ab8b3a0ca06b71d93c47b7ec90185b0d95f001c09d3a8`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/query_bounds.rs` `26e0d19a442e28c5cec1bd41e7eba9d4bccc1c74a823b80b42ce943c5aa1c764`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/query_bounds.rs` `c1bb730a502f304d291cfc0220179edb7329588f6e72543b9305111588bfed20`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/point_ray.rs` `8ddf9dfd80203555613b43a47308542dd0442e26e5a8a6dde76b71142f6d1a91`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/ray_filter_tests.rs` `5ef03cdc39b053a94004dc7cc987873b2fb4fd859e2d06e1c2f1a39714113135`

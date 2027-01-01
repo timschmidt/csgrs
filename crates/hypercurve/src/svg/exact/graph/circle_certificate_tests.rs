@@ -319,3 +319,41 @@ fn homogeneous_circle_fidelity_round_trip() {
         Err(SvgError::MalformedInput(detail)) if detail.contains("circle certificate")
     ));
 }
+
+/// Even immediate radius rejection needs live work. Cancellation
+/// during sharing of the checked equation must leave the original
+/// conic unannotated and eligible for a fresh proof.
+#[test]
+fn quadratic_certificate_denial() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let source = quarter();
+    let query =
+        |radius| source.with_checked_circle_certificate(point(0, 0), radius, &CurveContext::STRICT);
+    crate::test_support::after_denial(|| {
+        for r in [Real::zero(), Real::one()] {
+            assert!(matches!(
+                query(r),
+                Classification::Uncertain(crate::UncertaintyReason::BudgetExhausted)
+            ));
+        }
+    });
+    let token = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert!(matches!(
+            crate::storage::interrupt_owner::<[Real; 6], _>(0, Some(token.clone()), || query(
+                Real::one()
+            )),
+            Classification::Uncertain(crate::UncertaintyReason::BudgetExhausted)
+        ));
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert!(source.retained_circular_conic().is_none());
+    assert_eq!(query(Real::zero()), Classification::Decided(None));
+    let result = crate::test_support::decided(query(Real::one())).unwrap();
+    let circle = result.retained_circular_conic().unwrap();
+    assert_eq!(circle.center, point(0, 0));
+    assert_eq!(circle.radius_squared, Real::one());
+    assert!(circle.tangent_contacts.is_none());
+}

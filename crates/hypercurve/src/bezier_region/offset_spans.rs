@@ -298,18 +298,21 @@ pub(super) fn exact_offset_tangent_is_selected_circle(tangent: &CurveTangent2) -
 /// Certifies one monotone bevel coordinate directly from incident tangent
 /// component signs. Unit normalization preserves each component sign; when
 /// the two signs differ, the corresponding normal-component difference has a
-/// strict sign independent of either speed magnitude.
+/// strict sign independent of either speed magnitude. The caller has
+/// already checked the tangent policies for the turn. Lack of a chart
+/// permits a general line proof, but resource refusal blocks the join.
 pub(super) fn exact_offset_bevel_parameter_axis(
     previous: &CurveTangent2,
     next: &CurveTangent2,
     turn_sign: RealSign,
     distance_sign: RealSign,
     policy: &CurveContext,
-) -> Option<(crate::Axis2, bool)> {
+) -> Classification<Option<(crate::Axis2, bool)>> {
+    decided!(crate::policy::poll_work());
     let (CurveTangent2::AlgebraicChord(previous), CurveTangent2::AlgebraicChord(next)) =
         (previous, next)
     else {
-        return None;
+        return Classification::Decided(None);
     };
     let component_difference = |first, second| match (first, second) {
         (RealSign::Negative, RealSign::Zero | RealSign::Positive)
@@ -324,15 +327,16 @@ pub(super) fn exact_offset_bevel_parameter_axis(
             previous.certified_tangent_axis_sign(tangent_axis),
             next.certified_tangent_axis_sign(tangent_axis),
         );
-        let component_sign = |chord: &crate::BezierAlgebraicChord2, certified: Option<RealSign>| {
-            certified.or_else(|| match chord.tangent_axis_sign(tangent_axis, policy) {
-                Ok(Classification::Decided(sign)) => Some(sign),
-                Ok(Classification::Uncertain(_)) | Err(_) => None,
-            })
-        };
+        let component_sign =
+            |chord: &crate::BezierAlgebraicChord2, certified: Option<RealSign>| match certified {
+                Some(sign) => Classification::Decided(Some(sign)),
+                None => crate::policy::optional_coordinate_proof(
+                    chord.tangent_axis_sign(tangent_axis, policy),
+                ),
+            };
         let (Some(previous_sign), Some(next_sign)) = (
-            component_sign(previous, previous_certified),
-            component_sign(next, next_certified),
+            decided!(component_sign(previous, previous_certified)),
+            decided!(component_sign(next, next_certified)),
         ) else {
             continue;
         };
@@ -349,7 +353,7 @@ pub(super) fn exact_offset_bevel_parameter_axis(
         };
         let sign = exact_sign_product(distance_sign, normal_difference);
         if sign == RealSign::Zero {
-            return None;
+            return Classification::Decided(None);
         }
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
@@ -357,14 +361,14 @@ pub(super) fn exact_offset_bevel_parameter_axis(
             "curve-region-exact-offset-bevel-axis",
             "separated-tangent-components",
         );
-        return Some((axis, sign == RealSign::Positive));
+        return Classification::Decided(Some((axis, sign == RealSign::Positive)));
     }
     let [
         (Some(previous_x), Some(next_x)),
         (Some(previous_y), Some(next_y)),
     ] = resolved_signs
     else {
-        return None;
+        return Classification::Decided(None);
     };
     if previous_x == next_x
         && previous_y == next_y
@@ -384,9 +388,9 @@ pub(super) fn exact_offset_bevel_parameter_axis(
             "curve-region-exact-offset-bevel-axis",
             "same-quadrant-turn",
         );
-        return Some((crate::Axis2::Y, sign == RealSign::Positive));
+        return Classification::Decided(Some((crate::Axis2::Y, sign == RealSign::Positive)));
     }
-    None
+    Classification::Decided(None)
 }
 
 /// Store the exact chord as a boundary piece, preserving both endpoint constructions.
@@ -1148,6 +1152,7 @@ pub(super) fn exact_offset_span_from_native_arc(
 /// Selected endpoints share the displacement construction and retain the chord direction.
 /// Both paths require permission to reuse the source traversal. A native
 /// line carries no chord policy of its own, so the operation records it here.
+/// A refused fragment slot or cancellation withholds the complete span.
 pub(super) fn exact_offset_span_from_algebraic_chord(
     chord: &crate::BezierAlgebraicChord2,
     distance: &Real,
@@ -1177,7 +1182,10 @@ pub(super) fn exact_offset_span_from_algebraic_chord(
     let offset_start = offset_chord.start().clone();
     let offset_end = offset_chord.end().clone();
     Ok(crate::policy::decided_after_work(ExactOffsetSpan2 {
-        fragments: vec![retained_chord_fragment(offset_chord)],
+        fragments: decided!(
+            storage::singleton(retained_chord_fragment(offset_chord)),
+            Ok
+        ),
         source_end: chord.end().clone(),
         offset_start,
         offset_end,
@@ -1309,11 +1317,14 @@ pub(super) fn selected_circle_endpoint_tangent(
 
 /// Offset a selected circular fragment and carry its source end, both offset ends
 /// and their tangent evidence into the span used to construct adjacent joins.
+/// Collapse leaves the center and no fragments. A noncollapsed arc needs
+/// one fragment slot. Refusal or cancellation prevents publication.
 pub(super) fn exact_offset_span_from_algebraic_cusp_semicircle(
     fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
     distance: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<ExactOffsetSpan2>> {
+    decided!(crate::policy::poll_work(), Ok);
     let source_start = match exact_algebraic_cusp_semicircle_endpoint(fragment, true, policy)? {
         Classification::Decided(point) => point,
         Classification::Uncertain(reason) => {
@@ -1346,7 +1357,7 @@ pub(super) fn exact_offset_span_from_algebraic_cusp_semicircle(
             // no degenerate curve; adjacent parallels can then meet there and
             // the authoritative regularizer sees the lower-complexity loop.
             let center = decided!(fragment.semicircle().center_point_evidence(policy)?, Ok);
-            return Ok(Classification::Decided(ExactOffsetSpan2 {
+            return Ok(crate::policy::decided_after_work(ExactOffsetSpan2 {
                 fragments: Vec::new(),
                 source_end,
                 offset_start: center.clone(),
@@ -1427,10 +1438,13 @@ pub(super) fn exact_offset_span_from_algebraic_cusp_semicircle(
                 return Ok(Classification::Uncertain(reason));
             }
         };
-    Ok(Classification::Decided(ExactOffsetSpan2 {
-        fragments: vec![BezierSplitFragment2::AlgebraicCuspSemicircle(
-            offset_fragment,
-        )],
+    Ok(crate::policy::decided_after_work(ExactOffsetSpan2 {
+        fragments: decided!(
+            storage::singleton(BezierSplitFragment2::AlgebraicCuspSemicircle(
+                offset_fragment
+            )),
+            Ok
+        ),
         source_end,
         offset_start,
         offset_end,
@@ -1743,7 +1757,9 @@ pub(super) fn promoted_endpoint_image_corner_fragment(
 /// The endpoint images remain the finite chord boundaries while the retained
 /// source fit supplies the complete support. This is the exact extension
 /// authority for line-image endpoint fragments; nonlinear sources continue
-/// through their analytic zero-distance parallel instead.
+/// through their analytic zero-distance parallel instead. A geometric
+/// decline leaves that option open. A refused line proof blocks the
+/// requested corner operation before any alternative is prepared.
 pub(super) fn promoted_endpoint_image_corner_chord(
     fragment: &BezierSplitFragment2,
     operation: CurveOperation2,
@@ -1756,12 +1772,15 @@ pub(super) fn promoted_endpoint_image_corner_chord(
     else {
         return Ok(None);
     };
-    let line = match subcurve_fit_exact_line_image(source, policy)
-        .map_err(|cause| curve_region_edit_error(operation, cause))?
-    {
-        Classification::Decided(BezierLineImageFitRelation::Fit(fit)) => fit.line().clone(),
-        Classification::Decided(BezierLineImageFitRelation::NotLine)
-        | Classification::Uncertain(_) => return Ok(None),
+    let relation = subcurve_fit_exact_line_image(source, policy)
+        .map_err(|cause| curve_region_edit_error(operation, cause))?;
+    let Some(BezierLineImageFitRelation::Fit(fit)) = ExactCurveError::decided_for(
+        operation,
+        CurveFamily2::RationalBezier,
+        crate::policy::optional_predicate(relation),
+    )?
+    else {
+        return Ok(None);
     };
     let endpoint = |start_endpoint| -> ExactCurveResult<_> {
         match curve_fragment_endpoint_point(fragment, start_endpoint, policy)
@@ -1780,7 +1799,7 @@ pub(super) fn promoted_endpoint_image_corner_chord(
             )),
         }
     };
-    let support = retained_algebraic_line_support(&line, operation, policy)?;
+    let support = retained_algebraic_line_support(fit.line(), operation, policy)?;
     match support
         .chord_between_certified_support_points(endpoint(true)?, endpoint(false)?, policy)
         .map_err(|cause| curve_region_edit_error(operation, cause))?
@@ -3050,12 +3069,15 @@ pub(super) fn append_exact_offset_join(
             &previous.offset_end,
             &next.offset_start,
             None,
-            exact_offset_bevel_parameter_axis(
-                previous_tangent,
-                next_tangent,
-                turn_sign,
-                distance_sign,
-                policy,
+            decided!(
+                exact_offset_bevel_parameter_axis(
+                    previous_tangent,
+                    next_tangent,
+                    turn_sign,
+                    distance_sign,
+                    policy,
+                ),
+                Ok
             ),
             turn_sign != RealSign::Zero,
             // For a nonzero turn, the difference of the two unit normals

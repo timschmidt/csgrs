@@ -9,6 +9,7 @@ mod filled_sides;
 mod loop_roles;
 mod query_bounds;
 mod rational_winding;
+mod span_storage;
 use std::cmp::Ordering;
 
 use crate::{

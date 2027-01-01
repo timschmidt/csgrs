@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Report storage refusal when retaining an offset chord or semicircle.
+  Stop a bevel, chamfer or fillet when its tangent or line proof runs
+  out of resources. Exact SVG replay checks work before accepting or
+  rejecting a rational quadratic circle certificate.
 - Report storage refusal when collecting circular parallel contacts,
   offsetting algebraically trimmed circles or comparing mapped
   polynomial points. Preserve both construction policies when

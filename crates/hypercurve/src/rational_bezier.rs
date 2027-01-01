@@ -583,7 +583,9 @@ impl RationalQuadraticBezier2 {
     /// Bernstein coefficients are proportional to `G_00`, `G_01`,
     /// `G_02 + 2 G_11`, `G_12` and `G_22`. `Decided(None)` refutes the
     /// certificate. Tangent contacts are construction evidence that this
-    /// identity does not re-establish, so none are attached.
+    /// identity does not re-establish, so none are attached. Denied
+    /// work blocks even a radius rejection. Refusal or cancellation
+    /// while storing the checked support leaves the source unchanged.
     #[cfg(feature = "svg")]
     pub(crate) fn with_checked_circle_certificate(
         &self,
@@ -591,44 +593,47 @@ impl RationalQuadraticBezier2 {
         radius_squared: Real,
         policy: &CurveContext,
     ) -> Classification<Option<Self>> {
-        match real_sign(&radius_squared, policy) {
-            Some(RealSign::Positive) => {}
-            Some(_) => return Classification::Decided(None),
-            None => return Classification::Uncertain(UncertaintyReason::RealSign),
-        }
-        let controls = [
-            (&self.start, &self.start_weight),
-            (&self.control, &self.control_weight),
-            (&self.end, &self.end_weight),
-        ];
-        let g = |i: usize, j: usize| {
-            let ((first, first_weight), (second, second_weight)) = (controls[i], controls[j]);
-            let dot = (first.x() - center.x()) * (second.x() - center.x())
-                + (first.y() - center.y()) * (second.y() - center.y());
-            first_weight * second_weight * (dot - &radius_squared)
-        };
-        let coefficients = [
-            g(0, 0),
-            g(0, 1),
-            g(0, 2) + Real::from(2) * g(1, 1),
-            g(1, 2),
-            g(2, 2),
-        ];
-        for coefficient in &coefficients {
-            match is_zero(coefficient, policy) {
-                Some(true) => {}
-                Some(false) => return Classification::Decided(None),
+        crate::policy::classify_with_work(|| {
+            match real_sign(&radius_squared, policy) {
+                Some(RealSign::Positive) => {}
+                Some(_) => return Classification::Decided(None),
                 None => return Classification::Uncertain(UncertaintyReason::RealSign),
             }
-        }
-        let (implicit, circle) = match RationalQuadraticCircle2::support(center, radius_squared) {
-            Ok(pair) => pair,
-            Err(error) => return crate::policy::projection_failure(error),
-        };
-        Classification::Decided(Some(
-            self.clone()
-                .with_retained_conic_provenance(Some(implicit), Some(circle)),
-        ))
+            let controls = [
+                (&self.start, &self.start_weight),
+                (&self.control, &self.control_weight),
+                (&self.end, &self.end_weight),
+            ];
+            let g = |i: usize, j: usize| {
+                let ((first, first_weight), (second, second_weight)) = (controls[i], controls[j]);
+                let dot = (first.x() - center.x()) * (second.x() - center.x())
+                    + (first.y() - center.y()) * (second.y() - center.y());
+                first_weight * second_weight * (dot - &radius_squared)
+            };
+            let coefficients = [
+                g(0, 0),
+                g(0, 1),
+                g(0, 2) + Real::from(2) * g(1, 1),
+                g(1, 2),
+                g(2, 2),
+            ];
+            for coefficient in &coefficients {
+                match is_zero(coefficient, policy) {
+                    Some(true) => {}
+                    Some(false) => return Classification::Decided(None),
+                    None => return Classification::Uncertain(UncertaintyReason::RealSign),
+                }
+            }
+            let (implicit, circle) = match RationalQuadraticCircle2::support(center, radius_squared)
+            {
+                Ok(pair) => pair,
+                Err(error) => return crate::policy::projection_failure(error),
+            };
+            Classification::Decided(Some(
+                self.clone()
+                    .with_retained_conic_provenance(Some(implicit), Some(circle)),
+            ))
+        })
     }
 
     /// Attach or clear the supporting equation and circle on an existing span.

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,040 Rust files match explicit versions and 1,747
+At this checkpoint 2,057 Rust files match explicit versions and 1,731
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67002,6 +67002,9 @@ and signed replay.
 The [circular offset review](rustdoc-audit.part-6.md#circular-offsets-and-similarity-replay-1-january-2027)
 covers contact storage, algebraic cuts, chart cancellation, similarity
 receipts and native circle replay.
+The [selected span review](rustdoc-audit.part-6.md#selected-offset-spans-and-corner-proofs-1-january-2027)
+covers fragment reservations, bevel and corner proofs and quadratic
+circle validation.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
@@ -67864,13 +67867,15 @@ guard into endpoint subtraction.
 Follow temporary polynomial arithmetic in nested projections and frame
 construction. Check scalar payloads and the prepared interval table
 separately from the shared speed and norm owners.
-In `bezier_region/offset_spans.rs`, exercise fragment allocation for
-a displaced selected chord and a noncollapsed selected semicircle.
-Both still construct a one-element vector directly. Check whether
-refusal in a chord tangent component can pass as a missing bevel axis,
-or refusal during a line fit as a missing corner chord. Follow those
-results through the join and corner callers. Check work at the
-quadratic circle certificate boundary on SVG replay.
+Follow retained line extraction through `bezier_region.rs` and
+`bezier_region/native_fragments.rs`. Compare the traversal checks
+on materialized spans, retained trims and parallel ranges. Exercise
+a nonmonotone line image with distinct endpoints, including reversed
+subranges, before crediting oriented boundary reconstruction.
+In `bezier_region/query_bounds.rs`, test the fragment row and both
+shared box slices separately. The current `Vec` to `Arc` conversions
+have no typed allocation failure. Check cancellation during ownership
+transfer and retry through the single and batched point classifiers.
 Preserve the actual reduction error from Hypersolve products over
 symbolic leading coefficients through optional side predicates and
 projective Horner products. Check repeated speed reduction in joint bases.

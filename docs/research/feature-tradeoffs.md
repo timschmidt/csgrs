@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected offset spans and corner proofs (1 January 2027)
+
+Keep the [checks on offset and corner proofs](rustdoc-audit.part-6.md#selected-offset-spans-and-corner-proofs-1-january-2027).
+A failed allocation must stop the operation even if a second chart or
+carrier could produce an answer. A circle proof must respect cancellation
+through publication. The extra checks have a measurable cost on short
+operations.
+
+| Completed query | Allocation requests | Requested bytes | Strict ns | Approximate terminal permitted ns |
+| --- | ---: | ---: | ---: | ---: |
+| Offset a selected chord | 3 | 704 | 439 → 472 | 441 → 472 |
+| Offset a selected semicircle | 51 | 5,544 | 26,201.5 → 26,347.5 | 27,022 → 27,018.5 |
+| Promote a trimmed rational line | 8 | 656 | 5,040 → 5,052.5 | 5,045 → 5,120 |
+| Check a rational quadratic quarter circle | 3 | 480 | 2,775 → 2,870 | 2,768.5 → 2,912 |
+
+Arrows compare `af8990f75` with the revised release test build.
+Both builds requested the same allocation counts and bytes. Each
+median uses 288 samples of eight warm calls, dropping each result.
+CPU 17 ran 24 groups in original, revised, revised, original order.
+The shorter 36-sample run varied more during concurrent builds.
+Under the second policy its median line promotion time moved from
+5,071 to 7,520.5 ns. Both runs retained the same dispatch summaries
+and used no approximate terminal.
+
+The instrumented development test executable grew by 57,328 bytes
+including the regressions. This comparison measures neither shipped
+size nor peak memory. Recheck the short paths at the next release
+or phase close, retaining refusal and cancellation coverage.
+
 ### Circular offsets and similarity replay (1 January 2027)
 
 Keep the [contact and replay checks](rustdoc-audit.part-6.md#circular-offsets-and-similarity-replay-1-january-2027).
