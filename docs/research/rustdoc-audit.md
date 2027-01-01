@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,987 Rust files match explicit versions and 1,788
+At this checkpoint 1,992 Rust files match explicit versions and 1,786
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66988,7 +66988,9 @@ covers primitive fibers, component discovery, tensor specialization,
 projection, parameter lifts, the corresponding unit fixtures and the
 selected polynomial join retention tests. The [interval review](rustdoc-audit.part-6.md#independent-krawczyk-columns-and-interval-proof-storage-1-january-2027)
 covers variable boxes, square and scalar proofs, coordinate identity
-and checked replay storage.
+and checked replay storage. The [quotient review](rustdoc-audit.part-6.md#quotient-matrices-and-scoped-rational-images-1-january-2027)
+covers matrix and sign certificates, radical projection, chart proof
+reuse, scalar shortcuts and preimage initialization.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
@@ -67848,8 +67850,7 @@ under both policies.
 Separate scalar payload allocation from the checked Cramer columns
 and dense and sparse solve workspaces. Follow the original denominator
 guard into endpoint subtraction.
-Track the initial preimage accumulator, conic coordinate buffers
-and the `polynomial_subtract` square-edge difference.
+Track conic coordinate buffers and the `polynomial_subtract` square-edge difference.
 Check the temporary polynomial arithmetic before the monotone lift
 in `bezier_offset/recursive_field.rs` and nested projections.
 Preserve the actual reduction error from Hypersolve products over

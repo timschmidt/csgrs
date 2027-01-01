@@ -5,7 +5,8 @@
 //! points where each radicand is an exact rational square. Tensor helpers are
 //! checked by exact evaluation, and selected-root reductions by the value they
 //! must preserve at the root. Quotient-ring matrices are checked through
-//! their eigenvector relation at the roots of the source polynomial.
+//! their left eigenvectors at source roots and by a derivative identity at
+//! a repeated root. A projected zero can still come from another sheet.
 
 use hyperreal::{Rational, Real, RealSign};
 use hypersolve::classification::UncertaintyReason;
@@ -102,13 +103,15 @@ fn eval3(polynomial: &TrivariatePolynomial, point: [&Real; 3]) -> Real {
     sum
 }
 
-/// Row-major exponents of one flat dense-tensor index.
+/// Decode a valid flat offset, with the last axis varying fastest.
+/// Reject a leftover quotient so excess storage cannot wrap to the constant.
 fn exponents(dimensions: &[usize], mut index: usize) -> Vec<usize> {
     let mut exponents = vec![0; dimensions.len()];
     for axis in (0..dimensions.len()).rev() {
         exponents[axis] = index % dimensions[axis];
         index /= dimensions[axis];
     }
+    assert_eq!(index, 0, "offset exceeds the declared tensor volume");
     exponents
 }
 
@@ -457,8 +460,9 @@ fn dense_value(
         + first_root * second_root * eval_dense(&expression.product, point)
 }
 
-/// `t` values where t + 1 and t + 4 are both rational squares, with both
-/// roots: (b - a)(b + a) = 3 for each rational choice of b - a.
+/// Seven distinct values of t give rational roots a and b of t+1 and
+/// t+4 respectively. Choose b−a and use (b−a)(b+a)=3 to find the pair.
+/// Seven points distinguish the coefficients through degree six.
 fn double_squares() -> Vec<(Real, Real, Real)> {
     vec![
         (r(0), r(1), r(2)),
@@ -467,6 +471,7 @@ fn double_squares() -> Vec<(Real, Real, Real)> {
         (q(-15, 16), q(1, 4), q(7, 4)),
         (q(385, 144), q(23, 12), q(31, 12)),
         (q(2145, 64), q(47, 8), q(49, 8)),
+        (q(1344, 25), q(37, 5), q(38, 5)),
     ]
 }
 
@@ -672,9 +677,10 @@ fn dense_two_root_reductions_preserve_values_at_selected_roots() {
     }
 }
 
-/// Compare projections at x = 1/2 with products over the signs of the generators present in each expression.
+/// Compare the full degree-six norm at x=1/2 with all four conjugates.
+/// When a generator is absent, include only the remaining signs.
 #[test]
-fn dense_projection_is_the_product_of_every_conjugate_sheet() {
+fn dense_projection_matches_the_full_norm_and_absent_generator_cases() {
     let half = AlgebraicRootRepresentation::from_exact_value(&q(1, 2)).unwrap();
     let sources = std::slice::from_ref(&half);
     // Over (x, t) with the source root x = 1/2: A = t + 1 + (2x - 1)t^2 and
@@ -693,6 +699,16 @@ fn dense_projection_is_the_product_of_every_conjugate_sheet() {
         &[(r(1), &[0, 1]), (q(5, 2), &[0, 0]), (r(3), &[1, 0])],
     );
     let samples = double_squares();
+    assert_eq!(samples.len(), 7);
+    for (i, (t, first, second)) in samples.iter().enumerate() {
+        assert_equal(&(first * first), &(t + r(1)));
+        assert_equal(&(second * second), &(t + r(4)));
+        assert!(
+            samples[..i]
+                .iter()
+                .all(|(other, _, _)| rational(t) != rational(other))
+        );
+    }
     let zero = DenseTensorPolynomial::zero(vec![1, 1]).unwrap();
     let full = dense_expression([
         dense(&[2, 2], &[(r(1), &[0, 0]), (r(1), &[1, 1])]),
@@ -737,6 +753,13 @@ fn dense_projection_is_the_product_of_every_conjugate_sheet() {
             product
         };
         let projected = full.projection(&a, &b, sources).unwrap();
+        // The leading contribution is (t² A)². Padding must be zero.
+        assert_eq!(projected.dimensions()[0], 1);
+        let coefficients = projected.coefficients();
+        assert_equal(&coefficients[6], &r(1));
+        for padded in &coefficients[7..] {
+            assert_zero(padded);
+        }
         assert_equal(
             &eval_dense(&projected, &point),
             &conjugates(&full, &[1, -1], &[1, -1]),
@@ -763,6 +786,34 @@ fn dense_projection_is_the_product_of_every_conjugate_sheet() {
     assert_eq!(
         full.projection(&a, &b, &[]),
         Err(UncertaintyReason::Unsupported)
+    );
+}
+
+/// If the second norm loses its first radical, projection retains
+/// the base of the final square. Test its sign, its vanishing factors
+/// and a zero that belongs to a different sheet.
+#[test]
+fn dense_projection_skips_repeated_squares_without_selecting_a_sheet() {
+    let zero = dense(&[1], &[]);
+    let one = dense(&[1], &[(r(1), &[0])]);
+    let a = dense(&[2], &[(r(1), &[1])]);
+    let b = dense(&[2], &[(r(1), &[0]), (r(-1), &[1])]);
+    let product = dense_expression([zero.clone(), zero.clone(), zero.clone(), one.clone()]);
+    let sum = dense_expression([zero.clone(), one.clone(), one, zero]);
+    // A=t and B=1−t. The product maps to −AB and the sum to A−B.
+    let product_projection = product.projection(&a, &b, &[]).unwrap();
+    let sum_projection = sum.projection(&a, &b, &[]).unwrap();
+    for t in [r(0), q(1, 4), q(1, 2), r(1)] {
+        let point = std::slice::from_ref(&t);
+        assert_equal(&eval_dense(&product_projection, point), &(&t * (&t - r(1))));
+        assert_equal(&eval_dense(&sum_projection, point), &(r(2) * &t - r(1)));
+    }
+    let half = [q(1, 2)];
+    let root = half[0].clone().sqrt().unwrap();
+    assert_zero(&dense_value(&sum, &half, &root, &(-root.clone())));
+    assert_eq!(
+        strict_sign(&dense_value(&sum, &half, &root, &root)),
+        Some(hypersolve::PredicateSign::Positive)
     );
 }
 
@@ -1027,6 +1078,7 @@ fn rational_tensor_constants_require_an_exact_rational_value() {
 
 /// Checks `v_a^T M = f(a) v_a^T` for the power vector of a root `a`.
 fn assert_eigen_relation(matrix: &[Real], degree: usize, root: &Real, value: &Real) {
+    assert_eq!(matrix.len(), degree * degree);
     for column in 0..degree {
         let left = (0..degree).fold(Real::zero(), |sum, row| {
             sum + power(root, row) * &matrix[row * degree + column]
@@ -1104,7 +1156,7 @@ fn quotient_ring_matrices_multiply_by_the_map_at_every_root() {
             .degree,
         12
     );
-    // A vanishing leading coefficient defines no quotient ring.
+    // A zero final coefficient cannot establish the declared quotient dimension.
     assert!(
         quotient_ring_rational_map_matrices(&[r(1), r(2), r(0)], &[r(0), r(0), r(1)], &unit)
             .unwrap()
@@ -1128,8 +1180,9 @@ fn real_sign(value: &Real) -> RealSign {
     }
 }
 
-/// Signs of the Bernstein coefficients on [0, 1], and of the leading power,
-/// of prod_i (f_i - (lower + span t) g_i) for eigenvalue pairs (f_i, g_i).
+/// Multiply the factors `f_i − (lower + span t) g_i` including root
+/// multiplicity and convert to Bernstein controls on `[0, 1]`.
+/// Return the control signs and the sign of the nominal highest power.
 fn expected_bernstein_signs(
     eigenvalues: &[(Real, Real)],
     lower: &Real,
@@ -1300,5 +1353,65 @@ fn determinant_bernstein_signs_match_the_eigenvalue_product() {
         )
         .unwrap()
         .is_none()
+    );
+}
+
+/// Values at the two distinct roots cannot detect a lost repeated factor.
+/// For P=(x−1)²(x+2), each reduced column of xʲF agrees with xʲF
+/// at 1 and −2 and has derivative jF(1)+F′(1) at 1. These three
+/// conditions determine the entire degree-below-three remainder.
+#[test]
+fn quotient_columns_preserve_first_derivatives_at_a_double_root() {
+    let source = [r(2), r(-3), r(0), r(1)];
+    let numerator = [r(1), r(1), r(0), r(0), r(1)];
+    let denominator = [r(3), r(1)];
+    let matrices = quotient_ring_rational_map_matrices(&source, &numerator, &denominator)
+        .unwrap()
+        .unwrap();
+    assert_eq!(matrices.degree, 3);
+    // x⁴+x+1 and x+3 at the repeated root and the simple root.
+    for (matrix, at_one, slope, at_minus_two) in [
+        (&matrices.numerator, 3, 5, 15),
+        (&matrices.denominator, 4, 1, 1),
+    ] {
+        assert_eigen_relation(matrix, 3, &r(1), &r(at_one));
+        assert_eigen_relation(matrix, 3, &r(-2), &r(at_minus_two));
+        for j in 0..3 {
+            assert_equal(
+                &(&matrix[3 + j] + r(2) * &matrix[6 + j]),
+                &r(j as i64 * at_one + slope),
+            );
+        }
+    }
+    // det(N−yD)=(3−4y)²(15−y). Orientation reverses the
+    // controls and negates the leading coefficient of this cubic.
+    let pairs = [(r(3), r(4)), (r(3), r(4)), (r(15), r(1))];
+    for (l, u) in [(0, 1), (1, 0)] {
+        let result = determinant_local_bernstein_signs_from_enclosures(
+            &matrices,
+            &Rational::new(l),
+            &Rational::new(u),
+            -16,
+        )
+        .unwrap();
+        assert_eq!(result, Some(expected_bernstein_signs(&pairs, &r(l), &r(u))));
+    }
+    let unit = Rational::one();
+    assert_eq!(
+        determinant_local_bernstein_signs_from_enclosures(&matrices, &unit, &unit, -16).unwrap(),
+        None
+    );
+
+    // A pole at the double root removes two powers of y. The remaining
+    // finite value at −2 cannot restore a full-degree sign certificate.
+    let pole = quotient_ring_rational_map_matrices(&source, &numerator, &[r(-1), r(1)])
+        .unwrap()
+        .unwrap();
+    assert_eigen_relation(&pole.denominator, 3, &r(1), &r(0));
+    assert_eigen_relation(&pole.denominator, 3, &r(-2), &r(-3));
+    assert_eq!(
+        determinant_local_bernstein_signs_from_enclosures(&pole, &Rational::zero(), &unit, -16)
+            .unwrap(),
+        None
     );
 }

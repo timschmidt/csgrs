@@ -6542,14 +6542,14 @@ pub(crate) fn accumulate_power_product(
 
 /// Build powers zero through the requested exponent, retaining each
 /// coefficient row for substitution. Check the outer count and reserve
-/// each product separately. A refusal withholds the whole sequence.
+/// the unit row and each product separately. A refusal withholds the whole sequence.
 fn power_polynomial_sequence(base: &[Real], max_power: usize) -> Classification<Vec<Vec<Real>>> {
     let Some(count) = max_power.checked_add(1) else {
         return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
     };
     decided!(decided_after_work(()));
     let mut powers = decided!(crate::storage::workspace(count));
-    powers.push(vec![Real::one()]);
+    powers.push(decided!(crate::storage::singleton(Real::one())));
     for power in 1..=max_power {
         decided!(decided_after_work(()));
         powers.push(decided!(quotient::product(&powers[power - 1], base)));
@@ -8477,6 +8477,84 @@ mod tests {
             );
         });
         assert_eq!(reduce(), Classification::Decided(Some(source)));
+    }
+
+    /// A constant needs two unit rows, a zero accumulator and a product.
+    /// Interrupt each one-slot request separately and recover both outputs.
+    #[test]
+    fn preimage_constant_checks_all_four_rows() {
+        use crate::storage::interrupt_workspace_for;
+        use hypersolve::work_budget::with_cancellable_budget;
+        let run = || rational_map_preimage_polynomial(&[r!(7)], &[r!(1)], &[r!(1)]);
+        for skip in 0..4 {
+            assert_eq!(
+                interrupt_workspace_for::<Real, _>(1, skip, None, run),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            let token = crate::CancellationToken::new();
+            let stopped = with_cancellable_budget(crate::WorkBudget::UNLIMITED, &token, || {
+                assert_eq!(
+                    interrupt_workspace_for::<Real, _>(1, skip, Some(token.clone()), run),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(
+                stopped.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            assert_eq!(
+                crate::test_support::decided(run()),
+                (vec![r!(7)], vec![r!(1)])
+            );
+        }
+    }
+
+    /// Even the constant map to one must respect a previous refusal.
+    /// The same map remains usable outside that scope.
+    #[test]
+    fn parameter_image_scalar_checks_denial() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let one = [Real::one()];
+            let source = BezierParameter2::Exact(Real::one());
+            let mut map = RationalParameterImageMap2::new(&one, &one, &policy);
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    map.image(&source).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(
+                map.image(&source).unwrap(),
+                Classification::Decided(Some(source))
+            );
+        }
+    }
+
+    /// Respect denial before classifying either equality or a map pole.
+    #[test]
+    fn parameter_image_match_checks_denial() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let one = [Real::one()];
+            let source = BezierParameter2::Exact(Real::one());
+            let zero = [Real::zero()];
+            let run = |denominator: &[Real]| {
+                rational_parameter_image_matches(&source, &source, &one, denominator, &policy)
+                    .unwrap()
+            };
+            crate::test_support::after_denial(|| {
+                for d in [&one, &zero] {
+                    assert_eq!(
+                        run(d),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                }
+            });
+            assert!(crate::test_support::decided(run(&one)));
+            assert_eq!(
+                run(&zero),
+                Classification::Uncertain(UncertaintyReason::Boundary)
+            );
+        }
     }
 
     /// For N = 1+t, D = 1−t and P(u) = u²−2u+3, the cleared

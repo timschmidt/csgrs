@@ -20,7 +20,7 @@ use crate::bivariate_arithmetic::*;
 use crate::curve_resultant::{
     BivariatePolynomial, divide_bivariate_for_proof, divide_polynomial_for_proof, zero_grid,
 };
-use crate::curve_resultant::{PolynomialProofError, checked_factor, factor_row};
+use crate::curve_resultant::{PolynomialProofError, checked_polynomial_proof, factor_row};
 use crate::integer_interpolation::reserved_row;
 use crate::real_interval::strict_real_sign;
 use crate::root_isolation::{copy_row, gcd_for_proof};
@@ -41,7 +41,7 @@ use crate::work_budget::check_work;
 pub fn exact_rational_polynomial_root(
     polynomial: &[Real],
 ) -> Result<Option<Real>, PolynomialProofError> {
-    checked_factor(|| {
+    checked_polynomial_proof(|| {
         /// Largest primitive constant or leading magnitude admitted to trial divisor enumeration.
         const MAX_RATIONAL_ROOT_FACTOR: u64 = 1_000_000_000;
 
@@ -209,7 +209,7 @@ fn bivariate_square_root_add_term(
 pub fn bivariate_exact_square_root(
     polynomial: &BivariatePolynomial,
 ) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
-    checked_factor(|| {
+    checked_polynomial_proof(|| {
         let Some(metadata) = bivariate_exact_nonzero_metadata(polynomial) else {
             return Ok(None);
         };
@@ -255,7 +255,7 @@ pub fn bivariate_exact_square_root(
 /// Cancel the square from its leading term down in the preallocated
 /// grids. Each new term consumes a distinct root slot. Reject an
 /// unproved scalar operation, a repeated slot or any nonzero remainder.
-/// A stopped iteration also exits here. The enclosing `checked_factor`
+/// A stopped iteration also exits here. The enclosing `checked_polynomial_proof`
 /// reads the recorded denial before interpreting the optional result.
 fn cancel_square_terms(
     mut residual: BivariatePolynomial,
@@ -463,7 +463,7 @@ pub fn bivariate_bilinear_factor_from_roots(
     samples: [&Real; 3],
     roots: [&Real; 3],
 ) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
-    checked_factor(|| {
+    checked_polynomial_proof(|| {
         let rows: [[Real; 4]; 3] = std::array::from_fn(|index| {
             [
                 Real::one(),

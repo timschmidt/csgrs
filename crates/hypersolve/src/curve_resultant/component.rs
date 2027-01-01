@@ -437,7 +437,7 @@ pub(crate) fn primitive_common_fiber_component(
     mut fibers: Vec<Vec<Real>>,
     retained_parameter: CurveResultantParameter,
 ) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
-    checked_factor(|| {
+    checked_polynomial_proof(|| {
         for fiber in &mut fibers {
             while fiber.len() > 1 && fiber.last().is_some_and(exact_real_is_zero) {
                 fiber.pop();

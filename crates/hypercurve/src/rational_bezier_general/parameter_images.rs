@@ -5,8 +5,9 @@
 //! materializing a global projection unless a candidate requires it.
 
 use super::*;
-use crate::policy::{classification_after_work, optional_coordinate_proof, optional_predicate};
-use hypersolve::classification::coefficient_storage;
+use crate::policy::{
+    classification_after_work, optional_coordinate_proof, optional_predicate, polynomial_proof,
+};
 
 /// Construct the full unit-to-unit overlap after image equality has been established. Both
 /// endpoints are included and reversal exchanges the second range endpoints.
@@ -436,7 +437,7 @@ pub(super) fn rational_map_preimage_polynomial(
     };
     let numerator_powers = decided!(power_polynomial_sequence(numerator, degree));
     let mut denominator_powers = decided!(power_polynomial_sequence(denominator, degree));
-    let mut preimage = vec![Real::zero()];
+    let mut preimage = decided!(crate::storage::singleton(Real::zero()));
     for (power, coefficient) in image_polynomial.iter().enumerate() {
         decided!(decided_after_work(()));
         let term = decided!(quotient::product(
@@ -491,6 +492,17 @@ pub(super) struct ConicImageCache2 {
     /// Global determinant coefficients materialized when the local Bernstein test certifies a
     /// single root.
     pub(super) quotient_power: OnceLock<Vec<Real>>,
+}
+
+/// Reuse completed chart evidence in every scope. For a cold slot,
+/// keep budgeted work in the current selection only. This also lets
+/// successive refinement attempts share a newly constructed determinant.
+fn chart_proof_slot<'a, T>(shared: &'a OnceLock<T>, local: &'a OnceLock<T>) -> &'a OnceLock<T> {
+    if hypersolve::work_budget::is_active() && shared.get().is_none() {
+        local
+    } else {
+        shared
+    }
 }
 
 /// Use the nondegenerate homogeneous control triangle to express the source curve in conic
@@ -814,7 +826,7 @@ pub(super) fn quotient_ring_rational_map_image_polynomial(
     denominator: &[Real],
     policy: &CurveContext,
 ) -> Classification<Option<Vec<Real>>> {
-    let Some(matrices) = decided!(classification_after_work(coefficient_storage(
+    let Some(matrices) = decided!(classification_after_work(polynomial_proof(
         quotient_ring_rational_map_matrices(source, numerator, denominator)
     ))) else {
         return Classification::Decided(None);
@@ -848,6 +860,7 @@ fn determinant_linear_power_polynomial(
     let mut partials = decided!(crate::storage::defaults(state_count));
     partials[0] = Some(decided!(crate::storage::singleton(Real::one())));
     for mask in 0..state_count {
+        decided!(crate::policy::poll_work());
         let row = mask.count_ones() as usize;
         if row == degree {
             continue;
@@ -895,25 +908,27 @@ pub(super) fn locally_certified_rational_image_parameter(
     cache: &ConicImageCache2,
     policy: &CurveContext,
 ) -> CurveResult<Option<Classification<Option<BezierParameter2>>>> {
-    let matrices = if let Some(matrices) = cache.quotient_matrices.get() {
+    let local_quotient_matrices = OnceLock::new();
+    let quotient_matrices_slot =
+        chart_proof_slot(&cache.quotient_matrices, &local_quotient_matrices);
+    let matrices = if let Some(matrices) = quotient_matrices_slot.get() {
         matrices
     } else {
         let BezierParameter2::Algebraic(source) = source_parameter else {
             return Ok(None);
         };
-        let matrices = match classification_after_work(coefficient_storage(
-            quotient_ring_rational_map_matrices(
+        let matrices =
+            match classification_after_work(polynomial_proof(quotient_ring_rational_map_matrices(
                 source.polynomial().coefficients(),
                 map.numerator_coefficients(),
                 map.denominator_coefficients(),
-            ),
-        )) {
-            Classification::Decided(matrices) => matrices,
-            Classification::Uncertain(reason) => {
-                return Ok(Some(Classification::Uncertain(reason)));
-            }
-        };
-        cache.quotient_matrices.get_or_init(|| matrices)
+            ))) {
+                Classification::Decided(matrices) => matrices,
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(Classification::Uncertain(reason)));
+                }
+            };
+        quotient_matrices_slot.get_or_init(|| matrices)
     };
     let Some(matrices) = matrices else {
         return Ok(None);
@@ -925,6 +940,8 @@ pub(super) fn locally_certified_rational_image_parameter(
     if matrices.degree > 6 {
         return Ok(None);
     }
+    let local_quotient_power = OnceLock::new();
+    let quotient_power_slot = chart_proof_slot(&cache.quotient_power, &local_quotient_power);
     let mut refinement = BezierParameterRefinement2::new(source_parameter, policy);
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256] {
         let refined = match refinement.refine_to(refinement_steps)? {
@@ -1009,7 +1026,7 @@ pub(super) fn locally_certified_rational_image_parameter(
         // expression merely to ask for the signs of its Bernstein controls.
         let mut certificate = None;
         for precision in [-16, -32, -64, -128, -256, -512] {
-            match classification_after_work(coefficient_storage(
+            match classification_after_work(polynomial_proof(
                 determinant_local_bernstein_signs_from_enclosures(
                     matrices, &lower, &upper, precision,
                 ),
@@ -1058,11 +1075,11 @@ pub(super) fn locally_certified_rational_image_parameter(
             }
             Classification::Uncertain(_) => continue,
         };
-        let global_power = if let Some(power) = cache.quotient_power.get() {
+        let global_power = if let Some(power) = quotient_power_slot.get() {
             power
         } else {
             match determinant_linear_power_polynomial(matrices) {
-                Classification::Decided(Some(power)) => cache.quotient_power.get_or_init(|| power),
+                Classification::Decided(Some(power)) => quotient_power_slot.get_or_init(|| power),
                 Classification::Decided(None) => continue,
                 Classification::Uncertain(reason) => {
                     return Ok(Some(Classification::Uncertain(reason)));
@@ -1093,36 +1110,58 @@ pub(super) fn locally_certified_rational_image_parameter(
 /// isolate all unit roots of the image equation and refine competing candidates. A proved
 /// pole or out-of-range image gives no parameter. The doubling schedule can exceed the
 /// initial 64 steps. A different source equation uses fresh local proofs.
-/// Only successful image construction and isolation populate their slots.
+/// Poll before scalar or cached shortcuts and before publication.
+/// Scoped requests can reuse completed evidence. New eliminants and
+/// root inventories stay local until the request finishes and are then dropped.
 pub(super) fn real_coefficient_rational_image_parameter(
     source_parameter: &BezierParameter2,
     candidate: &ConicParameterCandidate2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<BezierParameter2>>> {
-    let strict = policy.strict_counterpart();
-    let map = &candidate.map;
-    if let Some(source) = source_parameter.scalar() {
-        let numerator = Real::eval_poly(map.numerator_coefficients(), source);
-        let denominator = Real::eval_poly(map.denominator_coefficients(), source);
-        match is_zero(&denominator, &strict) {
-            Some(true) => return Ok(Classification::Decided(None)),
-            Some(false) => {}
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        };
-        let value = (numerator / denominator)?;
-        return match in_closed_unit_interval(&value, &strict) {
-            Some(true) => Ok(Classification::Decided(Some(BezierParameter2::Exact(
-                value,
-            )))),
-            Some(false) => Ok(Classification::Decided(None)),
-            None => Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-        };
-    }
+    crate::policy::classify_result_with_work(|| {
+        let strict = policy.strict_counterpart();
+        let map = &candidate.map;
+        if let Some(source) = source_parameter.scalar() {
+            let numerator = Real::eval_poly(map.numerator_coefficients(), source);
+            let denominator = Real::eval_poly(map.denominator_coefficients(), source);
+            match is_zero(&denominator, &strict) {
+                Some(true) => return Ok(Classification::Decided(None)),
+                Some(false) => {}
+                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            };
+            let value = (numerator / denominator)?;
+            return match in_closed_unit_interval(&value, &strict) {
+                Some(true) => Ok(Classification::Decided(Some(BezierParameter2::Exact(
+                    value,
+                )))),
+                Some(false) => Ok(Classification::Decided(None)),
+                None => Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+            };
+        }
 
-    let BezierParameter2::Algebraic(source_algebraic) = source_parameter else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-    };
-    let equation = source_algebraic.polynomial().coefficients();
+        let BezierParameter2::Algebraic(source_algebraic) = source_parameter else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+        };
+        select_chart_image(
+            source_parameter,
+            source_algebraic.polynomial().coefficients(),
+            candidate,
+            strict,
+        )
+    })
+}
+
+/// Try a local Bernstein certificate before isolating and separating
+/// the unit roots of the full image equation. Share evidence only for
+/// matching defining rows. An undecided denominator never establishes
+/// that the selected source is a pole.
+fn select_chart_image(
+    source_parameter: &BezierParameter2,
+    equation: &[Real],
+    candidate: &ConicParameterCandidate2,
+    strict: CurveContext,
+) -> CurveResult<Classification<Option<BezierParameter2>>> {
+    let map = &candidate.map;
     let temporary;
     let cache = if equation == map.source_polynomial_coefficients() {
         &candidate.cache
@@ -1135,7 +1174,9 @@ pub(super) fn real_coefficient_rational_image_parameter(
     {
         return Ok(result);
     }
-    let image_polynomial = if let Some(polynomial) = cache.image_polynomial.get() {
+    let local_image_polynomial = OnceLock::new();
+    let image_polynomial_slot = chart_proof_slot(&cache.image_polynomial, &local_image_polynomial);
+    let image_polynomial = if let Some(polynomial) = image_polynomial_slot.get() {
         polynomial
     } else {
         #[cfg(feature = "dispatch-trace")]
@@ -1156,9 +1197,11 @@ pub(super) fn real_coefficient_rational_image_parameter(
         let Some(polynomial) = polynomial else {
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
         };
-        cache.image_polynomial.get_or_init(|| polynomial)
+        image_polynomial_slot.get_or_init(|| polynomial)
     };
-    let image_parameters = if let Some(parameters) = cache.image_parameters.get() {
+    let local_image_parameters = OnceLock::new();
+    let image_parameters_slot = chart_proof_slot(&cache.image_parameters, &local_image_parameters);
+    let image_parameters = if let Some(parameters) = image_parameters_slot.get() {
         parameters
     } else {
         let parameters = decided!(
@@ -1167,7 +1210,7 @@ pub(super) fn real_coefficient_rational_image_parameter(
             ),
             Ok
         );
-        cache.image_parameters.get_or_init(|| parameters)
+        image_parameters_slot.get_or_init(|| parameters)
     };
     if image_parameters.is_empty() {
         return Ok(Classification::Decided(None));
@@ -1184,6 +1227,7 @@ pub(super) fn real_coefficient_rational_image_parameter(
     let mut denominator_sign = None;
     let mut excluded_endpoints = [false; 2];
     loop {
+        decided!(crate::policy::poll_work(), Ok);
         let refined = decided!(refinement.refine_to(refinement_steps)?, Ok);
         let source_interval = match refined.known_interval_with_policy(&strict)? {
             Classification::Decided(interval) => RealInterval {
@@ -1388,7 +1432,7 @@ pub(crate) fn rational_parameter_image_matches(
     denominator: &[Real],
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    match source {
+    crate::policy::classify_result_with_work(|| match source {
         BezierParameter2::Exact(source) => {
             let denominator = Real::eval_poly(denominator, source);
             match real_sign(&denominator, policy) {
@@ -1445,7 +1489,7 @@ pub(crate) fn rational_parameter_image_matches(
                 ))
             }
         }
-    }
+    })
 }
 
 /// Borrow a single chart for one operation. An algebraic source polynomial
@@ -1565,6 +1609,7 @@ impl<'a> RationalParameterImageMap2<'a> {
 /// Evaluate numerator and denominator at the scalar source. A denominator classified as
 /// zero under the supplied policy gives no finite parameter. Optional unit-range checks
 /// consume that policy too, including its permitted terminal decisions.
+/// Check the active work scope before evaluation and before returning a classification.
 pub(super) fn exact_rational_parameter_image(
     source: &Real,
     numerator: &[Real],
@@ -1572,26 +1617,28 @@ pub(super) fn exact_rational_parameter_image(
     unit_domain: bool,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<BezierParameter2>>> {
-    let denominator_value = Real::eval_poly(denominator, source);
-    match real_sign(&denominator_value, policy) {
-        Some(RealSign::Positive | RealSign::Negative) => {}
-        Some(RealSign::Zero) => return Ok(Classification::Decided(None)),
-        None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-    }
-    let value =
-        Real::eval_poly(numerator, source) * denominator_value.inverse_ref_assuming_nonzero()?;
-    if !unit_domain {
-        return Ok(Classification::Decided(Some(BezierParameter2::Exact(
-            value,
-        ))));
-    }
-    match in_closed_unit_interval(&value, policy) {
-        Some(true) => Ok(Classification::Decided(Some(BezierParameter2::Exact(
-            value,
-        )))),
-        Some(false) => Ok(Classification::Decided(None)),
-        None => Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-    }
+    crate::policy::classify_result_with_work(|| {
+        let denominator_value = Real::eval_poly(denominator, source);
+        match real_sign(&denominator_value, policy) {
+            Some(RealSign::Positive | RealSign::Negative) => {}
+            Some(RealSign::Zero) => return Ok(Classification::Decided(None)),
+            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+        }
+        let value = Real::eval_poly(numerator, source)
+            * denominator_value.inverse_ref_assuming_nonzero()?;
+        if !unit_domain {
+            return Ok(Classification::Decided(Some(BezierParameter2::Exact(
+                value,
+            ))));
+        }
+        match in_closed_unit_interval(&value, policy) {
+            Some(true) => Ok(Classification::Decided(Some(BezierParameter2::Exact(
+                value,
+            )))),
+            Some(false) => Ok(Classification::Decided(None)),
+            None => Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+        }
+    })
 }
 
 /// Map a scalar or selected algebraic parameter to the finite affine line. Keep the authored
@@ -1809,5 +1856,93 @@ pub(super) fn rational_image_parameter(
             Ok(Classification::Uncertain(UncertaintyReason::Predicate))
         }
         Err(error) => Err(error),
+    }
+}
+
+/// Verify scoped chart evidence and retry on the original selected root.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The identity chart preserves the positive root of 2t²−1. An
+    /// earlier denial must prevent a scalar or cached image from escaping
+    /// inside the callback. Reuse the same chart after the scope exits.
+    #[test]
+    fn quotient_image_respects_a_denied_scope() {
+        use crate::test_support::{decided_ok, sqrt_half_parameter};
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let root = sqrt_half_parameter();
+            let candidate = decided_ok(conic_parameter_candidate(
+                root.polynomial().coefficients(),
+                (&[Real::zero(), Real::one()], &[Real::one()]),
+                &policy,
+            ));
+            let algebraic = BezierParameter2::Algebraic(root);
+            let scalar =
+                BezierParameter2::Exact((Real::one() / Real::from(2)).unwrap().sqrt().unwrap());
+            for source in [&algebraic, &scalar] {
+                let run = || real_coefficient_rational_image_parameter(source, &candidate, &policy);
+                let image = decided_ok(run()).unwrap();
+                assert!(decided_ok(image.same_value(source, &policy)));
+                let denied = with_budget(WorkBudget::ZERO, || {
+                    let _ = consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+                    assert_eq!(
+                        run().unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(
+                    denied.result.unwrap_err().kind(),
+                    WorkKind::AlgebraicPromotion
+                );
+                let retry = decided_ok(run()).unwrap();
+                assert!(decided_ok(retry.same_value(source, &policy)));
+            }
+        }
+    }
+
+    /// A scoped chart may read existing proofs but cannot retain new
+    /// matrix, determinant, image equation or root inventory entries.
+    /// Exercise the local and general paths, then reuse unscoped evidence.
+    #[test]
+    fn quotient_chart_keeps_scoped_proofs_local() {
+        use crate::test_support::{decided_ok, sqrt_half_parameter};
+        use hypersolve::work_budget::{WorkBudget, with_budget};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for local in [true, false] {
+                let root = sqrt_half_parameter();
+                let candidate = decided_ok(conic_parameter_candidate(
+                    root.polynomial().coefficients(),
+                    (&[Real::zero(), Real::one()], &[Real::one()]),
+                    &policy,
+                ));
+                let cache = &candidate.cache;
+                if !local {
+                    assert!(cache.quotient_matrices.set(None).is_ok());
+                }
+                let source = BezierParameter2::Algebraic(root);
+                let run =
+                    || real_coefficient_rational_image_parameter(&source, &candidate, &policy);
+                let scoped = with_budget(WorkBudget::UNLIMITED, run).result.unwrap();
+                let image = decided_ok(scoped).unwrap();
+                assert!(decided_ok(image.same_value(&source, &policy)));
+                assert_eq!(cache.quotient_matrices.get().is_none(), local);
+                assert!(cache.quotient_power.get().is_none());
+                assert!(cache.image_polynomial.get().is_none());
+                assert!(cache.image_parameters.get().is_none());
+                let image = decided_ok(run()).unwrap();
+                assert!(decided_ok(image.same_value(&source, &policy)));
+                if local {
+                    assert!(cache.quotient_matrices.get().unwrap().is_some());
+                    assert!(cache.quotient_power.get().is_some());
+                } else {
+                    assert!(cache.image_polynomial.get().is_some());
+                    assert!(cache.image_parameters.get().is_some());
+                }
+                let retry =
+                    decided_ok(with_budget(WorkBudget::UNLIMITED, run).result.unwrap()).unwrap();
+                assert!(decided_ok(retry.same_value(&source, &policy)));
+            }
+        }
     }
 }

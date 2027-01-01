@@ -659,6 +659,14 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   determinant output, and projective output storage. An unsupported trailing
   coefficient remains retained and participates in the configured degree
   rather than being discarded as an approximate zero.
+- `quotient_ring_rational_map_matrices` builds the two multiplication
+  matrices for a source of degree 1 through 12. Use
+  `determinant_local_bernstein_signs_from_enclosures` to certify the
+  signs of the localized determinant controls. A zero leading term
+  leaves the full-degree test inconclusive. Both calls return
+  `PolynomialProofError` on denied work or refused table storage.
+  Polling spends no refinement or promotion units. The determinant
+  table has 2ⁿ slots for a matrix of size n.
 - `project_algebraic_fiber_rational_image_relation` returns candidate
   images over a selected base. Check the original denominator at the
   selected source before using a candidate. For example, on

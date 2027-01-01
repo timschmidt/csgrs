@@ -3915,7 +3915,7 @@ pub fn primitive_bivariate_fiber_component_exact(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
 ) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
-    checked_factor(|| {
+    checked_polynomial_proof(|| {
         primitive_common_fiber_component(
             fiber_coefficient_polynomials(polynomial, retained_parameter)?,
             retained_parameter,
@@ -3964,7 +3964,7 @@ impl PolynomialProofError {
 /// Poll before touching the coefficients and after the final proof step.
 /// A recorded denial takes precedence even if the proposal was declined
 /// or a scratch reservation failed before the next poll.
-pub(crate) fn checked_factor<T>(
+pub(crate) fn checked_polynomial_proof<T>(
     propose: impl FnOnce() -> Result<Option<T>, PolynomialProofError>,
 ) -> Result<Option<T>, PolynomialProofError> {
     crate::work_budget::check_work()?;

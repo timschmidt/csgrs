@@ -1297,6 +1297,14 @@ fn resolve_uncached_classification<'a, T, E>(
     }
 }
 
+/// Preserve a stopped solver's work or storage reason at a curve query.
+/// A successful optional result may still decline a geometric shortcut.
+pub(crate) fn polynomial_proof<T>(
+    proof: Result<T, hypersolve::PolynomialProofError>,
+) -> Classification<T> {
+    Classification::from(proof.map_err(hypersolve::PolynomialProofError::reason))
+}
+
 /// Return a shared work blocker if the callback exhausted the scope before producing its classification.
 pub(crate) fn classification_after_work<T>(value: Classification<T>) -> Classification<T> {
     if hypersolve::work_budget::exhaustion().is_some() {

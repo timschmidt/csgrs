@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Stop rational image selection on denied work, including exact scalar
+  shortcuts. Reuse completed chart proofs in scoped requests and keep
+  newly computed evidence local. Report refused storage for the unit
+  powers and accumulator even in a constant preimage. See the
+  [migration notes](../../docs/MIGRATIONS.md#quotient-matrix-proofs-and-scoped-chart-images-2027-01-01).
 - Stop point location on refused ray and algebraic predicate storage.
   Preserve storage failures from batched fiber counts and check for
   cancellation before publishing selected contacts.

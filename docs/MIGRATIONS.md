@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Quotient matrix proofs and scoped chart images (2027-01-01)
+
+Handle `hypersolve::PolynomialProofError` in place of `TryReserveError`
+for both `quotient_ring_rational_map_matrices` and
+`determinant_local_bernstein_signs_from_enclosures`. Propagate
+`StorageUnavailable` or the original `BudgetExceeded(receipt)`
+before trying another algorithm. For a classification, map the
+error with `PolynomialProofError::reason`. Only `Ok(None)` declines
+the method. A singular denominator can still produce matrices.
+Check the original denominator at the selected root.
+
+Hypercurve can reuse completed chart proofs under a work budget.
+A scoped request leaves new matrices, determinant coefficients,
+image equations and root inventories out of the shared chart cache.
+Retry after leaving a denied scope. The [workspace example](#handling-rational-image-workspace-failures-2026-12-28)
+uses the current interface.
+
 ## Interval proof columns and storage (2027-01-01)
 
 Give each Hypersolve problem variable a distinct symbol for a square
@@ -2971,8 +2988,9 @@ match resultant_univariate_polynomials(&p, &q, -64) {
 
 Match the outer result from `quotient_ring_rational_map_matrices` and
 `determinant_local_bernstein_signs_from_enclosures`. Only `Ok(None)`
-allows another method. Propagate a reservation error or translate it
-with `coefficient_storage`. Integer-node interpolation now returns
+allows another method. The original reservation error now has a
+[polynomial proof diagnostic](#quotient-matrix-proofs-and-scoped-chart-images-2027-01-01).
+Integer-node interpolation returns
 `Classification<Vec<Real>>`. A storage failure stops the attempt.
 Retry with the original inputs and keep the denominator check at
 the selected source root.
@@ -2985,7 +3003,7 @@ of `1/2` under `t/(1+t)` is `1/3`.
 
 ```rust
 use hyperreal::{Rational, Real, RealSign};
-use hypersolve::classification::{Classification, coefficient_storage};
+use hypersolve::{PolynomialProofError, classification::Classification};
 use hypersolve::curve_resultant::interpolate_integer_node_samples;
 use hypersolve::quotient_ring::{
     determinant_local_bernstein_signs_from_enclosures, quotient_ring_rational_map_matrices,
@@ -2993,16 +3011,16 @@ use hypersolve::quotient_ring::{
 
 let source = [Real::from(-2), Real::zero(), Real::one()];
 let numerator = [Real::zero(), Real::one()];
-let Classification::Decided(Some(pencil)) = coefficient_storage(
-    quotient_ring_rational_map_matrices(&source, &numerator, &[Real::one()]),
-) else {
+let Ok(Some(pencil)) =
+    quotient_ring_rational_map_matrices(&source, &numerator, &[Real::one()])
+else {
     panic!("the quadratic fixture requires a pencil");
 };
 let signs = determinant_local_bernstein_signs_from_enclosures(
     &pencil, &Rational::new(1), &Rational::new(2), -16,
 );
 use RealSign::{Negative, Positive, Zero};
-assert_eq!(coefficient_storage(signs),
+assert_eq!(Classification::from(signs.map_err(PolynomialProofError::reason)),
     Classification::Decided(Some((vec![Negative, Zero, Positive], Positive))));
 let samples = [Real::from(-2), Real::from(-1), Real::from(2)];
 assert_eq!(interpolate_integer_node_samples(&samples),

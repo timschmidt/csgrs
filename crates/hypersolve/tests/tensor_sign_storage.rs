@@ -6122,29 +6122,12 @@ fn analysis_storage_dispatch() {
     }
 }
 
-/// Count primitive rational scaling and scalar construction after a
-/// retry. Return the trace for path-specific assertions. The division-free
-/// radical determinant uses a different route.
+/// Shared trace assertions for polynomial proofs after a retry.
 #[cfg(feature = "dispatch-trace")]
-fn check_quotient_dispatch<T>(
-    run: impl FnOnce() -> T,
-    scales: u64,
-    zeros: u64,
-    ones: u64,
-) -> hyperreal::dispatch_trace::TraceSnapshot {
-    use hyperreal::dispatch_trace;
-    dispatch_trace::reset();
-    let _report = dispatch_trace::with_recording(run);
-    let trace = dispatch_trace::take_trace();
-    assert_eq!(
-        trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
-        scales
-    );
-    assert_eq!(trace.path_count("real", "constructor", "zero"), zeros);
-    assert_eq!(trace.path_count("real", "constructor", "one"), ones);
-    assert_eq!(trace.correlation_summary().approximation_events, 0);
-    trace
-}
+#[path = "support/quotient_dispatch.rs"]
+mod quotient_dispatch;
+#[cfg(feature = "dispatch-trace")]
+use quotient_dispatch::check_quotient_dispatch;
 
 /// Count successful requests of this layout so earlier coefficient
 /// scratch cannot intercept a refusal meant for the final export.
@@ -9427,36 +9410,9 @@ fn prepared_map_transfers_every_row() {
     }
 }
 
-/// A refused matrix, reduction row, subset table or sign list must
-/// terminate this attempt. Retry on the same pencil for t²−2 over `[1, 2]`.
-#[test]
-fn quotient_norm_storage() {
-    use hypersolve::quotient_ring::{
-        determinant_local_bernstein_signs_from_enclosures, quotient_ring_rational_map_matrices,
-    };
-    let source = ints(&[-2, 0, 1]);
-    let numerator = ints(&[0, 1]);
-    let denominator = ints(&[1]);
-    let build = || quotient_ring_rational_map_matrices(&source, &numerator, &denominator);
-    for skip in 0..2 {
-        assert!(refuse_matching_row::<Real, _>(4, skip, build).is_err());
-    }
-    assert!(refuse_row::<Real, _>(3, build).is_err());
-    let matrices = build().unwrap().unwrap();
-    let lower = hyperreal::Rational::new(1);
-    let upper = hyperreal::Rational::new(2);
-    let signs =
-        || determinant_local_bernstein_signs_from_enclosures(&matrices, &lower, &upper, -16);
-    assert!(refuse_row::<Option<Vec<Real>>, _>(4, signs).is_err());
-    assert!(refuse_row::<RealSign, _>(3, signs).is_err());
-    assert_eq!(
-        signs().unwrap(),
-        Some((
-            vec![RealSign::Negative, RealSign::Zero, RealSign::Positive],
-            RealSign::Positive
-        ))
-    );
-}
+/// Quotient matrices and their localized determinant certificates.
+#[path = "tensor_sign_storage/quotient_ring.rs"]
+mod quotient_ring;
 
 /// For x³−2 and x²−1 the product at ±1 is (−1)(−3) = 3.
 /// Reject an input copy, the Sylvester matrix and its determinant

@@ -14,6 +14,45 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Quotient matrices and scoped rational images (1 January 2027)
+
+[Quotient proofs](rustdoc-audit.part-6.md#quotient-matrices-and-scoped-rational-images-1-january-2027)
+preserve cancellation and earlier work denials before returning
+matrices or Bernstein signs. Keep the polls even when the request
+has no remaining promotion or refinement allowance.
+
+| Completed query | First run, ns | Second run, ns | After checks, ns | Requested bytes per call | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Quadratic matrices | 706 → 755 | 1,263 → 1,307 | 800 → 810 | 624 → 624 | 480 → 480 |
+| Cubic matrices | 3,261 → 3,250 | 5,598 → 5,768 | 3,620 → 3,577 | 1,392 → 1,392 | 1,056 → 1,056 |
+| Quadratic signs | 2,435 → 2,474 | 4,713 → 4,978 | 2,703 → 2,732 | 979 → 979 | 379 → 379 |
+| Cubic signs | 8,734 → 8,813 | 16,404 → 16,792 | 9,622 → 9,758 | 2,820 → 2,820 | 1,244 → 1,244 |
+| Scoped quadratic matrices and signs | 3,412 → 3,778 | 6,699 → 7,360 | 3,790 → 4,183 | 1,603 → 1,603 | 763 → 763 |
+| Sextic signs | 78,454 → 80,128 | 134,956 → 142,372 | 86,151 → 88,779 | 9,703 → 9,703 | 5,088 → 5,088 |
+
+Arrows compare `8e1b9a20b` with the revised solver. Quadratic
+and sextic use the identity modulo x²−2 and x⁶−2. The cubic
+uses (x⁴+x+1)/(x+3) modulo (x−1)²(x+2). Sign queries use
+[1,2] and enclosure precision −16. The scoped query builds
+and consumes the matrices under `WorkBudget::ZERO`. All six
+release probes checked the same completed outputs.
+
+Medians include dropping results. Samples alternate versions on
+one logical CPU, six per version in the first run and ten in each
+subsequent run. Other work ran during the first two. Compare
+within each run given the large variation between them. Scoped
+completion cost about 10% more in all three runs. After checks
+the other medians changed by −1.2% to +3.1%. Revisit the cost
+of checking the active scope on short proofs without delaying
+cancellation or reordering scalar decisions.
+
+Counts across 32 calls per case held at 4, 4, 14, 30, 18 and
+96 allocations per query, with zero net bytes retained. The
+development probe grew from 6,888,728 to 6,893,216 bytes and
+the solver rlib from 21,685,708 to 21,698,894 bytes. These
+measurements exclude shipped binaries, stack, process memory
+and downstream chart reconstruction under a work budget.
+
 ### Independent Krawczyk columns and interval proof storage (1 January 2027)
 
 [Square proofs](rustdoc-audit.part-6.md#independent-krawczyk-columns-and-interval-proof-storage-1-january-2027)

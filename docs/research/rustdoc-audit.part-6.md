@@ -30498,3 +30498,114 @@ digest `b7a0b8eda897cd22b7e9fbe445f25a18781485f5cf5752441214fc7e2e077116`).
 - Whole-file SHA-256 `crates/hypersolve/src/lib.rs` `c5daee4315cca5a2d4dea883b53c46a080e59857b441a85cd8782b1122345287`
 - Whole-file SHA-256 `crates/hypersolve/src/analysis.rs` `0e38075b10b406a93411b3d3695bd4193592c798206269b084b6fce2a1fb0953`
 - Whole-file SHA-256 `crates/hypersolve/src/certification.rs` `24e6768802ffef8bfb5fc1b25812118a4fbf4b10ff675de00efef94656e54e18`
+
+## Quotient matrices and scoped rational images (1 January 2027)
+
+Read the [algebra tests](../../crates/hypersolve/tests/support_algebra.rs),
+[interruption fixtures](../../crates/hypersolve/tests/tensor_sign_storage/quotient_ring.rs),
+[isolated counts](../../crates/hypersolve/tests/quotient_ring_dispatch.rs),
+[shared trace assertions](../../crates/hypersolve/tests/support/quotient_dispatch.rs)
+and [rational image selection](../../crates/hypercurve/src/rational_bezier_general/parameter_images.rs).
+Reviewed changes to the quotient implementation and three users of the
+renamed proof helper against recorded versions. The latter three
+reproduce their parents byte for byte after reversing the rename.
+Only affected portions of the storage harness, curve policy, offset
+and rational Bézier parent modules were reviewed.
+
+### Image certificates
+
+P4, P6, P8, P9, P11, P19 and P35–P37 apply to finite power rows,
+selected roots and oriented affine parameter intervals. On
+`8e1b9a20b`, inside a denied request, the identity map modulo
+t²−2 still returned both matrices. Cancellation at the first
+reservation of the sign query on [1,2] still gave controls
+(−,0,+) and a positive leading sign. The outer budget report
+masked both inner successes.
+
+Use the shared polynomial proof check before work and at publication.
+Poll during reduction, enclosure, determinant expansion and sign
+conversion. Propagate the first work receipt or the storage failure
+through [both APIs](../MIGRATIONS.md#quotient-matrix-proofs-and-scoped-chart-images-2027-01-01).
+Preserve an inconclusive optional result when work is available.
+Polls add no promotion or refinement charges. Degree 1 through 12
+applies to matrix construction. A supplied pencil separately needs
+square rows and an addressable subset table. No total work, memory
+or cancellation latency bound follows.
+
+For P=(x−1)²(x+2), test each column against values at both roots and
+the derivative at 1. The map (x⁴+x+1)/(x+3) gives determinant
+(3−4y)²(15−y). Check Bernstein signs in both directions and reject
+a collapsed segment and a lower-degree pencil from a repeated pole.
+Seven distinct rational points, the leading term and all padded
+coefficients check the full degree-six radical norm. With A=t,
+B=1−t, the product and sum projections reduce to −AB and A−B.
+At t=1/2 the latter vanishes while the sum of positive roots is
+positive. Selection still requires the original branch.
+
+### Curve consumers
+
+The parent returned the exact square root of 1/2 from a denied
+identity chart and retained new matrices during scoped selection.
+A second scalar shortcut returned one after denial. Exact matching
+already respected denial for equal finite values but returned
+`Boundary` at a pole. Check the scope before and after classification.
+Reuse completed chart slots. Hold new matrices, determinant coefficients,
+image equations and root inventories locally for the scoped selection.
+Exercise both image paths, strict and qualified requests, fresh retries
+and reuse of previously completed evidence.
+
+For the constant polynomial seven the parent exposed only the
+product to checked coefficient storage. The second one-slot
+interruption missed its target. Reserve both zeroth powers and
+the initial accumulator as well. Refuse and cancel each of the four
+reservations independently, then recover ([7],[1]). General conic
+coordinate buffers and scalar allocations remain separate work.
+
+### Evidence
+
+Used the owner's focused-check waiver. Formatting, solver library
+and test Clippy, curve library Clippy, private docs with warnings
+denied and the updated migration example passed. All features and
+no defaults gave 2,664 solver test and doctest passes across both
+runs, 36 certification smoke cases, 227 focused curve passes and
+61 additional replay and correspondence passes. WASI passed
+40 solver tests and built private docs. The four original probes
+and the additional scalar, pole and preimage cases passed on the
+revised paths.
+
+All twelve solver benchmark summaries matched. The quadratic and
+cubic matrix and control probes matched complete outputs and four
+warm summaries (21, 6, 153 and 179 dispatch events). In a concurrent
+storage test run the cubic matrix count reached 155. Keep the
+original count in an isolated binary. Both that binary and the
+interruption group passed 30 repetitions. See the
+[release measurements](feature-tradeoffs.md#quotient-matrices-and-scoped-rational-images-1-january-2027)
+for the cost of polling.
+
+Checked public and private links on 1,113 and 2,540 solver pages
+and 603 and 4,204 curve pages. Verified 2,383 and 3,447 fields and
+1,357/1,692 and 671/2,319 public/private derived methods respectively.
+Inspected rendered proof signatures, range and pole guards, scope
+and storage language. The expanded solver unit inventory checked
+2,387 fields and 1,631 derived methods, including 100 hidden equality
+methods through separately verified annotations. Expanded tests had
+docs for 787 solver units, 478 storage, 16 algebra, one isolated trace
+and 3,960 curve units. Literal documentation covered all 1,296 local
+declarations and 105,688 of 107,774 parsed items. The remainder
+resolved to 2,082 inner module docs and four README inclusions.
+Only the following versions receive whole-file review credit.
+
+Local evidence branch `rustdoc-solver-support-20270101` at
+`f0bdc9211a9c5b532e6799d6d399d91b0541a82f` retains
+`docs/evidence/2027-01-01-solver-support` (105 files, 360,398 bytes,
+digest `8c0fe484b20b3eec11f1f2c988c01747c51cd137a0a4d9461761d10ec78b9ab7`).
+
+- Whole-file SHA-256 `crates/hypersolve/tests/support_algebra.rs` `c2df27646c08747cc10a0506c2fd5908e4e396a2de6e3f31b7113014e4ce9409`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/quotient_ring.rs` `4037b7d612d96032386ffdfe8e5c62a163fb065593fb7033f916c6202bbd7de9`
+- Whole-file SHA-256 `crates/hypersolve/tests/quotient_ring_dispatch.rs` `fbc205ff218ef274bc97399169c161fe683216fe8243946bb49a519240ba8254`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/quotient_dispatch.rs` `5a9c4ac315da356acfe3f7afb48b3dfc6ed9fc8591b43a466af1b51562829b31`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/parameter_images.rs` `67a1b0dfd29606cfa1cbd937e267ad39a4657dbafcdd9a52ad40ce22e6f03132`
+- Whole-file SHA-256 `crates/hypersolve/src/quotient_ring.rs` `17b812eda8646236dc52694172119f056342452c186c7a1f78078dab40f212a9`
+- Whole-file SHA-256 `crates/hypersolve/src/exact_factor.rs` `193703fd0ead12a5bfa6f21b73fcdc5bc65924211549c55e885d8f52fcfe84f9`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant.rs` `97369090f72b769256332beb2400bb78e08f4edfe885f2671e0024c6541b8eb4`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/component.rs` `f43fa133e7dcbff3999a1095a5136151efb65299a1ad343682fc650f20a8e35e`

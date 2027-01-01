@@ -81,7 +81,7 @@ use selected_dense::*;
 
 use crate::CurvePointData2;
 use crate::classify::product_sign;
-use crate::policy::optional_coordinate_proof;
+use crate::policy::{optional_coordinate_proof, polynomial_proof};
 use crate::storage::coefficient_storage;
 use hypersolve::RealInterval;
 use hypersolve::algebraic_fiber::isolate_bivariate_fiber_roots_at_algebraic_parameter_complete;
@@ -8924,12 +8924,6 @@ impl BezierDirectPairRadialParallelFastPath2 {
         );
         self.expression_sign(&expression, target_parameter, policy)
     }
-}
-
-/// Preserve a stopped solver's work or storage reason at a sign query.
-/// A successful optional result may still decline a geometric shortcut.
-fn polynomial_proof<T>(proof: Result<T, hypersolve::PolynomialProofError>) -> Classification<T> {
-    Classification::from(proof.map_err(hypersolve::PolynomialProofError::reason))
 }
 
 /// A missing field enclosure permits another proof or a finer box.

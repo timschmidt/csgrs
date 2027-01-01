@@ -7,14 +7,20 @@
 //! multiplicity. Each root with a nonzero denominator contributes its finite
 //! image. A common zero of source, numerator and denominator annihilates the
 //! determinant. Callers selecting an image retain the original pole guards.
+//!
+//! Both proof stages poll for cancellation and prior denials without
+//! charging promotions or refinements. Interrupted work publishes no
+//! matrix or sign list. Retry with the original data in a fresh scope.
+//! Scalar arithmetic can allocate and run between polls. The work scope
+//! does not limit total bytes or the cost of the exponential subset table.
 
 use hyperreal::{Rational as HyperRational, Real, RealSign};
 
-use std::collections::TryReserveError;
-
 use crate::bivariate_arithmetic::zero_power_row;
+use crate::curve_resultant::{PolynomialProofError, checked_polynomial_proof};
 use crate::exact_factor::checked_binomial;
 use crate::integer_interpolation::{array_row, reserved_row};
+use crate::work_budget::check_work;
 
 /// Largest source degree admitted by the multiplication-matrix constructor.
 const MAX_QUOTIENT_RING_RATIONAL_IMAGE_DEGREE: usize = 12;
@@ -177,48 +183,52 @@ pub struct QuotientRingRationalMapMatrices {
 /// Check the denominator at the selected root before using its image.
 ///
 /// `Ok(None)` declines an unsupported shape, a known zero leading
-/// coefficient or a failed division. `Err` means a matrix or reduction
-/// row could not be reserved. Storage for the scalars themselves is separate.
+/// coefficient or a failed division. [`PolynomialProofError`] distinguishes
+/// refused matrix or reduction storage from a stopped work scope.
+/// Each matrix holds degree² entries. Scratch space grows with the longer
+/// map row. A successful construction alone does not establish a finite image.
 pub fn quotient_ring_rational_map_matrices(
     source: &[Real],
     numerator: &[Real],
     denominator: &[Real],
-) -> Result<Option<QuotientRingRationalMapMatrices>, TryReserveError> {
-    let Some((leading, lower)) = source.split_last() else {
-        return Ok(None);
-    };
-    let degree = lower.len();
-    if !(1..=MAX_QUOTIENT_RING_RATIONAL_IMAGE_DEGREE).contains(&degree)
-        || numerator.is_empty()
-        || denominator.is_empty()
-    {
-        return Ok(None);
-    }
-    let facts = leading.structural_facts();
-    if facts.sign == Some(RealSign::Zero) {
-        return Ok(None);
-    }
-    let Ok(inverse) = (!facts.exact_rational)
-        .then(|| leading.inverse_ref())
-        .transpose()
-    else {
-        return Ok(None);
-    };
-    let Some(numerator) =
-        quotient_multiplication_matrix(lower, leading, numerator, inverse.as_ref())?
-    else {
-        return Ok(None);
-    };
-    let Some(denominator) =
-        quotient_multiplication_matrix(lower, leading, denominator, inverse.as_ref())?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(QuotientRingRationalMapMatrices {
-        degree,
-        numerator,
-        denominator,
-    }))
+) -> Result<Option<QuotientRingRationalMapMatrices>, PolynomialProofError> {
+    checked_polynomial_proof(|| {
+        let Some((leading, lower)) = source.split_last() else {
+            return Ok(None);
+        };
+        let degree = lower.len();
+        if !(1..=MAX_QUOTIENT_RING_RATIONAL_IMAGE_DEGREE).contains(&degree)
+            || numerator.is_empty()
+            || denominator.is_empty()
+        {
+            return Ok(None);
+        }
+        let facts = leading.structural_facts();
+        if facts.sign == Some(RealSign::Zero) {
+            return Ok(None);
+        }
+        let Ok(inverse) = (!facts.exact_rational)
+            .then(|| leading.inverse_ref())
+            .transpose()
+        else {
+            return Ok(None);
+        };
+        let Some(numerator) =
+            quotient_multiplication_matrix(lower, leading, numerator, inverse.as_ref())?
+        else {
+            return Ok(None);
+        };
+        let Some(denominator) =
+            quotient_multiplication_matrix(lower, leading, denominator, inverse.as_ref())?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(QuotientRingRationalMapMatrices {
+            degree,
+            numerator,
+            denominator,
+        }))
+    })
 }
 
 /// Reduce x^j times the relation for each column of the row-major matrix.
@@ -230,14 +240,16 @@ fn quotient_multiplication_matrix(
     leading: &Real,
     relation: &[Real],
     inverse_leading: Option<&Real>,
-) -> Result<Option<Vec<Real>>, TryReserveError> {
+) -> Result<Option<Vec<Real>>, PolynomialProofError> {
     let degree = lower.len();
     let mut matrix = zero_power_row(degree * degree)?;
     let mut remainder = reserved_row(relation.len() + (degree - 1))?;
     for column in 0..degree {
+        check_work()?;
         remainder.resize(relation.len() + column, Real::zero());
         remainder[column..].clone_from_slice(relation);
         while remainder.len() > degree {
+            check_work()?;
             let coefficient = remainder.pop().expect("power above the source degree");
             let shift = remainder.len() - degree;
             let factor = if let Some(inverse) = inverse_leading {
@@ -266,94 +278,104 @@ fn quotient_multiplication_matrix(
 ///
 /// `Ok(None)` declines nonsquare data, a dimension too wide for a subset
 /// mask, unavailable enclosures or weights, undecided signs or a zero
-/// leading term. `Err` reports a refused collection, including a subset
-/// table too large to address. The table has 2^degree slots. The precision
-/// controls scalar enclosure width, with no total memory or work guarantee.
+/// leading term. In particular a constant segment cannot give a full-degree
+/// certificate for positive degree. Reversing the segment reverses control
+/// order and changes the leading sign in odd degree.
+///
+/// [`PolynomialProofError`] preserves a stopped scope or a refused
+/// collection, including an unaddressable subset table. The table has
+/// 2^degree slots. Precision controls scalar enclosures only.
 pub fn determinant_local_bernstein_signs_from_enclosures(
     matrices: &QuotientRingRationalMapMatrices,
     lower: &HyperRational,
     upper: &HyperRational,
     precision: i32,
-) -> Result<Option<(Vec<RealSign>, RealSign)>, TryReserveError> {
-    let degree = matrices.degree;
-    if degree >= usize::BITS as usize
-        || matrices.numerator.len() != degree * degree
-        || matrices.denominator.len() != degree * degree
-    {
-        return Ok(None);
-    }
-    let enclose = |entries: &[Real]| {
-        let mut row = reserved_row(entries.len())?;
-        for value in entries {
-            let Some([lower, upper]) = value.certified_rational_interval(precision) else {
-                return Ok::<_, TryReserveError>(None);
-            };
-            row.push(CertifiedRationalInterval { lower, upper });
+) -> Result<Option<(Vec<RealSign>, RealSign)>, PolynomialProofError> {
+    checked_polynomial_proof(|| {
+        let degree = matrices.degree;
+        if degree >= usize::BITS as usize
+            || matrices.numerator.len() != degree * degree
+            || matrices.denominator.len() != degree * degree
+        {
+            return Ok(None);
         }
-        Ok(Some(row))
-    };
-    let Some(mut constants) = enclose(&matrices.numerator)? else {
-        return Ok(None);
-    };
-    let Some(mut linear) = enclose(&matrices.denominator)? else {
-        return Ok(None);
-    };
-    let span = upper - lower;
-    for (constant, denominator) in constants.iter_mut().zip(&linear) {
-        *constant = constant.subtract(&denominator.multiply_scalar(lower));
-    }
-    for coefficient in &mut linear {
-        *coefficient = coefficient.multiply_scalar(&span);
-    }
-
-    let state_count = 1_usize << degree;
-    let mut partials = reserved_row(state_count)?;
-    partials.resize_with(state_count, || None);
-    partials[0] = Some(array_row([CertifiedRationalInterval::point(
-        HyperRational::one(),
-    )])?);
-    for mask in 0..state_count {
-        let row = mask.count_ones() as usize;
-        if row == matrices.degree {
-            continue;
-        }
-        let Some(partial) = partials[mask].take() else {
-            continue;
+        let enclose = |entries: &[Real]| {
+            let mut row = reserved_row(entries.len())?;
+            for value in entries {
+                check_work()?;
+                let Some([lower, upper]) = value.certified_rational_interval(precision) else {
+                    return Ok::<_, PolynomialProofError>(None);
+                };
+                row.push(CertifiedRationalInterval { lower, upper });
+            }
+            Ok(Some(row))
         };
-        for column in 0..matrices.degree {
-            let column_bit = 1_usize << column;
-            if mask & column_bit != 0 {
+        let Some(mut constants) = enclose(&matrices.numerator)? else {
+            return Ok(None);
+        };
+        let Some(mut linear) = enclose(&matrices.denominator)? else {
+            return Ok(None);
+        };
+        let span = upper - lower;
+        for (constant, denominator) in constants.iter_mut().zip(&linear) {
+            *constant = constant.subtract(&denominator.multiply_scalar(lower));
+        }
+        for coefficient in &mut linear {
+            *coefficient = coefficient.multiply_scalar(&span);
+        }
+
+        check_work()?;
+        let state_count = 1_usize << degree;
+        let mut partials = reserved_row(state_count)?;
+        partials.resize_with(state_count, || None);
+        partials[0] = Some(array_row([CertifiedRationalInterval::point(
+            HyperRational::one(),
+        )])?);
+        for mask in 0..state_count {
+            check_work()?;
+            let row = mask.count_ones() as usize;
+            if row == matrices.degree {
                 continue;
             }
-            let entry_index = row * matrices.degree + column;
-            let negative = (mask >> (column + 1)).count_ones() % 2 != 0;
-            let slot = &mut partials[mask | column_bit];
-            let next = if let Some(next) = slot {
-                next
-            } else {
-                let mut coefficients = reserved_row(partial.len() + 1)?;
-                coefficients.resize(partial.len() + 1, CertifiedRationalInterval::zero());
-                slot.insert(coefficients)
+            let Some(partial) = partials[mask].take() else {
+                continue;
             };
-            for (power, coefficient) in partial.iter().enumerate() {
-                let constant = coefficient.multiply(&constants[entry_index]);
-                let linear = coefficient.multiply(&linear[entry_index]);
-                if negative {
-                    next[power].subtract_assign(&constant);
-                    next[power + 1].add_assign(&linear);
+            for column in 0..matrices.degree {
+                let column_bit = 1_usize << column;
+                if mask & column_bit != 0 {
+                    continue;
+                }
+                let entry_index = row * matrices.degree + column;
+                let negative = (mask >> (column + 1)).count_ones() % 2 != 0;
+                let slot = &mut partials[mask | column_bit];
+                let next = if let Some(next) = slot {
+                    next
                 } else {
-                    next[power].add_assign(&constant);
-                    next[power + 1].subtract_assign(&linear);
+                    let mut coefficients = reserved_row(partial.len() + 1)?;
+                    coefficients.resize(partial.len() + 1, CertifiedRationalInterval::zero());
+                    slot.insert(coefficients)
+                };
+                for (power, coefficient) in partial.iter().enumerate() {
+                    let constant = coefficient.multiply(&constants[entry_index]);
+                    let linear = coefficient.multiply(&linear[entry_index]);
+                    if negative {
+                        next[power].subtract_assign(&constant);
+                        next[power + 1].add_assign(&linear);
+                    } else {
+                        next[power].add_assign(&constant);
+                        next[power + 1].subtract_assign(&linear);
+                    }
                 }
             }
         }
-    }
-    let power = partials
-        .pop()
-        .flatten()
-        .expect("every column subset is reachable");
-    let mut signs = reserved_row(degree + 1)?;
-    Ok(bernstein_signs(&power, degree, &mut signs).map(|leading| (signs, leading)))
+        let power = partials
+            .pop()
+            .flatten()
+            .expect("every column subset is reachable");
+        check_work()?;
+        let mut signs = reserved_row(degree + 1)?;
+        Ok(bernstein_signs(&power, degree, &mut signs).map(|leading| (signs, leading)))
+    })
 }
 
 /// Convert the complete localized power row to control signs using
@@ -436,14 +458,14 @@ mod tests {
             numerator: vec![Real::one(); degree * degree],
             denominator: vec![Real::one(); degree * degree],
         };
-        assert!(
+        assert_eq!(
             determinant_local_bernstein_signs_from_enclosures(
                 &matrices,
                 &HyperRational::zero(),
                 &HyperRational::one(),
                 -16,
-            )
-            .is_err()
+            ),
+            Err(PolynomialProofError::StorageUnavailable)
         );
     }
 

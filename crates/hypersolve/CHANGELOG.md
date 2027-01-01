@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve the first work denial in quotient matrices and local
+  Bernstein proofs. See the [migration notes](../../docs/MIGRATIONS.md#quotient-matrix-proofs-and-scoped-chart-images-2027-01-01)
+  for both changed result types.
+
 - Reject duplicate symbols in square Krawczyk proofs. Mixed affine
   and quadratic rows could otherwise certify incompatible equations.
   Report refused box and system tables. See the
