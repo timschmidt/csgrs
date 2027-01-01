@@ -22,6 +22,13 @@ done
 for name in algebraic_fiber_even_multiplicity algebraic_common_fiber_degree_drop; do
     grep -Eq "^${name}: .*, root=1; refinement=[0-9]+$" output
 done
+# Each normalized line has two numerator slots. The implicit quadratics
+# retain five and seven coefficients, including internal zeros.
+grep -Eq '^algebraic_image_policy_zero_content: .*, coefficient=2$' output
+grep -Eq '^rational_quadratic_common_fiber_two_components: .*, component=4$' output
+grep -Eq '^implicit_quadratic_common_fiber: .*, component=5$' output
+grep -Eq '^implicit_quadratic_high_cofactor: .*, component=7$' output
+grep -Eq '^rational_repeated_cubic_common_fiber_three_components: .*, component=6$' output
 cmp expected "$report"
 HYPERSOLVE_SKIP_BENCHMARK_REPORTS=1 "$binary" --bench > output
 cmp expected "$report"

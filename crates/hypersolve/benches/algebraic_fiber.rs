@@ -6,14 +6,17 @@ use std::hint::black_box;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+#[path = "support/fiber_checks.rs"]
+mod fiber_checks;
+
+use fiber_checks::{checked_count, checked_image, checked_line, checked_quadratic};
 use hyperreal::Real;
+use hypersolve::bivariate_arithmetic::bivariate_multiply;
 use hypersolve::{
-    AlgebraicFiberPolynomialImageProjectionConfig, AlgebraicFiberPolynomialImageProjectionStatus,
-    AlgebraicFiberRootCountReport, AlgebraicFiberRootCountStatus, AlgebraicRootRepresentation,
+    AlgebraicFiberPolynomialImageProjectionConfig, AlgebraicRootRepresentation,
     AlgebraicRootValidationReport, AlgebraicRootValidationStatus, BivariatePolynomial,
-    BivariatePolynomialComponentStatus, CurveIntersectionResultantConfig, CurveResultantParameter,
-    IsolatedRootInterval, PredicateCertainty, PredicatePolicy, SymbolId,
-    count_bivariate_common_fiber_roots_at_algebraic_parameter,
+    CurveIntersectionResultantConfig, CurveResultantParameter, IsolatedRootInterval,
+    PredicatePolicy, SymbolId, count_bivariate_common_fiber_roots_at_algebraic_parameter,
     count_bivariate_fiber_roots_at_algebraic_parameter,
     count_bivariate_fiber_roots_at_algebraic_parameter_intervals,
     parameter_component_bivariate_polynomial_system, project_algebraic_fiber_polynomial_image,
@@ -63,7 +66,7 @@ fn record_timing(
 fn write_timing_report(rows: &[TimingRow]) {
     let mut report = String::from(
         "# Hypersolve Algebraic Fiber Benchmarks\n\n\
-Generated automatically by `cargo bench --bench algebraic_fiber`. Each row includes its validation work under the strict policy. Root counts are checked per interval. The `component` checksum sums numerator coefficient counts for rational factors and stored coefficient counts for implicit factors. Set `HYPERSOLVE_FIBER_BENCH_ITERATIONS` to a positive 32-bit unsigned integer to override the default of 1000. Test runs and `HYPERSOLVE_SKIP_BENCHMARK_REPORTS` suppress report publication.\n\n\
+Generated automatically by `cargo bench --bench algebraic_fiber`. Each row includes its validation work under the strict policy. Each interval has an expected root count. The primitive image must agree locally and globally. Each extracted factor must match a planted support and reconstruct both input equations with its reported quotients. The `component` checksum sums numerator coefficient counts for rational factors and stored coefficient counts for implicit factors. Set `HYPERSOLVE_FIBER_BENCH_ITERATIONS` to a positive 32-bit unsigned integer to override the default of 1000. Test runs and `HYPERSOLVE_SKIP_BENCHMARK_REPORTS` suppress report publication.\n\n\
 | Benchmark | Iterations | Total | Mean per iteration | Validation checksum |\n\
 | --- | ---: | ---: | ---: | --- |\n",
     );
@@ -108,49 +111,8 @@ fn q(numerator: i64, denominator: i64) -> Real {
     (r(numerator) / r(denominator)).expect("nonzero benchmark denominator")
 }
 
-/// Convolve coefficient rows in both variables to plant known factors in the test
-/// systems. Both fixture polynomials have a nonempty row and column extent.
-fn multiply_bivariate(
-    first: &BivariatePolynomial,
-    second: &BivariatePolynomial,
-) -> BivariatePolynomial {
-    let first_columns = first.coefficients.iter().map(Vec::len).max().unwrap_or(0);
-    let second_columns = second.coefficients.iter().map(Vec::len).max().unwrap_or(0);
-    let mut coefficients = vec![
-        vec![Real::zero(); first_columns + second_columns - 1];
-        first.coefficients.len() + second.coefficients.len() - 1
-    ];
-    for (first_power, first_row) in first.coefficients.iter().enumerate() {
-        for (second_power, second_row) in second.coefficients.iter().enumerate() {
-            for (first_column, first_coefficient) in first_row.iter().enumerate() {
-                for (second_column, second_coefficient) in second_row.iter().enumerate() {
-                    coefficients[first_power + second_power][first_column + second_column] +=
-                        first_coefficient * second_coefficient;
-                }
-            }
-        }
-    }
-    BivariatePolynomial::new(coefficients)
-}
-
-/// Require the distinct count for this particular open interval before
-/// adding it to the timing checksum. A missing count cannot certify zero.
-/// Use wide totals even when the benchmark runs on a 32-bit target.
-fn checked_count(report: &AlgebraicFiberRootCountReport, expected: usize) -> u64 {
-    assert_eq!(report.status, AlgebraicFiberRootCountStatus::Counted);
-    assert_ne!(report.certainty, PredicateCertainty::Approximate);
-    let count = report
-        .distinct_root_count
-        .expect("counted fiber has a root count");
-    assert_eq!(
-        count, expected,
-        "wrong distinct count for the fiber interval"
-    );
-    count as u64
-}
-
 /// Exercise the positive root of `2t³ − 1`, compare individual and batched counts,
-/// and check projection and factor-removal outcomes. An absent or unparsable
+/// and verify the image relation, planted supports and both residual equations. An absent or unparsable
 /// iteration count selects 1000. Zero cannot produce a mean and returns an error.
 fn main() -> Result<(), &'static str> {
     let iterations = std::env::var("HYPERSOLVE_FIBER_BENCH_ITERATIONS")
@@ -198,7 +160,7 @@ fn main() -> Result<(), &'static str> {
             black_box(&upper),
             PredicatePolicy::STRICT,
         );
-        root_count += black_box(checked_count(&report, 1));
+        root_count += black_box(checked_count(&report, 1)?);
         refinement_steps += black_box(report.retained_refinement_steps as u64);
     }
     let elapsed = started.elapsed();
@@ -241,7 +203,7 @@ fn main() -> Result<(), &'static str> {
                 black_box(upper),
                 PredicatePolicy::STRICT,
             );
-            independent_checksum += black_box(checked_count(&report, expected));
+            independent_checksum += black_box(checked_count(&report, expected)?);
         }
     }
     let elapsed = started.elapsed();
@@ -266,7 +228,7 @@ fn main() -> Result<(), &'static str> {
         .map_err(|_| "could not reserve fiber count batch")?;
         assert_eq!(reports.len(), batch_intervals.len());
         for (report, expected) in reports.into_iter().zip(expected_counts) {
-            batch_checksum += black_box(checked_count(&report, expected));
+            batch_checksum += black_box(checked_count(&report, expected)?);
         }
     }
     let elapsed = started.elapsed();
@@ -306,7 +268,7 @@ fn main() -> Result<(), &'static str> {
             black_box(&upper),
             PredicatePolicy::STRICT,
         );
-        common_root_count += black_box(checked_count(&report, 1));
+        common_root_count += black_box(checked_count(&report, 1)?);
         common_refinement_steps += black_box(report.retained_refinement_steps as u64);
     }
     let elapsed = started.elapsed();
@@ -345,12 +307,7 @@ fn main() -> Result<(), &'static str> {
             image_config,
             PredicatePolicy::STRICT,
         );
-        assert_eq!(
-            report.status,
-            AlgebraicFiberPolynomialImageProjectionStatus::Constructed
-        );
-        assert_eq!(report.coefficients, vec![Real::one(), Real::one()]);
-        image_checksum += black_box(report.coefficients.len() as u64);
+        image_checksum += black_box(checked_image(&report)?);
     }
     let elapsed = started.elapsed();
     record_timing(
@@ -363,12 +320,12 @@ fn main() -> Result<(), &'static str> {
 
     let first_component = BivariatePolynomial::new(vec![vec![r(0), r(1)], vec![r(-1)]]);
     let second_component = BivariatePolynomial::new(vec![vec![r(-1), r(1)], vec![r(1)]]);
-    let common = multiply_bivariate(&first_component, &second_component);
-    let first = multiply_bivariate(
+    let common = bivariate_multiply(&first_component, &second_component);
+    let first = bivariate_multiply(
         &common,
         &BivariatePolynomial::new(vec![vec![r(1), r(1)], vec![r(1)]]),
     );
-    let second = multiply_bivariate(
+    let second = bivariate_multiply(
         &common,
         &BivariatePolynomial::new(vec![vec![r(2), r(1)], vec![r(-1)]]),
     );
@@ -385,10 +342,7 @@ fn main() -> Result<(), &'static str> {
             CurveResultantParameter::First,
             config,
         );
-        assert_eq!(
-            first_report.status,
-            BivariatePolynomialComponentStatus::Rational
-        );
+        component_checksum += black_box(checked_line(&first_report, [&first, &second])?);
         let reduced = first_report
             .reduced_equations
             .as_ref()
@@ -399,14 +353,7 @@ fn main() -> Result<(), &'static str> {
             CurveResultantParameter::First,
             config,
         );
-        assert_eq!(
-            second_report.status,
-            BivariatePolynomialComponentStatus::Rational
-        );
-        component_checksum += black_box(
-            (first_report.numerator_coefficients.len() + second_report.numerator_coefficients.len())
-                as u64,
-        );
+        component_checksum += black_box(checked_line(&second_report, [&reduced[0], &reduced[1]])?);
     }
     let elapsed = started.elapsed();
     record_timing(
@@ -419,11 +366,11 @@ fn main() -> Result<(), &'static str> {
 
     let implicit_component =
         BivariatePolynomial::new(vec![vec![r(-1), r(0), r(1)], vec![r(0), r(-1)]]);
-    let first = multiply_bivariate(
+    let first = bivariate_multiply(
         &implicit_component,
         &BivariatePolynomial::new(vec![vec![r(1), r(1)], vec![r(1)]]),
     );
-    let second = multiply_bivariate(
+    let second = bivariate_multiply(
         &implicit_component,
         &BivariatePolynomial::new(vec![vec![r(2), r(2)], vec![r(-1)]]),
     );
@@ -436,17 +383,12 @@ fn main() -> Result<(), &'static str> {
             CurveResultantParameter::First,
             config,
         );
-        assert_eq!(report.status, BivariatePolynomialComponentStatus::Implicit);
-        component_checksum += black_box(
-            report
-                .implicit_component
-                .as_ref()
-                .expect("the irreducible quadratic remains explicit")
-                .coefficients
-                .iter()
-                .map(Vec::len)
-                .sum::<usize>() as u64,
-        );
+        component_checksum += black_box(checked_quadratic(
+            &report,
+            CurveResultantParameter::First,
+            &implicit_component,
+            [&first, &second],
+        )?);
     }
     let elapsed = started.elapsed();
     record_timing(
@@ -462,7 +404,7 @@ fn main() -> Result<(), &'static str> {
         vec![r(6), r(-3)],
         vec![r(6), r(-3)],
     ]);
-    let first = multiply_bivariate(
+    let first = bivariate_multiply(
         &implicit_component,
         &BivariatePolynomial::new(vec![
             vec![r(1), r(0), r(0), r(0), r(1)],
@@ -473,7 +415,7 @@ fn main() -> Result<(), &'static str> {
             vec![r(1)],
         ]),
     );
-    let second = multiply_bivariate(
+    let second = bivariate_multiply(
         &implicit_component,
         &BivariatePolynomial::new(vec![
             vec![
@@ -510,17 +452,12 @@ fn main() -> Result<(), &'static str> {
             CurveResultantParameter::Second,
             config,
         );
-        assert_eq!(report.status, BivariatePolynomialComponentStatus::Implicit);
-        component_checksum += black_box(
-            report
-                .implicit_component
-                .as_ref()
-                .expect("the high-cofactor component remains explicit")
-                .coefficients
-                .iter()
-                .map(Vec::len)
-                .sum::<usize>() as u64,
-        );
+        component_checksum += black_box(checked_quadratic(
+            &report,
+            CurveResultantParameter::Second,
+            &implicit_component,
+            [&first, &second],
+        )?);
     }
     let elapsed = started.elapsed();
     record_timing(
@@ -533,15 +470,15 @@ fn main() -> Result<(), &'static str> {
 
     let repeated_component = BivariatePolynomial::new(vec![vec![r(0), r(1)], vec![r(-1)]]);
     let distinct_component = BivariatePolynomial::new(vec![vec![r(-1), r(1)], vec![r(1)]]);
-    let repeated_common = multiply_bivariate(
-        &multiply_bivariate(&repeated_component, &repeated_component),
+    let repeated_common = bivariate_multiply(
+        &bivariate_multiply(&repeated_component, &repeated_component),
         &distinct_component,
     );
-    let first = multiply_bivariate(
+    let first = bivariate_multiply(
         &repeated_common,
         &BivariatePolynomial::new(vec![vec![r(1), r(1)], vec![r(1)]]),
     );
-    let second = multiply_bivariate(
+    let second = bivariate_multiply(
         &repeated_common,
         &BivariatePolynomial::new(vec![vec![r(2), r(1)], vec![r(-1)]]),
     );
@@ -556,8 +493,7 @@ fn main() -> Result<(), &'static str> {
                 CurveResultantParameter::First,
                 config,
             );
-            assert_eq!(report.status, BivariatePolynomialComponentStatus::Rational);
-            component_checksum += black_box(report.numerator_coefficients.len() as u64);
+            component_checksum += black_box(checked_line(&report, [&residual[0], &residual[1]])?);
             residual = report
                 .reduced_equations
                 .expect("each cubic factor retains its exact residual");

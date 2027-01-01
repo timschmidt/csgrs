@@ -29448,3 +29448,60 @@ digest `8472e85f83c39a103e113379d346a9fbbac31ee36b64187e1363a1d0d5324475`).
 - Whole-file SHA-256 `crates/hypersolve/tests/dense_proposal_steps.rs` `d19640ba43146f7cab5bbdf57825d2251af7d1f5b44f3b984041726a0fe5bd57`
 - Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_quadratic_seed.rs` `2f4013965065fe140d3c2765628ed757fa7d0d08a0a2fcc8ee4980da4a0cc987`
 - Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_substitution_seed.rs` `9b14c9b79c3d95c1330fb0f32bc55eeb9fbbb2134009e21eb79475e09510cabe`
+
+## Algebraic fiber benchmark evidence (1 January 2027)
+
+Read the [timing driver](../../crates/hypersolve/benches/algebraic_fiber.rs),
+[report checks](../../crates/hypersolve/benches/support/fiber_checks.rs),
+[negative controls](../../crates/hypersolve/tests/fiber_benchmarks.rs) and
+[common fiber tests](../../crates/hypersolve/tests/algebraic_common_fiber_scales.rs)
+in full. P6, P9, P19, P30 and P35–P37 apply to the identities and
+certainty evidence consumed before publishing each row.
+
+On `d4ea349a5`, the driver and shell test accepted an approximate image
+with a missing local relation, corrupt numerators and implicit coefficients,
+missing quotients, empty denominators and a wrong axis. All nine checksums
+still matched. The new checks require the primitive relation `1 + z` locally
+and globally. For the rational factors they admit either `y = x` or
+`y = 1 − x` with a nonzero constant denominator. For each implicit quadratic
+they compare all coefficients using the nonzero mixed term as a common
+pivot. Multiplying every factor by both residuals recovers the two inputs
+at that step, including the last removal of a repeated line. Eight separate
+fault injections into a release build now stop publication and preserve
+the prior file. These fixed polynomial checks leave real branch selection
+and topology to the geometric consumer.
+
+The [historical table](../../crates/hypersolve/algebraic_fiber_benchmarks.md)
+remains dated by its validation scope. Six alternating pairs of release
+processes on CPU 17 ran 1,000 iterations per row without a separate warmup.
+All 108 rows matched the historical totals. Including the new checks, median
+microseconds per iteration changed from 351.54 to 365.40 for two lines,
+193.43 to 199.66 for one implicit quadratic, 509.61 to 531.33 with high
+cofactors and 712.79 to 744.18 for the repeated cubic. The parent cubic
+sample reached 1,097.69. Other checks ran concurrently. The development
+binary grew from 4,749,776 to 4,752,840 bytes. This measures different
+validation work and establishes no solver performance change.
+
+Reused bivariate multiplication and axis exchange. For the negatively
+scaled quintic the transposed grids, counts and exact certainty matched
+the parent for both equation orders, with the same 24,718 dispatch events
+and 276 predicate events across both counts.
+
+The two feature configurations passed 469 focused tests in total, all
+nine benchmark rows, Clippy and private library documentation. The
+[executable test](../../crates/hypersolve/scripts/test-algebraic-fiber-bench.sh)
+also checked suppression, zero iterations and a short write. Rendered the
+benchmark and both integration harnesses with hidden items, checked 47
+pages and verified documentation on all 18 expanded tests. Formatting,
+release lockfiles and 1,299 local declarations passed. The source inventory
+resolved 2,069 module declarations and four README inclusions separately.
+
+Local evidence branch `rustdoc-fiber-20270101` at
+`ddd7c61435efca48239237b91e4bc36a886d1b84` retains
+`docs/evidence/2027-01-01-fiber` (60 files, 142,269 bytes,
+digest `72e0f05925a3e44e5e4ebf0837a2349be09ee786bf38f239a13308415c7f3f5c`).
+
+- Whole-file SHA-256 `crates/hypersolve/benches/algebraic_fiber.rs` `884fde78556b3db84cdfe4c8e58582f48248a562e8bd6a0ab9aacb820817d1c5`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/fiber_checks.rs` `d64706594650f3b898dbf8ef5f7dcf56012d7c257d9d7d7a5df506e2afecba77`
+- Whole-file SHA-256 `crates/hypersolve/tests/fiber_benchmarks.rs` `508e8171bc12741776e707a2b99b503cd69e6696883bfde4fdb5854f2f68ace2`
+- Whole-file SHA-256 `crates/hypersolve/tests/algebraic_common_fiber_scales.rs` `c1968d28f83fbfad1e9df9b37618d3444586254c95adfb0112692de8a7f1c869`

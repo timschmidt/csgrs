@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,938 Rust files match explicit versions and 1,809
+At this checkpoint 1,942 Rust files match explicit versions and 1,807
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66961,6 +66961,10 @@ evidence.
 The [proposal review](rustdoc-audit.part-6.md#proposal-preprocessing-evidence-1-january-2027)
 covers failed discovery and seed passes, substitution graph evidence,
 and empty quadratic root sets.
+The [fiber benchmark review](rustdoc-audit.part-6.md#algebraic-fiber-benchmark-evidence-1-january-2027)
+covers the common fiber scale tests, projected images, factor identities
+and residual equations. Review the remaining local field and projection
+implementation alongside its algebraic fiber tests.
 Continue with the remaining sketch module, smoke tests, storage harness
 and certification driver.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)

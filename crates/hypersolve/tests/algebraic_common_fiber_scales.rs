@@ -1,4 +1,6 @@
-//! Nonzero algebraic equation scales preserve a selected common fiber.
+//! Check a selected common ordinate under exact equation scaling and
+//! perturbation. Revalidate root ownership when entering a field, projecting
+//! or reflecting a selection, even when the supplied status says it is valid.
 
 use hyperlimit::{Certainty, PredicatePolicy};
 use hyperreal::Real;
@@ -21,7 +23,9 @@ fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
-/// Select the quintic abscissa in (3/5, 7/10] shared by the parabola and the quintic on its negative sheet.
+/// Select the abscissa shared by the parabola and quintic in (3/5, 7/10].
+/// Substitution gives y = (x − 5)/(x² + 5), so the common ordinate is negative.
+/// The eliminant changes sign and has positive derivative throughout this interval.
 fn retained_root() -> AlgebraicRootRepresentation {
     // Eliminating y from y^2=x and y^5+5y+5=x gives this equation.
     // Its unique root in (3/5,7/10) has the negative common ordinate.
@@ -163,24 +167,20 @@ fn common_fiber_count_keeps_nearby_distinct_composed_equations() {
 /// Exchange the coordinate axes and equation order after applying a negative equation scale.
 #[test]
 fn common_fiber_count_keeps_signed_scales_and_transposed_parameters() {
-    use hypersolve::bivariate_arithmetic::bivariate_scale;
+    use hypersolve::bivariate_arithmetic::{bivariate_scale, bivariate_swap_parameters};
     let f = bivariate_scale(composed_scaled_quintic(Real::zero()), &(-3).into());
     let g = BivariatePolynomial::new(vec![vec![0.into(), 0.into(), 1.into()], vec![(-1).into()]]);
-    let transpose = |p: &BivariatePolynomial| {
-        let width = p.coefficients.iter().map(Vec::len).max().unwrap_or(0);
-        BivariatePolynomial::new(
-            (0..width)
-                .map(|j| {
-                    p.coefficients
-                        .iter()
-                        .map(|row| row.get(j).cloned().unwrap_or_else(Real::zero))
-                        .collect()
-                })
-                .collect(),
-        )
-    };
-    let f = transpose(&f);
-    let g = transpose(&g);
+    let f = bivariate_swap_parameters(&f).unwrap();
+    let g = bivariate_swap_parameters(&g).unwrap();
+    // The exchanged parabola is x² − y. Swapping must pad its ragged rows.
+    assert_eq!(
+        g.coefficients,
+        [
+            vec![Real::zero(), -Real::one()],
+            vec![Real::zero(), Real::zero()],
+            vec![Real::one(), Real::zero()],
+        ]
+    );
     for (first, second) in [(&f, &g), (&g, &f)] {
         let report = count_bivariate_common_fiber_roots_at_algebraic_parameter(
             first,

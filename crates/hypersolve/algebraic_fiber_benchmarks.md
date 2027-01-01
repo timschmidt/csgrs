@@ -1,15 +1,23 @@
 # Hypersolve Algebraic Fiber Benchmarks
 
-These historical timings predate the per-interval root checks. The
-`root` values sum the reported distinct counts across iterations
+These historical timings predate the per-interval root checks and
+the image and component checks below. The `root` values sum the
+reported distinct counts across iterations
 and intervals. The two eight-interval totals alone cannot show whether
 the right intervals contained the root. The `component` values count
 numerator coefficients of rational factors or stored coefficients of
 implicit factors.
 
 Run `cargo bench -p hypersolve --bench algebraic_fiber` to replace the
-table. The updated driver checks each count before including it in the
-total. Set `HYPERSOLVE_FIBER_BENCH_ITERATIONS` to a positive 32-bit
+table. The driver times the checks along with each operation. It checks
+every interval count and requires the certified image `1 + z` both
+locally and globally. It verifies each planted line or implicit quadratic
+up to a nonzero scale, then multiplies it by each reported quotient to
+recover both source equations before continuing with the residual pair.
+These checks cover polynomial identities. Selecting real branches and
+trimming them to a geometric domain require separate evidence.
+
+Set `HYPERSOLVE_FIBER_BENCH_ITERATIONS` to a positive 32-bit
 unsigned integer to override the default of 1000. Test runs and the
 presence of `HYPERSOLVE_SKIP_BENCHMARK_REPORTS` suppress publication.
 
