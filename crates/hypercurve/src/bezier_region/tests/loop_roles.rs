@@ -92,9 +92,12 @@ fn detached_role_storage() {
 /// preserves the distinct authored rules and the explicit orientation.
 #[test]
 fn authored_role_storage() {
+    // The analytic fixture also needs three-slot reservations.
+    // Arm the fault only after all three source loops have been validated.
+    let loops = disjoint_three(&CurveContext::STRICT);
     let make = || {
         CurveRegion2::try_new_with_loop_topology(
-            disjoint_three(&CurveContext::STRICT),
+            loops.clone(),
             vec![Material; 3],
             vec![FillRule::NonZero, FillRule::EvenOdd, FillRule::NonZero],
             vec![CurveBoundaryInteriorSide2::Left; 3],
@@ -105,6 +108,13 @@ fn authored_role_storage() {
             with_refused_workspace(3, skip, make).unwrap_err(),
             CurveError::StorageUnavailable
         );
+    }
+    for refused in [
+        interrupt_owner::<[CurveRegionLoopRole], _>(0, None, make),
+        interrupt_owner::<[FillRule], _>(0, None, make),
+        interrupt_owner::<[bool], _>(0, None, make),
+    ] {
+        assert_eq!(refused.unwrap_err(), CurveError::StorageUnavailable);
     }
     let raw = make().unwrap();
     assert_eq!(

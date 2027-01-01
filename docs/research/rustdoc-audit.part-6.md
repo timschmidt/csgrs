@@ -31364,3 +31364,115 @@ digest `495b8adb8835252e14f6631cfcad294ec8b4165cd1723e9725a8832a9b268a2e`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/query_bounds.rs` `c1bb730a502f304d291cfc0220179edb7329588f6e72543b9305111588bfed20`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_region/point_ray.rs` `8ddf9dfd80203555613b43a47308542dd0442e26e5a8a6dde76b71142f6d1a91`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_region/ray_filter_tests.rs` `5ef03cdc39b053a94004dc7cc987873b2fb4fd859e2d06e1c2f1a39714113135`
+
+## Region query bounds and native loop storage (1 January 2027)
+
+Hypercurve owns the conversion of a region into materialized Bézier
+loops and the optional boxes used during containment and ray
+classification. Under P4, P6, P8–P11, P15, P18–P20 and P35–P37 a
+retained fragment can rule out that representation. A temporary
+resource failure cannot decide that fact, the loop role or membership.
+
+At `7c90d9766` the native loop table, span rows and three shared
+slices had no fallible allocation path. Six of seven new probes
+missed their reservation. The fragment row already used a checked
+reserve outside the probe and the native box row already passed.
+The conversion now reserves each row through the storage layer and
+publishes a shared slice only after completing it. Both nesting and
+point queries propagate interruption. A later refusal of box storage
+leaves the complete native view usable.
+
+Under both policies the regressions refuse each row and slice and
+cancel at allocation. They distinguish storage failure from a
+cancellation receipt. Retry checks the square's exact extrema, four
+fragment boxes, inside, boundary and outside results, and reuse by a
+clone. A retained rational trim with a closing chord can cache
+structural absence only during live work. For two counterclockwise
+squares, refusing the second span row and then the box slice leaves
+the outer material and inner hole recoverable. The three-loop authored
+role test failed independently on the parent during analytic fixture
+construction. It now arms the same three faults after setup and also
+refuses each shared role, fill and side slice by type.
+
+Reviewed 16 complete file versions (5,724 lines). The query box
+implementation and tests replace two prior digests. The new reviews
+cover roles, filled sides, rational ray winding and incidence,
+qualified queries, contour admission, extrusion and planar images.
+The latter check directed edge uses, near-wall locations, holes,
+reversed profiles, retained chords and JSON validation followed by
+Boolean composition. In `bezier_region.rs` only conversion, cache and
+consumer sections were reviewed here. That file remains open.
+
+HyperBrep's planar image limit test used the full arch for archive
+checks and evaluated the selected endpoint only on the live trim.
+It now reloads the restricted planar image, compares its upper bound
+with the selected root of `2t³ − 1` in `[3/4, 7/8]` and checks
+coincidence with the full image at that root. The parameter and point
+remain selected. The extrusion inverse test now describes the returned
+coefficient of `(1, 0, 3)`. A unit coefficient there moves a point by
+a distance of √10.
+
+The [measured tradeoff](feature-tradeoffs.md#region-query-bounds-and-native-loop-storage-1-january-2027)
+includes cold construction, batch classification and warm reuse.
+The release probe compared the same Hypercurve sources as shipped
+here with the harness appended only to the disposable test build.
+Correlation summaries matched the parent in both series. Native and
+fragment bounds recorded 36 and 48 dispatch events. Cold batches
+recorded 536 under strict policy and 535 with approximation allowed.
+Warm batches recorded 503 under either policy. Both batches used 42
+predicate events, ten exact rational comparisons and 22 exact rational
+multiplications. No approximation was consumed. The two HyperBrep
+test files are outside this build.
+
+Validation on this revision included the following checks. The owner
+waived the full workflow matrix for this session.
+
+- Workspace formatting, the release lockfile test, native Hypercurve
+  Clippy and private documentation with warnings denied in both feature
+  configurations. Focused runs passed 44 tests, then 69 with all features,
+  67 without defaults and 81 in the instrumented release build. Node
+  ran 44 WASI tests without defaults and private WASI docs built.
+- Nightly Hypercurve public and private links passed on 603 and 4,212
+  pages with all features and 494 and 3,858 without defaults. Field
+  counts were 3,447 and 3,313. Derived methods passed in both views.
+  Expanded tests had documentation for 4,010 and 3,887 library tests
+  respectively, 233 tests across seven Hypercurve integration targets
+  and 52 across six HyperBrep targets with all features.
+- Of 107,854 parsed declarations, 105,758 had literal documentation.
+  The remaining 2,096 resolved to 2,092 inner module docs and four
+  README inclusions. All 1,296 block-local items and 115 integration
+  digests passed. These inventories and the 2,071 current file reviews
+  leave 1,717 whole-file versions open.
+- Release integration coverage included 117 Hypercurve cases with
+  all features and 94 without defaults. SVG replay ran only with all
+  features. The two promotion and admission targets used focused
+  filters. All 52 HyperBrep cases passed across face charts, extrusion,
+  retained and selected profiles and planar images. The isolated
+  endpoint test passed again. Clippy with warnings denied covered
+  the five HyperBrep targets in the profile and shared fixture check.
+
+These results establish retry for the exercised tables and input
+paths. They do not establish bounded total work or allocation safety
+for the rest of classification. No new CORE defect surfaced.
+
+Local evidence branch `rustdoc-bounds-20270101` at
+`695da7c0aaa2139ca247913393d894fdc295e2f6` retains
+`docs/evidence/2027-01-01-bounds` (86 files, 261,980 bytes,
+digest `d50fa04bc466bb12240a8eee94277629f3fba90e9c0193c74e41382b42791f3e`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/query_bounds.rs` `d4969901f5edab7bb94b7f083c222f1b85a7e41433d576b3c2ffb4fe0ca36a63`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/query_bounds.rs` `01275ec505db33c524d161153f9be77eeb02cfb62dc725df4034da38bc2ef5ac`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/loop_roles.rs` `5b6840f7a9de25c52067952a8ccb61b050bb06a61a53d544ba1d70af0598dd9a`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/filled_sides.rs` `230ecc7e96a2d74e83ced1f2db47dabffd8859728006d3881cc55bd5501d5b02`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/rational_winding.rs` `d1b4266680d0a09247bbaa68aae4f4fc47fe7bd36d559fcef40eb420c7bea6cd`
+- Whole-file SHA-256 `crates/hypercurve/tests/qualified_region_queries.rs` `e44f12890363c170aad332f29cc435b538c9368ab34699e9718e6c0696739042`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_contour.rs` `bdcb2cbf388fb09297ceeae78c8c0f60e4121c61148ab475f6c5e3f26e086d5b`
+- Whole-file SHA-256 `crates/hyperbrep/tests/region_extrusion.rs` `c9d73db9138d3d6f693885c6b4932423d47579e4c1f11dcaaf2fd77b589d92c7`
+- Whole-file SHA-256 `crates/hyperbrep/tests/retained_region_extrusion.rs` `da253a7fb6a7ecd92eab4c6d818fafc0539adbfcb1412ae085cb7f92b77ac9d9`
+- Whole-file SHA-256 `crates/hyperbrep/tests/selected_profiles.rs` `db7c04b9733da708fe09ef1df5a0d27e66fd4a03bc9e8e06c4bbf3e369a8c59a`
+- Whole-file SHA-256 `crates/hyperbrep/tests/selected_planar_images.rs` `d0c4f1ffaf7aca91288ec82564e198484ec85197afae5b899b41a25928e8c440`
+- Whole-file SHA-256 `crates/hyperbrep/tests/parallel_profile_extrusion.rs` `c073d7f20ed1c1f29f0d4dbc977df6a84ae049093a39ddf3a6f3a020a94e855f`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/selected_profile_source.rs` `5d14ddc0a03c1a8f9d537db3914c9e0a9765657831632f4f35bfc96b40100266`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/selected_profiles.rs` `b289ae66c3039e4b6a5cebe463dafef6ef4f7a4522664b632fbe7aa6c298d2e2`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/selected_planar_images.rs` `e7726ab861aaf370033df7f236ae57f75e4ee15fe21fb68dba327851a128f1cc`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/parallel_profile_extrusion.rs` `aa7894678f399c144d00e03e468d6f94c876ec5ec800d3763a03716d5bbe0fb9`

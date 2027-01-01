@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Report storage failure or cancellation while converting region
+  loops and building bounds for membership and nesting. Retry reuses
+  complete evidence and rebuilds any unfinished table.
+
 - Report storage refusal when retaining an offset chord or semicircle.
   Stop a bevel, chamfer or fillet when its tangent or line proof runs
   out of resources. Exact SVG replay checks work before accepting or

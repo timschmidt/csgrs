@@ -215,9 +215,9 @@ struct CurveRegionData2 {
     /// a certified all-left slice under their inherited topology policy.
     filled_side_is_left: PolicyClassificationCache<Shared<[bool]>>,
     /// Complete native conversion or a cached absence if any loop lacks that view.
-    native_boundary_loops: OnceLock<Option<Arc<[BezierBoundaryLoop2]>>>,
+    native_boundary_loops: OnceCell<Option<Shared<[BezierBoundaryLoop2]>>>,
     /// Conservative boxes in native loop order for rejecting distant candidates.
-    native_boundary_bounds: PolicyClassificationCache<Arc<[Aabb2]>>,
+    native_boundary_bounds: PolicyClassificationCache<Shared<[Aabb2]>>,
     /// Optional exact line and arc view with the region’s ownership semantics.
     line_image_region: PolicyClassificationCache<Option<LineArcRegion2>>,
     /// Oriented area with its certainty when all required integrals are available.
@@ -351,7 +351,7 @@ impl CurveRegionData2 {
             certified_regularization: OnceLock::new(),
             strict_materialized_connectivity_certified,
             filled_side_is_left: PolicyClassificationCache::new(),
-            native_boundary_loops: OnceLock::new(),
+            native_boundary_loops: OnceCell::new(),
             native_boundary_bounds: PolicyClassificationCache::new(),
             line_image_region: PolicyClassificationCache::new(),
             signed_area_cache: PolicyEvaluationCache::new(),
@@ -3775,7 +3775,7 @@ impl CurveRegion2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<NativeLoopNesting2>> {
-        let Some(native_loops) = self.native_boundary_loops() else {
+        let Some(native_loops) = decided!(self.native_boundary_loops(), Ok) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         let native_bounds = decided!(self.native_boundary_bounds(policy), Ok);
@@ -5933,8 +5933,9 @@ impl CurveRegion2 {
     /// Scalar coordinates and selected algebraic fields keep their specialized
     /// predicates. Generated points reuse their retained evidence and the same
     /// boundary ownership as Boolean operations, without materializing coordinates.
-    /// A work or storage refusal during polynomial ray intersection blocks
-    /// the query. A fresh call can retry with resources available.
+    /// A work or storage refusal during loop conversion, bounding or
+    /// ray intersection blocks the query. A fresh call can reuse completed
+    /// evidence and retry any unfinished step.
     pub fn classify_point(
         &self,
         point: &CurvePoint2,
@@ -6236,7 +6237,7 @@ impl CurveRegion2 {
                 Classification::Decided(None) => {}
             }
         }
-        let Some(native_loops) = self.native_boundary_loops() else {
+        let Some(native_loops) = decided!(self.native_boundary_loops(), Ok) else {
             return classify_point_against_retained_loops(
                 &self.data.boundary_loops,
                 point,
@@ -6737,20 +6738,24 @@ impl CurveRegion2 {
         Ok(Classification::Decided(Some(total)))
     }
 
-    /// Borrow Bézier loops only when every fragment is materialized. Cache both the
-    /// complete conversion and the absence of that structural representation.
-    fn native_boundary_loops(&self) -> Option<&[BezierBoundaryLoop2]> {
-        self.data
-            .native_boundary_loops
-            .get_or_init(|| {
-                self.data
-                    .boundary_loops
-                    .iter()
-                    .map(retained_loop_to_native)
-                    .collect::<Option<Vec<_>>>()
-                    .map(Arc::from)
-            })
-            .as_deref()
+    /// Borrow the complete native view, or remember that a retained fragment
+    /// requires another classifier. Refusal or cancellation during conversion
+    /// leaves the cell empty. The immutable fragment sequence fixes eligibility
+    /// independently of the predicate policy.
+    fn native_boundary_loops(&self) -> Classification<Option<&[BezierBoundaryLoop2]>> {
+        decided!(crate::policy::poll_work());
+        let view = self.data.native_boundary_loops.get_or_try_init(|| {
+            let mut loops = storage::proof_slots(storage::workspace(self.len()))?;
+            storage::proof_slots(crate::policy::poll_work())?;
+            for boundary in &self.data.boundary_loops {
+                let Some(native) = retained_loop_to_native(boundary)? else {
+                    return storage::proof_slots(crate::policy::decided_after_work(None));
+                };
+                loops.push(native);
+            }
+            storage::proof_slots(storage::share_slice(loops)).map(Some)
+        });
+        crate::policy::classification_after_work(Classification::from(view.map(Option::as_deref)))
     }
 }
 
@@ -7678,19 +7683,21 @@ fn retained_bezier_endpoint_point(
     }
 }
 
-/// Clone materialized charts in boundary order. Any retained or selected fragment leaves
-/// this all-materialized view unavailable.
+/// Clone materialized charts in traversal order. A retained or selected
+/// fragment declines the native view. Failure to store the charts stops
+/// conversion before the caller can cache a structural decline.
 fn retained_loop_to_native(
     boundary_loop: &CurveRegionBoundaryLoop2,
-) -> Option<BezierBoundaryLoop2> {
-    let mut fragments = Vec::with_capacity(boundary_loop.fragments().len());
+) -> Result<Option<BezierBoundaryLoop2>, UncertaintyReason> {
+    let mut fragments = storage::proof_slots(storage::workspace(boundary_loop.fragments().len()))?;
+    storage::proof_slots(crate::policy::poll_work())?;
     for fragment in boundary_loop.fragments() {
         let BezierSplitFragment2::Materialized { curve, .. } = fragment else {
-            return None;
+            return Ok(None);
         };
         fragments.push(curve.clone());
     }
-    Some(BezierBoundaryLoop2 { fragments })
+    Ok(Some(BezierBoundaryLoop2 { fragments }))
 }
 
 /// Reconstruct line and circular arcs in traversal order under the supplied fill rule. The

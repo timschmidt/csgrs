@@ -34,7 +34,8 @@ fn parallel_cap_repeated_slab_booleans() {
     acceptance::parallel_cap_repeated_slab_booleans();
 }
 
-/// Recover the extrusion distance and the reversed profile parameter, and reject an off-profile point.
+/// Recover the coefficient of the nonunit extrusion direction and
+/// the reversed profile parameter. Reject an off-profile point.
 #[test]
 fn parallel_extrusion_point_queries() {
     acceptance::parallel_extrusion_point_queries();

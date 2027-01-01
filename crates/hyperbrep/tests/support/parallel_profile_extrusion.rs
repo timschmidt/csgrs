@@ -380,7 +380,8 @@ pub fn parallel_cap_repeated_slab_booleans() {
     );
 }
 
-/// Recover the extrusion distance and the reversed profile parameter, and reject an off-profile point.
+/// Recover the coefficient of the nonunit extrusion direction and
+/// the reversed profile parameter. Reject an off-profile point.
 pub fn parallel_extrusion_point_queries() {
     let profile = Curve3::planar_image(
         arch(1.into(), 0.into()),
@@ -577,8 +578,8 @@ pub fn planar_image_limits_and_typed_frontiers_recover() {
     )
     .unwrap();
     let selected_parameter = Pcurve::new(source.clone()).end_parameter();
-    // Selected spatial evaluation is now a required exact success; the
-    // constructor's selected-domain capability below is checked separately.
+    // Use the full image at the isolated root as a reference for the
+    // endpoint of the restricted image after archive validation.
     let point = image.point_at(&selected_parameter).unwrap();
     assert!(point.try_coordinates().is_none());
     assert_eq!(
@@ -587,8 +588,6 @@ pub fn planar_image_limits_and_typed_frontiers_recover() {
             .unwrap(),
         std::cmp::Ordering::Equal
     );
-    // Capability migration: the same selected source now retains its finite
-    // domain. Coordinate materialization remains an explicit capability.
     let selected =
         Curve3::planar_image(source, Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
     assert!(selected.domain().end().try_real().is_none());
@@ -599,6 +598,19 @@ pub fn planar_image_limits_and_typed_frontiers_recover() {
             .try_coordinates()
             .is_none()
     );
+    let mut builder = ModelBuilder::new();
+    builder.curve(selected).unwrap();
+    let restored = replay(&builder.finish().unwrap());
+    let trimmed = restored.curves().next().unwrap().geometry();
+    let end = trimmed.domain().end();
+    assert!(end.try_real().is_none());
+    assert_eq!(
+        end.compare(&selected_parameter).unwrap(),
+        std::cmp::Ordering::Equal
+    );
+    let endpoint = trimmed.point_at(end).unwrap();
+    assert!(endpoint.try_coordinates().is_none());
+    assert!(endpoint.coincides_with(&point).unwrap());
     let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
     // The entire finite planar image is now certified on its supporting plane.
     assert!(matches!(

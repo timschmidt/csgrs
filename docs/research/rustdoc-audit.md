@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,057 Rust files match explicit versions and 1,731
+At this checkpoint 2,071 Rust files match explicit versions and 1,717
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67005,6 +67005,8 @@ receipts and native circle replay.
 The [selected span review](rustdoc-audit.part-6.md#selected-offset-spans-and-corner-proofs-1-january-2027)
 covers fragment reservations, bevel and corner proofs and quadratic
 circle validation.
+The [region query review](rustdoc-audit.part-6.md#region-query-bounds-and-native-loop-storage-1-january-2027)
+covers native loop conversion, bounds, cancellation and nesting.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
@@ -67872,10 +67874,11 @@ Follow retained line extraction through `bezier_region.rs` and
 on materialized spans, retained trims and parallel ranges. Exercise
 a nonmonotone line image with distinct endpoints, including reversed
 subranges, before crediting oriented boundary reconstruction.
-In `bezier_region/query_bounds.rs`, test the fragment row and both
-shared box slices separately. The current `Vec` to `Arc` conversions
-have no typed allocation failure. Check cancellation during ownership
-transfer and retry through the single and batched point classifiers.
+In `native_loop_nesting_raw`, exercise the path table and each lazy
+curve row after the bounding pass. Distinguish disjoint boxes from
+intersecting boxes that require exact contacts. Check the retained
+ray's source contact through the fragment filters and subdivision in
+`bezier_region/point_location.rs`, including reversed trims.
 Preserve the actual reduction error from Hypersolve products over
 symbolic leading coefficients through optional side predicates and
 projective Horner products. Check repeated speed reduction in joint bases.

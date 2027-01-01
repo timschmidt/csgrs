@@ -6,7 +6,7 @@ use super::*;
 #[derive(Clone, Debug)]
 pub(super) struct LoopQueryBounds {
     /// Same order and length as the retained boundary.
-    pub(super) fragments: Arc<[FragmentQueryBounds]>,
+    pub(super) fragments: Shared<[FragmentQueryBounds]>,
     /// Available only when every fragment of a nonempty loop has a finite enclosure.
     pub(super) approximate: Option<[f64; 4]>,
 }
@@ -55,15 +55,13 @@ impl CurveRegionBoundaryLoop2 {
 
     /// Compute bounds in boundary order and expand the union only while every
     /// fragment has finite floating extrema. Ordinary declines stay available to
-    /// the exact ray predicate. A resource failure publishes no partial array.
+    /// the exact ray predicate. Refusal of the row or its shared slice
+    /// and cancellation during either allocation leave the cache empty.
     fn compute_fragment_query_bounds(
         &self,
         policy: &CurveContext,
     ) -> Result<LoopQueryBounds, UncertaintyReason> {
-        let mut fragments = Vec::new();
-        fragments
-            .try_reserve_exact(self.fragments.len())
-            .map_err(|_| UncertaintyReason::StorageUnavailable)?;
+        let mut fragments = storage::proof_slots(storage::workspace(self.fragments.len()))?;
         let mut union = Some([
             f64::INFINITY,
             f64::NEG_INFINITY,
@@ -95,7 +93,7 @@ impl CurveRegionBoundaryLoop2 {
             return Err(UncertaintyReason::BudgetExhausted);
         }
         Ok(LoopQueryBounds {
-            fragments: fragments.into(),
+            fragments: storage::proof_slots(storage::share_slice(fragments))?,
             approximate: union.filter(|_| !self.fragments.is_empty()),
         })
     }
@@ -103,12 +101,14 @@ impl CurveRegionBoundaryLoop2 {
 
 impl CurveRegion2 {
     /// Cache complete boxes for materialized loops. An ordinary bounds decline leaves
-    /// the exact nesting or winding algorithm available. Resource failures remain typed.
+    /// the exact nesting or winding algorithm available. A failed box
+    /// reservation or interrupted publication leaves the converted loops
+    /// available for retry without caching a partial set of extrema.
     pub(super) fn native_boundary_bounds(
         &self,
         policy: &CurveContext,
     ) -> Classification<Option<&[Aabb2]>> {
-        let Some(native_loops) = self.native_boundary_loops() else {
+        let Some(native_loops) = decided!(self.native_boundary_loops()) else {
             return Classification::Decided(None);
         };
         let bounds =
@@ -124,7 +124,7 @@ impl CurveRegion2 {
                         }
                     }
                 }
-                Ok(Classification::Decided(Arc::from(bounds)))
+                Ok(storage::share_slice(bounds))
             })
             .expect("native boundary bound construction is infallible");
         optional_query_evidence(bounds.map(AsRef::as_ref))

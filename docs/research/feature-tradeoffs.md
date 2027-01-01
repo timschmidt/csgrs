@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Region query bounds and native loop storage (1 January 2027)
+
+Keep the [fallible region query caches](rustdoc-audit.part-6.md#region-query-bounds-and-native-loop-storage-1-january-2027).
+Building a cold box table costs more on this small fixture. The extra
+checks allow refusal and cancellation before publishing the table.
+Native conversion also requests fewer bytes.
+
+| Completed query | Allocation requests | Requested bytes | Strict ns | Approximate terminal permitted ns |
+| --- | ---: | ---: | ---: | ---: |
+| Native loop bounds | 43 | 7,592 → 7,512 | 14,347 → 15,549.5 | 14,444 → 15,599.5 |
+| Fragment bounds | 26 | 5,648 | 13,903.5 → 15,183 | 13,936 → 15,290.5 |
+| Cold batch | 100 | 13,855 → 13,775 | 91,743.5 → 93,353 | 93,234.5 → 94,227 |
+| Warm batch | 59 | 6,471 | 70,828 → 71,152.5 | 72,235 → 71,957.5 |
+
+Compare `7c90d9766` with the revised release test build. Each cold
+call constructs a square with four quadratic spans. Both batches
+classify an interior, edge and exterior point. The warm batch reuses
+a single region. Each median covers 288 samples of eight calls with
+result checks and drops. CPU 17 ran 24 groups in original, revised,
+revised, original order. Allocation counts stayed fixed. Requested
+bytes measure cumulative allocation traffic. The test executable grew
+86,992 bytes including the regressions. These observations do not
+measure peak memory, shipped size or general query throughput.
+
 ### Selected offset spans and corner proofs (1 January 2027)
 
 Keep the [checks on offset and corner proofs](rustdoc-audit.part-6.md#selected-offset-spans-and-corner-proofs-1-january-2027).
