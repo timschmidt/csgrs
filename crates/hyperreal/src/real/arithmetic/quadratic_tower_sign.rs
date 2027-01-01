@@ -133,10 +133,14 @@ impl Real {
     /// expanding its weight. For linear sums with a binary shift of
     /// magnitude at least 256, a separate projection collects shifted
     /// rational factors before expanding them. It preserves cancellation
-    /// and reduces only whole turns of the final angle. Its scan and
-    /// collection each allow 64 levels and 512 visits, counting repeated
-    /// subexpressions. If the graph falls outside that grammar or traversal
-    /// allowance, the ordinary readers can still form large coefficients.
+    /// and reduces only whole turns of the final angle. Scan and
+    /// collection each allow 64 levels and 512 visits. On exhaustion
+    /// the reader can retry with sharing. The retry scan charges each
+    /// node once per remaining depth. Retry collection also distinguishes
+    /// incoming binary shifts and charges inspections of rational factors.
+    /// Each retry has its own 512 visits. Repeated edges still contribute
+    /// their full rational weights. Unsupported forms and graphs beyond
+    /// these limits can still reach ordinary readers that expand large powers.
     /// Common denominators and intermediate products have no total size cap.
     /// A decline returns `None` and leaves the symbolic representation intact.
     ///

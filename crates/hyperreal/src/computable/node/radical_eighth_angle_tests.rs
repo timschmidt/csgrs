@@ -347,6 +347,155 @@ mod radical_eighth_angle_tests {
         }
     }
 
+    /// Double the same angle repeatedly, retaining one graph node per
+    /// addition. Dividing the final sum by 2^depth recovers the original
+    /// angle. No test builds the corresponding unshared expression tree.
+    fn shared_average(mut angle: Computable, depth: i32) -> Computable {
+        for _ in 0..depth {
+            angle = add(angle.clone(), angle);
+        }
+        raw(Approximation::Offset(angle, -depth))
+    }
+
+    /// The shared prefix consumes the old scan before it can see the
+    /// tiny shifts. Distribute 2^MIN over two distinct operands. Exact
+    /// cancellation must recover both 3-4-5 coordinates without sampling.
+    #[test]
+    fn angle_scale_shared_prefix_retains_distributed_cancellation() {
+        let a = atan_ratio(3, 4);
+        let b = atan_ratio(5, 12);
+        let tiny = |v| raw(Approximation::Offset(v, i32::MIN));
+        let sum = tiny(add(a.clone(), b.clone()));
+        let rest = add(neg(tiny(a.clone())), neg(tiny(b)));
+        let prefix = shared_average(a, 9);
+        let angle = add(prefix, add(sum, rest));
+        assert_rotation(angle, 3, 4, 5);
+    }
+
+    /// A large full turn after a shared prefix must be found before
+    /// dense expansion. Check projection first so a regression fails
+    /// before requesting a 256 MiB power of two. The same prefix with
+    /// no extreme shift stays on the ordinary path.
+    #[test]
+    fn angle_scale_shared_prefix_keeps_full_turn_sparse() {
+        let pi = raw(Approximation::Constant(SharedConstant::Pi));
+        let turns = raw(Approximation::Offset(pi, i32::MAX));
+        for depth in [9, 54] {
+            let a = shared_average(atan_ratio(3, 4), depth);
+            assert!(ScaledAngle::read(&a).is_none());
+            for angle in [add(a.clone(), turns.clone()), add(turns.clone(), a.clone())] {
+                assert!(ScaledAngle::read(&angle).is_some());
+                assert_rotation(angle, 3, 4, 5);
+            }
+        }
+    }
+
+    /// Combine rational edge weights for the same child at one depth,
+    /// but keep its binary scales distinct. Here 1/3 + 2/3 = 1, and
+    /// subtracting the unscaled angle from twice itself leaves one copy.
+    /// A tiny unmatched remainder must still prevent the projection.
+    #[test]
+    fn angle_scale_shared_edges_preserve_weight_and_shift() {
+        let a = shared_average(atan_ratio(3, 4), 15);
+        let factors = Computable::linear_combination3(
+            [a.clone(), a.clone(), a.clone()],
+            [
+                Rational::fraction(1, 3).unwrap(),
+                Rational::fraction(2, 3).unwrap(),
+                Rational::new(-1),
+            ],
+        );
+        let weighted = add(raw(Approximation::Offset(a.clone(), 1)), neg(a.clone()));
+        let tiny = raw(Approximation::Offset(atan_ratio(5, 12), i32::MIN));
+        let perturbed = add(add(factors, weighted), tiny.clone());
+        assert!(ScaledAngle::read(&perturbed).unwrap().resolve().is_none());
+        let rejected = raw(Approximation::PrescaledSin(perturbed.clone()));
+        assert_eq!(rejected.radical_tower_sign(), None);
+        assert_eq!(rejected.radical_tower_sign(), None);
+        assert!(rejected.cached().is_none());
+        assert_rotation(add(perturbed, neg(tiny)), 3, 4, 5);
+        assert!(a.cached().is_none());
+    }
+
+    /// Visit one shallow leaf again under too many negations. The
+    /// shallow entry must not bypass the depth check. With a fresh
+    /// budget, the same average consumes exactly one state per level.
+    #[test]
+    fn angle_scale_shared_depth_and_visit_limits_are_local() {
+        let a = atan_ratio(3, 4);
+        let mut deep = a.clone();
+        for _ in 0..AtanRotation::MAX_DEPTH - 1 {
+            deep = neg(deep);
+        }
+        assert!(ScaledAngle::read_shared(&add(a.clone(), deep)).is_none());
+        let shared = shared_average(a, 54);
+        for budget in [55, 56] {
+            let mut left = budget;
+            let mut graph = AngleGraph::default();
+            let root = graph.visit(&shared, 0, AtanRotation::MAX_DEPTH, &mut left);
+            assert_eq!(root.is_some(), budget == 56);
+            assert_eq!(left, 0);
+            if root.is_some() {
+                assert_eq!(graph.indices.len(), 56);
+                assert_eq!(graph.edges.len(), 109);
+                assert_eq!(graph.leaves.len(), 1);
+            }
+        }
+        assert!(shared.cached().is_none());
+    }
+
+    /// Selection stays structural. A repeated non-angle cannot become
+    /// an atan by receiving zero weight. A shared supported graph still
+    /// groups independently allocated but equal rational arguments.
+    #[test]
+    fn angle_scale_shared_collection_requires_supported_leaves() {
+        let huge = raw(Approximation::Offset(number(1), i32::MIN));
+        let unsupported = raw(Approximation::Constant(SharedConstant::Sqrt2));
+        let zero = mul(number(0), unsupported);
+        let invalid = add(shared_average(zero, 9), huge.clone());
+        assert!(ScaledAngle::read(&invalid).is_none());
+        // Seeing the extreme shift first does not make a nonlinear
+        // product admissible, even when the small traversal has room.
+        let product = mul(atan_ratio(3, 4), atan_ratio(5, 12));
+        assert!(ScaledAngle::read(&add(huge, product)).is_none());
+        let scaled = mul(
+            raw(Approximation::Offset(number(1), i32::MIN)),
+            atan_ratio(3, 4),
+        );
+        let remainder = raw(Approximation::Offset(atan_ratio(3, 4), i32::MIN));
+        let angle = add(
+            shared_average(atan_ratio(3, 4), 12),
+            add(scaled, neg(remainder)),
+        );
+        assert_rotation(angle, 3, 4, 5);
+    }
+
+    /// Both the direct and shared projection must clear one denominator
+    /// for the angle and one for π. A full turn above either prefix
+    /// leaves the signed sine of atan(3/4) strictly positive.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn angle_scale_shared_dispatch_counts() {
+        use crate::dispatch_trace as trace;
+        for depth in [2, 15] {
+            let pi = raw(Approximation::Constant(SharedConstant::Pi));
+            let full = raw(Approximation::Offset(pi, 256));
+            let angle = add(shared_average(atan_ratio(3, 4), depth), full);
+            let value = raw(Approximation::PrescaledSin(angle));
+            trace::reset();
+            assert_eq!(
+                trace::with_recording(|| value.radical_tower_sign()),
+                Some(RealSign::Positive)
+            );
+            let paths = trace::take_trace();
+            assert_eq!(
+                paths.path_count("rational", "common-scale", "clear-denominator-slice"),
+                2
+            );
+            assert!(value.cached().is_none());
+        }
+    }
+
     /// A common tiny scale distributes over a sum. Both distributive
     /// forms cancel exactly even at the minimum representable exponent.
     /// Retain the unscaled triangle and distinguish a remaining tiny term.

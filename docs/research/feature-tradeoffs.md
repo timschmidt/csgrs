@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Shared angle coefficients (1 January 2027)
+
+Keep the [bounded retry](rustdoc-audit.part-6.md#shared-angle-coefficients-1-january-2027)
+for shared sums with large shifts. Four development batches each
+proved ten fresh sine residuals on one retained input. After 54
+shared doublings and a cancelling pair scaled by 2^1048576,
+requested bytes per batch fell from 10,804,040 to 222,680 and time
+from 21.04–21.70 ms to 3.28–3.31 ms. Negating the exponent reduced
+requests from 5,560,840 to 221,080 bytes. At two doublings and the
+positive exponent, both versions made 340 requests for 31,240 bytes.
+Times ranged from 0.76–0.79 ms before and 0.77–0.81 ms after.
+Other builds ran concurrently. These are cumulative requests and
+local timings. Peak memory and release performance remain unmeasured.
+The instrumented test executable gained 25,128 text bytes. Review
+the cost of retries on graphs that still decline.
+
 ### Retained inverse sine and cosine (1 January 2027)
 
 Keep the [principal cosine comparison](rustdoc-audit.part-6.md#retained-inverse-sine-and-cosine-1-january-2027).

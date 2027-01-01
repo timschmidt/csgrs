@@ -5,6 +5,16 @@
 `Real::sum_results` streams fallible terms in order and propagates the
 first error. Long and unknown-length streams use balanced addition.
 
+### Exact rotations with shared angle expressions
+
+A [radical sign query](src/real/arithmetic/quadratic_tower_sign.rs) can
+now recover exact sine and cosine values when repeated uses of a
+shared sum hide a large binary shift. A bounded second pass combines
+all contributions to each shared term before expanding its children.
+This lets whole turns and cancelling terms drop out without building
+enormous powers of two. Expressions beyond the traversal limits can
+still reach the ordinary coefficient expansion.
+
 ### Exact comparisons for retained inverse sine and cosine
 
 A [Computable sum](src/computable/node/algebra.rs) can now certify

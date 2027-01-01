@@ -116,12 +116,18 @@ struct ScaledAngle {
 impl ScaledAngle {
     /// Inspect linear arithmetic only. Limit the scan and the subsequent
     /// collection separately, charging repeated visits even on a shared DAG.
-    fn has_large_shift(value: &Computable, depth: usize, left: &mut usize) -> bool {
-        if depth == 0 || *left == 0 {
+    /// On retry, skip already scanned allocations at the same depth.
+    fn has_large_shift(
+        value: &Computable,
+        depth: usize,
+        left: &mut usize,
+        first: &mut impl FnMut(&Computable, usize) -> bool,
+    ) -> bool {
+        if depth == 0 || *left == 0 || !first(value, depth) {
             return false;
         }
         *left -= 1;
-        let mut visit = |v| Self::has_large_shift(v, depth - 1, left);
+        let mut visit = |v| Self::has_large_shift(v, depth - 1, left, first);
         match &value.internal.approximation {
             Approximation::Offset(v, n) => {
                 u64::from(n.unsigned_abs()) >= AtanRotation::MAX_WEIGHT_BITS || visit(v)
@@ -162,42 +168,53 @@ impl ScaledAngle {
         None
     }
 
-    /// Distribute retained scales down to each leaf without creating
-    /// powers of two. The visit cap bounds the sum of i32 shifts in i64.
-    fn collect(
-        &mut self,
-        value: &Computable,
+    /// Expand one linear node in source order. Pass each child its
+    /// accumulated shift and multiplier, sharing the visit counter with
+    /// all scalar inspections. Return the unconsumed multiplier for
+    /// a leaf and no multiplier for a completed branch.
+    /// An outer None declines the entire projection.
+    fn expand<'a>(
+        value: &'a Computable,
         shift: i64,
         factor: Rational,
         depth: usize,
         left: &mut usize,
-    ) -> Option<()> {
+        mut visit: impl FnMut(&'a Computable, i64, Rational, &mut usize) -> Option<()>,
+    ) -> Option<Option<Rational>> {
         if depth == 0 || *left == 0 {
             return None;
         }
         *left -= 1;
-        let mut visit = |v, s, c| self.collect(v, s, c, depth - 1, left);
         match &value.internal.approximation {
-            Approximation::Offset(v, n) => visit(v, shift + i64::from(*n), factor),
-            Approximation::Negate(v) => visit(v, shift, -factor),
+            Approximation::Offset(v, n) => visit(v, shift + i64::from(*n), factor, left)?,
+            Approximation::Negate(v) => visit(v, shift, -factor, left)?,
             Approximation::Add(a, b) => {
-                visit(a, shift, factor.clone())?;
-                visit(b, shift, factor)
+                visit(a, shift, factor.clone(), left)?;
+                visit(b, shift, factor, left)?;
             }
             Approximation::Multiply(a, b) => {
                 for (scalar, angle) in [(a, b), (b, a)] {
                     if let Some((n, c)) = Self::rational_factor(scalar, depth - 1, left) {
-                        return self.collect(angle, shift + n, factor * c, depth - 1, left);
+                        visit(angle, shift + n, factor * c, left)?;
+                        return Some(None);
                     }
                 }
-                None
+                return None;
             }
             Approximation::LinearCombination3(c) => {
                 for (v, q) in c.coefficients.iter().zip(&c.values) {
-                    visit(v, shift, &factor * q)?;
+                    visit(v, shift, &factor * q, left)?;
                 }
-                Some(())
             }
+            _ => return Some(Some(factor)),
+        }
+        Some(None)
+    }
+
+    /// Append one weighted leaf. Allocation identity never decides
+    /// whether independently retained atan operands denote the same term.
+    fn leaf(&mut self, value: &Computable, shift: i64, factor: Rational) -> Option<()> {
+        match &value.internal.approximation {
             Approximation::Constant(SharedConstant::Pi | SharedConstant::Tau) => {
                 let tau = value.shared_constant_kind() == Some(SharedConstant::Tau);
                 self.pi.parts.push((shift + i64::from(tau), factor));
@@ -223,23 +240,85 @@ impl ScaledAngle {
         }
     }
 
-    /// Select this projection only for a recognized linear graph. Once
-    /// selected, a failed coefficient check must not retry dense expansion.
-    fn read(value: &Computable) -> Option<Self> {
+    /// Distribute scales directly when the ordinary visit allowance suffices.
+    /// Keep this traversal allocation-free apart from the terms and arithmetic.
+    fn collect(
+        &mut self,
+        value: &Computable,
+        shift: i64,
+        factor: Rational,
+        depth: usize,
+        left: &mut usize,
+    ) -> Option<()> {
+        if let Some(weight) = Self::expand(value, shift, factor, depth, left, |v, s, c, left| {
+            self.collect(v, s, c, depth - 1, left)
+        })? {
+            self.leaf(value, shift, weight)?;
+        }
+        Some(())
+    }
+
+    /// Retry an exhausted traversal on the shared graph. Record one
+    /// linear equation per allocation, incoming shift and remaining
+    /// depth. Different depths must satisfy the descent limit separately.
+    /// The new 512 charges cover these states and scalar inspections.
+    /// Each state emits at most three edges. No exponent is expanded.
+    ///
+    /// Reverse postorder places every parent before its children. Sum
+    /// incoming rational weights before distributing the result, including
+    /// repeated edges from one parent. Finally consume leaves in order of
+    /// first discovery to preserve the original order of atan operands.
+    /// All indices refer to this query's live graph. Coefficient growth,
+    /// structural comparisons and nested domain checks have separate costs.
+    fn read_shared(value: &Computable) -> Option<Self> {
+        let mut graph = AngleGraph::default();
         let mut left = MAX_PI_LAURENT_NORMAL_FORM_NODES;
-        if !Self::has_large_shift(value, AtanRotation::MAX_DEPTH, &mut left) {
-            return None;
+        let root = graph.visit(value, 0, AtanRotation::MAX_DEPTH, &mut left)?;
+        let mut weights = vec![Rational::zero(); graph.indices.len()];
+        weights[root] = Rational::one();
+        for (parent, child, scale) in graph.edges.into_iter().rev() {
+            let contribution = &weights[parent] * scale;
+            weights[child] = &weights[child] + contribution;
         }
         let mut result = Self::default();
-        left = MAX_PI_LAURENT_NORMAL_FORM_NODES;
-        result.collect(
-            value,
-            0,
-            Rational::one(),
-            AtanRotation::MAX_DEPTH,
-            &mut left,
-        )?;
+        for (index, leaf, shift) in graph.leaves {
+            result.leaf(leaf, shift, weights[index].clone())?;
+        }
         Some(result)
+    }
+
+    /// Select the projection for a recognized linear graph with a
+    /// large shift. Retry only an exhausted scan or collection with
+    /// sharing. Ordinary angles keep the Laurent path. Once selected,
+    /// a failed coefficient check must not retry dense expansion.
+    fn read(value: &Computable) -> Option<Self> {
+        let depth = AtanRotation::MAX_DEPTH;
+        let mut left = MAX_PI_LAURENT_NORMAL_FORM_NODES;
+        if Self::has_large_shift(value, depth, &mut left, &mut |_, _| true) {
+            let mut result = Self::default();
+            left = MAX_PI_LAURENT_NORMAL_FORM_NODES;
+            if result
+                .collect(value, 0, Rational::one(), depth, &mut left)
+                .is_some()
+            {
+                return Some(result);
+            }
+            if left != 0 {
+                return None;
+            }
+        } else {
+            if left != 0 {
+                return None;
+            }
+            let mut seen = HashSet::new();
+            left = MAX_PI_LAURENT_NORMAL_FORM_NODES;
+            if !Self::has_large_shift(value, depth, &mut left, &mut |v, d| {
+                seen.insert((Arc::as_ptr(&v.internal), d))
+            }) {
+                return None;
+            }
+        }
+        Self::read_shared(value)
     }
 
     /// Supply the same grouped operands and dyadic weights as ordinary
@@ -253,5 +332,55 @@ impl ScaledAngle {
             terms.insert_atom(operand, weight.resolve(false)?);
         }
         Some((self.pi.resolve(true)?, terms))
+    }
+}
+
+/// Sparse angle dependencies for one retry. Borrowed nodes stay alive
+/// throughout the walk. Separate edges preserve repeated contributions
+/// even when the corresponding child needs only one expansion.
+#[derive(Default)]
+struct AngleGraph<'a> {
+    /// Allocation, accumulated shift and remaining depth map to a weight slot.
+    indices: std::collections::HashMap<(*const Node, i64, usize), usize>,
+    /// Parent slot, child slot and local rational multiplier. Each edge
+    /// follows every outgoing edge of its child, including on a memo hit.
+    edges: Vec<(usize, usize, Rational)>,
+    /// Slot, source and accumulated shift in first-visit order.
+    leaves: Vec<(usize, &'a Computable, i64)>,
+}
+
+impl<'a> AngleGraph<'a> {
+    /// Reuse a completed state or charge its expansion. Depth strictly
+    /// decreases on descent, so a pending state cannot be visited again.
+    /// A failed visit invalidates the entire temporary graph.
+    fn visit(
+        &mut self,
+        value: &'a Computable,
+        shift: i64,
+        depth: usize,
+        left: &mut usize,
+    ) -> Option<usize> {
+        let key = (Arc::as_ptr(&value.internal), shift, depth);
+        if let Some(&index) = self.indices.get(&key) {
+            return Some(index);
+        }
+        let index = self.indices.len();
+        self.indices.insert(key, index);
+        let leaf = ScaledAngle::expand(
+            value,
+            shift,
+            Rational::one(),
+            depth,
+            left,
+            |v, s, c, left| {
+                let child = self.visit(v, s, depth - 1, left)?;
+                self.edges.push((index, child, c));
+                Some(())
+            },
+        )?;
+        if leaf.is_some() {
+            self.leaves.push((index, value, shift));
+        }
+        Some(index)
     }
 }

@@ -27450,3 +27450,90 @@ digest `beca73025338cf0ec1d9f0fdc3d926be61574ffcf3380749045ab6adba92af66`).
 - Whole-file SHA-256 `crates/hyperreal/src/computable/node/asinh_range_tests.rs` `e2c85acb07f1922435c664bd144100bb69215109a3ff71f696ea82c393f2e246`
 - Whole-file SHA-256 `crates/hyperreal/tests/serde_asinh_ranges.rs` `7dad5399311fcb3a669016b871a52f9862156271051a4a9994c050263de397f0`
 - Whole-file SHA-256 `crates/hyperlimit/tests/point_equality.rs` `66bfdfb30c520f800a049d87f8145f1746c86631914c679c02ad37a6e06d0e10`
+
+## Shared angle coefficients (1 January 2027)
+
+Reviewed the files below against `f71c90b84` and the final patch.
+Traced [sparse angle recognition](../../crates/hyperreal/src/computable/node/angle_scale.rs)
+into the radical sign query and checked its public limits. For P2–P6
+and P35–P37, take a = atan(3/4), b = atan(5/12). Double a nine times
+by adding each node to itself, then divide by 512. This still equals a.
+Appending 2^MIN times (a + b) and subtracting the two individually
+scaled angles left the parent unable to prove 5 sin(a) − 3 = 0.
+MIN is the least signed 32-bit exponent. Adding 2^MAX times π
+instead requested 268,435,464 bytes and aborted under a 240,000 KiB
+virtual memory limit. Repeated visits consumed the original scan
+before it reached the shift.
+
+Scan and collection retain their separate 512 visits and depth 64.
+An exhausted scan can retry by allocation and remaining depth.
+When a large shift is found on retry or ordinary collection runs
+out of visits, collection can start again with 512 charges for
+states and scalar inspections. A state distinguishes allocation,
+accumulated binary shift and remaining depth. Each child has strictly
+less depth. Recording the edge after visiting that child puts all
+its outgoing edges earlier in the list. Walking backwards therefore
+adds all incoming rational weights before distributing their sum.
+Duplicate edges count separately. Every leaf must pass recognition,
+even at zero weight. The same structural comparison groups independent
+atan operands in first discovery order.
+
+Six tests cover both extreme shifts, both prefix orders for full
+turns, exact sine and cosine residuals, unmatched perturbation and
+retry, distinct incoming scales, nonlinear products, unsupported
+leaves, depth limits and dispatch counts. At 54 doublings the average
+needs 56 states, 109 edges and one leaf. A 55-charge walk fails.
+Both direct and shared controls clear denominators twice. The capped
+test process passed all six. The final LLVM listings covered 150/150
+executable lines across scan, expansion, leaf handling, both collection
+paths, selection and graph traversal. This measures line execution only.
+
+The retry uses query-local sharing. Serialized trees may lose that
+sharing. Unsupported forms and exhausted retries can still reach
+dense arithmetic. The visit limit leaves coefficient growth,
+structural equality and cancellation latency unbounded. See the
+[batch measurements](feature-tradeoffs.md#shared-angle-coefficients-1-january-2027)
+for cumulative allocations, timing controls and development text size.
+
+Reviewed the graph and Real representation counters, including shared
+paths, partial depth estimates, rational widths and the outer scale.
+Named forms charge one logical node even at zero budget. Exact rational
+values charge none. These figures do not measure heap storage. Checked
+the signed triangle, quadrant and torus replay cases and the scalar
+fixture inventory. Its 22 representatives exercise all ordered pairs.
+The decoder checks include 70 node tags and 18 shared constants.
+An unresolved comparison with overlapping bounds remains unresolved.
+Clarified this distinction in the [test introduction](../../crates/hyperreal/tests/real_representations.rs).
+
+Focused Hyperreal tests passed with all features and without defaults
+(85 and 77 unit, 21 and 16 integration). Both doctest groups passed
+(53 and 6). Both configurations passed Clippy with warnings denied.
+Reran the representation tests, Clippy and expanded documentation after
+the introduction changed. Downstream checks passed 61 Hyperlimit tests
+and one B-rep principal chart test. Private documentation and links
+passed in both configurations for Hyperreal and Hyperlimit. Paired
+Hyperreal checks covered 3,876 items including 317 generated members,
+550 fields and 810 private and 141 public pages. All 1,320 expanded
+unit tests had descriptions. Verified separate annotations for 30
+generated Eq methods missing prose on raw test pages. The four expanded
+integration suites passed documentation, field and link checks.
+
+Workspace and changed-file formatting passed. Of 107,271 parsed
+declarations, 105,219 had literal documentation, 2,048 used
+inner docs and four included READMEs. All 1,298 block-local declarations
+and 115 integration digests checked out. Full CI was waived by the owner.
+
+Local evidence branch `rustdoc-anglegraph-20270101` at
+`837bd4e57a59aa34462d5f19de4366e202537c5d` retains
+`docs/evidence/2027-01-01-anglegraph` (70 files, 247,449 bytes,
+digest `0c370dbee6465db1d674a98390924da1ab810959ddda89708df7e3d3e1fe501d`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/angle_scale.rs` `1b20ce31917c447fd0209da9cb0bd23122254925bc506916028987993f283573`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/radical_eighth_angle_tests.rs` `dffb0c02c898cf9ad3ef952503403d1141116e94d8c1b0de58c8547766661d65`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/quadratic_tower_sign.rs` `c8e3b9c4e0463e81387b0f7a01927247f41d4a2dca86ce5331322e28b4508eca`
+- Whole-file SHA-256 `crates/hyperreal/tests/real_representations.rs` `427b00bee8c0502131502aae8f5ff8021a7f5f8d93b965fc48fb7200c6d9227b`
+- Whole-file SHA-256 `crates/hyperreal/tests/torus_angles.rs` `d1356cf100c10baa19faba2c2e26e305da074afd0ac21c217bc3a202bba7f83b`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/representation_size.rs` `70ccb945b1eac3003cfc509fb14fb8f911fb5e2502f6a0353028493965893188`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/representation_size.rs` `c1fee914295a18a4810a2f2470da7aaff0dd48c37ba326bedc9875e8767af6b1`
+- Whole-file SHA-256 `crates/hyperreal/tests/support/representation_checks.rs` `b3eefbf8529faad6e6be3213686f424082ce39e6dc941c2f580f5f6429cfa705`
+- Whole-file SHA-256 `crates/hyperreal/tests/support/serde_variants.rs` `d05bd1212fc61fbe828b3fee1c1bbbd89a88d986ef39665599838918b610fdd3`

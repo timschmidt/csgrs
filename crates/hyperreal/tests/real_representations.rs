@@ -1,9 +1,14 @@
-//! Exhaustive representation-contract tests for `Real` and `Computable`.
+//! Representation and replay checks for `Real` and `Computable`.
 //!
-//! Public structural facts cover a deliberately smaller taxonomy than the
-//! private optimized certificates and approximation nodes. This matrix keeps
-//! all three inventories synchronized and exercises every finite variant
-//! through scalar arithmetic, certification, caching, and serialization.
+//! Exercise arithmetic on every ordered pair of positive certificate
+//! representatives and check their public categories and cache behavior.
+//! Identity checks reject contrary certificates and disjoint bounds.
+//! When both decisions remain unknown, overlapping intervals suffice
+//! for consistency and leave equality unresolved.
+//!
+//! With `serde`, compare fixture names with the decoder's complete tag
+//! lists. Replay each private class through JSON and CBOR and compare
+//! selected binary approximations for JSON-restored nodes and constants.
 
 #[cfg(feature = "serde")]
 #[path = "support/serde_variants.rs"]

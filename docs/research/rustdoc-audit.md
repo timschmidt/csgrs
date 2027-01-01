@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,787 Rust files match explicit versions and 1,940
+At this checkpoint 1,793 Rust files match explicit versions and 1,934
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66905,7 +66905,7 @@ covers retained angle comparisons and the exponent-range repair.
 The [inverse-angle review](rustdoc-audit.part-6.md#retained-inverse-sine-and-cosine-1-january-2027)
 covers the linear sign readers, Laurent arithmetic and inverse
 hyperbolic kernels. Check the shadowed single-atan returns and the
-cost of revisiting shared angle graphs. Check the unreachable large exact
+cost of shared graphs in direct π, atan and acos readers. Check the unreachable large exact
 acosh route under the refactoring gates. Retain the recorded atan
 surd dispatch counts. Measure repeated work on unresolved coordinates.
 Continue with represented-root suites and the tensor storage corpus.
@@ -66913,9 +66913,10 @@ Revisit CORE reduction storage separately from grid construction.
 Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check point snapshot allocation and nested polygon copies. Continue polygon, surface
 arrangement and mesh reviews. Reconcile generated solver members separately.
-Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),
-check shared graphs beyond the scan limit, other Laurent products and
-common denominator growth. Investigate sharing a proof across both
+The [shared angle review](rustdoc-audit.part-6.md#shared-angle-coefficients-1-january-2027)
+covers sparse retries after repeated visits exhaust the scan. Check
+graphs beyond the retry limit, other Laurent products and common
+denominator growth. Investigate sharing a proof across both
 coordinates without changing predicate order. Check general expanded
 coordinates and rotations involving algebraic tangents.
 Check boxed results and retained capacity when many
