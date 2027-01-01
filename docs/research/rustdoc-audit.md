@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,581 Rust files match explicit versions and 2,099
+At this checkpoint 1,585 Rust files match explicit versions and 2,095
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66849,13 +66849,14 @@ continue Hypertri shape and certainty handling through location, flips
 and edits. Trace the proofs supplied to the collinearity index from
 surface arrangement. Check closest-point constructions, SDF cell
 composition and how predicate-only reports project scalar failures.
-After [jerk schedule evidence and cleanup](rustdoc-audit.part-6.md#jerk-schedule-evidence-and-cleanup-31-december-2026),
+After [PH inverse length and smoothing](rustdoc-audit.part-6.md#ph-inverse-length-and-smoothing-31-december-2026),
 check where missing input signs hide independent rejection proofs in
 feed and schedule APIs. Trace any other deep, input-sized expression
 sums through the end of their lifetimes. Check whether repeated bounds
 and direction decisions can reuse existing certificates, including in
-line offsets. Review PH lengths, smoothing and inverse-length failures,
-square root and division errors during Bézier normalization. Trace
+line offsets. Check the descriptions of polynomial degree, control
+weights and stationary endpoints in the Bézier carriers. Trace square
+root and division errors during Bézier normalization. Check
 segment bound refusals and the evidence available for unknown PCB spacing.
 Check whether board line and arc clearance can prove a violation
 without ordering all distances. Check inset contact semantics, terminal

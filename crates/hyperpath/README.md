@@ -159,6 +159,11 @@ them carry no import provenance.
   The midpoint has length 1/6 from the start and zero speed.
   Inverse-length replay can verify this parameter even though the
   usual unit-normal formula divides by zero there.
+  Check `all_satisfied()` on the returned report. A proposed parameter
+  needs one proved length equality. A quintic G1 join needs nonzero
+  endpoint directions and eight proved coordinate and orientation
+  constraints. This checks the two joins only. Inspect `certification`
+  to distinguish a contradicted constraint from an unresolved one.
 
 ### PCB geometry and rules
 

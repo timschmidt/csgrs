@@ -14,9 +14,13 @@ use hypersolve::{
 };
 
 use crate::ph::{PhCurveError, QuinticPythagoreanHodograph};
-use crate::tangent::TangentSpan;
+use crate::solve::replay_satisfied;
+use crate::tangent::{TangentSpan, tangent_dot};
 
-/// Exact replay report for accepting a quintic PH span as a G1 smoothing join.
+/// Endpoint and orientation evidence for a proposed quintic PH join.
+///
+/// A report can include violations and unresolved rows. After changing
+/// the curve or targets, rerun [the replay](certify_quintic_ph_g1_smoothing).
 #[derive(Clone, Debug)]
 pub struct QuinticPhG1SmoothingReport {
     /// Exact PH candidate whose endpoints and branch tangents were replayed.
@@ -39,31 +43,41 @@ pub struct QuinticPhG1SmoothingReport {
 }
 
 impl QuinticPhG1SmoothingReport {
-    /// Return whether every endpoint and tangent-branch row was certified.
+    /// Require all eight residuals in order, with their original constraint
+    /// kinds, consistent counts and a proof of satisfaction in every row.
+    /// This checks the recorded evidence without recomputing the geometry.
     pub fn all_satisfied(&self) -> bool {
-        self.certification.all_satisfied()
+        use ConstraintKind::{Equality, GreaterOrEqual};
+        replay_satisfied(
+            &self.certification,
+            &[
+                Equality,
+                Equality,
+                Equality,
+                Equality,
+                Equality,
+                GreaterOrEqual,
+                Equality,
+                GreaterOrEqual,
+            ],
+        )
     }
 }
 
 /// Certify a retained quintic PH span against explicit endpoint/tangent data.
 ///
-/// The replay rows are:
+/// Both policies require certified signs. A proved zero tangent gives
+/// [`PhCurveError::DegenerateTangent`] even if another norm is unresolved.
+/// With no proved zero, an undecided norm gives [`PhCurveError::PredicateUnresolved`].
 ///
-/// - endpoint equality for start and end coordinates,
-/// - `PH'(0) x start_tangent = 0`,
-/// - `PH'(0) . start_tangent >= 0`,
-/// - `PH'(1) x end_tangent = 0`,
-/// - `PH'(1) . end_tangent >= 0`.
+/// Hypersolve first checks the start and end coordinates in x, y order.
+/// At each end it then checks that the cross product vanishes and the dot
+/// product is nonnegative. For nonzero collinear vectors this selects the
+/// same direction and allows different speeds. A reversed tangent violates
+/// the dot row. The solver can also leave a residual undecided.
 ///
-/// The dot-product rows are deliberate branch evidence: a same supporting line
-/// with the opposite tangent is a reversed join, not a valid G1 smoothing
-/// acceptance. Zero source or PH endpoint tangents reject before replay because
-/// they cannot prove an oriented G1 branch.
-///
-/// An undecided norm gives [`PhCurveError::PredicateUnresolved`] under either
-/// policy. After these guards, inspect the eight replay rows for endpoint or
-/// orientation violations and unresolved residuals. Interior regularity and
-/// collision clearance are outside this endpoint test.
+/// Use [`QuinticPhG1SmoothingReport::all_satisfied`] to check the join.
+/// This test says nothing about interior regularity or collision clearance.
 pub fn certify_quintic_ph_g1_smoothing(
     curve: &QuinticPythagoreanHodograph,
     start: Point2,
@@ -74,10 +88,15 @@ pub fn certify_quintic_ph_g1_smoothing(
 ) -> Result<QuinticPhG1SmoothingReport, PhCurveError> {
     let curve_start_derivative = curve.start_derivative();
     let curve_end_derivative = curve.end_derivative();
-    require_nonzero_tangent(&start_tangent, policy)?;
-    require_nonzero_tangent(&end_tangent, policy)?;
-    require_nonzero_tangent(&curve_start_derivative, policy)?;
-    require_nonzero_tangent(&curve_end_derivative, policy)?;
+    require_nonzero_tangents(
+        [
+            &start_tangent,
+            &end_tangent,
+            &curve_start_derivative,
+            &curve_end_derivative,
+        ],
+        policy,
+    )?;
 
     let mut problem = Problem::default();
     add_point_equality_rows(&mut problem, "PH smoothing start", curve.start(), &start);
@@ -179,12 +198,21 @@ fn add_same_direction_rows(
     });
 }
 
-/// Require a certified positive squared norm before using a direction in the replay.
-fn require_nonzero_tangent(tangent: &Point2, policy: PredicatePolicy) -> Result<(), PhCurveError> {
-    let norm = tangent.x.clone() * tangent.x.clone() + tangent.y.clone() * tangent.y.clone();
-    match classify_real_sign(&norm, policy.certified_only()).value() {
-        Some(Sign::Zero) => Err(PhCurveError::DegenerateTangent),
-        Some(Sign::Positive) => Ok(()),
-        Some(Sign::Negative) | None => Err(PhCurveError::PredicateUnresolved),
+/// Inspect the supplied directions first and then the two PH derivatives.
+/// Stop at a proved zero. Otherwise remember any missing proof while
+/// checking the remaining norms for an independent reason to reject.
+fn require_nonzero_tangents(
+    tangents: [&Point2; 4],
+    policy: PredicatePolicy,
+) -> Result<(), PhCurveError> {
+    let mut result = Ok(());
+    for tangent in tangents {
+        let norm = tangent_dot(tangent, tangent);
+        match classify_real_sign(&norm, policy.certified_only()).value() {
+            Some(Sign::Zero) => return Err(PhCurveError::DegenerateTangent),
+            Some(Sign::Positive) => {}
+            Some(Sign::Negative) | None => result = Err(PhCurveError::PredicateUnresolved),
+        }
     }
+    result
 }

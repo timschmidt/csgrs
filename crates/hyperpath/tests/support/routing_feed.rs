@@ -345,7 +345,7 @@ pub fn check(data: &[u8]) {
         PredicatePolicy::STRICT,
     )
     .unwrap();
-    assert!(ph_inverse.certification.all_satisfied());
+    assert!(ph_inverse.all_satisfied());
     let ph_route = vec![FeedPathElement::CubicPh(ph)];
     let ph_feed = certify_constant_feed_time_for_path(
         &ph_route,
@@ -374,7 +374,7 @@ pub fn check(data: &[u8]) {
         PredicatePolicy::STRICT,
     )
     .unwrap();
-    assert!(quintic_inverse.certification.all_satisfied());
+    assert!(quintic_inverse.all_satisfied());
     let quintic_route = vec![FeedPathElement::QuinticPh(quintic_ph.clone())];
     let quintic_feed = certify_constant_feed_time_for_path(
         &quintic_route,

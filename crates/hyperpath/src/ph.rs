@@ -10,18 +10,40 @@
 //! *IBM Journal of Research and Development* 34.5 (1990).
 //!
 //! Both carriers cache the integrated endpoint and length on the unit interval.
-//! Inverse-length replay checks a supplied rational parameter against the target
-//! length using a denominator-free polynomial. Inspect the solver report for
-//! satisfaction, violation or an undecided residual.
+//! Positive total length rules out an identically zero generator. Its isolated
+//! zeros can stop motion momentarily, but every interval of positive width
+//! has positive length. A matching parameter is therefore unique.
+//!
+//! Inverse replay checks one proposed rational parameter. It neither solves
+//! for the parameter nor assumes that an inverse has a rational value.
+//! Both policies require proof of the target sign. Hypersolve checks the
+//! scaled equality with its bounded sign test and can leave it undecided.
+//!
+//! ```
+//! use hyperlimit::{Point2, PredicatePolicy};
+//! use hyperpath::{BezierParameter, CubicPythagoreanHodograph, certify_cubic_ph_inverse_length};
+//!
+//! let policy = PredicatePolicy::STRICT;
+//! // The constant generator 1 + i gives speed 2.
+//! let curve = CubicPythagoreanHodograph::new(
+//!     Point2::new(0.into(), 0.into()), 1.into(), 1.into(), 1.into(), 1.into(), policy,
+//! )?;
+//! let half = BezierParameter::new(1, 2).unwrap();
+//! let replay = |length: i32| certify_cubic_ph_inverse_length(&curve, length.into(), half, policy);
+//! assert!(replay(1)?.all_satisfied());
+//! assert!(replay(3)?.certification.has_certified_violation());
+//! # Ok::<(), hyperpath::PhCurveError>(())
+//! ```
 
 use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign};
 use hyperreal::{Real, RealExactSetFacts};
 use hypersolve::{
-    CandidateCertificationReport, Constraint, Expr, Problem, certify_candidate,
+    CandidateCertificationReport, Constraint, ConstraintKind, Expr, Problem, certify_candidate,
     context_from_problem,
 };
 
 use crate::bezier::BezierParameter;
+use crate::solve::replay_satisfied;
 
 /// Cached exact facts for a cubic PH span.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +131,14 @@ pub struct CubicPhInverseLengthReport {
     pub certification: CandidateCertificationReport,
 }
 
+impl CubicPhInverseLengthReport {
+    /// Require one proved equality at index zero with a retained residual
+    /// and consistent totals. Replay again if the inputs have changed.
+    pub fn all_satisfied(&self) -> bool {
+        replay_satisfied(&self.certification, &[ConstraintKind::Equality])
+    }
+}
+
 /// Exact inverse-length replay report for a quintic PH span.
 #[derive(Clone, Debug)]
 pub struct QuinticPhInverseLengthReport {
@@ -120,6 +150,14 @@ pub struct QuinticPhInverseLengthReport {
     pub parameter: BezierParameter,
     /// Solver replay report for the quintic inverse-length residual.
     pub certification: CandidateCertificationReport,
+}
+
+impl QuinticPhInverseLengthReport {
+    /// Require one proved equality at index zero with a retained residual
+    /// and consistent totals. Replay again if the inputs have changed.
+    pub fn all_satisfied(&self) -> bool {
+        replay_satisfied(&self.certification, &[ConstraintKind::Equality])
+    }
 }
 
 /// Errors while constructing or replaying exact PH carriers.
@@ -141,7 +179,8 @@ impl CubicPythagoreanHodograph {
     /// Integrate the linear generator specified by its two endpoint values. A zero total
     /// length gives [`PhCurveError::DegenerateHodograph`]. An undecided length
     /// sign gives [`PhCurveError::PredicateUnresolved`] under either policy.
-    /// Isolated zeros of the speed are allowed.
+    /// Isolated zeros of the speed are allowed. A failed scalar division
+    /// during integration gives [`PhCurveError::UnsupportedDivision`].
     pub fn new(
         start: Point2,
         u0: Real,
@@ -186,7 +225,8 @@ impl CubicPythagoreanHodograph {
         self.facts.exact_length.clone()
     }
 
-    /// Return exact PH arc length from `0` to `parameter`.
+    /// Integrate from zero to the supplied parameter, returning
+    /// [`PhCurveError::UnsupportedDivision`] if a coefficient division fails.
     ///
     /// For `u(t)=u0+(u1-u0)t` and `v(t)=v0+(v1-v0)t`, speed is the quadratic
     /// polynomial `A + B*t + C*t^2`; the partial length is
@@ -217,7 +257,8 @@ impl QuinticPythagoreanHodograph {
     /// Integrate the quadratic generator specified by its power coefficients. A zero total
     /// length gives [`PhCurveError::DegenerateHodograph`]. An undecided length
     /// sign gives [`PhCurveError::PredicateUnresolved`] under either policy.
-    /// Isolated zeros of the speed are allowed.
+    /// Isolated zeros of the speed are allowed. A failed scalar division
+    /// during integration gives [`PhCurveError::UnsupportedDivision`].
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         start: Point2,
@@ -267,7 +308,8 @@ impl QuinticPythagoreanHodograph {
         self.facts.exact_length.clone()
     }
 
-    /// Return exact PH arc length from `0` to `parameter`.
+    /// Integrate from zero to the supplied parameter, returning
+    /// [`PhCurveError::UnsupportedDivision`] if a coefficient division fails.
     ///
     /// Quadratic `u(t), v(t)` give quartic speed coefficients
     /// `(A0..A4)`, so partial length is the exact polynomial
@@ -326,6 +368,8 @@ impl QuinticPythagoreanHodograph {
 /// A negative target or an unresolved target sign returns [`PhCurveError`].
 /// For an admitted target, inspect `certification` for the residual outcome.
 /// A target beyond the total length can yield a proved violation.
+/// The residual is scaled by a positive constant, so a positive value
+/// means the proposed parameter falls short of the requested length.
 pub fn certify_cubic_ph_inverse_length(
     curve: &CubicPythagoreanHodograph,
     target_length: Real,
@@ -368,6 +412,8 @@ pub fn certify_cubic_ph_inverse_length(
 /// A negative target or an unresolved target sign returns [`PhCurveError`].
 /// For an admitted target, inspect `certification` for the residual outcome.
 /// A target beyond the total length can yield a proved violation.
+/// The residual is scaled by a positive constant, so a positive value
+/// means the proposed parameter falls short of the requested length.
 pub fn certify_quintic_ph_inverse_length(
     curve: &QuinticPythagoreanHodograph,
     target_length: Real,

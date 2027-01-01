@@ -23696,3 +23696,79 @@ digest `17831a256666809255afdc591ce6ab456da03cf6ef34c1a34009fe6ca80caacf`).
 - Whole-file SHA-256 `crates/hyperpath/tests/representation_replay.rs` `e98e57222664990900b1f46dca84a7e2421b8bcc2dc9e64407874534ff37311b`
 - Whole-file SHA-256 `crates/hyperpath/tests/support/hyperreal_representations.rs` `c226b3f9dcc7a61c933f9df37b3780157e7b816734e97e4ba4f56279024fab1b`
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/hyperreal_representations.rs` `15a26dda3f2b2b7d8df2c645cb09240582b2e9f60adcfb2f9e6b6c7739a814a3`
+
+## PH inverse length and smoothing (31 December 2026)
+
+Reviewed the cubic and quintic Pythagorean-hodograph carriers, smoothing
+replay, certainty tests, Bézier benchmark and shared routing feed tests
+against `6b2117ae490a374990c85e3ada0ef1b4fae41f8c`. Traced the calls in
+the primitive tests and the feed path. Hyperpath owns the tangent guards
+and required constraints. Hypersolve owns bounded residual decisions
+and consistency of the surviving statuses and counts (P4, P6, P8–P11,
+P30, P35–P37). See [the migration](../MIGRATIONS.md#ph-inverse-length-and-smoothing-2026-12-31).
+
+The parent passed 45 filtered tests and failed three new witnesses.
+An unresolved incoming norm masked an exact zero outgoing tangent.
+Deleting a failed dot product and correcting the counts made a reversed
+join pass. Removing just the first coordinate residual also passed.
+
+- Check source directions and PH derivatives in order, continuing past
+  uncertainty until a zero is proved or the four guards are exhausted.
+  A missing proof still blocks admission. Valid and reversed rational
+  joins each take four direct sign checks. Zero source tangents stop at
+  the first or second check. Only the previously undecided path needs
+  additional checks, at most three.
+- The join needs four coordinate equalities and a cross equality and
+  nonnegative dot product at each end. Nonzero collinear directions
+  with a nonnegative dot product have the same orientation. One
+  endpoint can remain undecided while the other direction is proved
+  reversed. The verdict covers the joins only.
+- Each inverse needs one equality with its signed residual. The scale
+  is 6 for the cubic and 60 for the quintic. A positive total integral
+  of the polynomial speed excludes a stationary interval, so isolated
+  stops preserve uniqueness. A proposed rational parameter may still
+  have an unresolved residual. Both policies kept that outcome separate
+  from a negative target, an unresolved target sign and a proved miss.
+- Use the shared model check for the original row count, indices, kinds,
+  residual presence and solver verdict. This cannot authenticate replaced
+  rows or detect changed geometry with the same row structure. Rerun
+  certification after editing the inputs.
+
+The independent consumer integrated velocity and speed with the closed
+five-point Boole rule. Integer node values after scaling make this exact
+through degree four. Each policy passed 216 quintic and 72 cubic inverse
+equalities at eighths, plus 24 quintic feed replays. The dispatch probe
+matched all parent counts on exact candidates and a reversed join with
+no approximation events. See [the tradeoff ledger](feature-tradeoffs.md#ph-inverse-length-and-smoothing-31-december-2026)
+for matched development test sizes and timings.
+
+Passed 803 all-feature Hyperpath tests including doctests, 64 selected
+default tests and 68 each on Rust 1.95 and WASI. Passed formatting,
+all-target Hyperpath Clippy, stable private docs, 196 benchmark smoke
+cases, README tests, basic and schedule examples, ten Hypercircuit
+layout and 42 HyperDRC tests. Feed and Bézier fuzz drivers passed
+Clippy and 260 fixed inputs each. Full workflows were waived. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) matched
+the archived probes. No new upstream run or finding.
+
+Nightly checked 1,386 private and 602 public pages, 1,311 fields, 1,270
+private and 1,095 public derived methods. Expanded docs covered 25
+unit, 449 primitive, three routing replay, twelve PH, eleven axis,
+sixteen feed, fourteen jerk, one depth, two representation, five tangent
+and four G1 tests, the benchmark and schedule example. Checked 22 fuzz
+binaries. Verified separate notes for 68 generated Eq methods still
+missing direct prose on hidden unit pages. Of 106,976 parsed declarations,
+104,969 had literal docs, 2,004 resolved to inner modules and three to
+included READMEs. All 1,303 block-local declarations and 115 integration
+digests passed. Whole-file records cover 88 of 120 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-hodograph-20261231` at
+`251677a1adb41e54039a35a02601b05a3ac62865` retains
+`docs/evidence/2026-12-31-hodograph` (109 files, 454,784 bytes,
+digest `22443400a8a18d2bd28a00d11c902f369edd6e65602ba912be2ffb75825eca3c`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/ph.rs` `4f0fba96f93691554a90ab8be353f392d7ac5f218bf6232b4b31d544899555b7`
+- Whole-file SHA-256 `crates/hyperpath/src/ph_smoothing.rs` `d0bbcf7830295c23b116b42530d409af65c1765de2f23e9f874d8ff2039b692d`
+- Whole-file SHA-256 `crates/hyperpath/tests/ph_certainty.rs` `8b15333b53ee8a05a15a358cf688bbd030f97d89c138f0549801e71b00cce90f`
+- Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/bezier.rs` `d409213394621739f750da57d41ee6b8f74beb7d12f09b0cc098b1d6e744ac5e`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/routing_feed.rs` `51d0dc3d15c98a3617690017f376fda3b432fc7d7016475600098753d34bd7b6`

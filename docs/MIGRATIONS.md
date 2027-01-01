@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## PH inverse length and smoothing (2026-12-31)
+
+Call `all_satisfied()` on the Hyperpath report to check a proposed
+parameter or join. The report requires the one inverse equality or all
+eight smoothing rows in order. Use `certification` for the individual
+residuals and reasons. Repeat replay after changing the inputs.
+
+For quintic smoothing, handle `PhCurveError::DegenerateTangent` whenever
+any of the four tangents is proved zero. An earlier unresolved norm used
+to mask that result. `PredicateUnresolved` still means a direction lacks
+proof when no zero could be certified.
+
 ## Jerk schedule replay (2026-12-31)
 
 Use the planning and certification functions to obtain

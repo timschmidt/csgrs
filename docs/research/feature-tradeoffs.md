@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### PH inverse length and smoothing (31 December 2026)
+
+Keep [the PH replay checks](rustdoc-audit.part-6.md#ph-inverse-length-and-smoothing-31-december-2026).
+On `6b2117ae4`, discarding the failed direction row could make a
+reversed join appear certified. Hyperpath now checks the single inverse
+equality or eight join rows, including positions, kinds and residual
+presence. Continuing after a missing norm proof can cost up to three
+additional sign checks to catch an independent zero tangent. The two
+rational dispatch traces for completed replays were unchanged.
+
+Across four alternating Linux x86-64 debug process pairs, the ten-pass
+integration fixture took 1.304–1.332 s before and 1.308–1.316 s after.
+Peak RSS was 7,848 KiB on both revisions. The library gained 74 source
+lines. The development executable grew by 11,280 bytes, including 2,448
+in `.text`, with 780 more disassembled instruction lines. These figures
+do not establish a speedup or bound shipped size.
+
 ### Jerk schedule evidence and cleanup (31 December 2026)
 
 Keep [the schedule counts and iterative cleanup](rustdoc-audit.part-6.md#jerk-schedule-evidence-and-cleanup-31-december-2026).

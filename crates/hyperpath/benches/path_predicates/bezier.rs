@@ -287,7 +287,7 @@ pub(super) fn register(c: &mut impl Cases) {
     c.fallible(
         "cubic_ph_inverse_length_certification",
         || certify_cubic_ph_inverse_length(&ph, rq(1, 3), half, PredicatePolicy::STRICT),
-        |v| assert!(v.certification.all_satisfied()),
+        |v| assert!(v.all_satisfied()),
     );
 
     let quintic_ph =
@@ -308,7 +308,7 @@ pub(super) fn register(c: &mut impl Cases) {
                 PredicatePolicy::STRICT,
             )
         },
-        |v| assert!(v.certification.all_satisfied()),
+        |v| assert!(v.all_satisfied()),
     );
     // For u(t) = 1 + t and v(t) = 0, integrate (1 + t)²
     // from zero to one. The endpoint is (7/3, 0).

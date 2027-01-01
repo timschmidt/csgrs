@@ -5311,7 +5311,7 @@ fn cubic_ph_retains_exact_length_endpoint_and_inverse_length() {
         PredicatePolicy::STRICT,
     )
     .unwrap();
-    assert!(inverse.certification.all_satisfied());
+    assert!(inverse.all_satisfied());
     assert_eq!(inverse.parameter, BezierParameter::new(1, 2).unwrap());
 
     let wrong = certify_cubic_ph_inverse_length(
@@ -5409,7 +5409,7 @@ fn quintic_ph_retains_exact_length_endpoint_and_inverse_length() {
         PredicatePolicy::STRICT,
     )
     .unwrap();
-    assert!(inverse.certification.all_satisfied());
+    assert!(inverse.all_satisfied());
 
     let wrong = certify_quintic_ph_inverse_length(
         &curve,
@@ -14444,7 +14444,7 @@ proptest! {
                 .unwrap();
 
         prop_assert_eq!(curve.exact_length(), r(speed_root * speed_root));
-        prop_assert!(report.certification.all_satisfied());
+        prop_assert!(report.all_satisfied());
     }
 
     /// A constant real power coefficient and five zeros give constant speed. Check the
@@ -14472,7 +14472,7 @@ proptest! {
                 .unwrap();
 
         prop_assert_eq!(curve.exact_length(), r(speed_root * speed_root));
-        prop_assert!(report.certification.all_satisfied());
+        prop_assert!(report.all_satisfied());
     }
 
     /// Square a positive integer generator to get both the displacement and endpoint
