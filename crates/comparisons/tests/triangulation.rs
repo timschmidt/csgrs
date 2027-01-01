@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use exactcore_hyper_comparison::empty_circle_triples;
+use exactcore_hyper_comparison::{determinants::orientation2, empty_circle_triples};
 use hypertri::{
     ExactPoint, Point2, PointD, PredicatePolicy, Real, TriangulationCertainty, TriangulationContext,
 };
@@ -94,17 +94,28 @@ fn repeated_triangle_is_not_silently_deduplicated() {
     checked_cells(3, [[0, 1, 2], [2, 1, 0]]);
 }
 
-/// Distinct occurrences of the origin generate two triples with
-/// opposite windings. A triple containing both origins is degenerate.
+/// Duplicating the origin at the end gives two cyclic orders. Moving
+/// that duplicate before the last vertex reverses the second winding.
+/// Each occurrence contributes its own cell, never a cell with both.
 #[test]
 fn empty_circle_triples_keep_duplicate_site_indices() {
-    let sites = [[0, 0], [4, 0], [0, 4], [0, 0]];
-    assert_eq!(
-        empty_circle_triples(&sites).unwrap(),
-        [[0, 1, 2], [1, 2, 3]]
-    );
-    for n in 0..3 {
-        assert!(empty_circle_triples(&sites[..n]).unwrap().is_empty());
+    let [a, b, c] = [[0, 0], [4, 0], [0, 4]];
+    for (sites, expected, signs) in [
+        ([a, b, c, a], [[0, 1, 2], [1, 2, 3]], [1, 1]),
+        ([a, b, a, c], [[0, 1, 3], [1, 2, 3]], [1, -1]),
+    ] {
+        let cells = empty_circle_triples(&sites).unwrap();
+        assert_eq!(cells, expected);
+        for (cell, sign) in cells.into_iter().zip(signs) {
+            let triangle = cell.map(|i| sites[i as usize]);
+            assert_eq!(
+                orientation2(triangle.as_flattened().try_into().unwrap()),
+                Ok(sign)
+            );
+        }
+        for n in 0..3 {
+            assert!(empty_circle_triples(&sites[..n]).unwrap().is_empty());
+        }
     }
 }
 

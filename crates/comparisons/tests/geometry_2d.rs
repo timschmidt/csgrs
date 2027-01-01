@@ -3,6 +3,7 @@
 //! Metrics and constructed point coordinates use finite binary64 views.
 //! Ignored tests state the expected geometry for known oracle discrepancies.
 
+use exactcore_hyper_comparison::certified;
 use std::cmp::Ordering;
 
 use exactcore_hyper_comparison::determinants::{determinant2_projection, incircle2, orientation2};
@@ -131,13 +132,11 @@ fn orientation_area_line_side_and_collinearity_match() {
             p(coordinates[2], coordinates[3]),
             p(coordinates[4], coordinates[5]),
         ];
-        let hyper_sign = orient2(&a, &b, &query, POLICY).value().unwrap();
+        let hyper_sign = certified(orient2(&a, &b, &query, POLICY));
         assert_eq!(orientation2(coordinates).unwrap(), sign_number(hyper_sign));
         assert_eq!(
             line2_orientation(coordinates).unwrap(),
-            exactcore_line_side_number(
-                classify_point_line(&a, &b, &query, POLICY).value().unwrap()
-            ),
+            exactcore_line_side_number(certified(classify_point_line(&a, &b, &query, POLICY))),
         );
 
         let hyper_area = orient2d_value(&a, &b, &query).to_f64_lossy().unwrap();
@@ -168,9 +167,7 @@ fn strict_between_and_closed_segment_point_classification_match() {
         let a = p(coordinates[0], coordinates[1]);
         let query = p(coordinates[2], coordinates[3]);
         let b = p(coordinates[4], coordinates[5]);
-        let hyper = classify_point_segment(&a, &b, &query, POLICY)
-            .value()
-            .unwrap();
+        let hyper = certified(classify_point_segment(&a, &b, &query, POLICY));
         assert_eq!(hyper, expected);
         assert_eq!(
             between2(coordinates).unwrap(),
@@ -187,7 +184,7 @@ fn strict_between_and_closed_segment_point_classification_match() {
         ];
         assert_eq!(
             segment2_contains(segment_query).unwrap(),
-            point_on_segment(&a, &b, &query, POLICY).value().unwrap(),
+            certified(point_on_segment(&a, &b, &query, POLICY)),
         );
     }
 }
@@ -213,25 +210,16 @@ fn line_relations_and_projected_intersections_match() {
             coordinates[6] - coordinates[4],
             coordinates[7] - coordinates[5],
         );
-        let parallel = orient2(
+        let parallel = certified(orient2(
             &direction_origin,
             &first_direction,
             &second_direction,
             POLICY,
-        )
-        .value()
-        .expect("integer directions must certify")
-            == Sign::Zero;
+        )) == Sign::Zero;
         assert_eq!(line2_parallel(coordinates).unwrap(), parallel);
 
-        let coincident = classify_point_line(&a, &b, &c, POLICY)
-            .value()
-            .expect("integer point incidence must certify")
-            == LineSide::On
-            && classify_point_line(&a, &b, &d, POLICY)
-                .value()
-                .expect("integer point incidence must certify")
-                == LineSide::On;
+        let coincident = certified(classify_point_line(&a, &b, &c, POLICY)) == LineSide::On
+            && certified(classify_point_line(&a, &b, &d, POLICY)) == LineSide::On;
         assert_eq!(line2_coincident(coordinates).unwrap(), coincident);
 
         let core_point = match line2_intersection_projection(coordinates).unwrap() {
@@ -299,9 +287,7 @@ fn segment_intersection_topology_matches() {
     ];
     for (coordinates, expected) in cases {
         let [a, b, c, d] = points(coordinates);
-        let hyper = classify_segment_intersection(&a, &b, &c, &d, POLICY)
-            .value()
-            .unwrap();
+        let hyper = certified(classify_segment_intersection(&a, &b, &c, &d, POLICY));
         assert_eq!(hyper, expected);
 
         let core_dimension = segment2_reported_dimension(coordinates).unwrap();
@@ -319,7 +305,7 @@ fn segment_intersection_topology_matches() {
             hyper == SegmentIntersection::Identical
         );
 
-        let parallel = orient2(
+        let parallel = certified(orient2(
             &p(0, 0),
             &p(
                 coordinates[2] - coordinates[0],
@@ -330,10 +316,7 @@ fn segment_intersection_topology_matches() {
                 coordinates[7] - coordinates[5],
             ),
             POLICY,
-        )
-        .value()
-        .expect("integer directions must certify")
-            == Sign::Zero;
+        )) == Sign::Zero;
         assert_eq!(segment2_parallel(coordinates).unwrap(), parallel);
     }
 }
@@ -349,7 +332,7 @@ fn incircle_sign_matches_for_both_windings_and_boundary() {
     ];
     for coordinates in cases {
         let [a, b, c, query] = points(coordinates);
-        let hyper = hyper_incircle2(&a, &b, &c, &query, POLICY).value().unwrap();
+        let hyper = certified(hyper_incircle2(&a, &b, &c, &query, POLICY));
         assert_eq!(incircle2(coordinates).unwrap(), sign_number(hyper));
     }
 }
@@ -408,10 +391,8 @@ fn circle_line_and_segment_boundary_relations_match() {
     for (coordinates, expected) in line_cases {
         let a = p(coordinates[2], coordinates[3]);
         let b = p(coordinates[4], coordinates[5]);
-        let hyper = classify_circle_line2(&center, &radius_squared, &a, &b, POLICY)
-            .unwrap()
-            .value()
-            .unwrap();
+        let hyper =
+            certified(classify_circle_line2(&center, &radius_squared, &a, &b, POLICY).unwrap());
         assert_eq!(hyper, expected);
         let core_sign = disk2_line_gap_sign(5, coordinates).unwrap();
         let hyper_sign = match hyper {
@@ -463,10 +444,8 @@ fn circle_line_and_segment_boundary_relations_match() {
     for (coordinates, expected, expected_core_sign) in segment_cases {
         let a = p(coordinates[2], coordinates[3]);
         let b = p(coordinates[4], coordinates[5]);
-        let hyper = classify_circle_segment2(&center, &radius_squared, &a, &b, POLICY)
-            .unwrap()
-            .value()
-            .unwrap();
+        let hyper =
+            certified(classify_circle_segment2(&center, &radius_squared, &a, &b, POLICY).unwrap());
         assert_eq!(hyper, expected);
         assert_eq!(
             circle2_segment_excess_sign(5, coordinates).unwrap(),
@@ -484,7 +463,7 @@ proptest! {
         let a = p(coordinates[0], coordinates[1]);
         let b = p(coordinates[2], coordinates[3]);
         let c = p(coordinates[4], coordinates[5]);
-        let hyper = orient2(&a, &b, &c, POLICY).value().unwrap();
+        let hyper = certified(orient2(&a, &b, &c, POLICY));
         prop_assert_eq!(orientation2(coordinates).unwrap(), sign_number(hyper));
     }
 
@@ -494,7 +473,7 @@ proptest! {
         prop_assume!(coordinates[0] != coordinates[2] || coordinates[1] != coordinates[3]);
         prop_assume!(coordinates[4] != coordinates[6] || coordinates[5] != coordinates[7]);
         let [a, b, c, d] = points(coordinates);
-        let hyper = classify_segment_intersection(&a, &b, &c, &d, POLICY).value().unwrap();
+        let hyper = certified(classify_segment_intersection(&a, &b, &c, &d, POLICY));
         let core = segment2_reported_dimension(coordinates).unwrap();
         prop_assert!((-1..=1).contains(&core));
         prop_assert_eq!(core != -1, hyper.intersects());
@@ -600,8 +579,8 @@ fn singleton_segment_contact_has_zero_dimension() {
     for coords in [[1, 0, 1, 0, 0, 0, 3, 0], [0, 0, 3, 0, 1, 0, 1, 0]] {
         let [a, b, c, d] = points(coords);
         assert_eq!(
-            classify_segment_intersection(&a, &b, &c, &d, POLICY).value(),
-            Some(SegmentIntersection::EndpointTouch)
+            certified(classify_segment_intersection(&a, &b, &c, &d, POLICY)),
+            SegmentIntersection::EndpointTouch
         );
         assert_eq!(segment2_reported_dimension(coords), Ok(1));
         assert_eq!(segment2_coincident(coords), Ok(false));

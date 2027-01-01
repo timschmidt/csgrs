@@ -432,7 +432,10 @@ rules. Native exception handling cannot recover from a process abort.
 The [allocation tests](tests/oracle_storage.rs) inject Rust
 allocation refusals. The [index tests](tests/triangulation.rs) cover
 duplicate occurrences, full-range integer coordinates and the distinction
-between cocircular triples and a tie-broken triangulation.
+between cocircular triples and a tie-broken triangulation. With A, B, C
+counterclockwise, the order A, B, C, A gives two positive turns. Moving
+the duplicate A before C gives one positive and one negative turn.
+The native scan keeps both triples in each case.
 
 ## Verify the original import
 
@@ -765,6 +768,12 @@ The prepared benchmark checks the original CORE intervals directly.
 
 ## Planar line and segment observations
 
+The [planar](tests/geometry_2d.rs) and [spatial](tests/geometry_3d.rs)
+predicate comparisons require exact or certified filtered decisions.
+The [mesh cases](tests/meshes.rs) check the receipt for each construction
+and query before comparing its value. The shared comparison helpers panic
+on an approximate result, even if its value agrees with CORE.
+
 The [Rust adapter](src/lines.rs) takes exactly the XY pairs needed
 by each query. The [C contract](cpp/exactcore_oracle.h) checks the
 integer count and selector before reading. The [retained constructor](cpp/exactcore_bench.h)
@@ -775,6 +784,14 @@ required sites and supports in both libraries. Use fresh memory results
 for fixture costs even where the measured predicate and ID are unchanged. Measurements still
 require small, serial inputs. A caught exception fails the query.
 The adapter cannot recover from a native process abort.
+
+The [curve tests](tests/curves.rs) distinguish an infinite-line crossing
+from contact on the two closed segments. The adapter owns the line
+intersection and uses `Segment2d::intersects` for the segment dimension.
+Calling either native `Segment2d::intersection` constructor on a rejected
+crossing can [leak the point](CORE_BUG_REPORT.md#rejected-segment-intersections).
+For reversed overlaps the exact curve witness pairs each endpoint with
+its parameter on each source, even when the second range descends.
 
 For proper lines, the object returned by `Line2d::intersection`
 distinguishes coincidence from disjoint parallel supports. Only a

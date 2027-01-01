@@ -1,7 +1,7 @@
 //! Strict Hypermesh triangle and plane comparisons against integer geometry
 //! and the exactCorelib C++ adapter. Ignored cases retain known oracle differences.
 
-use exactcore_hyper_comparison::{spatial, triangles};
+use exactcore_hyper_comparison::{mesh_benchmark::certified, spatial, triangles};
 use hyperlattice::HomogeneousPoint3;
 use hypermesh::{
     Classification, ConvexPolygon, MeshCertainty, MeshContext, PairwiseIntersection, Plane, Point3,
@@ -35,12 +35,10 @@ fn homogeneous(point: &Point3) -> HomogeneousPoint3 {
 
 /// Construct a triangular face and require a certified receipt.
 fn triangle(a: Point3, b: Point3, c: Point3, polygon_index: isize) -> ConvexPolygon {
-    let outcome = convex_triangle(&CONTEXT, &a, &b, &c, 0, polygon_index).unwrap();
-    assert_eq!(outcome.certainty, MeshCertainty::Certified);
-    outcome.into_value()
+    certified(convex_triangle(&CONTEXT, &a, &b, &c, 0, polygon_index).unwrap())
 }
 
-/// Flatten two xyz triples of vertices into the adapter’s two-triangle argument.
+/// Pack each triangle as three consecutive XYZ points, first operand first.
 fn core_triangle_coordinates(first: [[i64; 3]; 3], second: [[i64; 3]; 3]) -> [i64; 18] {
     [
         first[0][0],
@@ -80,14 +78,13 @@ fn plane_construction_expression_and_classification_match() {
     let b = p(7, 1, 4);
     let c = p(-3, 6, 2);
     let plane = Plane::from_points(&a, &b, &c);
-    assert!(plane.is_valid(&CONTEXT).unwrap().into_value());
+    assert!(certified(plane.is_valid(&CONTEXT).unwrap()));
 
     for [x, y, z] in [[1, -2, 3], [7, 1, 4], [-3, 6, 2], [2, 3, 11], [-5, 0, -7]] {
         let query = p(x, y, z);
         let coordinates = [1, -2, 3, 7, 1, 4, -3, 6, 2, x, y, z];
-        let classification = hypermesh::classify_point(&CONTEXT, &query, &plane)
-            .unwrap()
-            .into_value();
+        let classification =
+            certified(hypermesh::classify_point(&CONTEXT, &query, &plane).unwrap());
         assert_eq!(
             spatial::plane3_side(coordinates).unwrap(),
             classification_sign(classification)
@@ -118,12 +115,9 @@ fn inverted_plane_matches_reversed_core_support_orientation() {
     let c = p(0, 6, 0);
     let query = p(1, 1, 5);
     let plane = Plane::from_points(&a, &b, &c);
-    let forward = hypermesh::classify_point(&CONTEXT, &query, &plane)
-        .unwrap()
-        .into_value();
-    let reverse = hypermesh::classify_point(&CONTEXT, &query, &plane.inverted())
-        .unwrap()
-        .into_value();
+    let forward = certified(hypermesh::classify_point(&CONTEXT, &query, &plane).unwrap());
+    let reverse =
+        certified(hypermesh::classify_point(&CONTEXT, &query, &plane.inverted()).unwrap());
     assert_eq!(classification_sign(reverse), -classification_sign(forward));
 
     let forward_coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, 1, 1, 5];
@@ -140,9 +134,9 @@ fn inverted_plane_matches_reversed_core_support_orientation() {
 fn convex_triangle_structure_and_point_topology_match() {
     let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
     assert_eq!(polygon.vertex_count(), 3);
-    assert!(polygon.is_valid(&CONTEXT).unwrap().into_value());
+    assert!(certified(polygon.is_valid(&CONTEXT).unwrap()));
     assert_eq!(
-        polygon.vertices(&CONTEXT).unwrap().into_value(),
+        certified(polygon.vertices(&CONTEXT).unwrap()),
         vec![p(0, 0, 0), p(6, 0, 0), p(0, 6, 0),]
     );
 
@@ -158,17 +152,15 @@ fn convex_triangle_structure_and_point_topology_match() {
         let query = p(x, y, z);
         let projective = homogeneous(&query);
         assert_eq!(
-            polygon
-                .contains_point(&CONTEXT, &projective)
-                .unwrap()
-                .into_value(),
+            certified(polygon.contains_point(&CONTEXT, &projective).unwrap()),
             expected_contains
         );
         assert_eq!(
-            polygon
-                .contains_point_strictly(&CONTEXT, &projective)
-                .unwrap()
-                .into_value(),
+            certified(
+                polygon
+                    .contains_point_strictly(&CONTEXT, &projective)
+                    .unwrap()
+            ),
             expected_inside
         );
         let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, x, y, z];
@@ -201,23 +193,15 @@ fn convex_triangle_inversion_preserves_closed_set_and_reverses_support() {
     for query in [p(1, 1, 0), p(3, 0, 0), p(5, 5, 0), p(1, 1, 2)] {
         let projective = homogeneous(&query);
         assert_eq!(
-            polygon
-                .contains_point(&CONTEXT, &projective)
-                .unwrap()
-                .into_value(),
-            inverted
-                .contains_point(&CONTEXT, &projective)
-                .unwrap()
-                .into_value()
+            certified(polygon.contains_point(&CONTEXT, &projective).unwrap()),
+            certified(inverted.contains_point(&CONTEXT, &projective).unwrap())
         );
     }
     let above = p(1, 1, 2);
-    let forward = hypermesh::classify_point(&CONTEXT, &above, polygon.support_plane())
-        .unwrap()
-        .into_value();
-    let reverse = hypermesh::classify_point(&CONTEXT, &above, inverted.support_plane())
-        .unwrap()
-        .into_value();
+    let forward =
+        certified(hypermesh::classify_point(&CONTEXT, &above, polygon.support_plane()).unwrap());
+    let reverse =
+        certified(hypermesh::classify_point(&CONTEXT, &above, inverted.support_plane()).unwrap());
     assert_eq!(classification_sign(reverse), -classification_sign(forward));
 }
 
@@ -226,10 +210,8 @@ fn convex_triangle_inversion_preserves_closed_set_and_reverses_support() {
 fn pairwise_triangle_intersection_topology_matches_for_contacts() {
     let base_points = [[0, 0, 0], [6, 0, 0], [0, 6, 0]];
     let base = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
-    // CORE's coplanar clipping path returns pointers owned by temporary
-    // Polygon3d values and can segfault. Keep the live differential call on
-    // the non-coplanar path; the unsafe coplanar cases are recorded in the
-    // coverage manifest instead of being invoked by a test process.
+    // CORE's coplanar clipping can segfault (T8). The adapter refuses
+    // those queries with −9. Use a transverse pair for the live comparison.
     let cases = [([[1, 1, -2], [1, 1, 2], [4, 1, 0]], "non-coplanar segment")];
 
     for (other_points, context) in cases {
@@ -315,15 +297,15 @@ proptest! {
         let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
         let query = p(x, y, z);
         let projective = homogeneous(&query);
-        let hyper_contains = polygon.contains_point(&CONTEXT, &projective).unwrap().into_value();
-        let hyper_inside = polygon.contains_point_strictly(&CONTEXT, &projective).unwrap().into_value();
+        let hyper_contains = certified(polygon.contains_point(&CONTEXT, &projective).unwrap());
+        let hyper_inside = certified(polygon.contains_point_strictly(&CONTEXT, &projective).unwrap());
         let closed = z == 0 && x >= 0 && y >= 0 && x + y <= 6;
         let interior = z == 0 && x > 0 && y > 0 && x + y < 6;
         prop_assert_eq!(hyper_contains, closed);
         prop_assert_eq!(hyper_inside, interior);
         let negative = HomogeneousPoint3::new(r(-3*x),r(-3*y),r(-3*z),r(-3));
-        prop_assert_eq!(polygon.contains_point(&CONTEXT,&negative).unwrap().value, closed);
-        prop_assert_eq!(polygon.contains_point_strictly(&CONTEXT,&negative).unwrap().value, interior);
+        prop_assert_eq!(certified(polygon.contains_point(&CONTEXT,&negative).unwrap()), closed);
+        prop_assert_eq!(certified(polygon.contains_point_strictly(&CONTEXT,&negative).unwrap()), interior);
         let coordinates = [0, 0, 0, 6, 0, 0, 0, 6, 0, x, y, z];
         prop_assert_eq!(triangles::coplanar(coordinates).unwrap(), z == 0);
         if z == 0 {
@@ -343,12 +325,11 @@ proptest! {
 fn off_plane_triangle_point_containment_matches() {
     let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
     let query = p(1, 1, 2);
-    assert!(
-        !polygon
+    assert!(!certified(
+        polygon
             .contains_point(&CONTEXT, &homogeneous(&query))
             .unwrap()
-            .into_value()
-    );
+    ));
     assert!(!triangles::reports_containment([0, 0, 0, 6, 0, 0, 0, 6, 0, 1, 1, 2]).unwrap());
 }
 
@@ -358,12 +339,11 @@ fn off_plane_triangle_point_containment_matches() {
 fn outside_point_on_edge_support_line_is_not_contained() {
     let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
     let query = p(-3, 9, 0);
-    assert!(
-        !polygon
+    assert!(!certified(
+        polygon
             .contains_point(&CONTEXT, &homogeneous(&query))
             .unwrap()
-            .into_value()
-    );
+    ));
     assert!(!triangles::reports_containment([0, 0, 0, 6, 0, 0, 0, 6, 0, -3, 9, 0]).unwrap());
 }
 
@@ -377,9 +357,7 @@ fn disjoint_triangle_boolean_intersection_matches() {
     let base = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
     let other = triangle(p(10, 10, 0), p(14, 10, 0), p(10, 14, 0), 1);
     assert!(matches!(
-        intersect_polygons(&CONTEXT, &base, &other, 1)
-            .unwrap()
-            .into_value(),
+        certified(intersect_polygons(&CONTEXT, &base, &other, 1).unwrap()),
         PairwiseIntersection::Disjoint
     ));
     assert!(

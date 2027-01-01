@@ -4,6 +4,7 @@
 //! views, while the incidence and orientation checks compare discrete relations.
 //! The ignored cases retain independent expectations for known external-oracle failures.
 
+use exactcore_hyper_comparison::certified;
 use std::cmp::Ordering;
 
 use exactcore_hyper_comparison::{
@@ -142,7 +143,7 @@ fn orientation_and_signed_tetrahedral_volume_match() {
     ];
     for coordinates in cases {
         let [a, b, c, d] = points4(coordinates);
-        let hyper_sign = orient3(&a, &b, &c, &d, POLICY).value().unwrap();
+        let hyper_sign = certified(orient3(&a, &b, &c, &d, POLICY));
         assert_eq!(orientation3(coordinates).unwrap(), sign_number(hyper_sign));
 
         let rows = [
@@ -173,15 +174,12 @@ fn line3_incidence_parallel_skew_and_intersection_dimension_match() {
         let first_direction = b.clone() - &a;
         let second_direction = d.clone() - &c;
         let parallel = first_direction.cross(&second_direction).norm_squared() == Real::zero();
-        let c_on_first = classify_point_segment3(&a, &b, &c, POLICY).value().unwrap()
-            != PointSegmentLocation::OffLine;
-        let d_on_first = classify_point_segment3(&a, &b, &d, POLICY).value().unwrap()
-            != PointSegmentLocation::OffLine;
+        let c_on_first =
+            certified(classify_point_segment3(&a, &b, &c, POLICY)) != PointSegmentLocation::OffLine;
+        let d_on_first =
+            certified(classify_point_segment3(&a, &b, &d, POLICY)) != PointSegmentLocation::OffLine;
         let coincident = c_on_first && d_on_first;
-        let skew = orient3(&a, &b, &c, &d, POLICY)
-            .value()
-            .expect("integer line coplanarity")
-            != Sign::Zero;
+        let skew = certified(orient3(&a, &b, &c, &d, POLICY)) != Sign::Zero;
 
         assert_eq!(spatial::line3_parallel(coordinates).unwrap(), parallel);
         assert_eq!(spatial::line3_skew(coordinates).unwrap(), skew);
@@ -226,13 +224,11 @@ fn segment3_point_and_intersection_topology_match() {
         let a = p(coordinates[0], coordinates[1], coordinates[2]);
         let b = p(coordinates[3], coordinates[4], coordinates[5]);
         let query = p(coordinates[6], coordinates[7], coordinates[8]);
-        let hyper = classify_point_segment3(&a, &b, &query, POLICY)
-            .value()
-            .unwrap();
+        let hyper = certified(classify_point_segment3(&a, &b, &query, POLICY));
         assert_eq!(hyper, expected);
         assert_eq!(
             spatial::segment3_contains(coordinates).unwrap(),
-            point_on_segment3(&a, &b, &query, POLICY).value().unwrap(),
+            certified(point_on_segment3(&a, &b, &query, POLICY)),
         );
     }
 
@@ -264,9 +260,7 @@ fn segment3_point_and_intersection_topology_match() {
     ];
     for (coordinates, expected) in cases {
         let [a, b, c, d] = points4(coordinates);
-        let hyper = classify_segment3_intersection(&a, &b, &c, &d, POLICY)
-            .value()
-            .unwrap();
+        let hyper = certified(classify_segment3_intersection(&a, &b, &c, &d, POLICY));
         assert_eq!(hyper, expected);
         let dimension = match hyper {
             Segment3Intersection::SkewDisjoint | Segment3Intersection::CoplanarDisjoint => -1,
@@ -296,9 +290,7 @@ fn plane_point_line_segment_and_plane_relations_match() {
     for [x, y, z] in [[1, 1, -3], [2, 2, 0], [1, 1, 5]] {
         let query = p(x, y, z);
         let coordinates = [0, 0, 0, 4, 0, 0, 0, 4, 0, x, y, z];
-        let hyper = classify_point_plane(&query, &plane, POLICY)
-            .value()
-            .unwrap();
+        let hyper = certified(classify_point_plane(&query, &plane, POLICY));
         assert_eq!(
             spatial::plane3_contains_point(coordinates).unwrap(),
             hyper == PlaneSide::On
@@ -308,15 +300,13 @@ fn plane_point_line_segment_and_plane_relations_match() {
             plane_side_number(hyper)
         );
 
-        let oriented = classify_point_oriented_plane(
+        let oriented = certified(classify_point_oriented_plane(
             &plane_points[0],
             &plane_points[1],
             &plane_points[2],
             &query,
             POLICY,
-        )
-        .value()
-        .unwrap();
+        ));
         assert_eq!(
             orientation3(coordinates[..12].try_into().unwrap()).unwrap(),
             plane_side_number(oriented)
@@ -334,9 +324,12 @@ fn plane_point_line_segment_and_plane_relations_match() {
         let coordinates = [
             0, 0, 0, 4, 0, 0, 0, 4, 0, start[0], start[1], start[2], end[0], end[1], end[2],
         ];
-        let hyper = classify_plane_segment(&plane, &start_point, &end_point, POLICY)
-            .value()
-            .unwrap();
+        let hyper = certified(classify_plane_segment(
+            &plane,
+            &start_point,
+            &end_point,
+            POLICY,
+        ));
         assert_eq!(hyper, expected);
         assert_eq!(
             spatial::plane3_contains_line(coordinates).unwrap(),
@@ -360,9 +353,12 @@ fn plane_point_line_segment_and_plane_relations_match() {
         let coordinates = [
             0, 0, 0, 4, 0, 0, 0, 4, 0, start[0], start[1], start[2], end[0], end[1], end[2],
         ];
-        let hyper = classify_plane_segment(&plane, &start_point, &end_point, POLICY)
-            .value()
-            .unwrap();
+        let hyper = certified(classify_plane_segment(
+            &plane,
+            &start_point,
+            &end_point,
+            POLICY,
+        ));
         assert_eq!(hyper, expected);
         assert_eq!(
             spatial::plane3_contains_segment(coordinates).unwrap(),
@@ -406,15 +402,14 @@ fn point_line_segment_and_plane_distances_match_with_predicates() {
         "line3-point distance",
     );
     assert_eq!(
-        compare_point_line3_distance_squared(
+        certified(compare_point_line3_distance_squared(
             &line_query,
             &line_start,
             &line_end,
             &25.into(),
             POLICY
-        )
-        .value(),
-        Some(Ordering::Equal),
+        )),
+        Ordering::Equal,
     );
 
     let segment_coordinates = [0, 0, 0, 0, 0, 5, 3, 4, 5];
@@ -425,15 +420,14 @@ fn point_line_segment_and_plane_distances_match_with_predicates() {
         "segment3-point distance",
     );
     assert_eq!(
-        compare_point_segment3_distance_squared(
+        certified(compare_point_segment3_distance_squared(
             &segment_query,
             &line_start,
             &line_end,
             &25.into(),
             POLICY,
-        )
-        .value(),
-        Some(Ordering::Equal),
+        )),
+        Ordering::Equal,
     );
 
     let plane_coordinates = [0, 0, 0, 4, 0, 0, 0, 4, 0, 3, 4, 7];
@@ -563,9 +557,7 @@ fn triangle3_point_and_noncoplanar_intersections_match() {
         let b = p(6, 0, 0);
         let c = p(0, 6, 0);
         let q = p(query[0], query[1], query[2]);
-        let hyper = classify_point_triangle3(&a, &b, &c, &q, POLICY)
-            .value()
-            .unwrap();
+        let hyper = certified(classify_point_triangle3(&a, &b, &c, &q, POLICY));
         assert_eq!(hyper, expected);
         let coordinates = [
             base[0], base[1], base[2], base[3], base[4], base[5], base[6], base[7], base[8],
@@ -618,9 +610,9 @@ fn triangle3_point_and_noncoplanar_intersections_match() {
         let (a, b, c) = (p(0, 0, 0), p(6, 0, 0), p(0, 6, 0));
         let start = p(segment[0], segment[1], segment[2]);
         let end = p(segment[3], segment[4], segment[5]);
-        let hyper = classify_segment_triangle3_intersection(&start, &end, &a, &b, &c, POLICY)
-            .value()
-            .unwrap();
+        let hyper = certified(classify_segment_triangle3_intersection(
+            &start, &end, &a, &b, &c, POLICY,
+        ));
         assert_eq!(hyper, expected);
         let coordinates = [
             0, 0, 0, 6, 0, 0, 0, 6, 0, segment[0], segment[1], segment[2], segment[3], segment[4],
@@ -646,9 +638,7 @@ fn triangle3_point_and_noncoplanar_intersections_match() {
     let d = p(1, 1, -2);
     let e = p(1, 1, 2);
     let f = p(4, 1, 0);
-    let hyper = classify_triangle_triangle3(&a, &b, &c, &d, &e, &f, POLICY)
-        .value()
-        .unwrap();
+    let hyper = certified(classify_triangle_triangle3(&a, &b, &c, &d, &e, &f, POLICY));
     assert!(hyper.relation.intersects());
     assert!(triangles::reports_triangle_hit(coordinates).unwrap());
 }
@@ -660,7 +650,7 @@ proptest! {
     /// Compare orientation signs for four integer sites with each coordinate in the inclusive range −1000 to 1000.
     fn integer_orientation3_properties_match(coordinates in prop::array::uniform12(-1_000_i64..=1_000)) {
         let [a, b, c, d] = points4(coordinates);
-        let hyper = orient3(&a, &b, &c, &d, POLICY).value().unwrap();
+        let hyper = certified(orient3(&a, &b, &c, &d, POLICY));
         prop_assert_eq!(orientation3(coordinates).unwrap(), sign_number(hyper));
     }
 }
@@ -836,9 +826,7 @@ fn singleton_spatial_segment_reports_excess_dimension() {
     ] {
         let [a, b, c, d] = points4(coordinates);
         assert_eq!(
-            classify_segment3_intersection(&a, &b, &c, &d, POLICY)
-                .value()
-                .unwrap(),
+            certified(classify_segment3_intersection(&a, &b, &c, &d, POLICY)),
             expected
         );
         assert_eq!(spatial::segment3_reported_dimension(coordinates), Ok(1));
@@ -846,9 +834,7 @@ fn singleton_spatial_segment_reports_excess_dimension() {
     let plane = plane_from_points(&p(0, 0, 0), &p(1, 0, 0), &p(0, 1, 0));
     let q = p(1, 0, 0);
     assert_eq!(
-        classify_plane_segment(&plane, &q, &q, POLICY)
-            .value()
-            .unwrap(),
+        certified(classify_plane_segment(&plane, &q, &q, POLICY)),
         PlaneSegmentRelation::Coplanar
     );
     let pair = [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0];
@@ -900,9 +886,7 @@ fn native_interior_depends_on_plane_translation() {
         let coordinates = [0, 0, z, 1, 0, z, 0, 1, z, 2, 2, z];
         let [a, b, c, d] = points4(coordinates);
         assert_eq!(
-            classify_point_triangle3(&a, &b, &c, &d, POLICY)
-                .value()
-                .unwrap(),
+            certified(classify_point_triangle3(&a, &b, &c, &d, POLICY)),
             Triangle3Location::Outside
         );
         assert_eq!(triangles::coplanar(coordinates), Ok(true));
@@ -920,9 +904,9 @@ fn native_triangle_probes_accept_the_edge_extension() {
     let d = p(-3, 9, -1);
     let e = p(-3, 9, 1);
     assert_eq!(
-        classify_segment_triangle3_intersection(&d, &e, &a, &b, &c, POLICY)
-            .value()
-            .unwrap(),
+        certified(classify_segment_triangle3_intersection(
+            &d, &e, &a, &b, &c, POLICY
+        )),
         SegmentTriangleIntersection::Disjoint
     );
     let point = [0, 0, 0, 6, 0, 0, 0, 6, 0, -3, 9, 0];

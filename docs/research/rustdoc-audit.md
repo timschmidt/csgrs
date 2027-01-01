@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,698 Rust files match explicit versions and 2,025
+At this checkpoint 1,702 Rust files match explicit versions and 2,021
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66877,9 +66877,10 @@ covers the 29 retained selectors and curve callers. The
 covers spatial inputs, linear projections and the fixed cubic. The
 [linear and polynomial review](rustdoc-audit.part-6.md#bivariate-storage-and-inverse-projections-1-january-2027)
 covers one-shot elimination, inverse reports and retained polynomial
-workloads. Continue with the curve, planar geometry, mesh and
-triangulation comparison tests. Revisit CORE reduction storage
-separately from grid construction.
+workloads. The [geometry comparison review](rustdoc-audit.part-6.md#geometry-comparison-receipts-and-winding-1-january-2027)
+covers the remaining four comparison Rust targets. Continue with
+unreviewed native adapter files and comparison coverage records.
+Revisit CORE reduction storage separately from grid construction.
 Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check point snapshot allocation and nested polygon copies. Continue polygon, surface
 arrangement and mesh reviews. Reconcile generated solver members separately.

@@ -19,7 +19,9 @@ when the arguments were swapped (T7). Three [coplanar Boolean
 queries](#coplanar-triangle-queries) terminated with SIGSEGV (T8).
 The serial counts below exclude these probes, the [circle distance
 comparison](#circle-distance-conventions) (C3), the [singleton segment
-probe](#singleton-segments-off-the-line) (S3), [spatial reversal and
+probe](#singleton-segments-off-the-line) (S3),
+[rejected segment intersections](#rejected-segment-intersections) (S5),
+[spatial reversal and
 plane intersections](#spatial-reversal-and-plane-intersections) (S4,
 P5 and P6), [parallel and coplanar triangle cuts](#parallel-and-coplanar-triangle-cuts)
 (T9 and T10), [bivariate storage](#bivariate-storage) (R10 and R11)
@@ -934,6 +936,73 @@ int main() {
 g++ "${flags[@]}" singletons.cpp "${sources[@]}" -lmpfr -lgmp -o singletons
 ./singletons
 ```
+
+## Rejected segment intersections
+
+**S5.** On x86-64 Linux with GCC 14.2.0, each of the two
+`Segment2d::intersection` overloads leaked a constructed point when
+it rejected a crossing outside the horizontal segment. Take A from
+(0,0) to (2,0) and B from (x,−1) to (x,1). Their supporting lines
+meet at (x,0). Each row is a separate process. The caller releases
+every non-null result.
+
+| Second argument | x | Dimension | Object returned | Leaked bytes | Allocations |
+| --- | --- | --- | --- | --- | --- |
+| Line through B | 1 | 0 | Yes | 0 | 0 |
+| Line through B | 3 | −1 | No | 8,520 | 147 |
+| B | 1 | 0 | Yes | 0 | 0 |
+| B | 3 | −1 | No | 5,200 | 77 |
+
+The geometry is correct in all four cases. LeakSanitizer traces the
+24 direct bytes in each miss to `ext/geom2d/line2d.cpp:125`. Both
+callers in `ext/geom2d/segment2d.cpp` (lines 153 and 194) return null
+after a failed membership check without freeing the point. The
+remaining bytes are indirect. Keep the candidate in a local smart
+pointer through the checks and release ownership only on acceptance.
+
+Save as `miss.cpp` and use the [build variables](#reproduction).
+
+```cpp
+#include <iostream>
+#include <memory>
+#include <CORE/CORE.h>
+#include <CORE/geometry2d.h>
+#undef double
+#undef long
+
+int main(int argc, char** argv) {
+  Segment2d a(Point2d(0,0), Point2d(2,0));
+  int x = argc > 2 ? 3 : 1;
+  Segment2d b(Point2d(x,-1), Point2d(x,1));
+  Line2d line = b.toLine();
+  std::unique_ptr<GeomObj> result;
+  if (argc > 1 && argv[1][0] == 'l') {
+    std::cout << a.intersects(line) << ' ';
+    result.reset(a.intersection(line));
+  } else {
+    std::cout << a.intersects(b) << ' ';
+    result.reset(a.intersection(b));
+  }
+  std::cout << (result != nullptr) << std::endl;
+}
+```
+
+```bash
+g++ "${flags[@]}" -O1 -g -fno-omit-frame-pointer -fsanitize=leak -no-pie miss.cpp "${sources[@]}" -lmpfr -lgmp -o miss
+export LSAN_OPTIONS=exitcode=23
+for kind in line segment; do
+  for where in hit miss; do
+    args=("$kind")
+    if test "$where" = miss; then args+=(outside); fi
+    status=0
+    ./miss "${args[@]}" || status=$?
+    echo "$kind $where $status"
+  done
+done
+```
+
+Both hits print `0 1` and exit successfully. Both misses print
+`-1 0` before LeakSanitizer exits with status 23.
 
 ## Triangle intersections
 

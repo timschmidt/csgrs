@@ -26196,3 +26196,78 @@ digest `1bdce41b806a0549a7012192a7a45d160531e1be765e4d4980426a60e06bccf4`).
 - Whole-file SHA-256 `crates/comparisons/tests/linear_algebra.rs` `1987137f6291ad7f6dda8139f3c78a79b2062f64961a18b2e416f028ffeafa10`
 - Whole-file SHA-256 `crates/comparisons/tests/native_allocations.cpp` `c99b8f7d179e4060ee81f3302a260938e733f5bdaa6bdec32fa45967896dc617`
 - Whole-file SHA-256 `crates/comparisons/tests/polynomial.rs` `53c37681062e0bc82ffe7e39bc91d190f3db64a52b4bad1eb45302afc26e0229`
+
+## Geometry comparison receipts and winding (1 January 2027)
+
+Parent `f2d47289982bf27dc83373e3c6176df7c9b35db0`. The comparison
+harness owns the interpretation of native observations and the
+certainty required for each claim (P6, P9, P15, P17, P19, P35–P37).
+Read the curve, planar geometry, mesh and triangulation tests
+throughout and traced the contact ranges, projection ownership,
+mesh receipts and original-index scan. Rechecked changes to the
+comparison library, mesh benchmark and spatial tests against their
+previously reviewed parent hashes in `credit.log`. All 50 comparison
+Rust files match whole-file records at this checkpoint. Non-Rust
+artifacts and repository-wide semantic review remain open.
+
+The duplicate-origin fixture claimed opposite windings. Its actual
+turns were +1 and +1. The signed doubled area of ABC is 16, and BCA
+has the same sign. Retained both original triples and added ABAC,
+whose surviving ABC and BAC cells have opposite signs. Both tests
+preserve the two occurrences, reject a cell with both and exercise
+short prefixes.
+
+The planar and spatial tests now consume 36 predicate results through
+the comparison library's existing certification check. Twenty mesh
+calls use the corresponding mesh check. Both checks are public in
+the comparison crate so integration targets can share them. Exact
+and filtered decisions qualify. The negative tests still reject
+unknown and terminal values. The curve tests distinguish crossing
+from endpoint contact and check both directions of a reversed overlap.
+Reusing the interval in a perpendicular cut recovers local parameters
+1/4 and 3/4 in the two traversals.
+
+Added [S5](../../crates/comparisons/CORE_BUG_REPORT.md#rejected-segment-intersections)
+with separate hit and miss processes. LeakSanitizer found 8,520 bytes
+in 147 allocations for the segment against a line and 5,200 bytes
+in 77 allocations against a segment. Each miss lost the candidate
+point at the membership check. Both hits were clean. The comparison
+uses the segment dimension predicate and owns the separate infinite-line
+intersection. The regression checks the interior and exterior crossings
+in both orders. Upstream constructors remain affected.
+
+All 71 active tests across the five geometry targets passed. Separately
+ran the 13 ignored witnesses. All failed on the recorded differences,
+including the explicit −9 refusal before unsafe coplanar clipping.
+Stable serial runs passed 251 tests with 18 ignored on all features
+and 203 with 13 ignored on defaults. Criterion smoke runs completed
+417 and 480 cases. Allocator counters and checksums matched for all
+380 paired worker rows. Both development binaries were 15,460,400
+bytes with 9,628,385 bytes of text. Checked the default and historic
+392-row sweeps, nine Python probes, 21 Node tests, release lockfiles,
+formatting, comparison Clippy on all targets and features with warnings
+denied and strict private docs. No latency claim.
+
+Nightly checked 393 private and 227 public library pages, 67 fields
+and 62 private and 49 public derived methods. Matched 72 library,
+25 planar, 25 spatial, 12 curve, 11 mesh and 11 triangulation tests
+against expanded docs. Checked links on 415, 11, 13, nine, nine and
+nine pages respectively and 17 benchmark pages. Verified the supplemental
+notes for three compiler-generated Eq checks missing from the raw
+expanded library pages. All 1,304 local declarations passed. The
+source inventory found 105,139 direct docs in 107,191 declarations,
+2,048 inner module docs and four included READMEs. Verified 115
+integration hashes. The owner waived full CI for this session.
+
+Local evidence branch `rustdoc-planar-20270101` at
+`a6a246b820325f34f2f98f42e2317b49bd63ba88` retains
+`docs/evidence/2027-01-01-planar` (88 files, 469,823 bytes,
+digest `04fb5e68ae33657c65214a92eed8230854f4bb2571716d2c145d6c4213c878c5`).
+
+- Whole-file SHA-256 `crates/comparisons/src/lib.rs` `9966531e567ff7117b90fde04ff48221d4410df4202ec581ce2047d3c2434734`
+- Whole-file SHA-256 `crates/comparisons/src/mesh_benchmark.rs` `853545464a31bef9bf8b3c24c3db60300b894fe6f84e1da687c7314ab0847554`
+- Whole-file SHA-256 `crates/comparisons/tests/curves.rs` `d2c69232182d14121c142c88bd9e443b5e535e169ecfdbf3cc73a66e83a77ea6`
+- Whole-file SHA-256 `crates/comparisons/tests/geometry_2d.rs` `4647f7e59941ffc7c24de7fed5d684e75953fed1e59a9837fdbf67e38fafab9f`
+- Whole-file SHA-256 `crates/comparisons/tests/geometry_3d.rs` `8a60bf80d37c498e168949f02b4d4c2fd320b4162874b79268f23189f23bc748`
+- Whole-file SHA-256 `crates/comparisons/tests/meshes.rs` `4a2431bb35505bc2b2cfa11429b8635e0cd4b66798247d3f52a1a19808bfe744`
+- Whole-file SHA-256 `crates/comparisons/tests/triangulation.rs` `7a752020e99eb4db1d8518341628a44bd9568a5980a7266f47f0a97692598bfe`

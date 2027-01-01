@@ -16,7 +16,7 @@ use exactcore_hyper_comparison::metrics::{
 };
 use hypercurve::{
     CircleCircleRelation, CircularArc2, IntersectionKind, LineCircleRelation, LineLineIntersection,
-    LineSeg2, LineSide, Point2, Real, Segment2, SegmentIntersection,
+    LineSeg2, LineSide, ParamRange, Point2, Real, Segment2, SegmentIntersection,
 };
 
 /// Embed a signed integer as an exact curve scalar.
@@ -174,10 +174,12 @@ fn finite_line_intersection_topology_and_witnesses_match() {
             kind,
         } = relation
         {
-            assert!(matches!(
-                kind,
-                IntersectionKind::Crossing | IntersectionKind::Endpoint
-            ));
+            let expected_kind = if first.end() == second.start() {
+                IntersectionKind::Endpoint
+            } else {
+                IntersectionKind::Crossing
+            };
+            assert_eq!(kind, expected_kind);
             assert!(
                 real_order(&a_param, &Real::zero()).is_ge()
                     && real_order(&a_param, &Real::one()).is_le()
@@ -196,6 +198,78 @@ fn finite_line_intersection_topology_and_witnesses_match() {
             assert_close(core[0], as_f64(point.x()), "intersection x");
             assert_close(core[1], as_f64(point.y()), "intersection y");
         }
+    }
+}
+
+/// A common interval follows the first operand. In the second chart
+/// the same two endpoints run backwards. Reuse the exact overlap in
+/// a crossing so sorting either range cannot hide a lost correspondence.
+#[test]
+fn reversed_overlap_keeps_paired_parameters() {
+    let a = LineSeg2::try_new(p(0, 0), p(6, 0)).unwrap();
+    let b = LineSeg2::try_new(p(8, 0), p(2, 0)).unwrap();
+    let cut = LineSeg2::try_new(p(3, -1), p(3, 1)).unwrap();
+    assert_eq!(segment2_reported_dimension([0, 0, 6, 0, 8, 0, 2, 0]), Ok(1));
+    for (first, second, start, end, numerator) in [(&a, &b, 2, 6, 1), (&b, &a, 6, 2, 3)] {
+        let LineLineIntersection::Overlap {
+            segment,
+            a_range,
+            b_range,
+        } = first.intersect_line(second).unwrap()
+        else {
+            panic!("expected a common interval")
+        };
+        let third = (r(1) / r(3)).unwrap();
+        assert_eq!(a_range, ParamRange::new(third.clone(), r(1)));
+        assert_eq!(b_range, ParamRange::new(r(1), third));
+        assert_eq!(segment.start(), &p(start, 0));
+        assert_eq!(segment.end(), &p(end, 0));
+        for (source, range) in [(first, a_range), (second, b_range)] {
+            assert_eq!(source.point_at(range.start().clone()).unwrap(), p(start, 0));
+            assert_eq!(source.point_at(range.end().clone()).unwrap(), p(end, 0));
+        }
+        assert_eq!(
+            segment.intersect_line(&cut).unwrap(),
+            LineLineIntersection::Point {
+                point: p(3, 0),
+                a_param: (r(numerator) / r(4)).unwrap(),
+                b_param: (r(1) / r(2)).unwrap(),
+                kind: IntersectionKind::Crossing,
+            }
+        );
+    }
+}
+
+/// The supports meet at (x,0) for both CORE S5 cases. Only x = 1
+/// belongs to the horizontal segment. Observe the native dimension
+/// separately from the owned infinite-line intersection.
+#[test]
+fn line_crossing_outside_the_segment_is_disjoint() {
+    let horizontal = LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap();
+    for x in [1, 3] {
+        let coords = [0, 0, 2, 0, x, -1, x, 1];
+        assert_eq!(
+            line2_intersection_projection(coords),
+            Ok(Line2IntersectionProjection::Point([x as f64, 0.0]))
+        );
+        let vertical = LineSeg2::try_new(p(x, -1), p(x, 1)).unwrap();
+        let expected = if x == 1 {
+            let half = (r(1) / r(2)).unwrap();
+            LineLineIntersection::Point {
+                point: p(1, 0),
+                a_param: half.clone(),
+                b_param: half,
+                kind: IntersectionKind::Crossing,
+            }
+        } else {
+            LineLineIntersection::None
+        };
+        assert_eq!(
+            segment2_reported_dimension(coords),
+            Ok(if x == 1 { 0 } else { -1 })
+        );
+        assert_eq!(horizontal.intersect_line(&vertical).unwrap(), expected);
+        assert_eq!(vertical.intersect_line(&horizontal).unwrap(), expected);
     }
 }
 

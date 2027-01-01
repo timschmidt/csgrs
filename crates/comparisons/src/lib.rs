@@ -101,9 +101,11 @@ mod memory_operations;
 /// Retained Rust fixtures for allocator-instrumented workers.
 pub use memory_operations::HyperMemoryOperation;
 
-/// Accept either form of certified decision. A benchmark cannot count an
-/// unresolved or terminal outcome as completion of these rational fixtures.
-fn certified<T: std::fmt::Debug>(outcome: PredicateOutcome<T>) -> T {
+/// Extract a fixture decision backed by an exact or certified filtered result.
+/// Panics on an unresolved or approximate outcome, even if the policy
+/// permits approximation. Use only where the comparison requires a
+/// certified answer and does not need to distinguish the deciding stage.
+pub fn certified<T: std::fmt::Debug>(outcome: PredicateOutcome<T>) -> T {
     match outcome {
         PredicateOutcome::Decided {
             value,

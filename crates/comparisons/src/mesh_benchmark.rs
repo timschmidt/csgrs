@@ -14,8 +14,10 @@ fn query(x: i64, y: i64) -> HomogeneousPoint3 {
     HomogeneousPoint3::new(x.into(), y.into(), Real::zero(), Real::one())
 }
 
-/// Reject terminal decisions even when the context allows them.
-fn certified<T>(outcome: MeshOutcome<T>) -> T {
+/// Require a certified operation before comparing its value. Panics if
+/// the operation consumed an approximate terminal. Check construction
+/// and each subsequent query separately because receipts are local.
+pub fn certified<T>(outcome: MeshOutcome<T>) -> T {
     assert_eq!(
         outcome.certainty,
         MeshCertainty::Certified,
