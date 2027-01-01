@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+`BoardContourError` implements `Display` and `std::error::Error`. Board and
+pad construction failures can propagate through `?` into a boxed error
+while retaining the original variant.
+
 `ExplicitCircularArc::midpoint` selects the directed bisector from the
 chord even when the cached sweep class is unknown. Qualified inputs
 return their original decisions. Arithmetic failures retain their cause.

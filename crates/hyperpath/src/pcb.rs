@@ -1,16 +1,22 @@
-//! PCB trace path predicates.
-//!
-//! Classical PCB autorouters such as Lee's maze router and Hightower's line
-//! router are excellent candidate generators, but their candidates must be
-//! checked against exact swept geometry before they become trusted topology.
-//! This module starts that boundary for straight trace segments. See Lee,
-//! "An Algorithm for Path Connections and Its Applications," *IRE
-//! Transactions on Electronic Computers* 1961, and Hightower, "A solution to
-//! line-routing problems on the continuous plane," DAC 1969.
+//! Exact PCB spacing, board containment and via fabrication checks.
 //!
 //! Supply nonnegative clearances in the units of the retained coordinates.
-//! Rule checks disable terminal approximation. An undecided predicate can
-//! leave a rule or its optional gap unknown.
+//! A trace sweeps a disk of radius half its width along a closed segment.
+//! The status depends on which pair of objects the rule compares.
+//!
+//! - [Trace pairs](check_trace_clearance) on the same layer and different
+//!   nets must have a strictly positive copper gap. Tangency is a short.
+//!   A positive gap equal to the required clearance passes.
+//! - [Board margins](check_trace_board_clearance) allow equality at zero.
+//!   The [orthogonal board rule](check_trace_orthogonal_board_clearance)
+//!   also requires the open segment to stay in the board interior.
+//! - A via has separate [land](check_trace_via_clearance) and
+//!   [hole](check_trace_via_drill_clearance) checks. Check its
+//!   [fabrication policy](certify_via_fabrication_policy) separately.
+//!
+//! Rule checks disable terminal approximation. A proved verdict may
+//! lack a numeric gap. Inspect [the status](ClearanceStatus) first.
+//! An undecided comparison cannot certify clearance.
 
 use std::cmp::Ordering;
 
@@ -93,7 +99,7 @@ pub struct TraceLayer(
 pub enum ViaLayerTransitionClass {
     /// The land is confined to one layer; no routing layer transition occurs.
     SingleLayerLand,
-    /// The via starts at the top or bottom board surface and stops internally.
+    /// One endpoint is on a board surface and the other is internal.
     BlindVia,
     /// The via connects internal layers only.
     BuriedVia,
@@ -304,7 +310,7 @@ impl std::fmt::Display for BoardBoundsError {
 
 impl std::error::Error for BoardBoundsError {}
 
-/// Orientation of a retained convex PCB board contour.
+/// Winding of a board or pad boundary, including a concave orthogonal loop.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BoardContourOrientation {
     /// Vertices wind counter-clockwise.
@@ -313,7 +319,11 @@ pub enum BoardContourOrientation {
     Clockwise,
 }
 
-/// Errors while constructing exact non-rectangular board contours.
+/// Admission failures for straight-edged board and pad contours.
+///
+/// [`UnknownOrientation`](Self::UnknownOrientation) means the construction
+/// lacks a proof. It does not establish a defect in the supplied polygon.
+/// The other variants identify a failed geometric or vertex-count check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BoardContourError {
     /// Too few vertices for the carrier. Orthogonal pads require four.
@@ -321,9 +331,9 @@ pub enum BoardContourError {
     TooFewVertices,
     /// The polygon has zero signed area.
     DegenerateArea,
-    /// A convexity or orientation comparison could not be decided exactly.
+    /// A required predicate was undecided, including area, edge order or incidence.
     UnknownOrientation,
-    /// Consecutive vertices were collinear under the exact predicate.
+    /// A strict convex turn vanished or a rectilinear edge had zero length.
     CollinearEdge,
     /// The polygon is not strictly convex.
     NonConvex,
@@ -333,15 +343,29 @@ pub enum BoardContourError {
     SelfIntersecting,
 }
 
-/// Exact strictly convex polygonal PCB board outline.
+impl std::fmt::Display for BoardContourError {
+    /// Describe the failed guard without attributing an undecided predicate to invalid input.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::TooFewVertices => "contour has too few vertices",
+            Self::DegenerateArea => "contour has zero signed area",
+            Self::UnknownOrientation => "contour validation is unresolved",
+            Self::CollinearEdge => "contour has a collinear turn or a zero-length edge",
+            Self::NonConvex => "contour is not strictly convex",
+            Self::NonOrthogonal => "contour has a non-axis-aligned edge",
+            Self::SelfIntersecting => "nonadjacent contour edges intersect",
+        })
+    }
+}
+
+impl std::error::Error for BoardContourError {}
+
+/// A simple polygon whose turns are all strict and have the same sign.
 ///
-/// This is the first non-rectangular board-edge carrier. It deliberately
-/// accepts only strictly convex straight-edge contours; arbitrary nonconvex,
-/// curved, and boolean-composed board outlines remain arrangement-kernel work.
-/// Clearance is checked with squared line-distance predicates so no tolerance
-/// or square-root approximation is introduced. This follows Yap's exact
-/// object/predicate boundary and the same staged routing discipline used for
-/// Lee/Hightower-style candidate routes.
+/// The closing edge joins the last supplied vertex to the first. Both
+/// windings are valid. [Trace clearance](check_trace_convex_board_clearance)
+/// uses the intersection of the inward half-planes. For a rectilinear
+/// contour with notches, use [`PcbOrthogonalBoardOutline`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbConvexBoardOutline {
     /// Boundary in traversal order, with the closing edge implicit.
@@ -352,16 +376,11 @@ pub struct PcbConvexBoardOutline {
     exact: RealExactSetFacts,
 }
 
-/// Exact simple orthogonal PCB board outline.
+/// A simple horizontal and vertical loop, possibly with notches or tabs.
 ///
-/// Rectilinear boards are common in panel and enclosure-constrained PCB work,
-/// including nonconvex notches and tabs that a strictly convex carrier cannot
-/// represent. This type keeps that useful subset exact: every edge must be
-/// horizontal or vertical, the polygon must be simple, and point containment is
-/// decided by an exact ray-crossing predicate in the tradition of Shimrat's
-/// point-in-polygon algorithm and Haines' survey of crossing tests. The trust
-/// boundary remains Yap-style: an autorouter may propose centerlines, but this
-/// object certifies containment and edge clearance before route acceptance.
+/// [Trace containment](check_trace_orthogonal_board_clearance) tests
+/// open-segment contacts as well as endpoint locations. A straight
+/// segment between two points in the board can cross a cutout.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbOrthogonalBoardOutline {
     /// Boundary in traversal order, with the closing edge implicit.
@@ -420,16 +439,12 @@ pub struct PcbRectPad {
     height: Real,
 }
 
-/// Exact axis-aligned rounded rectangular pad.
+/// Closed copper swept by a disk over an axis-aligned inner rectangle.
 ///
-/// This is a retained PCB/CAM-domain shape, not a mesh boolean artifact. The
-/// predicate model treats the pad as an exact inner rectangle Minkowski-summed
-/// with a disk of `corner_radius`. Trace clearance can therefore be certified
-/// by one exact segment-to-rectangle squared-distance comparison. That is the
-/// same exact object/predicate split advocated by Yap, "Towards Exact
-/// Geometric Computation," *Computational Geometry* 7.1-2 (1997), and it keeps
-/// rounded SMD pads available to Lee/Hightower-style route generators without
-/// materializing approximate arcs or triangle meshes.
+/// The supplied dimensions describe the outer bounds. Subtract the
+/// corner diameter from both to obtain the core dimensions. A zero
+/// radius gives a sharp rectangle. At the largest admitted radius,
+/// the core is a segment or point and the pad is a capsule or disk.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbRoundedRectPad {
     /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
@@ -442,7 +457,7 @@ pub struct PcbRoundedRectPad {
     width: Real,
     /// Full extent along the second local axis before any rotation.
     height: Real,
-    /// Radius of the disk added to the inner rectangle and its diameter fits both outer extents.
+    /// Radius of the disk added to the inner rectangle. Its diameter fits both extents.
     corner_radius: Real,
     /// Coordinate and dimension facts together with the certified corner-radius class.
     facts: PcbRoundedRectPadFacts,
@@ -537,8 +552,10 @@ impl PcbBoardOutline {
 }
 
 impl PcbConvexBoardOutline {
-    /// Admit a simple closed walk with strictly consistent turns and certified winding.
-    /// For four or more vertices, nonadjacent edge pairs are checked for intersections.
+    /// Supply at least three vertices without repeating the first at the end.
+    /// Check signed area, then each strict turn, then nonadjacent edge
+    /// pairs. A failed proof returns [`BoardContourError::UnknownOrientation`].
+    /// Simplicity takes up to quadratic pair checks and linear edge storage.
     pub fn new(vertices: Vec<Point2>, policy: PredicatePolicy) -> Result<Self, BoardContourError> {
         let policy = policy.certified_only();
         if vertices.len() < 3 {
@@ -588,6 +605,8 @@ impl PcbOrthogonalBoardOutline {
     /// The closing edge is implicit. Consecutive edges may subdivide a wall.
     /// Reject insufficient vertices, zero area, invalid edges, intersections
     /// and unresolved admission predicates even under a permissive policy.
+    /// The simplicity check stores the edges and visits up to quadratically
+    /// many pairs. Scalar comparison costs depend on the coordinates.
     pub fn new(vertices: Vec<Point2>, policy: PredicatePolicy) -> Result<Self, BoardContourError> {
         let policy = policy.certified_only();
         if vertices.len() < 3 {
@@ -1254,7 +1273,10 @@ impl PcbCircularPad {
 }
 
 impl PcbTrace {
-    /// Construct a PCB trace while classifying cached width facts under an explicit policy.
+    /// Attach a net and layer to an admitted sweep. Reuse its scalar and
+    /// centerline facts and recheck the width sign with terminal approximation
+    /// disabled. An unresolved sign leaves [`TraceWidthClass::Unknown`] in
+    /// the facts. Spacing checks still use the original full width.
     pub fn new(
         net: NetId,
         layer: TraceLayer,
@@ -1301,18 +1323,24 @@ impl PcbTrace {
     }
 }
 
-/// Exact clearance classification between two straight trace segments.
+/// Outcome of one PCB spacing or board-containment rule.
+///
+/// A [trace report](TraceClearanceReport) can omit a numeric gap even
+/// when the rule has a definite outcome. The [Specctra audit](crate::SpecctraRouteRuleTraceClearanceStatus)
+/// distinguishes these outcomes from the absence of a matching rule.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ClearanceStatus {
-    /// Same-net or different-layer traces are not clearance violations here.
+    /// The pair is exempt by net or layer, including a layer outside a via span.
     NotApplicable,
-    /// Different-net copper is in contact, including an established centerline intersection.
+    /// Participating copper or a drill keepout touches or overlaps the trace.
+    /// Contact takes precedence over a spacing violation even at zero clearance.
     NoShortViolation,
-    /// The tested geometry meets this clearance requirement.
+    /// The geometry meets this rule, including equality at an allowed threshold.
     CertifiedClear,
-    /// The tested geometry violates this spacing or board-containment rule.
+    /// A spacing or board-containment requirement provably fails.
     ClearanceViolation,
-    /// Current exact specialized predicates could not decide this shape.
+    /// The check lacks required data or a proof, for example a drill diameter
+    /// or a certified distance comparison.
     Unknown,
 }
 
@@ -1321,7 +1349,8 @@ pub enum ClearanceStatus {
 pub struct DrillBoardClearanceReport {
     /// Classification status.
     pub status: ClearanceStatus,
-    /// Proved minimum center margin on success, or the first proved failing edge margin on violation.
+    /// Signed drill-center margin before subtracting the radius. When present,
+    /// this is the minimum on success or the first proved failure in edge order.
     pub axis_gap: Option<Real>,
     /// Whether the via had no drill diameter.
     pub missing_drill: bool,
@@ -1332,7 +1361,9 @@ pub struct DrillBoardClearanceReport {
 pub struct PadBoardClearanceReport {
     /// Classification status.
     pub status: ClearanceStatus,
-    /// Proved minimum copper margin on success, or a failing edge margin on violation.
+    /// Optional signed distance from copper to a rectangular board edge.
+    /// A negative value means overhang. Success reports a proved minimum
+    /// when available. A violation can report any proved failing margin.
     pub copper_gap: Option<Real>,
 }
 
@@ -1666,15 +1697,12 @@ pub fn check_trace_rect_pad_clearance(
 
 /// Check a straight trace against a closed axis-aligned rounded rectangular pad.
 ///
-/// The rounded pad is represented exactly as `inner_rect + disk(radius)`, i.e.
-/// the Minkowski sum of a sharp inner rectangle with a circular corner kernel.
-/// The predicate therefore compares the exact squared distance from the trace
-/// centerline to the inner rectangle against squared copper-overlap and
-/// clearance limits. This directly follows Yap's exact geometric computation
-/// rule of keeping construction objects exact and deciding acceptance with
-/// exact predicates; it also fits Lee/Hightower router pipelines because route
-/// candidates remain straight centerline segments until this certification
-/// step.
+/// For a participating pair, let `d` be the distance from the centerline
+/// to the inner rectangle and `r` the sum of the trace and corner radii.
+/// Contact at `d <= r` violates the no-short rule. Otherwise require
+/// `d >= r + clearance` for the supplied nonnegative clearance.
+/// The comparisons use squared doubled distances. Unresolved bounds,
+/// distance or threshold decisions leave the verdict unknown.
 pub fn check_trace_rounded_rect_pad_clearance(
     trace: &PcbTrace,
     pad: &PcbRoundedRectPad,
@@ -1811,13 +1839,38 @@ pub fn check_trace_board_clearance(
 
 /// Check exact clearance from a trace to a strictly convex board outline.
 ///
-/// For each oriented edge, both trace endpoints must lie inside the half-plane
-/// offset by `trace_width / 2 + required_clearance`. The predicate compares
-/// squared signed parallelogram area against
-/// `(trace_width + 2*clearance)^2 * edge_length_squared`, avoiding square roots
-/// while retaining exact geometry. Convexity makes endpoint checks sufficient
-/// for the whole straight segment. An unresolved side or distance leaves the result
-/// unknown unless another comparison proves a violation.
+/// Let `A` be the edge determinant at a trace endpoint, signed positive
+/// toward the interior, and `L` the edge length. The signed distance to
+/// the supporting line is `A / L`. For nonnegative clearance, require
+/// both `A >= 0` and `4 A² >= (trace_width + 2 clearance)² L²`.
+/// The sign test excludes exterior points even when the square is large.
+/// Convexity makes the two endpoint tests sufficient for the entire sweep.
+/// The check visits at most two endpoints per edge and reports no numeric
+/// gap. An unresolved comparison leaves the verdict unknown unless
+/// another check proves a violation.
+///
+/// The triangle below has a sloping edge on `3x + 4y = 120`. Both trace
+/// endpoints satisfy `3x + 4y = 95`, so the centerline sits five units
+/// inside the edge. The width-two sweep leaves four units of clearance.
+///
+/// ```
+/// use hyperlimit::{Point2, PredicatePolicy};
+/// use hyperpath::{
+///     ClearanceStatus, LinePathSegment, NetId, PcbConvexBoardOutline, PcbTrace,
+///     SweptLineSegment, TraceLayer, check_trace_convex_board_clearance,
+/// };
+///
+/// let policy = PredicatePolicy::STRICT;
+/// let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+/// let board = PcbConvexBoardOutline::new(vec![p(0, 0), p(40, 0), p(0, 30)], policy)?;
+/// let line = LinePathSegment::new(p(13, 14), p(17, 11), policy)?;
+/// let copper = SweptLineSegment::new(line, 2.into(), policy)?;
+/// let trace = PcbTrace::new(NetId(1), TraceLayer(0), copper, policy);
+/// let check = |gap: i32| check_trace_convex_board_clearance(&trace, &board, &gap.into(), policy);
+/// assert_eq!(check(4).status, ClearanceStatus::CertifiedClear);
+/// assert_eq!(check(5).status, ClearanceStatus::ClearanceViolation);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn check_trace_convex_board_clearance(
     trace: &PcbTrace,
     board: &PcbConvexBoardOutline,
@@ -2013,11 +2066,11 @@ pub fn check_trace_orthogonal_board_clearance(
 
 /// Check exact clearance from a circular pad to an axis-aligned board outline.
 ///
-/// Round pad board-edge clearance is the same exact decision as via-drill
-/// board clearance, but it is a copper rule rather than a fabrication-hole
-/// rule. Following Yap's exact-predicate model, the candidate footprint shape
-/// is retained as a circle and the decision compares doubled center margins
-/// against `diameter + 2 * clearance`, avoiding square roots and tolerances.
+/// Compare twice each signed center margin with `diameter + 2 * clearance`
+/// for a nonnegative clearance. Equality passes. When available, the
+/// reported copper gap subtracts the radius from the minimum center
+/// margin on success or from the first proved failing margin on rejection.
+/// An undecided comparison with no proved violation leaves the rule unknown.
 pub fn check_circular_pad_board_clearance(
     pad: &PcbCircularPad,
     board: &PcbBoardOutline,
@@ -2072,12 +2125,10 @@ pub fn check_rect_pad_board_clearance(
 
 /// Check exact clearance from an axis-aligned rounded rectangular pad to a board.
 ///
-/// For a rectangular board envelope, the closest board-edge approach of a
-/// rounded rectangle is still decided by its exact outer copper bounds. The
-/// corner arcs affect trace/pad distance through the Minkowski kernel, while
-/// this board-edge rule only needs the retained full extents. Keeping those
-/// decisions separate mirrors Yap's object/predicate model and avoids smearing
-/// manufacturing clearance rules into approximate outline materialization.
+/// The corner arcs reach the same four board-axis extrema as the outer
+/// rectangle. Compare those margins with a nonnegative clearance using
+/// the [rectangular pad rule](check_rect_pad_board_clearance). The corner
+/// radius matters separately for [trace spacing](check_trace_rounded_rect_pad_clearance).
 pub fn check_rounded_rect_pad_board_clearance(
     pad: &PcbRoundedRectPad,
     board: &PcbBoardOutline,
@@ -2116,12 +2167,11 @@ pub fn check_cardinal_rect_pad_board_clearance(
 
 /// Check exact drill clearance from a via to an axis-aligned board outline.
 ///
-/// The drill center must stay inside the board rectangle by at least
-/// `drill_diameter / 2 + required_clearance`. As with trace board-edge
-/// clearance, this compares doubled exact margins against
-/// `drill_diameter + 2 * clearance` and therefore does not introduce a
-/// square-root or floating tolerance. The rule is intentionally rectangular;
-/// arbitrary board contours belong in the later exact arrangement layer.
+/// Require each signed center margin to reach the drill radius plus the
+/// nonnegative clearance. A missing drill gives [`ClearanceStatus::Unknown`]
+/// with `missing_drill` set. Otherwise an undecided margin can leave the
+/// status unknown unless another edge fails. The optional witness measures
+/// from the drill center, even when the land extends past the edge.
 pub fn check_via_drill_board_clearance(
     via: &PcbViaStack,
     board: &PcbBoardOutline,
@@ -2167,7 +2217,9 @@ fn unknown_pad_board_report() -> PadBoardClearanceReport {
     }
 }
 
-/// Return the exact perpendicular centerline separation when the coordinate projections overlap on at least one supported axis.
+/// For parallel axial segments require overlapping longitudinal projections.
+/// For perpendicular ones require a zero projection gap on at least one axis.
+/// Return the exact transverse gap or `None` to defer to segment predicates.
 fn axis_aligned_gap(
     first: &LinePathSegment,
     second: &LinePathSegment,
@@ -2197,10 +2249,8 @@ fn axis_aligned_gap(
             coordinate_gap(&first.start().x, &second.start().x, policy)
         }
         (Some(Axis::X), Some(Axis::Y)) | (Some(Axis::Y), Some(Axis::X)) => {
-            // If centerlines did not intersect, perpendicular axis-aligned
-            // segments are separated in at least one axis. Use the larger
-            // certified axis gap as a conservative lower bound only when one
-            // axis gap is zero and the other is known.
+            // A zero gap on one axis makes the other gap the full distance.
+            // With two positive gaps the closest pair lies at the endpoints.
             let x_gap = interval_gap(
                 &first.start().x,
                 &first.end().x,

@@ -24760,3 +24760,100 @@ digest `a21726f6eee4245d398da6ac08e2e1bbc427025ac693ee6e5456c78431a73e73`).
 - Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/ph.rs` `b4c3d7d9bd02543775002cc6a9ebb881e69ab31974135702ea5fead6c396b5c3`
 - Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/sweeps.rs` `e9a607339d849bbdc5dc4972cd1ff9cc859ca814a5bc1ae69a692322fb35f055`
 - Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/offsets.rs` `24dfc0a71ec5a013a66aacbf05fefcc0afcf756863b9620bda92b502d1d2031b`
+
+## PCB clearance and contour errors (31 December 2026)
+
+Reviewed `crates/hyperpath/src/pcb.rs`, lines 203–1915 of
+`crates/hyperpath/tests/path_primitives.rs` on `929b3e6ab`, the five
+resulting modules and the Hyperpath changelog. Traced the gap witnesses
+through shared margin selection, oriented and polygonal pads, capsule
+erosion, via policy and the Specctra status mapping. Hyperpath owns
+these PCB rules. Hyperlimit supplies the certified comparisons and
+segment incidence (P6, P8–P11, P35–P37).
+
+For a convex edge of length L with inward determinant A, the center
+margin is A/L. The Rustdoc omitted the factor of four on the squared
+determinant when using the full trace width w. The implementation already
+required A ≥ 0 and 4A² ≥ (w + 2s)² L² for nonnegative clearance s.
+Corrected the explanation and added an executable example. For the edge
+3x + 4y = 120 the width-two trace on 3x + 4y = 95 has four units free.
+Tested equality and a stricter demand, unequal endpoint margins, an
+exterior endpoint, both windings, both traversals and both policies.
+Independent rational projections checked all four endpoints. Removing
+the factor in a disposable copy made both the example and integration
+test report a violation on the valid equality case.
+
+The initial example failed to compile with E0277 at board construction.
+Added `Display` and `std::error::Error` to `BoardContourError`. The
+boxed result test checks recovery of the original variant and keeps
+an undecided proof separate from a zero area. A separate Cargo project
+using local path dependencies propagated board and pad failures through
+`?` into a thread-safe boxed error under both policies, downcast them,
+and checked all seven messages. No claim about registry publication.
+The 2,059 original nonblank, non-comment lines in the PCB module remain
+in order. Only the two trait implementations add executable source.
+No clearance algorithm, dispatch order or serialized representation changed.
+
+Moved 69 cases within the same Cargo test target. Their exact libtest
+filters require module prefixes. Verified the 452 original names after
+accounting for prefixes, 343 unchanged ordinary function bodies at the
+split, fixture macros, generated block and seed. Reviewed 14 subsequent
+body changes and five new tests. No literal references to the 74 names
+were found outside the test directory.
+
+- Distinguish tangency at separation 3/2 from positive gaps with
+  odd and even widths. Check the centerline relation and distance
+  independently of the copper verdict. Check same-net and layer exemptions.
+- On a three-layer span compare land contact, a four-unit drill gap
+  and a missing diameter, including the adjacent layers. Isolate
+  fabrication failures using the remaining ring, transition and aspect checks.
+- Check degenerate pad and board specializations against independent
+  thresholds. At center (1, −2) on a board starting at (0, 0), the
+  first failing margin is one for a drill center and minus one for
+  radius-two copper. The lower edge is worse in both cases.
+
+In disposable reports substituted a copper gap for a centerline gap,
+marked crossing axes disjoint, added an unrelated aspect violation and
+gave both rectangle representations the same unknown status. The four
+original tests passed and the strengthened tests rejected all four
+changes. These are sensitivity checks. No production misclassification
+was observed.
+
+Passed 457 path tests with default and all features and 457 each on
+Rust 1.95 and WASI with all features. The new example also passed on
+1.95. All 850 Hyperpath all-feature tests including doctests passed,
+as did all-target Clippy, formatting, private docs and 15 inventory tests.
+The development test executable grew from 31,784,608 to 31,864,152 bytes,
+its text section from 14,224,887 to 14,257,559. No shipped size or
+speed claim. Full workflows were waived. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) matched
+archived observations. No new upstream run or finding.
+
+Compared rendered PCB pages before and after. Nightly checked 1,392
+private and 602 public pages, 1,325 fields, 1,268 private and 1,095
+public derived methods and 803 expanded tests. Both nightly listings
+matched all 457 path descriptors. Matched the 74 test descriptions
+to their expansion and a separate Rustdoc Markdown render. Verified
+supplementary notes for 69 hidden Eq methods in the unit build and two
+in the shared solver fixture without direct prose. The source scan
+found 105,036 literal docs among 107,063 parsed declarations, 2,024
+inner module docs and three included READMEs. All 1,303 block-local
+declarations and 115 integration digests passed.
+
+Whole-file records cover 136 of 137 Hyperpath Rust files. Resume the
+8,722-line integration root at line 213 with line offsets. Generated
+properties begin at line 4601. Follow up on the duplicated adjacency
+checks after the disjoint cases in `classify_layer_span_with`.
+
+Local evidence branch `rustdoc-pcb-gaps-20261231` at
+`146ae3887e357d59893ba888cb3502ead5945798` retains
+`docs/evidence/2026-12-31-pcb-gaps` (110 files, 842,612 bytes,
+digest `2f73863c135436fd1351aafa431d54c2fc1c0bae1ebca087f80a10f74aa991d3`).
+
+- Whole-file SHA-256 `crates/hyperpath/CHANGELOG.md` `463a321ef1dc9a2e96709b536bd252e00c2657dbad5c256b92cbc06a60aef71b`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/copper.rs` `ae7796531b69126bdfd3021049529101175360e3eaba1af8f692e6e6c6601580`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/vias.rs` `67cebb0fccd0485656a89f65d698ed23ec9b48357a75ae7f73c2f2bc2aa3f778`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/pads.rs` `012c4b289398d3717535729ad3de2c4026dbcc2a6d4790eb724898abeec7b821`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/boards.rs` `c13c76b5859f23063ef247966cefa228afa84c604f1464e88d75d0eeb43aa444`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/margins.rs` `192090fab4d18d759dc2eab4d402ef149ea408ffc47c251f35b3f1a4001085ca`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb.rs` `e3003fd0af4b5fc72e89c94f6669cb9b2c529a8fed445f800ea9cffe662b2a11`
