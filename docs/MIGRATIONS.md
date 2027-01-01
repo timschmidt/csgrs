@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperreal magnitude benchmarks (2027-01-01)
+
+Four `Rational` methods now return their existing success values in
+`Result<_, Problem>`. Propagate the result with `?` or handle the
+specific refusal before recording an answer or a timing.
+
+- [Unsigned division](../crates/hyperreal/src/rational/arithmetic/barrett_division.rs)
+  returns `Problem::DivideByZero` from `div_rem_magnitudes_barrett_candidate`,
+  `div_rem_magnitudes_barrett_batch_candidate` and
+  `div_rem_magnitudes_backend_batch` for a zero divisor. Both batches
+  check this even on empty input. An empty batch with a positive
+  divisor returns an empty vector.
+- [Transform multiplication](../crates/hyperreal/src/rational/arithmetic/ntt_multiplication.rs)
+  returns `Problem::Exhausted` from `multiply_magnitudes_ntt_candidate`
+  when two nonzero inputs with a and b base-32768 digits need more
+  than 2^23 coefficients (a + b − 1). A zero factor still gives zero.
+  Callers requiring a product without forcing this benchmark algorithm
+  can use `multiply_magnitudes_selected`.
+
+The [regression tests](../crates/hyperreal/tests/magnitude_candidates.rs)
+exercise retry, carry propagation and reconstruction. No serialized
+geometry or arithmetic policy changed.
+
 ## Signed rational product slices (2027-01-01)
 
 [`Rational::signed_product_sum2_ordering_slice`](../crates/hyperreal/src/rational/arithmetic/aggregate_products.rs)

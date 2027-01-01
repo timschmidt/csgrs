@@ -24,8 +24,8 @@ impl Rational {
     ///
     /// Require shorter >= 262,144 bits and longer <= shorter+floor(shorter/8).
     /// The upper bound uses saturating addition. Zero operands fail the gate. The
-    /// predicate does not select this path by itself: earlier eligible families in
-    /// the production selector take priority, and candidates bypass these gates.
+    /// production selector checks this gate first. Direct candidate calls
+    /// bypass the gates.
     fn should_use_toom8_multiplication(left: &BigUint, right: &BigUint) -> bool {
         let shorter = left.bits().min(right.bits());
         let longer = left.bits().max(right.bits());
@@ -39,7 +39,7 @@ impl Rational {
     /// weights and their positive common divisor, in point order
     /// [1,-1,2,-2,3,-3,4,-4,5,-5,6,-6,7]. Inputs have the constant and x^14 terms
     /// removed. Applied to a valid degree-14 product, every weighted sum is exactly
-    /// divisible; the helper's debug assertion alone is not a release-mode proof.
+    /// divisible. The shared interpolation helper checks the remainder on each row.
     /// The table is interpolation data, not a measured crossover or approximation.
     const TOOM8_INTERPOLATION: [([i64; 13], i64); 13] = [
         ([360_360, -270_270, -135_135, 75_075, 50_050, -20_020, -15_015, 4095, 3276, -546, -455, 35, 30], 360_360),
@@ -62,12 +62,12 @@ impl Rational {
     /// Mask each shifted window; bits above 8 windows are silently discarded.
     /// A zero width returns all zeros. The multiplication caller chooses a positive
     /// ceil(max_operand_bits/8) width, making extraction lossless for both inputs.
-    /// Index-times-width shifts saturate rather than validate oversized requests;
-    /// mask construction and chunk allocation have no explicit resource limit.
-    fn toom8_chunks(value: &BigUint, chunk_bits: usize) -> [BigInt; 8] {
+    /// Bit offsets retain the full width on 32-bit targets. Mask construction
+    /// and chunk allocation have no explicit resource limit.
+    fn toom8_chunks(value: &BigUint, chunk_bits: u64) -> [BigInt; 8] {
         let mask = (BigUint::one() << chunk_bits) - 1_u8;
         std::array::from_fn(|index| {
-            BigInt::from((value >> index.saturating_mul(chunk_bits)) & &mask)
+            BigInt::from((value >> Self::toom_bit_offset(index, chunk_bits)) & &mask)
         })
     }
 
@@ -82,30 +82,6 @@ impl Rational {
             .iter()
             .rev()
             .fold(BigInt::ZERO, |value, chunk| value * point + chunk)
-    }
-
-    /// Compute a weighted sum of 13 signed values and divide by a nonzero i64 divisor.
-    ///
-    /// Interpolation callers supply weights that make the quotient exact. The remainder
-    /// is computed unconditionally, but only debug assertions reject nondivisibility;
-    /// release division would truncate toward zero for invalid interpolation data.
-    /// A zero divisor panics during remainder evaluation. This helper does not return
-    /// a typed validation error or impose a budget on the BigInt intermediates.
-    fn toom8_exact_linear_combination(
-        values: &[BigInt; 13],
-        coefficients: [i64; 13],
-        divisor: i64,
-    ) -> BigInt {
-        let value = values
-            .iter()
-            .zip(coefficients)
-            .fold(BigInt::ZERO, |sum, (value, coefficient)| {
-                sum + value * coefficient
-            });
-        let divisor = BigInt::from(divisor);
-        let remainder = &value % &divisor;
-        debug_assert!(remainder.is_zero(), "Toom-8 interpolation must be exact");
-        value / divisor
     }
 
     /// Force the exact Toom-8 kernel for benchmark comparison, bypassing selection gates.
@@ -130,15 +106,15 @@ impl Rational {
     /// Multiply arbitrary nonnegative magnitudes by 8-chunk polynomial interpolation.
     ///
     /// Return zero before splitting if either operand is zero. Otherwise choose
-    /// chunk_bits=max(1,ceil(max_operand_bits/8)), converting the width to usize with
-    /// an expect. Recover endpoint coefficients directly and the 13 middle coefficients
+    /// chunk_bits=ceil(max_operand_bits/8) in u64. Recover the two
+    /// endpoint coefficients directly and the 13 middle coefficients
     /// from signed evaluations after removing the endpoint contributions. The static
     /// inverse Vandermonde weights make all interpolation divisions exact for these
     /// inputs; integer convolution makes the recovered coefficients nonnegative.
     ///
     /// Recombine by shifted addition, so coefficients may exceed one base-B digit
-    /// and carries are retained. Negative recovered coefficients panic; inexact
-    /// division is asserted only in debug builds. The kernel does not consult its
+    /// and carries are retained. Negative recovered coefficients and inexact
+    /// divisions panic in every build. The kernel does not consult its
     /// selection threshold or emit its own path event. Integer-backend temporaries
     /// are owned and dropped normally, with no total-work/memory bound or typed
     /// resource/cancellation contract.
@@ -148,9 +124,7 @@ impl Rational {
         }
 
         let max_bits = left.bits().max(right.bits());
-        let chunk_bits = usize::try_from(max_bits.div_ceil(8))
-            .expect("BigUint bit width fits usize")
-            .max(1);
+        let chunk_bits = max_bits.div_ceil(8);
         let left_chunks = Self::toom8_chunks(left, chunk_bits);
         let right_chunks = Self::toom8_chunks(right, chunk_bits);
         let coefficient_zero = &left_chunks[0] * &right_chunks[0];
@@ -163,7 +137,7 @@ impl Rational {
                 - &coefficient_fourteen * BigInt::from(point.pow(14_u32))
         });
         let middle: [BigInt; 13] = Self::TOOM8_INTERPOLATION.map(|(coefficients, divisor)| {
-            Self::toom8_exact_linear_combination(&evaluated, coefficients, divisor)
+            Self::toom_exact_linear_combination(&evaluated, coefficients, divisor)
         });
 
         let mut product = coefficient_zero.magnitude().clone();
@@ -172,8 +146,8 @@ impl Rational {
                 coefficient.sign() != Minus,
                 "Toom-8 coefficient must be nonnegative"
             );
-            product += coefficient.magnitude() << (index + 1).saturating_mul(chunk_bits);
+            product += coefficient.magnitude() << Self::toom_bit_offset(index + 1, chunk_bits);
         }
-        product + (coefficient_fourteen.magnitude() << 14_usize.saturating_mul(chunk_bits))
+        product + (coefficient_fourteen.magnitude() << Self::toom_bit_offset(14, chunk_bits))
     }
 }

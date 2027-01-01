@@ -26948,3 +26948,107 @@ digest `f2b176c358f28d76b1dd57e679f8eaf8076bc2abcb9f1aebfa9f5f887802cc56`).
 - Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/decimal.rs` `1572c8e9e34ac3c1dfad429c9af741d8fe787c2f8c6f53c499b15c0fd3872637`
 - Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/scientific.rs` `62e114e9947828fbd995d4b07a3ede28c744425f1eaf53e84a9f98e2783ec5e7`
 - Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/decimal_digits.rs` `e36247b5e4f7258e9696ce7211b2db9a8dc0b232a1074a30f74e2f6b0b62c9cc`
+
+## Magnitude division and multiplication (1 January 2027)
+
+Reviewed eleven Hyperreal files against `eaad2a309` for P1, P4–P6,
+P10 and P35–P37. Ten gain whole-file records. The allocation example
+has a new version. The remaining included arithmetic tests and the
+full scalar microbenchmark still need review. Checked the affected
+callers, classifier fixtures and reporting paths separately.
+
+### Division and transform admission
+
+The parent's three public division benchmarks panicked on zero,
+including empty batches. A transform multiplication of 2^(15 × 2^23)
+by one panicked after requesting 116,392,068 bytes including unwind
+work. The [migration](../MIGRATIONS.md#hyperreal-magnitude-benchmarks-2027-01-01)
+uses the existing scalar error type throughout. The timed rows require
+successful values. The production multiplication selector still tries
+Toom-8, Toom-6, Toom-4 and then the backend.
+
+Check zero divisors before empty batches and candidate tracing. A valid
+empty batch needs no reciprocal. The Barrett block base is 2^k for a
+k-bit divisor. Checked doubling for the reciprocal and u64 block
+positions preserve the prefix estimate and the two-correction bound
+across pointer widths. A declined preparation still has exact backend
+division. Verified ordered pairs independently, including divisor one,
+and reconstructed dividends through the transform candidate.
+
+For two positive bit widths, the sum of their ceilings after division
+by 15, minus one, gives the coefficient count. Reject counts above
+2^23 before padding or conversion. A zero factor requires no transform.
+The allocation example checks the original oversized operand, zero
+in both orders and retry. Recording is separate from the zero-byte
+measurement. Checked boundary plans without large arrays, both moduli
+and the radix-two root orders, full-digit carries across both primes
+and materialization through borrowed input limbs and reserved output.
+The width limit leaves total work, allocation failure and cancellation
+outside the contract.
+
+### Toom products and measurements
+
+The original 32-bit offset expression produced 4,294,967,295 for all
+three leading coefficients at the first overflowing chunk widths.
+On wasm32-wasip1 the revised calculation produced 4,294,967,298,
+4,294,967,300 and 4,294,967,306. This isolates bit positions without
+allocating half-gigabyte outputs. Chunk widths use u64 and offsets
+use u128 through the backend's conversion to limb counts. Verified
+all 275 entries of the three inverse matrix products with integer
+arithmetic. The shared interpolation step performs one division and
+requires a zero remainder in release too. Tests isolate every pair of
+monomials in 65-bit chunks and reject an invalid private row. Preserved
+the order and names of all 222 direct tests across the file split and
+shared the identical advancing generator across six fixtures.
+
+Two final release runs used ten alternating pairs on one CPU with
+five warm-ups and 100 checked calls per case. For (2^4096 − 1) times
+(2^4096 + 3), widening alone cost 0.13–1.88% across the forced Toom
+kernels. The final code saved five, nine and thirteen allocations
+respectively and reduced median time by 9.94–19.48%. The transform
+candidate saved ten requests and took 0.41–0.45% longer. Allocation
+totals matched on all three division cases. Linked development text
+grew from 602,965 to 604,965 bytes. See the
+[tradeoff entry](feature-tradeoffs.md#magnitude-division-and-multiplication-1-january-2027).
+The probes establish neither production crossover points nor shipped size.
+
+### Validation
+
+Stable Clippy denied warnings on the affected targets. All-feature and
+no-default runs passed 226 and 197 rational unit tests, plus 18 and
+17 integration and profile tests. Passed 24 additional integration
+tests, 57 doctests, three report tests, 31 Criterion smoke cases,
+20 release tests, 19 Hyperinterval tests and 133 Hypersolve tests.
+Both WebAssembly library checks passed. Verified the explicit report
+writer against a scratch catalogue with no stored estimates, repeated
+publication and malformed markers. The report smoke tests also ran
+with the environment skip removed.
+
+Stable private docs and nightly all-feature docs passed. Checked
+810 private and 141 public pages, 547 fields and 464 private and 176
+public derived methods. Expanded registrations matched 1,298 library
+tests, three integration tests and four example tests. Checked the
+benchmark expansion and verified separate notes for the 30 generated
+Eq checks missing prose from raw expanded pages. Workspace formatting
+passed. Standalone formatting differences on the included tests and
+Toom fragments retained the parent counts. The source inventory found
+105,177 literal docs in 107,229 declarations, 2,048 inner docs, four
+README includes, 1,300 documented block-local items and 115 matching
+integration digests. The owner waived full CI for this session.
+
+Local evidence branch `rustdoc-rat-tests-20270101` at
+`696f9ec0fa94c494bc286d88bb373546b35f60d3` retains
+`docs/evidence/2027-01-01-rat-tests` (98 files, 377,458 bytes,
+digest `06f59685d8827dadfbfc8123735e0963470710cf2a3b5b3df15fd54d15daaa18`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/ntt_multiplication.rs` `d69d12b00719d27e7eacc23e581680ba7c29b836414bf48fc00040f8d5bbb46a`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/barrett_division.rs` `f283f177c7508fc89a75619200e1fb8bb9815684d6031e83209309ec431149bf`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/toom4_multiplication.rs` `100d04792acf13f54348ce6be101dd6e706f11ed7778b3b255c671a2fe995f03`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/toom6_multiplication.rs` `fa84208226b1595e8a5effc4cde309fdbed426770b8d92c30d89382e2f4a1b7b`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/toom8_multiplication.rs` `a08e92115de507fcdbedbe597786f0561ab0ee9f332be0bfc8c57a0be130d5dc`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/magnitude_tests.rs` `91b24763b50ecc1a53a1f30c64286f381b8c8a0dbe113c782e036556f4017e0b`
+- Whole-file SHA-256 `crates/hyperreal/tests/magnitude_candidates.rs` `adf88fb5da214b474af21cdfa83d5b7462f4a528445cfa90f7f4af123b9e69fb`
+- Whole-file SHA-256 `crates/hyperreal/examples/allocation_profile.rs` `1cc32205798b68518c3c3064c17f6079a2e758165aea45e6f0e6336a18d57762`
+- Whole-file SHA-256 `crates/hyperreal/examples/write_benchmarks_md.rs` `7d083b3b05d7ab08af73297c439337f3ff18f44162f534d96b0cbb773e6ae51b`
+- Whole-file SHA-256 `crates/hyperreal/benches/support/bench_docs.rs` `79a4862ad4464f19e23926fe5e83541ec06b53bd2a43fe106250ecc0fe3ebe10`
+- Whole-file SHA-256 `crates/hyperreal/benches/support/benchmark_report.rs` `2c5bc4696c4e01f6fb25b65399a0c20b4ab9ead187e2ebc3b1e212f876e36085`

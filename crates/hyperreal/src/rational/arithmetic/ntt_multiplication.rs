@@ -8,10 +8,10 @@
 /// used, and no GMP representation is introduced.
 ///
 /// This family is invoked directly by benchmarks/tests, not by the production
-/// Toom/backend selector. It limits transform length to 2^23 and asserts the CRT
-/// coefficient bound. Those checks panic rather than return typed exhaustion;
-/// digit conversion precedes them, and there is no total-work/memory budget or
-/// cancellation. The helpers rely on explicit transform/digit preconditions.
+/// Toom/backend selector. Transform admission uses operand bit lengths
+/// before digit conversion. The common limit is 2^23 entries. This bounds
+/// convolution length only. There is no total work or memory budget and
+/// no cancellation.
 impl Rational {
     /// Bits per convolution digit: 15, giving base 32768.
     ///
@@ -28,6 +28,30 @@ impl Rational {
     /// 2009731336725594113; primality/root order are assumptions of the transform,
     /// not checked during each multiplication.
     const NTT_MODULI: [(u64, u64); 2] = [(2_013_265_921, 31), (998_244_353, 3)];
+
+    /// Return the padded transform length or zero for a zero product.
+    ///
+    /// A nonzero b-bit operand uses ceil(b/15) digits. The sum of two
+    /// such counts fits u64 even at the largest bit lengths. Reject more
+    /// than 2^23 coefficients before rounding up or allocating. At most
+    /// 2^22 terms contribute to any coefficient, so even the largest
+    /// coefficient fits strictly below the product of the two primes.
+    fn ntt_length(left_bits: u64, right_bits: u64) -> Result<usize, Problem> {
+        const {
+            let max_coefficient = (1_u128 << 22) * (Self::NTT_DIGIT_MASK as u128).pow(2);
+            let modulus_product = Self::NTT_MODULI[0].0 as u128 * Self::NTT_MODULI[1].0 as u128;
+            assert!(max_coefficient < modulus_product);
+        }
+        if left_bits == 0 || right_bits == 0 {
+            return Ok(0);
+        }
+        let width = u64::from(Self::NTT_DIGIT_BITS);
+        let count = left_bits.div_ceil(width) + right_bits.div_ceil(width) - 1;
+        if count > 1 << 23 {
+            return Err(Problem::Exhausted);
+        }
+        usize::try_from(count.next_power_of_two()).map_err(|_| Problem::Exhausted)
+    }
 
     /// Compute a modular power by binary square-and-multiply using u64 products.
     ///
@@ -122,18 +146,16 @@ impl Rational {
     ///
     /// Pack its little-endian u32 limbs through a u64 accumulator, emit 15-bit chunks,
     /// then discard high zero digits. Zero becomes an empty vector. The pending-bit
-    /// count stays below 15 before adding each limb, so the accumulator fits. Both the
-    /// limb copy and output vector allocate; bit-width conversion expects the width to fit usize.
-    /// This helper runs before the multiplication kernel checks transform capacity.
+    /// count stays below 15 before adding each limb, so the accumulator fits.
+    /// After transform admission the padded limb width fits usize. Reserve
+    /// space for all bits of the final limb, including high zero padding.
     fn ntt_digits(value: &BigUint) -> Vec<u32> {
-        let mut digits = Vec::with_capacity(
-            usize::try_from(value.bits())
-                .expect("BigUint bit width fits usize")
-                .div_ceil(Self::NTT_DIGIT_BITS as usize),
-        );
+        let limbs = value.iter_u32_digits();
+        let padded_bits = limbs.len() * u32::BITS as usize;
+        let mut digits = Vec::with_capacity(padded_bits.div_ceil(Self::NTT_DIGIT_BITS as usize));
         let mut accumulator = 0_u64;
         let mut accumulator_bits = 0_u32;
-        for limb in value.to_u32_digits() {
+        for limb in limbs {
             accumulator |= u64::from(limb) << accumulator_bits;
             accumulator_bits += u32::BITS;
             while accumulator_bits >= Self::NTT_DIGIT_BITS {
@@ -192,10 +214,11 @@ impl Rational {
     /// Each digit must be below 32768; no range check is performed. The accumulator
     /// uses bitwise OR, so oversized digits may overlap rather than propagate carries
     /// and are not a supported alternative representation. Empty/all-zero input gives
-    /// zero, and high zero limbs are normalized by BigUint. Packing allocates a limb
-    /// vector and supports only finite input iterators; no input-length limit is applied.
-    fn ntt_digits_to_biguint(digits: impl IntoIterator<Item = u32>) -> BigUint {
-        let mut limbs = Vec::new();
+    /// zero, and high zero limbs are normalized by BigUint. Reserve the limb
+    /// buffer once. The admitted product has at most 2^23 + 1 digits.
+    fn ntt_digits_to_biguint(digits: Vec<u32>) -> BigUint {
+        let bits = digits.len() * Self::NTT_DIGIT_BITS as usize;
+        let mut limbs = Vec::with_capacity(bits.div_ceil(u32::BITS as usize));
         let mut accumulator = 0_u64;
         let mut accumulator_bits = 0_u32;
         for digit in digits {
@@ -213,61 +236,41 @@ impl Rational {
         BigUint::new(limbs)
     }
 
-    /// Benchmark an exact two-prime NTT product of nonnegative integer magnitudes.
+    /// Compute an exact magnitude product with the two-prime NTT candidate.
     ///
-    /// Zero operands return zero. Otherwise the next power of two covering the two
-    /// base-32768 digit lengths minus one must be <=2^23; exceeding that capacity or
-    /// the CRT coefficient bound panics. Input-digit allocation occurs before these
-    /// checks. Integer size conversions and allocation can also fail; there is no
-    /// typed exhaustion, total-work/memory budget or cancellation interface.
+    /// Zero times any operand returns zero. For nonzero operands with a
+    /// and b base-32768 digits, return [`Problem::Exhausted`] if a+b−1
+    /// exceeds 2^23. This check precedes digit and transform allocation.
+    /// The limit reflects the common radix-two capacity of the two primes.
+    /// Admitted products can still require substantial unbounded work
+    /// and allocation. There is no cancellation or allocation error recovery.
     ///
-    /// With dispatch-trace recording active, the wrapper records
-    /// rational_algorithm/multiplication-candidate/rust-native-ntt-crt even for zero.
-    /// It bypasses the production multiplication selector and always invokes this
-    /// candidate. Successful output is fully materialized and exact; no numerical
-    /// precision parameter, floating-point transform or retained recipe is involved.
-    pub fn multiply_magnitudes_ntt_candidate(left: &BigUint, right: &BigUint) -> BigUint {
+    /// With dispatch tracing active, every request records one
+    /// rational_algorithm/multiplication-candidate/rust-native-ntt-crt
+    /// event, including zero products and refusals. The benchmark entry
+    /// point bypasses the production multiplication selector.
+    pub fn multiply_magnitudes_ntt_candidate(
+        left: &BigUint,
+        right: &BigUint,
+    ) -> Result<BigUint, Problem> {
         #[cfg(feature = "dispatch-trace")]
         crate::trace_dispatch!(
             "rational_algorithm",
             "multiplication-candidate",
             "rust-native-ntt-crt"
         );
-        Self::multiply_magnitudes_ntt(left, right)
-    }
-
-    /// Materialize an exact product by two modular convolutions and bounded CRT lifting.
-    ///
-    /// Handle zero first, then convert both operands to digits. Let c=a.len()+b.len()-1
-    /// and n=next_power_of_two(c). Assert n<=2^23 and
-    /// 32767^2*min(a.len(),b.len()) < p1*p2 before allocating transform buffers.
-    /// Length arithmetic and conversions are unchecked or expect-based; these are
-    /// panic guards after input conversion, not typed resource admission.
-    ///
-    /// For residues r1,r2, compute t=(r2-r1)*inverse(p1) mod p2 and lift to
-    /// r1+p1*t in [0,p1*p2). The asserted bound makes this the unique nonnegative
-    /// integer convolution coefficient. Add the carried high bits, emit the low
-    /// 15 bits, and propagate the remaining carry; pack the final digits as BigUint.
-    /// With admitted lengths, min(a.len(),b.len())<=4194304, giving a coefficient
-    /// bound of 4503324753657856, below the CRT product and well within u128.
-    ///
-    /// The first residue vector remains live during the second convolution; both
-    /// full padded results are retained until reconstruction ends. No explicit memory
-    /// accounting, cancellation or trace event is provided by this private kernel.
-    fn multiply_magnitudes_ntt(left: &BigUint, right: &BigUint) -> BigUint {
-        if left.is_zero() || right.is_zero() {
-            return BigUint::ZERO;
+        let length = Self::ntt_length(left.bits(), right.bits())?;
+        if length == 0 {
+            return Ok(BigUint::ZERO);
         }
         let left = Self::ntt_digits(left);
         let right = Self::ntt_digits(right);
         let coefficient_count = left.len() + right.len() - 1;
-        let length = coefficient_count.next_power_of_two();
-        assert!(length <= 1_usize << 23, "NTT operand exceeds supported transform length");
-        let coefficient_bound = u128::from(Self::NTT_DIGIT_MASK).pow(2)
-            * u128::try_from(left.len().min(right.len())).expect("digit count fits u128");
-        let modulus_product = u128::from(Self::NTT_MODULI[0].0) * u128::from(Self::NTT_MODULI[1].0);
-        assert!(coefficient_bound < modulus_product, "NTT CRT modulus product is insufficient");
 
+        // Both padded residue vectors stay live through reconstruction.
+        // For residues r1 and r2, lift to r1 + p1*t where
+        // t = (r2-r1)/p1 modulo p2. The coefficient bound in ntt_length
+        // makes the lift unique before base-32768 carry propagation.
         let first = Self::ntt_convolution_mod(
             &left,
             &right,
@@ -284,9 +287,13 @@ impl Rational {
         );
         let first_modulus = Self::NTT_MODULI[0].0;
         let second_modulus = Self::NTT_MODULI[1].0;
-        let inverse_first = Self::ntt_mod_pow(first_modulus % second_modulus, second_modulus - 2, second_modulus);
+        let inverse_first = Self::ntt_mod_pow(
+            first_modulus % second_modulus,
+            second_modulus - 2,
+            second_modulus,
+        );
         let mut carry = 0_u128;
-        let mut digits = Vec::with_capacity(coefficient_count + 8);
+        let mut digits = Vec::with_capacity(coefficient_count + 1);
         for (&first, &second) in first.iter().zip(&second).take(coefficient_count) {
             let difference = if second >= first % second_modulus {
                 second - first % second_modulus
@@ -297,7 +304,8 @@ impl Rational {
                 u128::from(difference) * u128::from(inverse_first) % u128::from(second_modulus),
             )
             .expect("CRT multiplier fits u64");
-            let coefficient = u128::from(first) + u128::from(first_modulus) * u128::from(multiplier);
+            let coefficient =
+                u128::from(first) + u128::from(first_modulus) * u128::from(multiplier);
             let total = coefficient + carry;
             digits.push((total & u128::from(Self::NTT_DIGIT_MASK)) as u32);
             carry = total >> Self::NTT_DIGIT_BITS;
@@ -306,6 +314,6 @@ impl Rational {
             digits.push((carry & u128::from(Self::NTT_DIGIT_MASK)) as u32);
             carry >>= Self::NTT_DIGIT_BITS;
         }
-        Self::ntt_digits_to_biguint(digits)
+        Ok(Self::ntt_digits_to_biguint(digits))
     }
 }

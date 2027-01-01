@@ -19,7 +19,7 @@ struct PreparedBarrettDivisor {
     /// Exact truncated reciprocal mu=floor(2^(2*chunk_bits)/divisor), used for quotient estimates.
     reciprocal: BigUint,
     /// Divisor bit width k, at least two; chooses block base B=2^k and both estimate shifts.
-    chunk_bits: usize,
+    chunk_bits: u64,
     /// Low-k-bit mask B-1 used to extract each dividend digit without changing its value.
     chunk_mask: BigUint,
 }
@@ -31,23 +31,21 @@ struct PreparedBarrettDivisor {
 /// Debug assertions diagnose invariant violations but are not runtime resource
 /// limits or typed validation for arbitrary manually assembled field values.
 impl PreparedBarrettDivisor {
-    /// Prepare a reciprocal for d >= 2, returning None for zero, one or an unrepresentable bit width.
-    ///
-    /// Convert bits(d) to usize, copy d, and allocate B=2^k, mask B-1 and the
-    /// reciprocal floor(2^(2k)/d). None is an eligibility/conversion outcome, not proof
-    /// of resource exhaustion. Saturating 2*k shift arithmetic is not a resource
-    /// admission check; representable shifts and successful allocation are required.
-    /// The benchmark wrappers reject zero before calling this and use the backend
-    /// when preparation declines, notably for divisor one.
+    /// Prepare the reciprocal and mask for d >= 2 when twice its bit
+    /// width fits the backend's u64 shift count. Check that width before
+    /// allocating the base. Saturating the exponent would invalidate the
+    /// quotient error bound. The callers reject zero and use native division
+    /// on a declined preparation. Allocation is still unbounded.
     fn new(divisor: &BigUint) -> Option<Self> {
-        if divisor.bits() < 2 {
+        let chunk_bits = divisor.bits();
+        if chunk_bits < 2 {
             return None;
         }
-        let chunk_bits = usize::try_from(divisor.bits()).ok()?;
+        let reciprocal_bits = chunk_bits.checked_mul(2)?;
         let chunk_base = BigUint::one() << chunk_bits;
         Some(Self {
             divisor: divisor.clone(),
-            reciprocal: (BigUint::one() << chunk_bits.saturating_mul(2)) / divisor,
+            reciprocal: (BigUint::one() << reciprocal_bits) / divisor,
             chunk_bits,
             chunk_mask: &chunk_base - 1_u8,
         })
@@ -85,7 +83,10 @@ impl PreparedBarrettDivisor {
             remainder -= &self.divisor;
             quotient += 1_u8;
             corrections += 1;
-            debug_assert!(corrections <= 2, "Barrett estimate exceeded its error bound");
+            debug_assert!(
+                corrections <= 2,
+                "Barrett estimate exceeded its error bound"
+            );
         }
         (quotient, remainder)
     }
@@ -97,8 +98,8 @@ impl PreparedBarrettDivisor {
     /// with the next digit t<B as x=r*B+t<d*B, divide that block, and append its
     /// quotient digit. Leading zero quotient digits are naturally normalized by BigUint.
     ///
-    /// The number of blocks is ceil(bits(dividend)/k), with an expect-based usize
-    /// conversion. Shift indexes saturate rather than enforce a work or memory budget.
+    /// With ceil(bits(dividend)/k) blocks, the highest block starts strictly
+    /// below bits(dividend). Keep bit positions in u64 even on 32-bit targets.
     /// The prepared divisor is borrowed and reusable; quotient/remainder and growing
     /// intermediates are materialized for each call. There is no cancellation or
     /// partial-output/typed-exhaustion contract.
@@ -107,13 +108,11 @@ impl PreparedBarrettDivisor {
             return (BigUint::ZERO, dividend.clone());
         }
 
-        let block_count = usize::try_from(dividend.bits())
-            .expect("BigUint bit width fits usize")
-            .div_ceil(self.chunk_bits);
+        let block_count = dividend.bits().div_ceil(self.chunk_bits);
         let mut quotient = BigUint::ZERO;
         let mut remainder = BigUint::ZERO;
         for block in (0..block_count).rev() {
-            let shift = block.saturating_mul(self.chunk_bits);
+            let shift = block * self.chunk_bits;
             let digit = (dividend >> shift) & &self.chunk_mask;
             let combined = (remainder << self.chunk_bits) + digit;
             let (quotient_digit, next_remainder) = self.div_rem_block(&combined);
@@ -127,24 +126,26 @@ impl PreparedBarrettDivisor {
 /// Benchmark interfaces comparing prepared Barrett division with the native integer backend.
 ///
 /// These methods divide unsigned magnitudes, not signed Rational values. They
-/// return exact quotient/remainder pairs but panic on zero divisors. One-shot
+/// return exact quotient/remainder pairs or [`Problem::DivideByZero`]. One-shot
 /// preparation is included in each call; batch preparation is shared within one
 /// call only. No reciprocal is retained in Rational or in a cross-call cache.
 impl Rational {
     /// Prepare one divisor and return the exact nonnegative quotient/remainder pair.
     ///
-    /// Zero divisor panics before tracing. With dispatch-trace recording active, emit
+    /// A zero divisor returns [`Problem::DivideByZero`] before tracing. When recording, emit
     /// rational_algorithm/division-candidate/block-wise-barrett, then attempt preparation.
     /// Divisor one (or an unrepresentable preparation width) falls back to native
     /// BigUint div_rem, so the trace labels the requested wrapper rather than proving
-    /// that a prepared Barrett kernel ran. For d>=2 preparation occurs even when the
+    /// that a prepared Barrett kernel ran. For eligible d, preparation occurs even when the
     /// dividend is zero or smaller than d. No total-work/memory budget, cancellation
     /// or typed resource failure is provided; all results are fully materialized.
     pub fn div_rem_magnitudes_barrett_candidate(
         dividend: &BigUint,
         divisor: &BigUint,
-    ) -> (BigUint, BigUint) {
-        assert!(!divisor.is_zero(), "division by zero");
+    ) -> Result<(BigUint, BigUint), Problem> {
+        if divisor.is_zero() {
+            return Err(Problem::DivideByZero);
+        }
         #[cfg(feature = "dispatch-trace")]
         crate::trace_dispatch!(
             "rational_algorithm",
@@ -152,17 +153,18 @@ impl Rational {
             "block-wise-barrett"
         );
         if let Some(prepared) = PreparedBarrettDivisor::new(divisor) {
-            prepared.div_rem(dividend)
+            Ok(prepared.div_rem(dividend))
         } else {
             use num::Integer as _;
-            dividend.div_rem(divisor)
+            Ok(dividend.div_rem(divisor))
         }
     }
 
     /// Return input-ordered quotient/remainder pairs, preparing one reciprocal per batch call.
     ///
-    /// Reject zero divisor even for an empty slice. For eligible d>=2, preparation
-    /// occurs before iteration, including an empty batch, and is reused for all values.
+    /// A zero divisor returns [`Problem::DivideByZero`] even for an empty slice.
+    /// An empty batch with a positive divisor succeeds without preparation.
+    /// Otherwise prepare one reciprocal for all dividends when eligible.
     /// If preparation declines, delegate to the backend batch; divisor one follows
     /// that path. Inputs are borrowed and the output vector owns every result pair.
     /// Unlike the one-shot wrapper, this path emits no division-candidate trace event.
@@ -170,13 +172,18 @@ impl Rational {
     pub fn div_rem_magnitudes_barrett_batch_candidate(
         dividends: &[BigUint],
         divisor: &BigUint,
-    ) -> Vec<(BigUint, BigUint)> {
-        assert!(!divisor.is_zero(), "division by zero");
+    ) -> Result<Vec<(BigUint, BigUint)>, Problem> {
+        if divisor.is_zero() {
+            return Err(Problem::DivideByZero);
+        }
+        if dividends.is_empty() {
+            return Ok(Vec::new());
+        }
         if let Some(prepared) = PreparedBarrettDivisor::new(divisor) {
-            dividends
+            Ok(dividends
                 .iter()
                 .map(|dividend| prepared.div_rem(dividend))
-                .collect()
+                .collect())
         } else {
             Self::div_rem_magnitudes_backend_batch(dividends, divisor)
         }
@@ -184,20 +191,22 @@ impl Rational {
 
     /// Materialize native BigUint quotient/remainder pairs in input order for a fixed positive divisor.
     ///
-    /// Zero divisor panics even for an empty input; otherwise empty input yields an
-    /// empty vector. Each element independently calls the backend div_rem, without
+    /// A zero divisor returns [`Problem::DivideByZero`] even for an empty slice.
+    /// Otherwise an empty slice gives an empty vector. Each element uses div_rem without
     /// preparing or retaining a Barrett reciprocal or emitting the candidate event.
     /// Used as the batch comparison and preparation-decline fallback. Allocations and
     /// work have no explicit bound, cancellation or typed exhaustion result.
     pub fn div_rem_magnitudes_backend_batch(
         dividends: &[BigUint],
         divisor: &BigUint,
-    ) -> Vec<(BigUint, BigUint)> {
-        assert!(!divisor.is_zero(), "division by zero");
+    ) -> Result<Vec<(BigUint, BigUint)>, Problem> {
+        if divisor.is_zero() {
+            return Err(Problem::DivideByZero);
+        }
         use num::Integer as _;
-        dividends
+        Ok(dividends
             .iter()
             .map(|dividend| dividend.div_rem(divisor))
-            .collect()
+            .collect())
     }
 }

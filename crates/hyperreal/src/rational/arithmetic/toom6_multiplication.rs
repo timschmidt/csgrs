@@ -38,12 +38,12 @@ impl Rational {
     /// Mask each shifted window; bits above 6 windows are silently discarded.
     /// A zero width returns all zeros. The multiplication caller chooses a positive
     /// ceil(max_operand_bits/6) width, making extraction lossless for both inputs.
-    /// Index-times-width shifts saturate rather than validate oversized requests;
-    /// mask construction and chunk allocation have no explicit resource limit.
-    fn toom6_chunks(value: &BigUint, chunk_bits: usize) -> [BigInt; 6] {
+    /// Bit offsets retain the full width on 32-bit targets. Mask construction
+    /// and chunk allocation have no explicit resource limit.
+    fn toom6_chunks(value: &BigUint, chunk_bits: u64) -> [BigInt; 6] {
         let mask = (BigUint::one() << chunk_bits) - 1_u8;
         std::array::from_fn(|index| {
-            BigInt::from((value >> index.saturating_mul(chunk_bits)) & &mask)
+            BigInt::from((value >> Self::toom_bit_offset(index, chunk_bits)) & &mask)
         })
     }
 
@@ -58,30 +58,6 @@ impl Rational {
             .iter()
             .rev()
             .fold(BigInt::ZERO, |value, chunk| value * point + chunk)
-    }
-
-    /// Compute a weighted sum of 9 signed values and divide by a nonzero i64 divisor.
-    ///
-    /// Interpolation callers supply weights that make the quotient exact. The remainder
-    /// is computed unconditionally, but only debug assertions reject nondivisibility;
-    /// release division would truncate toward zero for invalid interpolation data.
-    /// A zero divisor panics during remainder evaluation. This helper does not return
-    /// a typed validation error or impose a budget on the BigInt intermediates.
-    fn toom6_exact_linear_combination(
-        values: &[BigInt; 9],
-        coefficients: [i64; 9],
-        divisor: i64,
-    ) -> BigInt {
-        let value = values
-            .iter()
-            .zip(coefficients)
-            .fold(BigInt::ZERO, |sum, (value, coefficient)| {
-                sum + value * coefficient
-            });
-        let divisor = BigInt::from(divisor);
-        let remainder = &value % &divisor;
-        debug_assert!(remainder.is_zero(), "Toom-6 interpolation must be exact");
-        value / divisor
     }
 
     /// Force the exact Toom-6 kernel for benchmark comparison, bypassing selection gates.
@@ -106,15 +82,15 @@ impl Rational {
     /// Multiply arbitrary nonnegative magnitudes by 6-chunk polynomial interpolation.
     ///
     /// Return zero before splitting if either operand is zero. Otherwise choose
-    /// chunk_bits=max(1,ceil(max_operand_bits/6)), converting the width to usize with
-    /// an expect. Recover endpoint coefficients directly and the 9 middle coefficients
+    /// chunk_bits=ceil(max_operand_bits/6) in u64. Recover the two
+    /// endpoint coefficients directly and the 9 middle coefficients
     /// from signed evaluations after removing the endpoint contributions. The static
     /// inverse Vandermonde weights make all interpolation divisions exact for these
     /// inputs; integer convolution makes the recovered coefficients nonnegative.
     ///
     /// Recombine by shifted addition, so coefficients may exceed one base-B digit
-    /// and carries are retained. Negative recovered coefficients panic; inexact
-    /// division is asserted only in debug builds. The kernel does not consult its
+    /// and carries are retained. Negative recovered coefficients and inexact
+    /// divisions panic in every build. The kernel does not consult its
     /// selection threshold or emit its own path event. Integer-backend temporaries
     /// are owned and dropped normally, with no total-work/memory bound or typed
     /// resource/cancellation contract.
@@ -124,9 +100,7 @@ impl Rational {
         }
 
         let max_bits = left.bits().max(right.bits());
-        let chunk_bits = usize::try_from(max_bits.div_ceil(6))
-            .expect("BigUint bit width fits usize")
-            .max(1);
+        let chunk_bits = max_bits.div_ceil(6);
         let left_chunks = Self::toom6_chunks(left, chunk_bits);
         let right_chunks = Self::toom6_chunks(right, chunk_bits);
         let coefficient_zero = &left_chunks[0] * &right_chunks[0];
@@ -142,47 +116,47 @@ impl Rational {
         // Inverse Vandermonde rows for x¹..x⁹ at the nine finite points.
         let coefficients = [
             coefficient_zero,
-            Self::toom6_exact_linear_combination(
+            Self::toom_exact_linear_combination(
                 &evaluated,
                 [2520, -1680, -840, 360, 240, -60, -45, 5, 4],
                 2520,
             ),
-            Self::toom6_exact_linear_combination(
+            Self::toom_exact_linear_combination(
                 &evaluated,
                 [8064, 8064, -1008, -1008, 128, 128, -9, -9, 0],
                 10_080,
             ),
-            Self::toom6_exact_linear_combination(
+            Self::toom_exact_linear_combination(
                 &evaluated,
                 [-56_574, 13_524, 38_514, -13_914, -11_916, 2691, 2286, -236, -205],
                 90_720,
             ),
-            Self::toom6_exact_linear_combination(
+            Self::toom_exact_linear_combination(
                 &evaluated,
                 [-1952, -1952, 676, 676, -96, -96, 7, 7, 0],
                 5760,
             ),
-            Self::toom6_exact_linear_combination(
+            Self::toom_exact_linear_combination(
                 &evaluated,
                 [2334, 396, -1716, 156, 684, -99, -141, 11, 13],
                 17_280,
             ),
-            Self::toom6_exact_linear_combination(
+            Self::toom_exact_linear_combination(
                 &evaluated,
                 [116, 116, -52, -52, 12, 12, -1, -1, 0],
                 2880,
             ),
-            Self::toom6_exact_linear_combination(
+            Self::toom_exact_linear_combination(
                 &evaluated,
                 [-714, -336, 504, 96, -216, -9, 51, -1, -5],
                 60_480,
             ),
-            Self::toom6_exact_linear_combination(
+            Self::toom_exact_linear_combination(
                 &evaluated,
                 [-56, -56, 28, 28, -8, -8, 1, 1, 0],
                 40_320,
             ),
-            Self::toom6_exact_linear_combination(
+            Self::toom_exact_linear_combination(
                 &evaluated,
                 [126, 84, -84, -36, 36, 9, -9, -1, 1],
                 362_880,
@@ -200,7 +174,7 @@ impl Rational {
                 );
                 product
                     + (coefficient.magnitude()
-                        << index.saturating_mul(chunk_bits))
+                        << Self::toom_bit_offset(index, chunk_bits))
             })
     }
 }

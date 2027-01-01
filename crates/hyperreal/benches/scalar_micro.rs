@@ -2042,9 +2042,9 @@ fn euclidean_magnitude_gcd(left: &BigUint, right: &BigUint) -> BigUint {
 /// borrowed or owned magnitude directly. They exclude any extra copy
 /// a caller may need to retain a borrowed factor beyond its inputs.
 ///
-/// Barrett one-shot includes preparation. Each batch call
-/// prepares once for sixteen dividends and returns the vector of quotient/remainder
-/// pairs, including preparation and materialization in timing.
+/// Each timed NTT and division candidate must succeed. Barrett one-shot
+/// includes preparation. A Barrett batch prepares once for sixteen dividends.
+/// Both batch timings include materialization of all quotient/remainder pairs.
 ///
 /// Other rows construct fresh reduced fractions, take a retained fractional part,
 /// compute a zero quotient, query perfect powers of 12 or 101/103 and a mismatched
@@ -2421,15 +2421,18 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         let left = benchmark_magnitude(bits, 0x9159_015a_3070_dd17);
         let right = benchmark_magnitude(bits, 0x152f_ecd8_f70e_5939);
         assert_eq!(
-            Rational::multiply_magnitudes_ntt_candidate(&left, &right),
+            Rational::multiply_magnitudes_ntt_candidate(&left, &right).unwrap(),
             &left * &right
         );
         group.bench_function(candidate_name, |b| {
             b.iter(|| {
-                black_box(Rational::multiply_magnitudes_ntt_candidate(
-                    black_box(&left),
-                    black_box(&right),
-                ))
+                black_box(
+                    Rational::multiply_magnitudes_ntt_candidate(
+                        black_box(&left),
+                        black_box(&right),
+                    )
+                    .unwrap(),
+                )
             })
         });
     }
@@ -2651,15 +2654,19 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
         Rational::div_rem_magnitudes_barrett_candidate(
             &barrett_dividend_8192,
             &barrett_divisor_1024,
-        ),
+        )
+        .unwrap(),
         barrett_dividend_8192.div_rem(&barrett_divisor_1024)
     );
     group.bench_function("barrett_one_shot_8192_by_1024", |b| {
         b.iter(|| {
-            black_box(Rational::div_rem_magnitudes_barrett_candidate(
-                black_box(&barrett_dividend_8192),
-                black_box(&barrett_divisor_1024),
-            ))
+            black_box(
+                Rational::div_rem_magnitudes_barrett_candidate(
+                    black_box(&barrett_dividend_8192),
+                    black_box(&barrett_divisor_1024),
+                )
+                .unwrap(),
+            )
         })
     });
     group.bench_function("backend_one_shot_8192_by_1024", |b| {
@@ -2692,23 +2699,29 @@ fn bench_rational_algorithm_dispatch_speed(c: &mut Criterion) {
             })
             .collect();
         assert_eq!(
-            Rational::div_rem_magnitudes_barrett_batch_candidate(&dividends, &divisor),
-            Rational::div_rem_magnitudes_backend_batch(&dividends, &divisor)
+            Rational::div_rem_magnitudes_barrett_batch_candidate(&dividends, &divisor).unwrap(),
+            Rational::div_rem_magnitudes_backend_batch(&dividends, &divisor).unwrap()
         );
         group.bench_function(barrett_name, |b| {
             b.iter(|| {
-                black_box(Rational::div_rem_magnitudes_barrett_batch_candidate(
-                    black_box(&dividends),
-                    black_box(&divisor),
-                ))
+                black_box(
+                    Rational::div_rem_magnitudes_barrett_batch_candidate(
+                        black_box(&dividends),
+                        black_box(&divisor),
+                    )
+                    .unwrap(),
+                )
             })
         });
         group.bench_function(backend_name, |b| {
             b.iter(|| {
-                black_box(Rational::div_rem_magnitudes_backend_batch(
-                    black_box(&dividends),
-                    black_box(&divisor),
-                ))
+                black_box(
+                    Rational::div_rem_magnitudes_backend_batch(
+                        black_box(&dividends),
+                        black_box(&divisor),
+                    )
+                    .unwrap(),
+                )
             })
         });
     }

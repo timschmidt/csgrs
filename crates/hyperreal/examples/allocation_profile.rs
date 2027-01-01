@@ -479,6 +479,7 @@ fn main() {
 /// heap storage while a nested reuse-only calculation stays private.
 /// Require large right shifts and fine-grid singleton bounds to use at
 /// most the storage of the reduced result, even at the precision limit.
+/// Reject an oversized transform before allocating any digits.
 /// Compare peak live storage during exact wide cancellation. Finally
 /// require all profile recipes to complete warm-up and one measurement
 /// without running another test against the process-wide allocator.
@@ -845,6 +846,7 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
 
     wide_product_storage();
     binary_grid_storage();
+    transform_capacity_storage();
     for recipe in RECIPES {
         black_box(measure(recipe, 1));
     }
@@ -914,5 +916,41 @@ fn binary_grid_storage() {
             assert_eq!(bounds[0].storage_identity(), bounds[1].storage_identity());
             assert_eq!(bounds[0].reduction_input_bits(), 0);
         }
+    }
+}
+
+/// The first bit past 2^23 full digits exceeds the common transform
+/// length even when multiplying by one. Require refusal before any
+/// allocation, the zero shortcut in both orders and an exact retry.
+#[cfg(test)]
+fn transform_capacity_storage() {
+    use hyperreal::Problem;
+    use num::BigUint;
+    let one = BigUint::from(1_u8);
+    let large = &one << (15_usize << 23);
+    let multiply = Rational::multiply_magnitudes_ntt_candidate;
+    let before = snapshot();
+    let refused = multiply(black_box(&large), black_box(&one));
+    let after = snapshot();
+    assert_eq!(refused, Err(Problem::Exhausted));
+    assert_eq!(after.allocated_bytes, before.allocated_bytes);
+    for (left, right) in [(&large, &BigUint::ZERO), (&BigUint::ZERO, &large)] {
+        assert_eq!(multiply(left, right), Ok(BigUint::ZERO));
+    }
+    assert_eq!(multiply(&one, &one), Ok(one.clone()));
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+        reset();
+        let refused = with_recording(|| multiply(&one, &large));
+        assert_eq!(refused, Err(Problem::Exhausted));
+        assert_eq!(
+            take_trace().path_count(
+                "rational_algorithm",
+                "multiplication-candidate",
+                "rust-native-ntt-crt"
+            ),
+            1
+        );
     }
 }

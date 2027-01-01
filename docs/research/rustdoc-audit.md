@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,748 Rust files match explicit versions and 1,976
+At this checkpoint 1,758 Rust files match explicit versions and 1,968
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66893,8 +66893,11 @@ covers the remaining prepared scalar adapters. The
 covers the rational reducer and dynamic product lengths. The
 [shift and grid review](rustdoc-audit.part-6.md#rational-shifts-and-dyadic-grids-1-january-2027)
 covers rational conversions, checked decimal output and the allocation
-profile. Check the remaining arithmetic tests, repeated input validation
-costs and the fine-grid cost of deferred non-dyadics.
+profile. The [magnitude review](rustdoc-audit.part-6.md#magnitude-division-and-multiplication-1-january-2027)
+covers the integer multiplication and division candidates and their
+extracted unit tests. Check the remaining arithmetic tests, the rest
+of scalar_micro, repeated input validation costs and the fine-grid
+cost of deferred non-dyadics.
 Continue with represented-root suites and the tensor storage corpus.
 Revisit CORE reduction storage separately from grid construction.
 Check repeated tangent norm queries and the

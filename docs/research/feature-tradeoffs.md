@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Magnitude division and multiplication (1 January 2027)
+
+Keep the [typed benchmark failures and exact Toom offsets](rustdoc-audit.part-6.md#magnitude-division-and-multiplication-1-january-2027).
+The oversized transform request allocated zero bytes after input
+construction. Against `eaad2a309`, two release probe runs on
+(2^4096 − 1) times (2^4096 + 3) measured median time reductions of
+19.46–19.48% for forced Toom-4, 12.47–12.60% for Toom-6 and
+9.94–10.11% for Toom-8. Each interpolation row saves one allocation
+and checks exact division in release. The transform candidate on
+the same pair requested 39,220 bytes instead of 45,512 and took
+0.41–0.45% longer. Linked development probe text grew by 2,000 bytes.
+Recheck larger selected products and transform costs before retuning
+the selector. These measurements cover the individual calls only.
+
 ### Rational shifts and dyadic grids (1 January 2027)
 
 Keep the [shift and grid changes](rustdoc-audit.part-6.md#rational-shifts-and-dyadic-grids-1-january-2027).
