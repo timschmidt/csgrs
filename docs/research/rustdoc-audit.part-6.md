@@ -28324,3 +28324,69 @@ digest `18f8db93232e539b4ffb4d371ac1aa704e0837ad1100e0109eb6cb6cab678703`).
 - Whole-file SHA-256 `crates/hypersolve/src/domain/geometry.rs` `e5293efd66d502c128e255efd30f24bb294ada5899c70029cd1756811cf25eb8`
 - Whole-file SHA-256 `crates/hypersolve/tests/handle_capacity.rs` `cb0a4d3bbf87bf237c2b26446aa8cbdd3b6310377b1e5dfd93bc8a057a715b1c`
 - Whole-file SHA-256 `crates/hypersolve/tests/finite_difference_proposals.rs` `cee09645174b5b74509be96cee76861a8b4f4a537a89a56c5add73e5d89b23d1`
+
+## Shared quadratic transport (1 January 2027)
+
+Hypersolve owns the mapping of recursive values through selected
+field towers. P4–P6, P8–P11, P18–P20 and P35–P37 apply. Reviewed
+the traversal, tower operations, embedding and owner tests, and the
+changed field methods against the preceding whole-file review.
+Followed generator lookup, membership checks, fallible handles, work
+polls and reconstruction into the target field.
+
+All 560 baseline tests passed on afb150b73. Three new tests failed.
+Transport separated shared coefficients across branches, joined
+generators lost a shared mapped parent and an eight-level zero
+created 511 value owners where nine suffice.
+
+Scale, equivalent-base copy, axis and foreign substitution and join
+now traverse retained then radical terms on a fallible stack. Each
+edge goes down one source level. The fixed map and level determine
+the target, even when a join inserts levels. Equal siblings reuse
+one result immediately. A fork with possible shared descendants
+starts a call-local table keyed by the still-live source handles.
+This preserves sharing without deciding equality of distinct values.
+No partial image becomes evidence for another call.
+
+The tests check independent radical identities, both policies, distinct
+owners, mapped parents, and allocation refusal and cancellation with
+retry. Scaling a 256-level chain completed on a 128 KiB stack with
+construction and final destruction on the caller. This leaves deep
+lifting, other arithmetic and recursive destruction to check separately.
+Cold and cached scales have separate exact dispatch assertions.
+The [measurements](feature-tradeoffs.md#shared-quadratic-transport-1-january-2027)
+include increased shallow costs. The three controls retained their
+dispatch counts. At ten levels the shared axis and scale probes
+dispatch each scalar step once instead of 1,024 times. The equivalent
+copy needed no scalar dispatch on either revision.
+
+The focused solver checks passed 1,550 executions across two feature
+configurations, selected unit tests and doctests. All 45 selected
+Hypercurve tests passed. Five instrumented binaries passed 558 tests
+and reached 187 of 187 executable lines in ten selected functions.
+This counts lines independently of branch coverage.
+
+Workspace formatting, focused Clippy with warnings denied, release
+lockfile checks and 115 integration digests passed. Of 107,396 parsed
+declarations, 105,341 had literal documentation, 2,051 used inner
+module prose and four included READMEs. All 1,298 block-local items
+had literal docs. Both stable private builds passed. Nightly checked
+9,819 library items including 1,535 derived members, 2,355 fields
+and 1,675 private and 1,363 public derived method occurrences. The
+2,483 private and 1,097 public pages had no link errors. Checked
+rendered transport prose and private visibility. Expanded builds
+documented 757 unit cases and 716 cases in ten integration suites.
+Raw pages lacked prose for 101 compiler-generated Eq checks in the
+unit build and two in each of four integration builds. Separate
+annotations matched the generated signatures. Full CI was waived.
+
+Local evidence branch `rustdoc-transport-20270101` at
+`5996c9c4e97f23117744398458c94361a48d6c8d` retains
+`docs/evidence/2027-01-01-transport` (105 files, 345,659 bytes,
+digest `05efb5eb8daee0ce1d5abb2b6e46ae0454f1cf9fecb45fe3782336a1d75cb804`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field.rs` `92f2b94c313a21a05d9e1132fbd4aeb938db3472ff13fe3673a60226610c12ca`
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/tower.rs` `52daf1f71a921bb139f34d42c7bdb3c570202440417bb4b01d7f999fd18afc56`
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/transport.rs` `86804fef374361903b474a2f7fdc78bdc75b783184c8392032e04467aa0fb6fc`
+- Whole-file SHA-256 `crates/hypersolve/tests/recursive_quadratic_field_embeddings.rs` `990eaeff852b9cbf75946f2928d020d0656c4675ca937dc6e7937ddb6e00775a`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/field_owners.rs` `165a313a73d7847657449cd6d104997ab77c5fe2107d4afd4dc96e64c9607df0`

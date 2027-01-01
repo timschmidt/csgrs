@@ -1421,3 +1421,160 @@ fn coefficient_owner_rejection_performs_no_scalar_dispatch() {
     assert!(dispatch_trace::take().is_empty());
     assert!(full.is_err() && cheap.is_err());
 }
+
+/// Represent 3(1 + g)(1 + h) with a shared left pair, the same three
+/// on the right radical edge and an independently constructed right
+/// constant. All three uses must share one image without merging the fourth.
+#[test]
+fn shared_transport_keeps_cross_branch_coefficients() {
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        let source = Tower::new();
+        let three = source.base.constant(real(3)).unwrap();
+        let left = source.first.element(three.clone(), three.clone()).unwrap();
+        let right = source
+            .first
+            .element(source.base.constant(real(3)).unwrap(), three)
+            .unwrap();
+        let value = source.second.element(left, right).unwrap();
+        let expected = real(3)
+            * (real(1) + Tower::first_closed_form())
+            * (real(1) + Tower::second_closed_form());
+        assert_value(&value, &expected);
+        let check = |image: RecursiveQuadraticValue, field: &RecursiveQuadraticField, factor| {
+            assert!(image.field().same_field(field));
+            let (a, b) = image.extension_coefficients().unwrap();
+            let (aa, ab) = a.extension_coefficients().unwrap();
+            let (ba, bb) = b.extension_coefficients().unwrap();
+            assert!(aa.shares_storage(ab));
+            assert!(aa.shares_storage(bb));
+            assert!(!aa.shares_storage(ba));
+            assert_value(&image, &(&expected * real(factor)));
+            assert_sign(image.sign(&policy), RealSign::Positive);
+        };
+        let target = quadratic_base(2, 3);
+        let (equivalent, pairs) = source
+            .second
+            .rebased_to_equivalent_base(base_arc(&target))
+            .unwrap();
+        check(
+            value
+                .rebased_to_equivalent_base(base_arc(&target), &pairs)
+                .unwrap(),
+            &equivalent,
+            1,
+        );
+        check(
+            equivalent.embed_value(&value, &pairs).unwrap(),
+            &equivalent,
+            1,
+        );
+        let (rebased, map) = decided(source.second.rebase(base_arc(&target), vec![])).unwrap();
+        check(map.value(&value).unwrap(), &rebased, 1);
+        let (joined, map) = decided(
+            recursive_embed_foreign_field(&source.second, vec![], target, &policy).unwrap(),
+        )
+        .unwrap();
+        check(map.value(&value, &joined).unwrap(), &joined, 1);
+        check(value.scale(&real(2)).unwrap(), &source.second, 2);
+        assert_eq!(policy.approximations(), 0);
+    }
+}
+
+/// Two independent extensions above a shared parent use the same positive
+/// roots. A join must keep a repeated parent coefficient shared on replay.
+#[test]
+fn shared_transport_join_reuses_the_mapped_parent() {
+    let source = Tower::new();
+    let target = Tower::over(source.base.clone());
+    let parent = generator(&source.first);
+    let value = source.second.element(parent.clone(), parent).unwrap();
+    let (joined, pairs) = decided(
+        target
+            .second
+            .joined_with(&source.second, &TestContext::strict())
+            .unwrap(),
+    )
+    .unwrap();
+    let image = joined.embed_value(&value, &pairs).unwrap();
+    assert!(image.field().same_field(&target.second));
+    let (a, b) = image.extension_coefficients().unwrap();
+    assert!(a.shares_storage(b));
+    assert_value(
+        &image,
+        &(Tower::first_closed_form() * (real(1) + Tower::second_closed_form())),
+    );
+}
+
+/// Each generator has a positive defining square by induction. Scale
+/// a long shared chain on a small stack and recover its exact leaf.
+/// Build and drop both graphs on the caller's ordinary test stack.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn shared_transport_bounded_traversal_stack() {
+    let mut field = quadratic_base(2, 3);
+    let mut value = field.constant(real(3)).unwrap();
+    for _ in 0..256 {
+        field = field.extension(value.clone()).unwrap();
+        value = field.element(value.clone(), value).unwrap();
+    }
+    let scaled = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn_scoped(scope, || value.scale(&real(-2)).unwrap())
+            .unwrap()
+            .join()
+            .unwrap()
+    });
+    assert!(scaled.field().same_field(&field));
+    let mut node = &scaled;
+    for _ in 0..256 {
+        let (a, b) = node.extension_coefficients().unwrap();
+        assert!(a.shares_storage(b));
+        node = a;
+    }
+    assert_value(node, &real(-6));
+}
+
+/// One shared coefficient needs one product per call. Use fresh
+/// rational owners to distinguish the initial multiplication from
+/// a cache hit on retry. Axis transport visits four base terms.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn shared_transport_dispatch_visits_the_base_once() {
+    use hyperreal::dispatch_trace as trace;
+    let mut source = quadratic_base(2, 3);
+    let mut value = source.constant(real(100_003)).unwrap();
+    for p in [5, 7, 11, 13, 17, 19, 23, 29, 31, 37] {
+        source = source.extension(source.constant(real(p)).unwrap()).unwrap();
+        value = source.element(value.clone(), value).unwrap();
+    }
+    let target = quadratic_base(2, 3);
+    let (_, map) = decided(source.rebase(base_arc(&target), vec![])).unwrap();
+    let factor = real(100_019);
+    trace::reset();
+    let scaled = trace::with_recording(|| value.scale(&factor)).unwrap();
+    let counts = trace::take_trace();
+    assert_eq!(counts.path_count("real", "mul", "exact-rational"), 1);
+    assert_eq!(counts.path_count("rational", "mul", "word-sized"), 1);
+    let retry = trace::with_recording(|| value.scale(&factor)).unwrap();
+    let counts = trace::take_trace();
+    assert_eq!(counts.path_count("real", "mul", "exact-rational"), 1);
+    assert_eq!(counts.path_count("rational", "mul", "retained-product"), 1);
+    trace::reset();
+    let mapped = trace::with_recording(|| map.value(&value)).unwrap();
+    let counts = trace::take_trace();
+    assert_eq!(counts.path_count("real", "add", "exact-rational-assign"), 4);
+    assert_eq!(counts.path_count("real", "constructor", "zero"), 7);
+    for (mut node, expected) in [
+        (&scaled, 100_003 * 100_019),
+        (&retry, 100_003 * 100_019),
+        (&mapped, 100_003),
+    ] {
+        for _ in 0..10 {
+            let (a, b) = node.extension_coefficients().unwrap();
+            assert!(a.shares_storage(b));
+            node = a;
+        }
+        assert_value(node, &real(expected));
+    }
+}

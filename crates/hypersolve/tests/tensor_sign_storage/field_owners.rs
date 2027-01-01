@@ -198,3 +198,105 @@ fn transport_owners() {
         assert_eq!(policy.policy.observed.get(), 0);
     }
 }
+
+/// A zero with two shared coefficients per level needs one owner per
+/// distinct input node. Refuse every required owner before checking the
+/// exact allocation count and the selected target on a successful retry.
+#[test]
+fn shared_transport_zero_owner_count() {
+    let base = native();
+    let two = base.constant(2.into()).unwrap();
+    let mut source = base.extension(two.clone()).unwrap();
+    let (_, layout) = measure(|| source.element(two.clone(), two).unwrap());
+    for n in [3, 5, 7, 11, 13, 17, 19] {
+        source = source
+            .extension(source.constant(n.into()).unwrap())
+            .unwrap();
+    }
+    let zero = source.constant(Real::zero()).unwrap();
+    let (target, pairs) = source
+        .rebased_to_equivalent_base(native().retained_base().clone())
+        .unwrap();
+    let replay = || zero.rebased_to_equivalent_base(target.retained_base().clone(), &pairs);
+    let count = source.extension_depth() + 1;
+    for skip in 0..count {
+        assert_eq!(
+            refuse_layout(layout, skip, replay).unwrap_err(),
+            UncertaintyReason::StorageUnavailable
+        );
+    }
+    cancel(layout, || replay().unwrap_err());
+    ROW.set(Some((layout, usize::MAX)));
+    let image = replay().unwrap();
+    let (_, remaining) = ROW.take().unwrap();
+    assert_eq!(usize::MAX - remaining, count);
+    assert!(image.field().same_field(&target));
+    assert!(image.is_coefficientwise_stored_zero());
+}
+
+/// The two branches at each level use both previous coefficients in
+/// opposite orders. Interrupt every request of this rank-zero copy,
+/// including the spilled frame stack and shared-image table. No scalar
+/// arithmetic is required to copy a reduced constant.
+#[test]
+fn shared_transport_graph_retries_every_allocation() {
+    let mut source = native();
+    let mut a = source.constant(2.into()).unwrap();
+    let mut b = source.constant(3.into()).unwrap();
+    for n in [5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43] {
+        source = source
+            .extension(source.constant(n.into()).unwrap())
+            .unwrap();
+        (a, b) = (
+            source.element(a.clone(), b.clone()).unwrap(),
+            source.element(b, a).unwrap(),
+        );
+    }
+    let (target, pairs) = source
+        .rebased_to_equivalent_base(native().retained_base().clone())
+        .unwrap();
+    let replay = || a.rebased_to_equivalent_base(target.retained_base().clone(), &pairs);
+    REFUSAL.set(Some((0, usize::MAX)));
+    let original = replay().unwrap();
+    let count = usize::MAX - REFUSAL.take().unwrap().1;
+    assert!(count > 2 * source.extension_depth());
+    for at in 0..count {
+        REFUSAL.set(Some((0, at)));
+        let refused = replay();
+        assert!(REFUSAL.take().is_none());
+        assert_eq!(
+            refused.unwrap_err(),
+            UncertaintyReason::StorageUnavailable,
+            "allocation {at}"
+        );
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            CANCEL_ON_ORDINAL.set(Some(token.clone()));
+            REFUSAL.set(Some((0, at)));
+            let interrupted = replay();
+            assert!(REFUSAL.take().is_none());
+            assert!(CANCEL_ON_ORDINAL.take().is_none());
+            assert_eq!(
+                interrupted.unwrap_err(),
+                UncertaintyReason::BudgetExhausted,
+                "allocation {at}"
+            );
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    }
+    let retry = replay().unwrap();
+    assert!(retry.field().same_field(&target));
+    assert!(!retry.shares_storage(&original));
+    let mut node = &retry;
+    for _ in 1..source.extension_depth() {
+        let (left, right) = node.extension_coefficients().unwrap();
+        let (aa, ab) = left.extension_coefficients().unwrap();
+        let (ba, bb) = right.extension_coefficients().unwrap();
+        assert!(aa.shares_storage(bb) && ab.shares_storage(ba));
+        assert!(!aa.shares_storage(ab));
+        node = left;
+    }
+    let (first, second) = node.extension_coefficients().unwrap();
+    assert_eq!(first.compute_exact_real_witness(), Some(Real::from(2)));
+    assert_eq!(second.compute_exact_real_witness(), Some(Real::from(3)));
+}

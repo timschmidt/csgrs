@@ -30,6 +30,7 @@ mod polynomial;
 /// Projective ratios over retained tower values and their denominator predicates.
 mod projective_scalar;
 mod tower;
+mod transport;
 /// Substitute three polynomial coordinates in one selected field, retaining homogeneous factors.
 ///
 pub use polynomial::compose_bivariate_homogeneous_polynomial;
@@ -39,6 +40,7 @@ pub use polynomial::evaluate_bivariate_homogeneous_polynomial;
 /// A field quotient whose use as a curve parameter requires a certified positive denominator.
 ///
 pub use projective_scalar::RecursiveQuadraticProjectiveScalar;
+use transport::Transport;
 
 /// Observe scoped exhaustion before invoking a proof and before using its result.
 fn with_sign_work<T, E>(
@@ -582,47 +584,19 @@ impl RecursiveQuadraticValue {
     /// Rebuild coordinates on a structurally equivalent base. Each occupied
     /// level needs a proved generator pair and its coefficients must map
     /// into the target generator's parent. Missing pairs, a different base
-    /// or incompatible parent handles give `Unsupported`. Work and storage failures propagate. The returned value stays
-    /// at its mapped level, without lifting to any later generator.
+    /// or incompatible parent handles give `Unsupported`. The returned value
+    /// stays at its mapped level. Reuse each shared coefficient image
+    /// within the call. Refused traversal storage and stopped work propagate.
     pub fn rebased_to_equivalent_base(
         &self,
         target_base: Arc<RecursiveQuadraticBaseField>,
         embeddings: &[RecursiveQuadraticExtensionEmbedding],
     ) -> Result<Self, UncertaintyReason> {
-        check_arithmetic_work()?;
-        match self.data.as_ref() {
-            RecursiveQuadraticValueData::Base {
-                field, expression, ..
-            } => {
-                recursive_quadratic_bases_equivalent(field, &target_base)
-                    .then_some(())
-                    .ok_or(UncertaintyReason::Unsupported)?;
-                Self::from_base(
-                    target_base,
-                    expression
-                        .checked_copy()
-                        .ok_or(UncertaintyReason::StorageUnavailable)?,
-                )
-            }
-            RecursiveQuadraticValueData::Extension {
-                field,
-                retained,
-                radical,
-                ..
-            } => {
-                let target = embeddings
-                    .iter()
-                    .find(|embedding| Arc::ptr_eq(&embedding.source, field))
-                    .ok_or(UncertaintyReason::Unsupported)?
-                    .target
-                    .clone();
-                Self::from_extension(
-                    target,
-                    retained.rebased_to_equivalent_base(target_base.clone(), embeddings)?,
-                    radical.rebased_to_equivalent_base(target_base, embeddings)?,
-                )
-            }
+        Transport::Equivalent {
+            base: &target_base,
+            pairs: embeddings,
         }
+        .apply(self)
     }
 
     /// Compare magnitudes in a quadratic extension by forming
@@ -701,7 +675,8 @@ impl RecursiveQuadraticValue {
 
     /// Multiply every coefficient by the scalar. Rational zero yields the field zero
     /// and rational one preserves the original shared value. Both shortcuts
-    /// poll work. A failed tensor scale or source reduction keeps its reason.
+    /// poll work. Scale shared coefficients once per call. A failed tensor
+    /// scale, traversal allocation or source reduction keeps its reason.
     pub fn scale(&self, scale: &Real) -> Result<Self, UncertaintyReason> {
         check_arithmetic_work()?;
         if scale
@@ -716,17 +691,7 @@ impl RecursiveQuadraticValue {
         {
             return Ok(self.clone());
         }
-        match self.data.as_ref() {
-            RecursiveQuadraticValueData::Base {
-                field, expression, ..
-            } => Self::from_base(field.clone(), expression.scale(scale)?),
-            RecursiveQuadraticValueData::Extension {
-                field,
-                retained,
-                radical,
-                ..
-            } => Self::from_extension(field.clone(), retained.scale(scale)?, radical.scale(scale)?),
-        }
+        Transport::Scale(scale).apply(self)
     }
 
     /// Multiply in the shared field, reducing products of radical generators by their
@@ -2519,39 +2484,18 @@ impl RecursiveQuadraticForeignBaseEmbedding {
     /// [`UncertaintyReason::Unsupported`]. Propagate coefficient failures
     /// without publishing a partial value or choosing another generator.
     /// Check for cancellation before looking up each source level.
+    /// Reuse images of shared coefficients within this substitution.
+    /// Refused traversal storage gives `StorageUnavailable`.
     pub fn value(
         &self,
         value: &RecursiveQuadraticValue,
         target_field: &RecursiveQuadraticField,
     ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
-        check_arithmetic_work()?;
-        match value.data.as_ref() {
-            RecursiveQuadraticValueData::Base {
-                field, expression, ..
-            } if Arc::ptr_eq(field, &self.source_base) => {
-                self.base_expression(expression, target_field)
-            }
-            RecursiveQuadraticValueData::Extension {
-                field,
-                retained,
-                radical,
-                ..
-            } => {
-                let target = self
-                    .extensions
-                    .iter()
-                    .find(|embedding| Arc::ptr_eq(&embedding.source, field))
-                    .ok_or(UncertaintyReason::Unsupported)?
-                    .target
-                    .clone();
-                let parent = &target.parent;
-                let retained = self.value(retained, parent)?;
-                let radical = self.value(radical, parent)?;
-                let value = RecursiveQuadraticValue::from_extension(target, retained, radical)?;
-                target_field.lift(&value)
-            }
-            RecursiveQuadraticValueData::Base { .. } => Err(UncertaintyReason::Unsupported),
+        Transport::Foreign {
+            map: self,
+            destination: target_field,
         }
+        .apply(value)
     }
 }
 
@@ -3350,48 +3294,13 @@ impl RecursiveQuadraticRebase {
     /// corresponding target level. An unrelated source, missing generator
     /// or incompatible level gives [`UncertaintyReason::Unsupported`].
     /// Check for cancellation before matching each level. Preserve storage,
-    /// work and strict reduction failures term by term.
+    /// work and strict reduction failures term by term. Reuse each shared
+    /// coefficient image within this call, using fallible traversal storage.
     pub fn value(
         &self,
         value: &RecursiveQuadraticValue,
     ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
-        check_arithmetic_work()?;
-        match value.data.as_ref() {
-            RecursiveQuadraticValueData::Base {
-                field, expression, ..
-            } if Arc::ptr_eq(field, &self.source_base) => {
-                let embed = |p| mapped_coefficient(p, &self.target_base.sources, &self.axes);
-                RecursiveQuadraticValue::from_base(
-                    self.target_base.clone(),
-                    TwoSquareRootExpression {
-                        rational: embed(&expression.rational)?,
-                        first: embed(&expression.first)?,
-                        second: embed(&expression.second)?,
-                        product: embed(&expression.product)?,
-                    },
-                )
-            }
-            RecursiveQuadraticValueData::Extension {
-                field,
-                retained,
-                radical,
-                ..
-            } => {
-                let target = self
-                    .extensions
-                    .iter()
-                    .find(|embedding| Arc::ptr_eq(&embedding.source, field))
-                    .ok_or(UncertaintyReason::Unsupported)?
-                    .target
-                    .clone();
-                RecursiveQuadraticValue::from_extension(
-                    target,
-                    self.value(retained)?,
-                    self.value(radical)?,
-                )
-            }
-            RecursiveQuadraticValueData::Base { .. } => Err(UncertaintyReason::Unsupported),
-        }
+        Transport::Axes(self).apply(value)
     }
 }
 

@@ -172,7 +172,8 @@ impl RecursiveQuadraticField {
     /// when they cover corresponding prefixes of equivalent bases. Check
     /// both chains and the destination before reusing the proved generator
     /// equalities. Missing correspondences or incompatible bases give
-    /// `Unsupported`. Coefficient failures and work stops propagate.
+    /// `Unsupported`. Shared coefficients have one image per call.
+    /// Refused traversal storage, coefficient failures and work stops propagate.
     ///
     /// An empty map cannot identify a foreign base. To move between two
     /// bases without extensions, explicitly select the target with
@@ -212,26 +213,11 @@ impl RecursiveQuadraticField {
             }
             return self.lift(&value.rebased_to_equivalent_base(target.clone(), embeddings)?);
         }
-        let RecursiveQuadraticValueData::Extension {
-            field,
-            retained,
-            radical,
-            ..
-        } = value.data.as_ref()
-        else {
-            return Err(UncertaintyReason::Unsupported);
-        };
-        let target = embeddings
-            .iter()
-            .rev()
-            .find(|embedding| Arc::ptr_eq(&embedding.source, field))
-            .ok_or(UncertaintyReason::Unsupported)?
-            .target
-            .clone();
-        let retained = target.parent.embed_value(retained, embeddings)?;
-        let radical = target.parent.embed_value(radical, embeddings)?;
-        let mapped = RecursiveQuadraticValue::from_extension(target.clone(), retained, radical)?;
-        self.lift(&mapped)
+        Transport::Join {
+            pairs: embeddings,
+            destination: self,
+        }
+        .apply(value)
     }
 
     /// Keep the common prefix by identity. For each remaining level of

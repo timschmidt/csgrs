@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Scaling and mapping recursive quadratic values now preserve shared
+  coefficient images within each operation. Traversal storage failures
+  return `StorageUnavailable`. Long paths use an explicit work stack.
 - Rename the tangent inequality to `tangent_nonnegative_dot_constraint`.
   See the [caller changes](../../docs/MIGRATIONS.md#hypersolve-tangent-inequality-2027-01-01)
   for the additional conditions needed to establish direction.

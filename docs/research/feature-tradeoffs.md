@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Shared quadratic transport (1 January 2027)
+
+The [transport tests](rustdoc-audit.part-6.md#shared-quadratic-transport-1-january-2027)
+require a shared input coefficient to have one image in a call.
+At depth ten, expanding both edges separately took 6,143 allocations
+and 737,016 peak requested bytes per call. Equal siblings now take
+16 allocations and 3,352 peak bytes, with 3,096 retained. Alternating
+two distinct parents with reversed children took 34 allocations and
+6,744 peak bytes, with 5,928 retained. Each warmed call left zero
+net bytes after drop. Separate calls checked every leaf. Heap counts
+for the three small controls were unchanged.
+
+The development example measured median milliseconds across eight
+release batches per version on logical CPU 17 during local checks.
+Each call materialized and dropped the result. The last three rows
+use ten successive shared extensions over a constant three.
+
+| Batch | Parent | Revised |
+| --- | ---: | ---: |
+| 10,000 base scales by two | 4.352 | 4.430 |
+| 5,000 single-generator axis rebases | 6.578 | 7.066 |
+| 1,000 single-generator foreign images | 12.274 | 12.257 |
+| 20 equivalent-base copies | 14.211 | 0.041 |
+| 20 axis rebases | 17.316 | 0.044 |
+| 20 scales by two | 14.162 | 0.041 |
+
+The shallow rebase ranges were disjoint. Track this overhead at phase
+close alongside the cost of mapping distinct coefficients. Keep the
+explicit stack and shared images to prevent exponential duplication.
+The development executable gained 7,384 text, 80 data and 720 BSS
+bytes. These measurements give no shipped size or general work bound.
+
 ### Quadratic coefficient ownership (1 January 2027)
 
 Keep the [context checks](rustdoc-audit.part-6.md#quadratic-coefficient-ownership-1-january-2027)
