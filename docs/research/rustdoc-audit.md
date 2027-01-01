@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,894 Rust files match explicit versions and 1,835
+At this checkpoint 1,900 Rust files match explicit versions and 1,829
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66929,6 +66929,9 @@ The [transport review](rustdoc-audit.part-6.md#shared-quadratic-transport-1-janu
 covers shared value maps and scaling. The [tower review](rustdoc-audit.part-6.md#quadratic-constants-and-lifts-1-january-2027)
 covers deep constants, lifting and LLVM source attribution. Continue
 the tensor storage suite and check other arithmetic and destruction.
+The [Jacobian review](rustdoc-audit.part-6.md#active-jacobian-weights-1-january-2027)
+covers active weight cancellation and solver scheduling counts.
+Reconcile proposal engine names, reported routes and their callers.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
 covers the symbolic builder, variable capacity and Jacobian proposals.
 The [benchmark review](rustdoc-audit.part-6.md#solver-benchmark-checks-1-january-2027)

@@ -28551,3 +28551,80 @@ digest `18e7594ca45943fc6e9dae4c909d6327c94ff92b0e4f7ebb03c8fe444fe4f972`).
 - Whole-file SHA-256 `crates/hyperspatial/scripts/test_function_coverage.py` `524a54c8258c41c51ac7c1d82f91e7d12e88414eae31606228a4d9d76f60bd76`
 - Whole-file SHA-256 `crates/hyperspatial/scripts/coverage.py` `a11c25f3d6fcb462a7b4680b0a9f4b4fa7ae3d42fb0d05a0f034b50b31c745ca`
 - Whole-file SHA-256 `crates/hyperspatial/scripts/coverage-gates.py` `0cd73f7578810851c10928afda14c8edd53e97152966b727f6947525e42a01b1`
+
+## Active Jacobian weights (1 January 2027)
+
+Hypersolve owns the binary64 proposal boundary for active weighted
+constraints. P3, P6, P8–P11, P19–P20 and P35–P37 apply. Reviewed
+the Jacobian and its local tests, solver block, dense linear adapter,
+finite adapter tests and proposal diagnostics. Traced the dependency
+rows, residual replay, cancellation, fixed-column selection, solver
+dispatch and termination through their callers. This is a partial
+review of solver.rs.
+
+With an already stopped weight of two, constant residual one and
+one independent coordinate, the prepared Jacobian on 14b87a43b
+returned a successful zero matrix. Reproduced with both feature
+selections. Skipping all derivatives also skipped the weight check.
+The final check now observes a stop before accepting each active row,
+including a zero hinge branch. Source replay and per-entry projection
+keep their order. Keep stop flags set through return. A stop after an
+earlier row's last check need not interrupt later work.
+
+The regression compares direct and prepared symbolic rows, solver
+proposals and forward differences. It covers a constant, a satisfied
+inequality and a fixed coordinate. Clearing the flag recovers the
+weighted slope two on the fixed coordinate in the two public symbolic
+matrices. Both solver and difference rows keep that column zero.
+Disabled constraints still contribute no row. Each stopped solver
+case used zero scalar multiplies and zero Hyperlimit calls. The
+existing nonzero derivative case still requires a single multiply.
+
+An extracted constant contributes to the analysis count of affine
+forms. The schedule assigns it to the constant class even if its
+sign is unresolved. A doctest now checks both counts for literal
+zero. The two quadratic counts require structural degree two and
+successful extraction. Checked the lossy adapter diagnostics against
+finite input, overflow, dimension, pivot, trust radius and fixed
+coordinate tests. No numerical direction proves exact feasibility.
+
+The engine names require further review. PowellHybrid and Dogleg
+dispatch the same step. LevenbergMarquardt and Sqp use the ordinary
+damped normal solve. ModifiedNewtonLeastSquares has separate seed
+and drag behavior. Every current variant passes is_implemented.
+The report echoes the selection even when no direction was computed.
+Review the names, report states and callers together before treating
+those labels as separate algorithm coverage.
+
+Under all features and with defaults disabled, 213 targeted unit,
+integration and documentation tests passed, plus 14 checks of the
+named routes and the Hyperreal certificate corpus. Seven instrumented
+binaries passed 64 tests and covered all 133 executable lines of
+jacobian.rs. These counts include repeated executions across builds.
+
+Workspace formatting, focused Clippy with warnings denied, release
+lockfile checks and 115 integration digests passed. Of 107,406 parsed
+declarations, 105,351 had literal documentation, 2,051 used inner
+module prose and four included READMEs. All 1,298 block-local items
+had literal documentation. Both stable private builds passed.
+Nightly checked 9,821 library items including 1,535 derived members,
+2,355 fields and 1,675 private and 1,363 public derived method
+occurrences. The 2,483 private and 1,097 public pages passed link
+checks. Checked the rendered stop rule, solver visibility and
+scheduling counts. Expanded builds documented 758 unit cases and
+395 cases in six integration suites. The raw unit pages lack prose
+for 101 compiler-generated Eq checks. Separate annotations matched
+the signatures. The six integration inventories had no such gaps.
+The full-check waiver applies.
+
+Local evidence branch `rustdoc-jacobian-20270101` at
+`076de131fd18e289809db6569382c2863fde4743` retains
+`docs/evidence/2027-01-01-jacobian` (58 files, 178,977 bytes,
+digest `abb0547ecd584346140c41840bd1320af4069b0760c31b5b097fb7d9169733b7`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/jacobian.rs` `d9010c1f24c8a86dd9a4a019393ccd08daf3db3089c43c2818b4e001ea4fcf0d`
+- Whole-file SHA-256 `crates/hypersolve/src/jacobian_tests.rs` `736b0df9f842c84e69126fef04b32749d42fa4ecb0264a3d436cce696142e06c`
+- Whole-file SHA-256 `crates/hypersolve/src/solver_block.rs` `a0e2b848f2d55e011a10ad37ac36957d72ba7be5ec0e184c41add713666bdf8c`
+- Whole-file SHA-256 `crates/hypersolve/src/linalg.rs` `7939b22965743e4d7eb55a968b18c7384e0822c41938f033daf05ce85b7c2f4d`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/linear_adapter_finite.rs` `6eaa2f9fd830eb5170d7070ae047b2a6cfdf2e954985599aecd0ce9bb7b962bf`
+- Whole-file SHA-256 `crates/hypersolve/src/diagnostics.rs` `abc93cd5be3bbc219e8a9752474d0b896226dc8f8773618ef220eb8855b837f0`

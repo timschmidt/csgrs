@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Symbolic Jacobians now propagate cancellation of an active row's
+  weight even when a satisfied inequality, structural sparsity or
+  fixed variables let the solver skip every derivative.
 - Recursive quadratic constants and lifts now build their levels
   iteratively and share lower zero coefficients within a call.
   Dropping a complete or partial graph can still recurse.

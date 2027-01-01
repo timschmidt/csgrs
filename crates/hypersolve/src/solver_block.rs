@@ -80,13 +80,15 @@ pub struct SolverBlockFacts {
     pub constant_row_count: usize,
     /// Active constant rows that are exact contradictions.
     pub constant_contradiction_count: usize,
-    /// Active rows with affine coefficient forms.
+    /// Active degree-one rows with extracted affine coefficients.
+    /// [`crate::ProblemFacts::affine_form_active_rows`] also counts
+    /// extracted constant forms, scheduled here as constant rows.
     pub affine_form_row_count: usize,
     /// Active polynomial rows of degree at least two.
     pub polynomial_nonlinear_row_count: usize,
-    /// Active polynomial rows with univariate quadratic coefficient forms.
+    /// Active degree-two rows with an extracted univariate quadratic form.
     pub univariate_quadratic_form_row_count: usize,
-    /// Active polynomial rows with degree-at-most-two coefficient forms.
+    /// Active degree-two rows with an extracted quadratic form.
     pub quadratic_form_row_count: usize,
     /// Active non-polynomial rows.
     pub non_polynomial_row_count: usize,
@@ -109,6 +111,14 @@ impl SolverBlockFacts {
     /// let block = SolverBlock::new(&problem.analyze());
     /// assert_eq!(block.rows()[0].kind, SolverBlockRowKind::ConstantUnknown);
     /// assert!(block.facts().all_active_rows_affine_or_constant());
+    ///
+    /// let mut literal = Problem::default();
+    /// literal.add_constraint(Constraint::equality("zero", Expr::int(0)));
+    /// let analysis = literal.analyze();
+    /// let block = SolverBlock::new(&analysis);
+    /// assert_eq!(analysis.facts().affine_form_active_rows, 1);
+    /// assert_eq!(block.facts().constant_row_count, 1);
+    /// assert_eq!(block.facts().affine_form_row_count, 0);
     /// ```
     pub fn all_active_rows_affine_or_constant(&self) -> bool {
         self.active_row_count > 0

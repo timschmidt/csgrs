@@ -4,7 +4,8 @@ use hyperreal::{Real, RealSign};
 
 use crate::analysis::ProblemAnalysis;
 use crate::eval::{
-    EvalError, EvaluationContext, dense_estimate, evaluate_residuals, weighted_dense_residuals,
+    EvalError, EvaluationContext, check_projection, dense_estimate, evaluate_residuals,
+    weighted_dense_residuals,
 };
 use crate::model::{ConstraintKind, Problem};
 
@@ -86,12 +87,15 @@ pub fn finite_difference_jacobian(
 /// the violated branch. Exact candidate replay checks the original constraint.
 ///
 /// The matrix includes derivatives with respect to fixed variables. Solvers
-/// exclude those directions when proposing a step. Derivatives are weighted before binary64 projection. Expression and projection
-/// failures propagate. A cancelled projection stops the matrix with
-/// [`EvalError::Cancelled`]. After replaying each active source expression,
-/// check its original constants and bindings for cancellation even if
-/// simplification removes them from the derivative. Hold stop flags until
-/// return. Entries can underflow to signed zero.
+/// exclude those directions when proposing a step. Weight derivatives
+/// before projecting to binary64. Entries can underflow to signed zero.
+/// Expression and projection failures propagate.
+///
+/// Check source constants and bindings after replaying each active
+/// residual. A stop on either, or on the weight before the row is
+/// accepted, gives [`EvalError::Cancelled`].
+/// This includes a satisfied inequality and a structurally zero row.
+/// Keep stop flags set until return. Disabled constraints are skipped.
 pub fn symbolic_jacobian(
     problem: &Problem,
     context: &EvaluationContext,
@@ -174,38 +178,35 @@ fn symbolic_jacobian_with_sparsity(
         let mut row = Vec::with_capacity(problem.variables.len());
         if !active {
             row.resize(problem.variables.len(), 0.0);
-            rows.push(row);
-            continue;
-        }
-        let sparsity_row = structural_sparsity.and_then(|rows| rows.get(constraint_index));
-        for (column, variable) in problem.variables.iter().enumerate() {
-            if (skip_fixed && variable.fixed)
-                || sparsity_row
-                    .and_then(|row| row.get(column))
-                    .is_some_and(|depends| !depends)
-            {
-                row.push(0.0);
-                continue;
+        } else {
+            let sparsity_row = structural_sparsity.and_then(|rows| rows.get(constraint_index));
+            for (column, variable) in problem.variables.iter().enumerate() {
+                if (skip_fixed && variable.fixed)
+                    || sparsity_row
+                        .and_then(|row| row.get(column))
+                        .is_some_and(|depends| !depends)
+                {
+                    row.push(0.0);
+                    continue;
+                }
+                let derivative = constraint.residual.derivative(variable.symbol);
+                let value = derivative.eval_real(context.bindings())?;
+                // Project the product once. Either factor alone can lie
+                // outside binary64 even when the product fits.
+                let weighted = &value * &constraint.weight;
+                let estimate = dense_estimate(&weighted, &[&value, &constraint.weight])
+                    .map_err(|error| error.at("symbolic Jacobian entry is not f64-estimable"))?;
+                // Negation at the proposal boundary is exact. Preserve the canonical
+                // zero of a zero derivative, and reverse signed underflow otherwise.
+                let reverse = matches!(
+                    constraint.kind,
+                    ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan
+                ) && (estimate != 0.0 || !weighted.definitely_zero());
+                row.push(if reverse { -estimate } else { estimate });
             }
-            let derivative = constraint.residual.derivative(variable.symbol);
-            let value = derivative.eval_real(context.bindings())?;
-            // Structural-dispatch note: derivative expressions can carry a
-            // sparsity pattern and exact-rational denominator scale. Preserve
-            // those facts in a future hyperreal/hyperlattice linear backend so
-            // this dense-solver conversion is needed only for external f64
-            // solvers.
-            let weighted = &value * &constraint.weight;
-            let estimate = dense_estimate(&weighted, &[&value, &constraint.weight])
-                .map_err(|error| error.at("symbolic Jacobian entry is not f64-estimable"))?;
-            // Negation at the proposal boundary is exact. Preserve the canonical
-            // zero of a zero derivative, and reverse signed underflow otherwise.
-            let reverse = matches!(
-                constraint.kind,
-                ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan
-            ) && (estimate != 0.0 || !weighted.definitely_zero());
-            row.push(if reverse { -estimate } else { estimate });
         }
-        if cancelled() {
+        // A whole row can bypass dense_estimate when every column is zero.
+        if cancelled() || check_projection(&constraint.weight).is_err() {
             return Err(EvalError::Cancelled);
         }
         rows.push(row);

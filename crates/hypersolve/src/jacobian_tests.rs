@@ -241,3 +241,69 @@ fn cancelled_symbolic_projection_prevents_fallback() {
     let slope = run().unwrap()[0][0];
     assert!(slope > 0.84 && slope < 0.85);
 }
+
+/// Structural zeros still belong to an active weighted row. Check the
+/// same stop on a constant row, a satisfied hinge and a fixed column.
+#[test]
+fn stopped_weight_survives_zero_row_shortcuts() {
+    use crate::ConstraintKind;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let x = Expr::symbol(SymbolId(0), "x");
+    for (expression, kind, fixed) in [
+        (Expr::int(1), ConstraintKind::Equality, false),
+        (x.clone(), ConstraintKind::GreaterOrEqual, false),
+        (x, ConstraintKind::Equality, true),
+    ] {
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut problem = Problem::default();
+        problem.add_variable("x", Real::one());
+        problem.variables[0].fixed = fixed;
+        let mut row = Constraint::equality("weighted", expression);
+        row.kind = kind;
+        row.weight = Real::from(2);
+        row.weight.abort(stop.clone());
+        problem.add_constraint(row);
+        let context = context_from_problem(&problem);
+        let analysis = problem.analyze();
+        let proposals = || {
+            [
+                super::symbolic_jacobian(&problem, &context),
+                super::symbolic_jacobian_with_analysis(&analysis, &context),
+                super::proposal_jacobian(&analysis, &context),
+                finite_difference_jacobian(&problem, &context, FiniteDifferenceConfig::default()),
+            ]
+        };
+        stop.store(true, Ordering::Relaxed);
+        #[cfg(feature = "dispatch-trace")]
+        {
+            // No column needs a derivative. A fallback to a weighted
+            // residual would multiply even when its value is zero.
+            hyperreal::dispatch_trace::reset();
+            let result = hyperreal::dispatch_trace::with_recording(|| {
+                super::proposal_jacobian(&analysis, &context)
+            });
+            let trace = hyperreal::dispatch_trace::take_trace();
+            assert_eq!(result, Err(EvalError::Cancelled));
+            assert_eq!(trace.operation_count("real", "mul"), 0);
+            assert_eq!(trace.layer_count("hyperlimit"), 0);
+        }
+        for result in proposals() {
+            assert_eq!(result, Err(EvalError::Cancelled), "{kind:?} fixed={fixed}");
+        }
+        stop.store(false, Ordering::Relaxed);
+        let slope = if fixed { 2.0 } else { 0.0 };
+        for (result, expected) in proposals().into_iter().zip([slope, slope, 0.0, 0.0]) {
+            assert_eq!(result.unwrap(), [vec![expected]]);
+        }
+        problem.constraints[0].active = false;
+        stop.store(true, Ordering::Relaxed);
+        assert!(
+            super::symbolic_jacobian_with_analysis(&problem.analyze(), &context)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
