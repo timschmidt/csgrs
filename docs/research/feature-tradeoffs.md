@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected field imports (1 January 2027)
+
+Keep the [selection check](rustdoc-audit.part-6.md#selected-field-imports-1-january-2027).
+A false unit count could make a tangent cross product appear positive.
+A new foreign presentation now needs a point or root count proof before
+substitution. A field can share an owned operand's immutable certificate
+and reuse an unchanged substitution.
+
+| Operation | Median ns before → after | Requested bytes before → after | Peak live bytes both |
+| --- | ---: | ---: | ---: |
+| First identity, √2 | 1,517 → 2,193 | 1,528 → 1,528 | 1,528 |
+| First affine, √8 over √2 | 18,880 → 18,862 | 4,480 → 4,480 | 2,344 |
+| First identity, ∛2 | 1,869 → 2,630 | 1,672 → 1,672 | 1,672 |
+| Finish owned √8 over √2 | 18,347 → 17,992 | 4,288 → 3,904 | 2,200 |
+| Cached identity | 303 → 292 | 200 → 200 | 200 |
+| Cached affine | 842 → 837 | 488 → 488 | 344 |
+
+Six alternating release samples per version on one logical CPU included
+result drops. First imports and owned transfers include field construction.
+The cached rows exclude cache setup. Ranges overlap under concurrent load.
+These measurements illustrate the added proof cost on first use. They
+do not establish a speedup. Sharing the owner saved two allocations per
+transfer in this fixture. All 12 allocation epochs ended at zero live
+byte delta. The development probe grew from 7,940,184 to 7,944,872 bytes.
+Shipped sizes were unmeasured. Revisit the first-use cost when root
+isolation can pass immutable selection evidence directly.
+
 ### Proposal preprocessing evidence (1 January 2027)
 
 Keep the [typed failures](rustdoc-audit.part-6.md#proposal-preprocessing-evidence-1-january-2027)

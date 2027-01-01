@@ -640,6 +640,13 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   norm coefficients, including sign, multiplicity and rational scale.
   Selected-fiber projection can return a root polynomial up to nonzero scale.
   Its degree-limit status gives the required and admitted matrix dimensions.
+- `AlgebraicField::new` and `AlgebraicField::rational_function` check the
+  selected point or require exactly one distinct root in `(lower, upper]`.
+  For example, `(1, 2]` selects the positive root of `x² − 2`. Widening it
+  to `(-2, 2]` gives `InvalidEvidence` even if the saved count is one.
+  The field caches proved identity and affine substitutions for unchanged
+  presentations. A valid root with no certified substitution can still
+  give `Undecided`. Denominators must be nonzero at the selected root.
 - Selected-fiber and tensor-image operations preserve the defining field and
   source relations through projection. Consult the performance record for the
   determinant, reduction and storage strategies and their measured domains.

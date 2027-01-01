@@ -29505,3 +29505,65 @@ digest `72e0f05925a3e44e5e4ebf0837a2349be09ee786bf38f239a13308415c7f3f5c`).
 - Whole-file SHA-256 `crates/hypersolve/benches/support/fiber_checks.rs` `d64706594650f3b898dbf8ef5f7dcf56012d7c257d9d7d7a5df506e2afecba77`
 - Whole-file SHA-256 `crates/hypersolve/tests/fiber_benchmarks.rs` `508e8171bc12741776e707a2b99b503cd69e6696883bfde4fdb5854f2f68ace2`
 - Whole-file SHA-256 `crates/hypersolve/tests/algebraic_common_fiber_scales.rs` `c1968d28f83fbfad1e9df9b37618d3444586254c95adfb0112692de8a7f1c869`
+
+## Selected field imports (1 January 2027)
+
+Read the [owned field](../../crates/hypersolve/src/algebraic_fiber/field.rs)
+and its [tests](../../crates/hypersolve/src/algebraic_fiber/field/tests.rs)
+in full. Followed selection replay, projection and use by
+[Hypercurve tangent ordering](../../crates/hypercurve/src/bezier_tangent_order.rs).
+The parent modules and tangent file remain partial reviews. P6, P9, P11,
+P19, P30 and P35–P37 apply to the exact selection, substitution and
+resource evidence. The public paths and signatures are unchanged.
+
+On `2c42de632`, field construction and projection correctly rejected
+`x² − 2` on `(-2, 2]` and `x² − 8` on `(-3, 3]`. Importing either
+into the positive √2 field succeeded twice. A stored count of one let
+comparison and affine inference use an invalid selection. Empty selectors
+gave an undecided substitution. Imports now return `InvalidEvidence`
+in all four cases, including on retry. Both projection axes reject
+these inputs without coefficients.
+
+A retained derivative of `(t, t³)` at the positive fourth root of π/4
+crossed with `(0, y)` has determinant `y`. Widening the coordinate's
+selector to `(-1, 1]` admits both signs. The parent reported positive.
+The tangent regression now requires a positive decision for the valid
+selection and uncertainty for the widened interval under both policies.
+
+An unchanged immutable key carries its admission across imports. Before
+a fresh substitution, replay a supplied point or prove that a proper
+interval owns exactly one distinct root. Opposite nonzero endpoint signs
+suffice through degree two since two distinct quadratic roots would give
+equal endpoint signs. A cubic with three simple roots tests the limit.
+Other cases use field admission, including the half-open endpoint rule
+and even multiplicity. Tests also cover mutation after a successful import,
+a zero numerator over a pole, immutable certificate sharing, cancellation
+and retry. Compare the [first and cached import costs](feature-tradeoffs.md#selected-field-imports-1-january-2027).
+
+The first implementation added two zero constructions on the shared
+certificate fixture. The final implementation preserves its pinned 23
+and matches all 12 dispatch summaries from the parent. All features and
+no default features passed 782 and 768 library tests respectively, plus
+64 focused integration cases, 44 doctests, nine fiber benchmark rows
+and 29 Hypercurve tangent tests per configuration. Clippy passed for
+both Hypersolve configurations and all-feature Hypercurve libraries and
+tests. Private documentation built for both crates.
+
+Checked 2,369 Hypersolve fields, 1,099 public and 2,495 private pages
+and 1,360 public and 1,673 private derived methods. Fixed the two missing
+tuple field descriptions and three joined re-export summaries found
+during review. The expanded unit harness had 782 documented tests,
+2,373 fields and 2,600 linked pages. Its raw hidden-item build still
+lacks prose on 100 compiler-generated `Eq::assert_fields_are_eq` methods.
+Verified their annotations in a separate copy. Formatting, release lockfiles,
+1,299 block-local declarations and 115 integration digests passed.
+The repository inventory resolved 2,071 module declarations through
+inner documentation and four README inclusions separately.
+
+Local evidence branch `rustdoc-field-20270101` at
+`7b5304a81787b367f282fd507574503902b70443` retains
+`docs/evidence/2027-01-01-field` (69 files, 231,029 bytes,
+digest `d4d1a3bacb973f6523fa2344cb53d86c925ce41a20ca6aa6acd3261075d41cd2`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/field.rs` `32ea4eff9a5d0b08761c46365b165724522513042ec60ed081eb5ba09165fedb`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/field/tests.rs` `9d7daa8ab0db7761595bfb43042623c6fc9d375bffccbdbc3edc4db2a7b98802`

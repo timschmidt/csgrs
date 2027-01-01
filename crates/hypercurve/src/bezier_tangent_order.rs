@@ -2622,6 +2622,45 @@ mod exact_real_status_tests {
     }
 
     #[test]
+    /// For the derivative (1,3t²) crossed with (0,y), the sign is that of y.
+    /// Widening its selector to include both fourth roots must lose that decision.
+    fn mixed_tangent_cross_requires_a_unique_represented_coordinate() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let parameter = selected_parameter(
+                vec![-Real::pi(), 0.into(), 0.into(), 0.into(), 4.into()],
+                Real::zero(),
+                Real::one(),
+                &policy,
+            );
+            let source = BezierAlgebraicTangentVector2::from_image(&crate::tests::decided(
+                cubic_power_curve(false, 1)
+                    .tangent_at_algebraic_parameter(&parameter, &policy)
+                    .unwrap(),
+            ));
+            let sign = |y| {
+                let vertical = BezierAlgebraicTangentVector2::new(
+                    AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap(),
+                    y,
+                )
+                .unwrap();
+                tangent_cross_sign(&source, &vertical, &policy)
+            };
+            let mut coordinate = source.image().unwrap().parameter().clone();
+            assert_eq!(
+                sign(coordinate.clone()),
+                Classification::Decided(RealSign::Positive)
+            );
+            coordinate.interval.lower = (-1).into();
+            coordinate.interval.upper = Real::one();
+            coordinate.interval.exact_root = None;
+            assert_eq!(
+                sign(coordinate),
+                Classification::Uncertain(UncertaintyReason::RealSign)
+            );
+        }
+    }
+
+    #[test]
     /// Alter a witness equation and verify that its stored scalar cannot decide a mixed-source
     /// determinant.
     fn source_scalar_constants_reject_stale_exact_point_evidence() {

@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Check foreign root selections before substituting them in
+  `AlgebraicField::rational_function`. An interval containing zero or
+  multiple distinct roots cannot stand in for an isolated root on the
+  strength of a stored count. Reuse proved substitutions within a batch.
 - Keep [proposal preprocessing failures](../../docs/MIGRATIONS.md#proposal-preprocessing-evidence-2027-01-01)
   in pass order. Count empty real root sets separately from skipped seeds.
 - Preserve [direct solver evidence](../../docs/MIGRATIONS.md#direct-solver-evidence-2027-01-01)
