@@ -99,6 +99,7 @@ pub mod sketch_workplanes;
 pub mod solver;
 pub mod solver_block;
 pub mod sparse_pattern;
+mod sparse_rows;
 pub mod symbolic;
 pub mod tensor_resultant;
 pub mod tensor_support;
@@ -1815,7 +1816,7 @@ pub use sparse_pattern::SparsePatternEntry;
 /// Distinguishes proved zero and nonzero entries from unresolved signs.
 ///
 pub use sparse_pattern::SparsePatternEntryStatus;
-/// Reports invalid matrix dimensions, out-of-bounds entries or unavailable schedule storage.
+/// Reports sparse shape or index errors, refused storage and denied scheduling work.
 ///
 pub use sparse_pattern::SparsePatternError;
 /// Records a symbolic elimination choice and its effect on the sparsity pattern.

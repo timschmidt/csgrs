@@ -28979,3 +28979,83 @@ digest `219aa05b26f463e5c6301c33d6bb99c352028d1adc96f281c53b64806c514490`).
 - Whole-file SHA-256 `crates/hypersolve/examples/perf_atlas/tests.rs` `affc94bc1dc43bcbf59bbc6fb281e9676c6426869e393cd188f1e6169b11585a`
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/sparse_replay.rs` `03ecf8cf3776420945eb63c11feca86c9f57abe1a527789c61dea2ee388c2413`
 - Whole-file SHA-256 `crates/hypersolve/tests/sparse_replay_dispatch.rs` `7565c59a52e9e9c140267d1e90dfc1dd4335dc4ab865d7cf382006c215ffe6bd`
+
+## Sparse factorization resources (1 January 2027)
+
+Hypersolve owns assembly, structural analysis, Bareiss elimination,
+ordering and residual replay for finite square sparse systems.
+P3–P6, P8–P11, P19–P20, P30 and P35–P37 require the same equations,
+pivot evidence and certainty, including on failure and retry. Reviewed
+the complete Bareiss module, sparse row operations, symbolic schedule,
+evidence tests, storage guards for this path and isolated trace test.
+Rechecked the library root and replay changes against their preceding
+whole-file reviews. The large storage harness and benchmark driver
+received targeted review only.
+
+On `a7c994817` four isolated tests aborted when the allocator refused
+classified entries, an upper row table, the pivot vector or permuted
+stamps. Cancellation at entry reservation still allowed the inner
+analysis to publish a complete schedule. The regressions now require
+typed failures and a fresh exact retry. They also cover final pattern
+refusal, cancellation during numeric work, prior exhaustion, order zero
+and invalid input. The [migration](../MIGRATIONS.md#sparse-factorization-resources-2027-01-01)
+distinguishes symbolic, numeric and replay failures.
+
+Duplicate additions retain source order. Pattern analysis copies the
+first coefficient while replay starts from zero. The optional index
+stores positions and expires before sorting. Ordered column merges
+retain shared entries once and preserve the working coordinates of
+fill. Original row indices follow swaps, so an absent source position
+and an explicit zero stay distinct at a later fill pivot. Structural
+pivots alone cannot prove nonsingularity. Numeric rows retain their
+own last update for division and back substitution. The report restores
+the upper coefficients to the corresponding minor scale. The original
+equations remain available for replay after permutation.
+
+Table growth uses checked reservations. Cancellation is cooperative.
+Individual scalar payloads, a row merge, sorting latency and total
+arithmetic remain outside these bounds. The sparse entry point that
+materializes a dense matrix retains its own storage contract.
+
+Compared complete reports and dispatch traces on 580 integer systems,
+including every binary square matrix through order three. Another
+four comparisons covered the order-32 tridiagonal and arrowhead
+benchmarks with and without signed rational row scaling. The latter
+shape produced 930 authored fills and zero reordered fills. Both
+schedules returned all ones and accepted the source equations. The
+new cold-process test fixes the swap, fill, three pivot values, all
+21 path counts and rational counters on both revisions. All 12
+dispatch benchmark summaries matched. The
+[tradeoff ledger](feature-tradeoffs.md#sparse-factorization-resources-1-january-2027)
+records the time, memory and resize results, including two earlier
+peak regressions. The certification driver still times some unchecked
+results. Its smoke runs establish execution only. Review those callers
+and the atlas solve acceptance checks separately.
+
+Both feature configurations, doctests, registry and atlas gave
+3,184 successful test executions. Both README suites passed, as did
+42 filtered benchmark cases and both dispatch-only controls.
+AddressSanitizer completed 1,024 runs on each of the two fuzz targets.
+Workspace formatting, focused Clippy, stable private docs and nightly
+paired docs passed. All 567 root imports and 44 wildcard members kept
+their bindings. The documentation checks covered 761 expanded unit
+tests and 811 integration tests across ten suites. Verified separate
+annotations for 100 unit and two integration `Eq` methods omitted by
+the compiler. All 1,299 block-local declarations had literal docs.
+The source review resolved 2,060 modules with inner docs and four
+README includes. All 115 integration digests matched. Full checks
+were waived by the owner.
+
+Local evidence branch `rustdoc-factor-20270101` at
+`a820cf3b5b5f48b5b94297c60e70633dbef0d0a0` retains
+`docs/evidence/2027-01-01-factor` (109 files, 1,087,069 bytes,
+digest `f52dbfd021df78632fc14b341680953e8f7cc28cd3874a9064bf6cc74e1db188`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/lib.rs` `b2e6a20b722108aefd7b699958f1ee368d2494a5a180d56c657fb538c38c52b4`
+- Whole-file SHA-256 `crates/hypersolve/src/residual_replay.rs` `0fad70d8fa1f4b03c4bd3c3acc237789ada1d9201798b81d59d6dd8b25afddd9`
+- Whole-file SHA-256 `crates/hypersolve/src/sparse_pattern.rs` `c72e0f043781aa4887f1cfe60fff482c3bab4f7340553510783e86691f17eae3`
+- Whole-file SHA-256 `crates/hypersolve/src/sparse_rows.rs` `6dc5337715c2706daed7da8c88eb177d7be850c2f6b2f8a720e9dbe071752bb4`
+- Whole-file SHA-256 `crates/hypersolve/src/bareiss.rs` `8852ba033c1f7613100c41705b9d2a3733d262008b42bfa4a2b96a594effbf57`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/sparse_pattern.rs` `8f14bafbe61bb1e858391c7b3f20921a155b019404b864aa0503e64570e1f3d7`
+- Whole-file SHA-256 `crates/hypersolve/tests/sparse_bareiss_evidence.rs` `3e189789c76945e1bf4788a86fde8440b038c98532c4c0ad0b8b1248dc268c9b`
+- Whole-file SHA-256 `crates/hypersolve/tests/sparse_factorization_dispatch.rs` `79e7b4efb16db1ff6ad5a4086deca8d51e5e86c6155718300be12f7b533b720c`

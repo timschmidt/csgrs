@@ -169,11 +169,7 @@ impl SparseLinearSystem {
         check_sparse_work()?;
         let mut row_terms = reserved_row::<Vec<(usize, Real)>>(row_count)?;
         row_terms.resize_with(row_count, Vec::new);
-        // Only indices live in the temporary map. Never iterate it to decide
-        // the order of scalar operations or of the published coefficients.
         let mut slots = HashMap::new();
-        /// Bound the per-stamp scan while keeping narrow rows out of the index.
-        const DIRECT_COLUMNS: usize = 8;
         for term in terms {
             check_sparse_work()?;
             if term.row >= row_count || term.column >= column_count {
@@ -182,31 +178,9 @@ impl SparseLinearSystem {
                     column: term.column,
                 });
             }
-            let row = &mut row_terms[term.row];
-            // Search short rows directly. For wider rows the index
-            // covers only the suffix, keeping the scan bounded.
-            let prefix = row.len().min(DIRECT_COLUMNS);
-            let slot = if let Some(index) = row[..prefix]
-                .iter()
-                .position(|&(column, _)| column == term.column)
-            {
-                index
-            } else {
-                let next = row.len();
-                let index = if next < DIRECT_COLUMNS {
-                    next
-                } else {
-                    slots.try_reserve(1)?;
-                    *slots.entry((term.row, term.column)).or_insert(next)
-                };
-                if index == next {
-                    row.try_reserve(1)?;
-                    row.push((term.column, Real::zero()));
-                }
-                index
-            };
-            let entry = &mut row[slot].1;
-            *entry = entry.clone() + term.coefficient.clone();
+            crate::sparse_rows::accumulate(&mut row_terms[term.row], &mut slots, term, |value| {
+                Real::zero() + value.clone()
+            })?;
         }
         drop(slots);
         for row in &mut row_terms {
@@ -559,8 +533,7 @@ fn sparse_batch_replay_from_report(
     if !replay.accepted {
         for row in &replay.rows {
             if row.sign != RealSign::Zero {
-                nonzero_rows.try_reserve(1)?;
-                nonzero_rows.push(row.row_index);
+                crate::sparse_rows::push(&mut nonzero_rows, row.row_index)?;
             }
         }
     }

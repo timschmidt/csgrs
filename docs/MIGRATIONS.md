@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Sparse factorization resources (2027-01-01)
+
+Handle `SparsePatternError::WorkDenied(receipt)` in exhaustive
+matches. `StorageUnavailable` now covers the coefficient rows, fill
+and final pattern as well as the permutation and pivot schedule.
+
+For the pattern-preserving and minimum-degree solves, handle
+`SparseBareissError::StorageUnavailable` and
+`SparseBareissError::WorkDenied(receipt)` during ordering and
+numeric elimination. Keep the nested `Pattern` and `SparseReplay`
+errors so callers can identify which phase stopped. Preserve the first
+work receipt, including cancellation. A refused table or denied work
+gives no solution or partial schedule. Retry from the original terms
+and right-hand side in a fresh scope with sufficient resources.
+
 ## Sparse replay resources (2027-01-01)
 
 Exhaustive matches on `hypersolve::SparseResidualReplayError` now

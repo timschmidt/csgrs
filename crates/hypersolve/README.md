@@ -429,6 +429,12 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   pivot, and replay signs keep the requested refinement bound as their fast
   path, then use the strict exact predicate cascade; unsupported identities
   remain explicit rather than becoming approximate sparse decisions.
+  The pattern-preserving solve keeps the authored column order. The
+  minimum-degree solve permutes both axes and replays the solution
+  in source order. A full symbolic schedule can still encounter a zero
+  pivot after numeric cancellation. Check `accepted` on the source
+  replay. Both paths report unavailable tables and poll for cancellation.
+  Fill can become dense and scalar payloads can allocate separately.
 - `analyze_exact_affine_rank` treats active equalities and soft rows as
   equations, including fixed variable columns. Multiple stored rational
   rows share one rectangular elimination. Other inputs use a minor search

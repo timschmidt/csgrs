@@ -11,7 +11,8 @@
 //! solutions across representations, compare coordinates with a certified
 //! predicate and check the source-equation replay under its recorded policy.
 
-use std::collections::{BTreeMap, BTreeSet, TryReserveError};
+use crate::sparse_rows::{merge_columns, push};
+use std::collections::TryReserveError;
 
 use hyperlimit::{Certainty as PredicateCertainty, PredicateOutcome, PredicatePolicy, Sign};
 use hyperreal::{CertifiedRealSign, Rational, Real, RealSign};
@@ -81,6 +82,14 @@ impl From<TryReserveError> for BareissError {
 /// Failure mode for exact sparse-input Bareiss solving.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SparseBareissError {
+    /// Numeric elimination or minimum-degree ordering could not reserve a table.
+    /// Pattern and replay reservations use their respective nested errors.
+    StorageUnavailable,
+    /// Denied work during ordering, numeric elimination or back substitution.
+    WorkDenied(
+        /// First recorded work limit or cancellation in the active solver scope.
+        crate::work_budget::BudgetExceeded,
+    ),
     /// The declared sparse matrix was not square or did not match the right
     /// hand side.
     DimensionMismatch,
@@ -128,6 +137,18 @@ pub enum SparseBareissError {
         /// Failure validating the sparse residual replay.
         SparseResidualReplayError,
     ),
+}
+
+impl From<TryReserveError> for SparseBareissError {
+    /// A refused working row or report stops the entire sparse solve.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
+/// Preserve the active scope's first denial without charging a scalar refinement.
+fn check_sparse_work() -> Result<(), SparseBareissError> {
+    crate::work_budget::check_work().map_err(SparseBareissError::WorkDenied)
 }
 
 /// A selected elimination pivot. A policy-controlled dense solve qualifies its decisions
@@ -221,7 +242,7 @@ pub struct SparseBareissSolveReport {
     pub sparse_residual_replay: SparseResidualReplayReport,
 }
 
-/// Triangular factorization and source-order solution from sparse row maps.
+/// Triangular factorization and source-order solution from ordered sparse rows.
 /// Row swaps and numeric cancellations can change the symbolic schedule.
 /// The numeric pivots and upper rows record the actual elimination. Fill
 /// coordinates use working positions at the step when each fill appeared.
@@ -1177,7 +1198,7 @@ pub fn solve_sparse_linear_system_bareiss(
     })
 }
 
-/// Factor a square system on sparse row maps and replay its RHS in source order.
+/// Factor a square system on ordered sparse rows and replay its RHS in source order.
 /// The symbolic audit must certify the accumulated input entries and find a
 /// structural pivot in each column. Numeric pivots, entry zero tests and residual
 /// signs use strict predicates. A numeric singularity can follow a successful
@@ -1187,6 +1208,9 @@ pub fn solve_sparse_linear_system_bareiss(
 /// next update or pivot selection. Published upper entries are bordered minors
 /// of the row-permuted input. Integer input therefore has integer upper entries.
 /// Fill and scalar coefficient growth can be substantial even for sparse input.
+/// Refused tables and work denial discard all provisional rows. Failures within
+/// scheduling and replay retain their respective nested errors. Polling between
+/// steps does not bound scalar payload allocation or individual operations.
 pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
     row_count: usize,
     column_count: usize,
@@ -1204,39 +1228,40 @@ pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
         return Err(SparseBareissError::UncertifiedPattern);
     }
 
-    // The symbolic phase has already accumulated duplicate coordinates and
-    // certified every active entry. Reuse that exact work for the numeric
-    // phase instead of rebuilding and re-certifying the same sparse rows.
-    let mut rows = vec![BTreeMap::<usize, Real>::new(); row_count];
+    // The pattern classified the accumulated coordinates in row-major order.
+    // Preserve those exact rows separately for source replay after pivot swaps.
+    check_sparse_work()?;
+    let mut proof_rows = reserved_row(row_count)?;
+    proof_rows.resize_with(row_count, Vec::new);
+    for positions in symbolic_pattern
+        .certified_nonzero_positions
+        .chunk_by(|a, b| a.0 == b.0)
+    {
+        proof_rows[positions[0].0].try_reserve_exact(positions.len())?;
+    }
     for entry in &symbolic_pattern.entries {
-        match entry.status {
-            SparsePatternEntryStatus::CertifiedNonzero => {
-                rows[entry.row].insert(entry.column, entry.value.clone());
-            }
-            SparsePatternEntryStatus::CertifiedZero => {}
-            SparsePatternEntryStatus::UnknownSign => {
-                unreachable!("a fully certified symbolic pattern cannot contain an unknown entry")
-            }
+        if entry.status == SparsePatternEntryStatus::CertifiedNonzero {
+            proof_rows[entry.row].push((entry.column, entry.value.clone()));
         }
     }
-    let proof_rows = rows
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|(column, coefficient)| (*column, coefficient.clone()))
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let mut rhs_work = rhs.to_vec();
+    let mut rows = reserved_row(row_count)?;
+    for row in &proof_rows {
+        check_sparse_work()?;
+        rows.push(copy_row(row)?);
+    }
+    let mut rhs_work = copy_row(rhs)?;
     let unit = Real::one();
     // A dormant row still represents its equation at the scale of its last
     // update. None denotes the original unit scale.
-    let mut last_update: Vec<Option<usize>> = vec![None; row_count];
-    let mut upper_rows = Vec::with_capacity(row_count);
-    let mut pivots: Vec<BareissPivot> = Vec::with_capacity(row_count);
-    let mut fill_in_positions = BTreeSet::<(usize, usize)>::new();
+    let mut last_update = reserved_row::<Option<usize>>(row_count)?;
+    last_update.resize(row_count, None);
+    let mut upper_rows = reserved_row(row_count)?;
+    let mut pivots = reserved_row::<BareissPivot>(row_count)?;
+    let mut fill_in_positions = Vec::new();
+    let mut scratch = Vec::new();
 
     for pivot in 0..row_count {
+        check_sparse_work()?;
         let Some(pivot_row) = select_sparse_pivot_row(&rows, pivot, min_precision)? else {
             return Err(SparseBareissError::Singular { pivot });
         };
@@ -1248,93 +1273,95 @@ pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
         // Retain the row at its native scale for back substitution. Multiplying
         // an independent equation by an unrelated symbolic pivot can obscure
         // an otherwise structural identity in its candidate coordinates.
-        let mut pivot_row_map = rows[pivot].clone();
+        let mut upper =
+            collect_row(
+                rows[pivot]
+                    .iter()
+                    .map(|(column, coefficient)| SparseResidualTerm {
+                        row: pivot,
+                        column: *column,
+                        coefficient: coefficient.clone(),
+                    }),
+            )?;
         let mut pivot_rhs = rhs_work[pivot].clone();
         if last_update[pivot] != pivot.checked_sub(1) {
             let previous = &pivots[pivot - 1].value;
             let divisor = last_update[pivot].map_or(&unit, |step| &pivots[step].value);
-            for value in pivot_row_map
-                .values_mut()
+            for value in upper
+                .iter_mut()
+                .map(|term| &mut term.coefficient)
                 .chain(std::iter::once(&mut pivot_rhs))
             {
+                check_sparse_work()?;
                 *value = bareiss_quotient(previous * &*value, divisor)
                     .ok_or(SparseBareissError::UnsupportedDivision { pivot })?;
             }
         }
-        let pivot_value = pivot_row_map
-            .get(&pivot)
-            .cloned()
-            .ok_or(SparseBareissError::Singular { pivot })?;
+        // Every preceding column was removed before selection. The first
+        // entry is the certified pivot even after restoring its scale.
+        let pivot_value = &upper[0].coefficient;
         pivots.push(BareissPivot {
             pivot,
             row: pivot_row,
             value: pivot_value.clone(),
         });
-        upper_rows.push(
-            pivot_row_map
-                .iter()
-                .map(|(&column, coefficient)| SparseResidualTerm {
-                    row: pivot,
-                    column,
-                    coefficient: coefficient.clone(),
-                })
-                .collect(),
-        );
         for row_index in (pivot + 1)..row_count {
-            let Some(eliminand) = rows[row_index].remove(&pivot) else {
+            let row = &mut rows[row_index];
+            let Some((_, eliminand)) = row.first().filter(|(column, _)| *column == pivot) else {
                 continue;
             };
-            if is_certified_zero(&eliminand, min_precision, pivot)? {
+            if is_certified_zero(eliminand, min_precision, pivot)? {
+                row.remove(0);
                 continue;
             }
             // In the cross difference the factor skipped by this row cancels
             // the global previous pivot. Divide by the row's own old scale.
             let divisor = last_update[row_index].map_or(&unit, |step| &pivots[step].value);
-            let update_columns = rows[row_index]
-                .keys()
-                .copied()
-                .chain(pivot_row_map.keys().copied())
-                .filter(|column| *column > pivot)
-                .collect::<BTreeSet<_>>();
-            for column in update_columns {
-                let row_value = rows[row_index]
-                    .get(&column)
-                    .cloned()
-                    .unwrap_or_else(Real::zero);
-                let pivot_column_value = pivot_row_map
-                    .get(&column)
-                    .cloned()
-                    .unwrap_or_else(Real::zero);
+            // Size the empty scratch row for the wider tail. Shared columns
+            // occupy one slot and disjoint tails can still grow on demand.
+            scratch.try_reserve_exact(row.len().max(upper.len()) - 1)?;
+            for (column, existing, from_pivot) in merge_columns(
+                row[1..].iter().map(|(column, value)| (*column, value)),
+                upper[1..]
+                    .iter()
+                    .map(|term| (term.column, &term.coefficient)),
+            ) {
+                let row_value = existing.cloned().unwrap_or_else(Real::zero);
+                let pivot_column_value = from_pivot.cloned().unwrap_or_else(Real::zero);
                 let updated = bareiss_update(
-                    &pivot_value,
+                    pivot_value,
                     &row_value,
-                    &eliminand,
+                    eliminand,
                     &pivot_column_value,
                     divisor,
                 )
                 .ok_or(SparseBareissError::UnsupportedDivision { pivot })?;
-                if is_certified_zero(&updated, min_precision, pivot)? {
-                    rows[row_index].remove(&column);
-                } else {
-                    if !rows[row_index].contains_key(&column) {
-                        fill_in_positions.insert((row_index, column));
+                if !is_certified_zero(&updated, min_precision, pivot)? {
+                    if existing.is_none() {
+                        push(&mut fill_in_positions, (row_index, column))?;
                     }
-                    rows[row_index].insert(column, updated);
+                    push(&mut scratch, (column, updated))?;
                 }
             }
             rhs_work[row_index] = bareiss_update(
-                &pivot_value,
+                pivot_value,
                 &rhs_work[row_index],
-                &eliminand,
+                eliminand,
                 &pivot_rhs,
                 divisor,
             )
             .ok_or(SparseBareissError::UnsupportedDivision { pivot })?;
+            std::mem::swap(row, &mut scratch);
+            scratch.clear();
             last_update[row_index] = Some(pivot);
         }
+        upper_rows.push(upper);
     }
-
+    fill_in_positions.sort_unstable();
+    fill_in_positions.dedup();
     let solution = sparse_back_substitution(&rows, &rhs_work)?;
+    // Replay uses the original equations and no elimination workspace.
+    drop((rows, rhs_work, last_update, scratch));
     let sparse_residual_replay = replay_assembled_sparse_rows(
         row_count,
         column_count,
@@ -1344,12 +1371,13 @@ pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
         min_precision,
     )
     .map_err(SparseBareissError::SparseReplay)?;
+    check_sparse_work()?;
     Ok(SparsePatternPreservingBareissSolveReport {
         row_count,
         column_count,
         symbolic_pattern,
         pivots,
-        fill_in_positions: fill_in_positions.into_iter().collect(),
+        fill_in_positions,
         upper_rows,
         solution,
         sparse_residual_replay,
@@ -1364,7 +1392,9 @@ pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
 /// resolved by source index, and its active neighbors are connected to model
 /// fill. Rows, columns, and the right-hand side are permuted together. This is
 /// an opt-in fill-reducing schedule for sparse systems; the ordinary
-/// pattern-preserving entry point retains authored ordering.
+/// pattern-preserving entry point retains authored ordering. The graph can
+/// become dense. Reservations and work checks cover the ordering, both
+/// permutations and the inner solve. No partial permutation is returned.
 pub fn solve_sparse_linear_system_bareiss_minimum_degree(
     row_count: usize,
     column_count: usize,
@@ -1389,24 +1419,19 @@ pub fn solve_sparse_linear_system_bareiss_minimum_degree(
             .iter()
             .filter(|entry| entry.status == SparsePatternEntryStatus::CertifiedNonzero)
             .map(|entry| (entry.row, entry.column)),
-    );
-    let mut source_to_permuted = vec![0; row_count];
+    )?;
+    let mut source_to_permuted = reserved_row(row_count)?;
+    source_to_permuted.resize(row_count, 0);
     for (permuted, source) in permuted_to_source.iter().copied().enumerate() {
         source_to_permuted[source] = permuted;
     }
 
-    let permuted_terms = terms
-        .iter()
-        .map(|term| SparseResidualTerm {
-            row: source_to_permuted[term.row],
-            column: source_to_permuted[term.column],
-            coefficient: term.coefficient.clone(),
-        })
-        .collect::<Vec<_>>();
-    let permuted_rhs = permuted_to_source
-        .iter()
-        .map(|source| rhs[*source].clone())
-        .collect::<Vec<_>>();
+    let permuted_terms = collect_row(terms.iter().map(|term| SparseResidualTerm {
+        row: source_to_permuted[term.row],
+        column: source_to_permuted[term.column],
+        coefficient: term.coefficient.clone(),
+    }))?;
+    let permuted_rhs = collect_row(permuted_to_source.iter().map(|source| rhs[*source].clone()))?;
     let permuted_solve = solve_sparse_linear_system_bareiss_pattern_preserving(
         row_count,
         column_count,
@@ -1415,7 +1440,8 @@ pub fn solve_sparse_linear_system_bareiss_minimum_degree(
         min_precision,
     )?;
 
-    let mut solution = vec![Real::zero(); column_count];
+    check_sparse_work()?;
+    let mut solution = zero_power_row(column_count)?;
     for (permuted, source) in permuted_to_source.iter().copied().enumerate() {
         solution[source] = permuted_solve.solution[permuted].clone();
     }
@@ -1429,6 +1455,7 @@ pub fn solve_sparse_linear_system_bareiss_minimum_degree(
     )
     .map_err(SparseBareissError::SparseReplay)?;
 
+    check_sparse_work()?;
     Ok(SparseMinimumDegreeBareissSolveReport {
         source_symbolic_pattern,
         permuted_to_source,
@@ -1441,49 +1468,54 @@ pub fn solve_sparse_linear_system_bareiss_minimum_degree(
 
 /// Eliminate the lowest-degree active vertex of the symmetrized graph, joining its neighbors.
 /// Source indices break ties and the result maps elimination positions to source indices.
+/// Each active adjacency list is sorted, unique and excludes eliminated vertices.
 fn minimum_degree_symmetric_permutation(
     order: usize,
     positions: impl IntoIterator<Item = (usize, usize)>,
-) -> Vec<usize> {
-    let mut adjacency = vec![BTreeSet::new(); order];
+) -> Result<Vec<usize>, SparseBareissError> {
+    let mut adjacency = reserved_row(order)?;
+    adjacency.resize_with(order, Vec::new);
     for (row, column) in positions {
         if row != column {
-            adjacency[row].insert(column);
-            adjacency[column].insert(row);
+            push(&mut adjacency[row], column)?;
+            push(&mut adjacency[column], row)?;
         }
     }
-
-    let mut active = vec![true; order];
-    let mut permutation = Vec::with_capacity(order);
+    for neighbors in &mut adjacency {
+        check_sparse_work()?;
+        neighbors.sort_unstable();
+        neighbors.dedup();
+    }
+    let mut active = reserved_row(order)?;
+    active.resize(order, true);
+    let mut permutation = reserved_row(order)?;
+    let mut scratch = Vec::new();
     for _ in 0..order {
+        check_sparse_work()?;
         let selected = (0..order)
             .filter(|index| active[*index])
-            .min_by_key(|index| {
-                (
-                    adjacency[*index]
-                        .iter()
-                        .filter(|neighbor| active[**neighbor])
-                        .count(),
-                    *index,
-                )
-            })
+            .min_by_key(|index| (adjacency[*index].len(), *index))
             .expect("one active vertex remains per ordering step");
-        let neighbors = adjacency[selected]
-            .iter()
-            .copied()
-            .filter(|neighbor| active[*neighbor])
-            .collect::<Vec<_>>();
-        for (offset, left) in neighbors.iter().copied().enumerate() {
-            adjacency[left].remove(&selected);
-            for right in neighbors.iter().copied().skip(offset + 1) {
-                adjacency[left].insert(right);
-                adjacency[right].insert(left);
+        let neighbors = std::mem::take(&mut adjacency[selected]);
+        for &other in &neighbors {
+            check_sparse_work()?;
+            let row = &mut adjacency[other];
+            scratch.clear();
+            for (index, _, _) in merge_columns(
+                row.iter().map(|&i| (i, ())),
+                neighbors.iter().map(|&i| (i, ())),
+            ) {
+                if index != selected && index != other {
+                    push(&mut scratch, index)?;
+                }
             }
+            std::mem::swap(row, &mut scratch);
         }
         active[selected] = false;
         permutation.push(selected);
     }
-    permutation
+    check_sparse_work()?;
+    Ok(permutation)
 }
 
 /// Search the active column for a nonzero pivot and retain its decision certainty.
@@ -1545,13 +1577,13 @@ fn select_pivot_row(
 
 /// Search occupied entries in working-row order. A later nonzero may settle an earlier unresolved comparison.
 fn select_sparse_pivot_row(
-    rows: &[BTreeMap<usize, Real>],
+    rows: &[Vec<(usize, Real)>],
     pivot: usize,
     min_precision: i32,
 ) -> Result<Option<usize>, SparseBareissError> {
     let mut saw_unknown = false;
     for (row, entries) in rows.iter().enumerate().skip(pivot) {
-        let Some(value) = entries.get(&pivot) else {
+        let Some((_, value)) = entries.first().filter(|(column, _)| *column == pivot) else {
             continue;
         };
         match sparse_certified_sign(value, min_precision, pivot) {
@@ -1570,17 +1602,19 @@ fn select_sparse_pivot_row(
 
 /// Visit upper rows in reverse order, subtract the known trailing contributions and divide by the admitted diagonal.
 fn sparse_back_substitution(
-    rows: &[BTreeMap<usize, Real>],
+    rows: &[Vec<(usize, Real)>],
     rhs: &[Real],
 ) -> Result<Vec<Real>, SparseBareissError> {
-    let mut solution = vec![Real::zero(); rows.len()];
+    check_sparse_work()?;
+    let mut solution = zero_power_row(rows.len())?;
     for row in (0..rows.len()).rev() {
-        let pivot = rows[row]
-            .get(&row)
+        check_sparse_work()?;
+        let (_, pivot) = rows[row]
+            .first()
+            .filter(|(column, _)| *column == row)
             .ok_or(SparseBareissError::Singular { pivot: row })?;
-        let trailing_sum = rows[row]
+        let trailing_sum = rows[row][1..]
             .iter()
-            .filter(|(column, _)| **column > row)
             .fold(Real::zero(), |sum, (column, coefficient)| {
                 sum + coefficient.clone() * solution[*column].clone()
             });
@@ -1612,8 +1646,9 @@ fn sparse_certified_sign(
     min_precision: i32,
     pivot: usize,
 ) -> Result<RealSign, SparseBareissError> {
-    crate::policy_division::strict_sign_after_refinement(value, min_precision)
-        .ok_or(SparseBareissError::UndecidedPivot { pivot })
+    let sign = crate::policy_division::strict_sign_after_refinement(value, min_precision);
+    check_sparse_work()?;
+    sign.ok_or(SparseBareissError::UndecidedPivot { pivot })
 }
 
 /// Use bounded certified refinement for a dense pivot candidate. The column search supplies the final error index.

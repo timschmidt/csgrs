@@ -4,7 +4,8 @@
 //! positions. A scheduled fill can cancel during numeric elimination. A
 //! schedule with pivots in every column still requires a numeric solve.
 
-use std::collections::{BTreeMap, BTreeSet};
+use crate::sparse_rows::{accumulate, merge_columns, push};
+use std::collections::{HashMap, TryReserveError};
 
 use hyperreal::{Real, RealSign};
 
@@ -16,7 +17,12 @@ use crate::residual_replay::SparseResidualTerm;
 pub enum SparsePatternError {
     /// The declared matrix was not square.
     DimensionMismatch,
-    /// The source-row permutation or the per-column step table could not be reserved.
+    /// A work limit or cancellation stopped the symbolic schedule.
+    WorkDenied(
+        /// First receipt retained by the active solver scope.
+        crate::work_budget::BudgetExceeded,
+    ),
+    /// An assembly, active row, fill or report table could not be reserved.
     StorageUnavailable,
     /// A sparse term addressed a row or column outside the declared shape.
     TermOutOfBounds {
@@ -25,6 +31,13 @@ pub enum SparsePatternError {
         /// Offending term column.
         column: usize,
     },
+}
+
+impl From<TryReserveError> for SparsePatternError {
+    /// A refused table cannot certify missing entries or a singular pattern.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
 }
 
 /// Exact sign classification for an accumulated sparse entry.
@@ -121,12 +134,12 @@ impl SymbolicSparseFactorizationReport {
 /// factorization scheduling. [`crate::solve_sparse_linear_system_bareiss_pattern_preserving`]
 /// performs the numeric updates and strictly checks the actual pivots.
 ///
-/// Even a matrix with no terms needs one row index and one step per
-/// column. Failure to reserve either table, including an unrepresentable
-/// size, returns [`SparsePatternError::StorageUnavailable`] after shape
-/// and term validation. An empty 0-by-0 matrix needs neither allocation.
-/// Entry maps, fill sets, per-step lists and scalar payloads still use
-/// ordinary allocation. The refinement floor is not a total work limit.
+/// Shape and coordinate errors take precedence over reservations. Even an
+/// unstamped matrix needs one source index and step per column unless its
+/// order is zero. Refused tables or work denial discard the partial schedule.
+/// Occupied rows and the report grow with the input and symbolic fill.
+/// Polls between stamps, classifications and elimination steps do not bound
+/// scalar payloads, a single row merge or total work.
 pub fn analyze_sparse_bareiss_elimination_pattern(
     row_count: usize,
     column_count: usize,
@@ -137,105 +150,138 @@ pub fn analyze_sparse_bareiss_elimination_pattern(
         return Err(SparsePatternError::DimensionMismatch);
     }
 
-    let mut accumulated = BTreeMap::<(usize, usize), Real>::new();
-    for term in terms {
-        if term.row >= row_count || term.column >= column_count {
-            return Err(SparsePatternError::TermOutOfBounds {
-                row: term.row,
-                column: term.column,
-            });
-        }
-        accumulated
-            .entry((term.row, term.column))
-            .and_modify(|value| *value = value.clone() + term.coefficient.clone())
-            .or_insert_with(|| term.coefficient.clone());
-    }
-
-    let mut entries = Vec::with_capacity(accumulated.len());
-    let mut certified_nonzero_positions = Vec::new();
-    let mut unknown_positions = Vec::new();
-    let mut active = BTreeSet::<(usize, usize)>::new();
-    let mut entry_status = BTreeMap::<(usize, usize), SparsePatternEntryStatus>::new();
-    for ((row, column), value) in accumulated {
-        let status = classify_entry(&value, min_precision);
-        if status == SparsePatternEntryStatus::CertifiedNonzero {
-            certified_nonzero_positions.push((row, column));
-            active.insert((row, column));
-        } else if status == SparsePatternEntryStatus::UnknownSign {
-            unknown_positions.push((row, column));
-            active.insert((row, column));
-        }
-        entry_status.insert((row, column), status.clone());
-        entries.push(SparsePatternEntry {
-            row,
-            column,
-            value,
-            status,
+    if let Some(term) = terms
+        .iter()
+        .find(|t| t.row >= row_count || t.column >= column_count)
+    {
+        return Err(SparsePatternError::TermOutOfBounds {
+            row: term.row,
+            column: term.column,
         });
     }
 
-    let mut steps =
-        reserved_row(column_count).map_err(|_| SparsePatternError::StorageUnavailable)?;
-    let mut source_rows =
-        collect_row(0..row_count).map_err(|_| SparsePatternError::StorageUnavailable)?;
-    let mut fill_in_positions = BTreeSet::<(usize, usize)>::new();
-    let mut structurally_singular = false;
+    let poll = || crate::work_budget::check_work().map_err(SparsePatternError::WorkDenied);
+    poll()?;
+    let mut source_rows = collect_row(0..row_count)?;
+    let mut accumulated = reserved_row(row_count)?;
+    accumulated.resize_with(row_count, Vec::new);
+    let mut slots = HashMap::new();
+    for term in terms {
+        poll()?;
+        let stamps = &mut accumulated[term.row];
+        // A singleton row needs only one scalar slot during classification.
+        if stamps.is_empty() {
+            stamps.try_reserve_exact(1)?;
+        }
+        accumulate(stamps, &mut slots, term, Real::clone)?;
+    }
+    drop(slots);
 
-    for pivot in 0..row_count {
-        let selected_row = (pivot..row_count).find(|row| active.contains(&(*row, pivot)));
-        let Some(selected_row) = selected_row else {
-            structurally_singular = true;
-            steps.push(SymbolicSparseEliminationStep {
-                pivot,
-                selected_row: None,
-                row_swap: None,
-                pivot_status: None,
-                eliminated_rows: Vec::new(),
-                fill_in: Vec::new(),
-                active_nonzeros_after_step: active.len(),
-            });
-            continue;
-        };
-
-        let row_swap = if selected_row == pivot {
-            None
-        } else {
-            swap_active_rows(&mut active, pivot, selected_row);
-            source_rows.swap(pivot, selected_row);
-            Some((pivot, selected_row))
-        };
-        let pivot_status = entry_status.get(&(source_rows[pivot], pivot)).cloned();
-
-        let pivot_trailing = active
-            .iter()
-            .filter_map(|(row, column)| (*row == pivot && *column > pivot).then_some(*column))
-            .collect::<BTreeSet<_>>();
-        let eliminated_rows = ((pivot + 1)..row_count)
-            .filter(|row| active.contains(&(*row, pivot)))
-            .collect::<Vec<_>>();
-        let mut step_fill = BTreeSet::<(usize, usize)>::new();
-        for row in &eliminated_rows {
-            active.remove(&(*row, pivot));
-            for column in &pivot_trailing {
-                if !active.contains(&(*row, *column)) {
-                    active.insert((*row, *column));
-                    step_fill.insert((*row, *column));
-                    fill_in_positions.insert((*row, *column));
+    let mut entries = reserved_row(accumulated.iter().map(Vec::len).sum())?;
+    let mut certified_nonzero_positions = Vec::new();
+    let mut unknown_positions = Vec::new();
+    let mut active = reserved_row(row_count)?;
+    for (row, mut stamps) in accumulated.into_iter().enumerate() {
+        poll()?;
+        stamps.sort_unstable_by_key(|&(column, _)| column);
+        let mut columns = reserved_row(stamps.len())?;
+        for (column, value) in stamps {
+            let status = classify_entry(&value, min_precision);
+            poll()?;
+            match status {
+                SparsePatternEntryStatus::CertifiedZero => {}
+                SparsePatternEntryStatus::CertifiedNonzero => {
+                    push(&mut certified_nonzero_positions, (row, column))?;
+                    columns.push(column);
+                }
+                SparsePatternEntryStatus::UnknownSign => {
+                    push(&mut unknown_positions, (row, column))?;
+                    columns.push(column);
                 }
             }
+            entries.push(SparsePatternEntry {
+                row,
+                column,
+                value,
+                status,
+            });
         }
+        active.push(columns);
+    }
 
+    // The stamp rows have been released before reserving the full schedule.
+    let mut steps = reserved_row(column_count)?;
+    let mut occupied = certified_nonzero_positions.len() + unknown_positions.len();
+    let mut fill_in_positions = Vec::new();
+    let mut structurally_singular = false;
+    let mut scratch = Vec::new();
+    for pivot in 0..row_count {
+        poll()?;
+        // Earlier columns have already been cleared in the remaining rows.
+        // A skipped column had no occupied position in those rows.
+        let selected_row = (pivot..row_count).find(|&row| active[row].first() == Some(&pivot));
+        let mut eliminated_rows = Vec::new();
+        let mut fill_in = Vec::new();
+        let mut row_swap = None;
+        let mut pivot_status = None;
+        if let Some(selected) = selected_row {
+            if selected != pivot {
+                active.swap(pivot, selected);
+                source_rows.swap(pivot, selected);
+                row_swap = Some((pivot, selected));
+            }
+            pivot_status = entries
+                .binary_search_by_key(&(source_rows[pivot], pivot), |entry| {
+                    (entry.row, entry.column)
+                })
+                .ok()
+                .map(|index| entries[index].status.clone());
+
+            let (upper, remaining) = active.split_at_mut(pivot + 1);
+            let trailing = &upper[pivot][1..];
+            for (offset, columns) in remaining.iter_mut().enumerate() {
+                if columns.first() != Some(&pivot) {
+                    continue;
+                }
+                poll()?;
+                let row = pivot + 1 + offset;
+                push(&mut eliminated_rows, row)?;
+                occupied -= 1;
+                scratch.clear();
+                for (column, existing, _) in merge_columns(
+                    columns[1..].iter().map(|&c| (c, ())),
+                    trailing.iter().map(|&c| (c, ())),
+                ) {
+                    if existing.is_none() {
+                        push(&mut fill_in, (row, column))?;
+                        push(&mut fill_in_positions, (row, column))?;
+                        occupied += 1;
+                    }
+                    push(&mut scratch, column)?;
+                }
+                std::mem::swap(columns, &mut scratch);
+            }
+        } else {
+            structurally_singular = true;
+        }
         steps.push(SymbolicSparseEliminationStep {
             pivot,
-            selected_row: Some(selected_row),
+            selected_row,
             row_swap,
             pivot_status,
             eliminated_rows,
-            fill_in: step_fill.into_iter().collect(),
-            active_nonzeros_after_step: active.len(),
+            fill_in,
+            active_nonzeros_after_step: occupied,
         });
     }
-
+    fill_in_positions.sort_unstable();
+    fill_in_positions.dedup();
+    let mut final_pattern = reserved_row(occupied)?;
+    for (row, columns) in active.into_iter().enumerate() {
+        poll()?;
+        final_pattern.extend(columns.into_iter().map(|column| (row, column)));
+    }
+    poll()?;
     Ok(SymbolicSparseFactorizationReport {
         row_count,
         column_count,
@@ -243,8 +289,8 @@ pub fn analyze_sparse_bareiss_elimination_pattern(
         certified_nonzero_positions,
         unknown_positions,
         steps,
-        fill_in_positions: fill_in_positions.into_iter().collect(),
-        final_pattern: active.into_iter().collect(),
+        fill_in_positions,
+        final_pattern,
         structurally_singular,
     })
 }
@@ -255,27 +301,6 @@ fn classify_entry(value: &Real, min_precision: i32) -> SparsePatternEntryStatus 
         Some(RealSign::Zero) => SparsePatternEntryStatus::CertifiedZero,
         Some(RealSign::Negative | RealSign::Positive) => SparsePatternEntryStatus::CertifiedNonzero,
         None => SparsePatternEntryStatus::UnknownSign,
-    }
-}
-
-/// Exchange only the occupied coordinates of two working rows in the ordered pattern.
-fn swap_active_rows(active: &mut BTreeSet<(usize, usize)>, left: usize, right: usize) {
-    let left_positions = active
-        .range((left, 0)..=(left, usize::MAX))
-        .copied()
-        .collect::<Vec<_>>();
-    let right_positions = active
-        .range((right, 0)..=(right, usize::MAX))
-        .copied()
-        .collect::<Vec<_>>();
-    for position in left_positions.iter().chain(&right_positions) {
-        active.remove(position);
-    }
-    for (_, column) in left_positions {
-        active.insert((right, column));
-    }
-    for (_, column) in right_positions {
-        active.insert((left, column));
     }
 }
 

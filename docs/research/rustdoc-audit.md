@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,923 Rust files match explicit versions and 1,814
+At this checkpoint 1,926 Rust files match explicit versions and 1,813
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66941,9 +66941,12 @@ covers the solver root, residual replay and storage failures through
 circuit and physics consumers.
 The [sparse replay review](rustdoc-audit.part-6.md#sparse-replay-resources-1-january-2027)
 covers checked assembly, work denial, batch publication and the shared
-measurement fixtures. Continue sparse factorization storage and work
-polling and the larger Bareiss, certification benchmark, smoke,
-storage harness and generated residual reviews.
+measurement fixtures.
+The [sparse factorization review](rustdoc-audit.part-6.md#sparse-factorization-resources-1-january-2027)
+covers the Bareiss module, structural and numeric storage, work
+denial, fill and dispatch. Continue the certification benchmark,
+atlas solve acceptance, smoke, storage harness and generated residual
+reviews.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
 covers the symbolic builder, variable capacity and Jacobian proposals.
 The [benchmark review](rustdoc-audit.part-6.md#solver-benchmark-checks-1-january-2027)
@@ -67796,9 +67799,9 @@ retained centers and scalar payload allocation separately.
 Investigate the earlier downstream slowdown in
 the six extruded L cuts. Profile the [dense enclosure slowdown](#dense-enclosure-failures-28-december-2026)
 under both policies.
-Separate scalar payload allocation from matrix storage. Check Cramer
-replacement columns and dense solve workspaces outside determinant
-construction. Follow the original denominator guard into endpoint subtraction.
+Separate scalar payload allocation from the checked Cramer columns
+and dense and sparse solve workspaces. Follow the original denominator
+guard into endpoint subtraction.
 Track the initial preimage accumulator, conic coordinate buffers
 and the `polynomial_subtract` square-edge difference.
 Check the temporary polynomial arithmetic before the monotone lift

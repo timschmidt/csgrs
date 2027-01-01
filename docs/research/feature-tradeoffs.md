@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sparse factorization resources (1 January 2027)
+
+Keep [checked sparse elimination](rustdoc-audit.part-6.md#sparse-factorization-resources-1-january-2027).
+Ordered rows let the solver report reservation failures, retain the
+symbolic and numeric evidence and stop on cancellation.
+
+The table compares `a7c994817` with this change on an E5-2680 v2.
+Times are median nanoseconds per call from six alternating release
+runs pinned to CPU 17. Each run checked 1,000 cyclic schedules or
+100 solves per row, including all returned evidence and its destruction.
+The cyclic permutation requires 31 swaps. Both numeric fixtures have
+an all-ones solution. The authored arrowhead introduces 110 numeric
+fill positions. Minimum degree avoids those positions.
+
+| Fixture and order | Time before → after | Requested bytes/call | Peak live bytes |
+| --- | ---: | ---: | ---: |
+| Cyclic 32, symbolic | 46,020 → 9,175 | 18,392 → 11,200 | 9,320 → 8,192 |
+| Tridiagonal 16, authored | 62,232 → 43,893 | 57,312 → 33,272 | 32,272 → 23,176 |
+| Tridiagonal 16, reordered | 102,807 → 68,721 | 89,424 → 59,320 | 43,344 → 34,536 |
+| Arrowhead 12, authored | 335,721 → 205,217 | 147,184 → 104,140 | 43,432 → 40,088 |
+| Arrowhead 12, reordered | 170,767 → 85,485 | 101,992 → 74,880 | 39,624 → 35,288 |
+
+The separate allocator run measured eight calls after eight warmups,
+including report destruction and full replacement sizes on resize.
+Live deltas ended at zero. Allocator metadata, stack and resident
+memory are outside this measurement. An earlier version peaked at
+14,920 bytes on the cycle and 44,960 on the authored arrowhead.
+Delaying schedule allocation, sizing proof and scratch rows and
+releasing elimination buffers before replay reduced those peaks.
+Revisit resize frequency on wider inputs. Resizes rose from 4 to 20
+and 8 to 40 on the tridiagonal solves and from 42 to 100 on the
+reordered arrowhead.
+
+The development probe lost 61,516 text and 616 data bytes and gained
+696 BSS bytes. These results cover the five default-feature workloads
+and this probe only. Shipped images were outside the comparison.
+
 ### Sparse replay resources (1 January 2027)
 
 Keep the [checked sparse assembly and replay](rustdoc-audit.part-6.md#sparse-replay-resources-1-january-2027).

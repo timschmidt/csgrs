@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle [sparse factorization resource failures](../../docs/MIGRATIONS.md#sparse-factorization-resources-2027-01-01)
+  during symbolic analysis, ordering and numeric elimination. A failed
+  reservation or cancelled schedule withholds the entire report.
 - Handle [sparse replay resource failures](../../docs/MIGRATIONS.md#sparse-replay-resources-2027-01-01)
   in exhaustive matches. Assembly and replay now report refused tables
   and work denial, including cancellation during batch replay.
