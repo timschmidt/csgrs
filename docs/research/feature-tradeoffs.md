@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Monotone contact identity and rational graph clipping (1 January 2027)
+
+Keep the [contact and clipping changes](rustdoc-audit.part-6.md#monotone-contact-identity-and-rational-graph-clipping-1-january-2027).
+Independent contacts of a single incidence equation can have
+different parameter values. Sharing a checked refinement record
+allows two maps of the same selection to use inline products.
+Moving a checked upper-edge row into isolation saves a copy and
+keeps refusal visible to the caller.
+
+| Completed operation | Allocations | Requested bytes | Release ns, strict | Release ns, approximate requested | Debug ns, strict | Debug ns, approximate requested |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Clip (4t − 1)/2 with 37 numerator slots | 93 → 92 | 11,244 → 9,468 | 77,728 → 80,549 | 79,607 → 80,849 | 889,834 → 870,697 | 909,146 → 885,508 |
+| Compare two maps of the first contact | 5 → 2 | 720 → 288 | 6,098 → 5,822 | 6,102 → 5,842 | 68,362 → 61,468 | 69,165 → 62,331 |
+
+Each arrow compares `c5ea28671` with the revised implementation.
+Each process warmed the query and timed 128 calls, including result
+checks and drops. Medians use ten samples per build on CPU 17,
+alternating the order of the two builds during other checks.
+Both policies completed without approximation. The graph query
+includes both mapped endpoints. The comparison starts with the
+two mapped selections already built.
+
+The median release graph time rose by 3.6% under strict policy and
+1.6% with the approximate terminal available. The sample ranges
+overlap. Median release comparison times fell by about 4% under
+both policies. Keep the checked rows for explicit failure and
+revisit the cost on short graphs at the next review. These
+measurements do not establish a general speedup.
+
+The instrumented unit test executables, including new fixtures,
+changed in size by build (release 73,426,624 → 73,486,240 bytes,
+debug 136,361,400 → 136,444,680 bytes). These probes exclude shipped
+binary size, stack, peak memory and complete region workloads.
+
 ### Conic chart storage and retraced contacts (1 January 2027)
 
 Keep the [frame check and fallible chart operations](rustdoc-audit.part-6.md#conic-chart-storage-and-retraced-contacts-1-january-2027).

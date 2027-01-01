@@ -1,5 +1,6 @@
 //! Exact factor progress and retryable work limits in analytic parallel component selection.
 
+use super::rational_graph::RationalParameterComponentBoundary;
 use super::*;
 use crate::{WorkBudget, WorkKind, evaluate_with_budget};
 

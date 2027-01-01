@@ -3583,7 +3583,7 @@ struct BezierChordNormalDenseChordParameterMapSystem2 {
 #[derive(Clone, Debug)]
 struct BezierRecursiveMonotoneParameter2 {
     /// Unsquared incidence equation and its selected coefficient field.
-    system: Arc<BezierRecursiveProjectiveChordParallelSystem2>,
+    system: triomphe::Arc<BezierRecursiveProjectiveChordParallelSystem2>,
     /// Chord supplying the supporting line of the contact.
     side_chord: BezierAlgebraicChord2,
     /// Parallel whose source parameter indexes the contact.
@@ -3598,7 +3598,7 @@ struct BezierRecursiveMonotoneParameter2 {
     source_upper_sign: RealSign,
     /// Refinement depth satisfied by the stored source bracket.
     source_refinement_steps: usize,
-    /// Later refinements and mapped views can reuse the same source proof.
+    /// Shared only by refinements and mapped views of this selected root.
     refinement_cache: triomphe::Arc<Mutex<BezierRecursiveMonotoneRefinementCache2>>,
     /// Constant and linear coefficients of the chart numerator.
     map_numerator: [Real; 2],
@@ -3620,7 +3620,7 @@ struct BezierRecursiveMonotoneRefinementCache2 {
     /// Source refinement depth available for reuse.
     steps: usize,
     /// Prepared coefficient bounds used by the midpoint sign filter when available.
-    interval_system: Option<Arc<BezierRecursiveProjectiveChordParallelIntervalSystem2>>,
+    interval_system: Option<triomphe::Arc<BezierRecursiveProjectiveChordParallelIntervalSystem2>>,
     /// Reserve preparation for one caller. Other views can use exact signs
     /// meanwhile. An observed work refusal clears the flag for a later retry.
     interval_system_attempted: bool,

@@ -27651,7 +27651,7 @@ fn monotone_contact_retries_interrupted_interval_preparation() {
         });
         assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
         let root = decided_ok(BezierRecursiveProjectiveParameter2::new_monotone(
-            Arc::new(system),
+            crate::storage::share(system).unwrap(),
             chord,
             parallel.clone(),
             Real::zero(),
@@ -27757,7 +27757,7 @@ fn monotone_contact_retries_interrupted_interval_preparation() {
                 .prepared_interval_system(),
         )
         .unwrap();
-        assert!(Arc::ptr_eq(&before, &after));
+        assert!(triomphe::Arc::ptr_eq(&before, &after));
         let native = decided_ok(root.promoted_bezier_parameter_complete(&policy));
         assert_eq!(
             signed_coefficients_at_parameter(
@@ -27808,7 +27808,7 @@ fn monotone_contact_order_distinguishes_a_root_just_outside_the_bracket() {
         RealSign::Zero
     );
     let selected = decided_ok(BezierRecursiveProjectiveParameter2::new_monotone(
-        Arc::new(system),
+        crate::storage::share(system).unwrap(),
         chord,
         parallel,
         lower,

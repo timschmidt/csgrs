@@ -794,7 +794,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
     /// incidence without forming the recursive coefficient tower's global
     /// norm.  Opposite endpoint sides provide existence, the supplied
     /// nonzero tangent-cross sign provides uniqueness, and exact scalar
-    /// bisection retains an authored-sheet bracket for every later predicate.
+    /// bisection retains an authored-sheet bracket for later predicates.
+    /// A contact outside the finite chord returns `None`. A refused system
+    /// owner or interrupted clipping proof stops before endpoint fallback.
     pub(crate) fn retained_monotone_parallel_contact_on_region_range(
         &self,
         parallel: &BezierParallel2,
@@ -857,7 +859,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 false,
                 strict,
             )? {
-                Classification::Decided(Some(system)) => Arc::new(system),
+                Classification::Decided(Some(system)) => crate::storage::share(system)?,
                 Classification::Decided(None) => {
                     return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                 }
@@ -944,7 +946,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 if let (Some(lower), Some(upper)) = (&lower_real, &upper_real) {
                     let parameter = decided!(
                         BezierRecursiveProjectiveParameter2::new_monotone(
-                            Arc::clone(&system),
+                            system.clone(),
                             self.clone(),
                             parallel.clone(),
                             lower.clone(),
@@ -1051,136 +1053,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         }
 
         if chord_parameter.is_none() {
-            // Endpoint boxes overlap this root, so construct the exact
-            // selected-axis expressions on demand.  At the known incidence
-            // root `A + B sqrt(V) = 0`, the sign of a coordinate difference
-            // `D + E sqrt(V)` is the sign of `(D B - E A) / B`; this removes
-            // the shared radical without forming the global field norm.
-            let clipping_system = match self.recursive_projective_parallel_system_with_frame(
-                parallel,
-                frame.as_deref(),
-                true,
-                policy,
-            )? {
-                Classification::Decided(Some(system)) => system,
-                Classification::Decided(None) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                }
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            };
-            let coordinate_differences = clipping_system
-                .coordinate_differences
-                .as_ref()
-                .expect("the clipping system retains endpoint coordinates");
-            let eliminated_coordinate_numerators = decided!(
-                optional_recursive_image((|| {
-                    let eliminate = |difference: &BezierRecursiveQuadraticParallelExpression2| {
-                        let rational_radical = recursive_quadratic_polynomial_multiply(
-                            &difference.rational,
-                            &clipping_system.incidence.radical,
-                        )?;
-                        let radical_rational = recursive_quadratic_polynomial_multiply(
-                            &difference.radical,
-                            &clipping_system.incidence.rational,
-                        )?;
-                        recursive_quadratic_polynomial_combine(
-                            &rational_radical,
-                            &radical_rational,
-                            true,
-                        )
-                    };
-                    Ok([
-                        eliminate(&coordinate_differences[0])?,
-                        eliminate(&coordinate_differences[1])?,
-                    ])
-                })()),
+            let finite_location = decided!(
+                self.clip_monotone_contact(
+                    parallel,
+                    frame.as_deref(),
+                    weight_sign,
+                    &mut parameter,
+                    policy,
+                )?,
                 Ok
             );
-            let mut finite_location = None;
-            for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64] {
-                if refinement_steps != 0 {
-                    parameter =
-                        match parameter.refined_for_finite_envelope(refinement_steps, policy)? {
-                            Classification::Decided(parameter) => parameter,
-                            Classification::Uncertain(_) => break,
-                        };
-                }
-                let Some((lower, upper)) = parameter.finite_envelope_bounds() else {
-                    break;
-                };
-                let target = RealInterval {
-                    lower: lower.clone(),
-                    upper: upper.clone(),
-                };
-                let polynomial_sign = |polynomial: &[RecursiveQuadraticValue]| {
-                    for source_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-                        let coefficient_bits =
-                            source_steps.saturating_add(64).min(i32::MAX as usize) as i32;
-                        let interval =
-                            decided!(optional_enclosure(recursive_quadratic_polynomial_interval(
-                                polynomial,
-                                &target,
-                                source_steps,
-                                -coefficient_bits
-                            )));
-                        if let Some(sign) = interval.as_ref().and_then(dense_strict_interval_sign) {
-                            return Classification::Decided(Some(sign));
-                        }
-                    }
-                    Classification::Decided(None)
-                };
-                let mut coordinate_signs = [None; 2];
-                if let (Some(numerators), Some(radical_sign)) = (
-                    eliminated_coordinate_numerators.as_ref(),
-                    decided!(polynomial_sign(&clipping_system.incidence.radical), Ok)
-                        .filter(|sign| *sign != RealSign::Zero),
-                ) {
-                    for (sign, numerator) in coordinate_signs.iter_mut().zip(numerators) {
-                        *sign = decided!(polynomial_sign(numerator), Ok).map(|numerator_sign| {
-                            product_sign(product_sign(numerator_sign, radical_sign), weight_sign)
-                        });
-                    }
-                }
-                for (sign, difference) in coordinate_signs.iter_mut().zip(coordinate_differences) {
-                    if sign.is_some() {
-                        continue;
-                    }
-                    for source_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-                        let coefficient_bits =
-                            source_steps.saturating_add(64).min(i32::MAX as usize) as i32;
-                        *sign = decided!(
-                            optional_enclosure(recursive_quadratic_parallel_expression_interval(
-                                difference,
-                                false,
-                                &target,
-                                source_steps,
-                                -coefficient_bits,
-                            )),
-                            Ok
-                        )
-                        .as_ref()
-                        .and_then(dense_strict_interval_sign)
-                        .map(|sign| product_sign(sign, weight_sign));
-                        if sign.is_some() {
-                            break;
-                        }
-                    }
-                }
-                if !self.data.parameter_axis.coordinate_increases {
-                    coordinate_signs = coordinate_signs
-                        .map(|sign| sign.map(|sign| product_sign(sign, RealSign::Negative)));
-                }
-                finite_location = match coordinate_signs {
-                    [Some(RealSign::Negative), _] | [_, Some(RealSign::Positive)] => Some(false),
-                    [Some(RealSign::Positive), Some(RealSign::Negative)] => Some(true),
-                    _ => None,
-                };
-                if finite_location.is_some() {
-                    break;
-                }
-            }
             point = point_at(&parameter)?;
             chord_parameter = match finite_location {
                 Some(true) => Some(self.parameter_at_certified_interior_point(point.clone())?),
@@ -1209,6 +1091,154 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 tangent_cross_sign,
             },
         )))
+    }
+
+    /// Compare a selected support contact with the finite chord endpoints
+    /// along the chord's monotone coordinate. Use the same regularized
+    /// tangent frame and nonzero source weight sign as the incidence proof.
+    /// Refine the supplied parameter for reuse by the caller. Strict interior
+    /// and exterior give true and false. Overlapping bounds leave endpoint
+    /// identity to a separate proof. Resource refusal stops clipping.
+    pub(in crate::bezier_offset) fn clip_monotone_contact(
+        &self,
+        parallel: &BezierParallel2,
+        frame: Option<&BezierAnalyticParallelTangentField2>,
+        weight_sign: RealSign,
+        parameter: &mut CurveParameter2,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<bool>>> {
+        // Endpoint boxes overlap this root, so construct the exact
+        // selected-axis expressions on demand.  At the known incidence
+        // root `A + B sqrt(V) = 0`, the sign of a coordinate difference
+        // `D + E sqrt(V)` is the sign of `(D B - E A) / B`; this removes
+        // the shared radical without forming the global field norm.
+        let clipping_system = match self
+            .recursive_projective_parallel_system_with_frame(parallel, frame, true, policy)?
+        {
+            Classification::Decided(Some(system)) => system,
+            Classification::Decided(None) => {
+                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            }
+            Classification::Uncertain(reason) => {
+                return Ok(Classification::Uncertain(reason));
+            }
+        };
+        let coordinate_differences = clipping_system
+            .coordinate_differences
+            .as_ref()
+            .expect("the clipping system retains endpoint coordinates");
+        let eliminated_coordinate_numerators = decided!(
+            optional_recursive_image((|| {
+                let eliminate = |difference: &BezierRecursiveQuadraticParallelExpression2| {
+                    let rational_radical = recursive_quadratic_polynomial_multiply(
+                        &difference.rational,
+                        &clipping_system.incidence.radical,
+                    )?;
+                    let radical_rational = recursive_quadratic_polynomial_multiply(
+                        &difference.radical,
+                        &clipping_system.incidence.rational,
+                    )?;
+                    recursive_quadratic_polynomial_combine(
+                        &rational_radical,
+                        &radical_rational,
+                        true,
+                    )
+                };
+                Ok([
+                    eliminate(&coordinate_differences[0])?,
+                    eliminate(&coordinate_differences[1])?,
+                ])
+            })()),
+            Ok
+        );
+        let mut finite_location = None;
+        for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64] {
+            if refinement_steps != 0 {
+                let Some(refined) = decided!(
+                    crate::policy::optional_predicate(
+                        parameter.refined_for_finite_envelope(refinement_steps, policy)?
+                    ),
+                    Ok
+                ) else {
+                    break;
+                };
+                *parameter = refined;
+            }
+            let Some((lower, upper)) = parameter.finite_envelope_bounds() else {
+                break;
+            };
+            let target = RealInterval {
+                lower: lower.clone(),
+                upper: upper.clone(),
+            };
+            let polynomial_sign = |polynomial: &[RecursiveQuadraticValue]| {
+                for source_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
+                    let coefficient_bits =
+                        source_steps.saturating_add(64).min(i32::MAX as usize) as i32;
+                    let interval =
+                        decided!(optional_enclosure(recursive_quadratic_polynomial_interval(
+                            polynomial,
+                            &target,
+                            source_steps,
+                            -coefficient_bits
+                        )));
+                    if let Some(sign) = interval.as_ref().and_then(dense_strict_interval_sign) {
+                        return Classification::Decided(Some(sign));
+                    }
+                }
+                Classification::Decided(None)
+            };
+            let mut coordinate_signs = [None; 2];
+            if let (Some(numerators), Some(radical_sign)) = (
+                eliminated_coordinate_numerators.as_ref(),
+                decided!(polynomial_sign(&clipping_system.incidence.radical), Ok)
+                    .filter(|sign| *sign != RealSign::Zero),
+            ) {
+                for (sign, numerator) in coordinate_signs.iter_mut().zip(numerators) {
+                    *sign = decided!(polynomial_sign(numerator), Ok).map(|numerator_sign| {
+                        product_sign(product_sign(numerator_sign, radical_sign), weight_sign)
+                    });
+                }
+            }
+            for (sign, difference) in coordinate_signs.iter_mut().zip(coordinate_differences) {
+                if sign.is_some() {
+                    continue;
+                }
+                for source_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
+                    let coefficient_bits =
+                        source_steps.saturating_add(64).min(i32::MAX as usize) as i32;
+                    *sign = decided!(
+                        optional_enclosure(recursive_quadratic_parallel_expression_interval(
+                            difference,
+                            false,
+                            &target,
+                            source_steps,
+                            -coefficient_bits,
+                        )),
+                        Ok
+                    )
+                    .as_ref()
+                    .and_then(dense_strict_interval_sign)
+                    .map(|sign| product_sign(sign, weight_sign));
+                    if sign.is_some() {
+                        break;
+                    }
+                }
+            }
+            if !self.data.parameter_axis.coordinate_increases {
+                coordinate_signs = coordinate_signs
+                    .map(|sign| sign.map(|sign| product_sign(sign, RealSign::Negative)));
+            }
+            finite_location = match coordinate_signs {
+                [Some(RealSign::Negative), _] | [_, Some(RealSign::Positive)] => Some(false),
+                [Some(RealSign::Positive), Some(RealSign::Negative)] => Some(true),
+                _ => None,
+            };
+            if finite_location.is_some() {
+                break;
+            }
+        }
+        Ok(crate::policy::decided_after_work(finite_location))
     }
 
     /// Builds the same procedural affine support from the oldest collinear

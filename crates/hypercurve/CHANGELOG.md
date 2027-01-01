@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Compare selected chord contacts independently when one equation
+  has several roots. Different parameter maps can still give the
+  same value. The regression used the internal contact constructor.
+- Report refused storage and work limits during monotone contact
+  refinement and finite clipping. A later request can retry interval
+  preparation. Rational graph clipping checks storage for the upper
+  edge equation and passes that row directly to root isolation.
 - Keep both visits when a retracing quartic on a circle meets a
   parabola. The conic solver previously panicked when the circle
   equation had no corresponding quadratic parameter frame.

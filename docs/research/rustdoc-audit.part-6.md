@@ -30751,3 +30751,149 @@ digest `ea292c9ffc7f826b00b2e704d50bd00c70ad380a0b427e2fcefdf5779174768c`).
 - Whole-file SHA-256 `crates/hypercurve/tests/polynomial_rational_sections.rs` `eff72f5c1fe976d4162baaa544c28c79825e62074b2cd6c5bf15062e4f31b931`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_arc_bezier.rs` `305d3c5ad5f80bdcc3e0bc95ccaa74f0c91b04c7b2d3f43618162d8aa212856a`
 - Whole-file SHA-256 `crates/hypercurve/tests/svg_region_replay.rs` `afa39e200ded96b60e1fbefbd29456adbb6d2b8bed365b82096786196e194e2d`
+
+## Monotone contact identity and rational graph clipping (1 January 2027)
+
+Read the [monotone parameter operations](../../crates/hypercurve/src/bezier_offset/recursive_field/monotone.rs),
+[contact tests](../../crates/hypercurve/src/bezier_offset/recursive_field/monotone_tests.rs),
+[chord and parallel kernel](../../crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs),
+[rational graph partition](../../crates/hypercurve/src/bezier_offset/parallel_components/rational_graph.rs),
+[edge tests](../../crates/hypercurve/src/bezier_offset/parallel_components/graph_tests.rs)
+and [component resource tests](../../crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs).
+Traced the calls through the containing modules and conversion tests.
+Those larger files retain partial review status.
+
+### Two roots of the same incidence
+
+P4, P6, P8, P9, P11, P15 and P18–P20 apply when an exact
+chord meets a parallel on multiple monotone intervals. On
+`c5ea28671`, the internal constructor accepted two selections of
+one incidence system. The x-axis meets (2t, 16t² − 16t + 3)
+at 1/4 and 3/4. Their brackets touch at 1/2. Native comparison
+reported equality. Translating the second parameter by −1/4 made
+full comparison put 1/4 above 1/2. The production constructor
+builds a system per contact. No public call reproducing these
+two wrong results was found.
+
+Each construction allocates a separate refinement record.
+Refinement and map composition retain that record, so a shared
+record proves a common selection. Independent selections still
+compare by value. In particular the reflected second visit
+equals the first. Both policies exercise both orders. For two
+maps on one selection, positive denominators allow comparison
+by signing N₁D₂ − N₂D₁ at the retained source root. The two
+products and difference each fit three inline coefficients.
+The overlapping image test compares 1/5 with 9/25 and retains
+the cancelled quadratic coefficient.
+
+### Storage and retry
+
+Six shortcuts returned values after prior work denial, including
+a zero-step warm refinement and promotion of a collapsed bracket.
+The new checks guard those predicates. Interval preparation also
+clears its attempt flag after storage refusal or cancellation.
+The tests retry on the same selection, verify shared prepared
+bounds and exercise the production incidence owner through
+finite contact construction.
+
+After isolating the finite clipping step, refusing the interval
+owner during the first bisection returned a decided absence of
+a location proof. That allowed a second endpoint test. The
+regression now requires storage uncertainty before fallback and
+a strict interior answer on retry. The successful call keeps
+the selected root at 1/4. The probe before the fix and the
+retry test both count 183 exact-rational multiplications and
+zero exact-rational comparisons under each policy.
+
+On the closed unit square, the padded map (4t − 1)/2 clips to
+[1/4, 3/4] and maps the two endpoints to zero and one. The
+parent allocated three 37-element rows. A checked difference
+now passes directly to root isolation, leaving two. Refusing or
+cancelling either row blocks the entire partition. Retrying
+recovers the increasing run with both endpoints. A zero
+denominator still declines the chart. A common numerator and
+denominator root still requires separate fiber analysis.
+
+### Consumers
+
+Read the [analytic region tests](../../crates/hypercurve/tests/hypercurve_analytic_parallel_region.rs)
+and [parallel fidelity tests](../../crates/hypercurve/tests/parallel_fidelity.rs).
+They check retained arithmetic through corner edits, cusp
+splits, Boolean re-entry, chart reversal, transforms and replay.
+An exact image receipt need not supply pointwise parameter
+correspondence. A verified approximate piece bounds error
+against its immediate source and keeps earlier receipts.
+The HyperBrep [face chart](../../crates/hyperbrep/tests/face_charts.rs)
+and [folded surface](../../crates/hyperbrep/tests/face_charts/folds.rs)
+fixtures check distinct lifts on coincident generators and
+separate UV holes from holes in the covered planar image.
+These are consumer checks. They do not establish that public
+construction currently interns a common incidence system.
+
+### Evidence
+
+The [two allocation probes](feature-tradeoffs.md#monotone-contact-identity-and-rational-graph-clipping-1-january-2027)
+cover successful common inputs under both policies. The edge
+test pins 30 exact-rational comparisons and two multiplications.
+The two-map test pins zero and 14 respectively. Dispatch summaries
+agree across revisions, with 633 and 94 events respectively
+and no approximation events. The parent run failed six of seven
+focused fixtures. The degenerate chart control already passed.
+The finite clipping regression has a separate failing log
+from the extracted step before the refusal fix.
+
+The final Hypercurve debug runs passed 106 focused tests each
+with all features and without defaults. The all-feature release
+integration run passed 123 tests across analytic regions,
+curve intersections, fidelity, polynomial chords and SVG chord
+and parallel replay. Without defaults, 93 tests passed and
+the two SVG targets had no tests. The first all-feature
+integration log predates the clipping fix. The separate
+`qualified` run repeats those targets after it.
+Node ran 13 tests on wasm32-wasip1 without defaults.
+
+Nightly checked 3,447 fields, links on 603 public and 4,209
+private pages and 671 public and 2,319 private derived methods
+in Hypercurve. Expanded inventories found documentation on
+3,980 Hypercurve unit tests, 123 Hypercurve integration tests
+and 25 HyperBrep tests. Across the repository 1,296 local
+declarations and 105,717 of 107,809 parsed declarations had
+literal docs. Resolved the remaining 2,088 module declarations
+to inner docs and four README inclusions to their sources.
+All 115 tracked integration digests matched. The inventory
+does not establish review of every configuration. Ten complete
+files (10,053 lines) have new version records. Of 3,784 Rust
+files, 2,012 match reviewed versions and 1,772 remain open.
+
+An earlier debug invocation stopped after 10 minutes with
+105 passes and four overlap tests still running. All four
+passed on the parent and intermediate release builds. The
+final all-feature release unit run passed 110 tests including
+those four. Both overlap orientations retained their endpoints
+and two residual crossings under both policies. Debug and
+release counts overlap. The `optimized` log repeats the
+`release-tests` run.
+
+HyperBrep passed 16 face chart and nine reflected chart tests
+in release. Formatting, release lockfile checks, private library
+docs and Hypercurve library and test Clippy with warnings denied
+passed on the affected native configurations. The WASI private
+library build also passed. Full workflow runs were waived by
+the owner. This batch changes no public signatures and supplies
+no new CORE reproduction.
+
+Local evidence branch `rustdoc-square-20270101` at
+`599ee9db1cb924e1fc48d7b4e216d47d52569ae0` retains
+`docs/evidence/2027-01-01-square` (94 files, 318,525 bytes,
+digest `ce51fe27ea7bddde7c312e71c809a6b3c1588979e196e5d76bb1fe6833068069`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel_components/rational_graph.rs` `679ecf4d5ab17154934a97ff5114d5742fcf197860667d13d4ac5769271ec72a`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel_components/graph_tests.rs` `ca4ef5ceef1a2eb74e912d9131c679f3a8857bbedf537f33ce51c051e9afd5e6`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/recursive_field/monotone.rs` `1392cf36b86b332754fa1fdd16ec612e3e5b599037750eb22f4799eed3d72366`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/recursive_field/monotone_tests.rs` `d53f4bb19913941a224841b31d3b4d88170a1f4182b3500de1aca95d7be6f825`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs` `02af4aa07947dc4280e3eb91c39dabb8039b2ae1798414135a09fed9ff84eb64`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_analytic_parallel_region.rs` `d49cf3e2cacb5ed8007933eedb7bf73fbd67b26a713b66d8cfd47ab6ed5661e4`
+- Whole-file SHA-256 `crates/hypercurve/tests/parallel_fidelity.rs` `14c6fad244b30ff129229b99c3d1af106a8d0cff120034cc4a4cf7b3aa552792`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs` `2697ac5075ee36cb142fc7975fd44ba98551c7888d07f961cf1f43f0e84e666d`
+- Whole-file SHA-256 `crates/hyperbrep/tests/face_charts.rs` `282446e3bd3ae0deb53951d368c32e95bb04d4a2376c6cf4bc2902b8e495e495`
+- Whole-file SHA-256 `crates/hyperbrep/tests/face_charts/folds.rs` `5267bb4aa87e329f6953a00f8937bd6d31679bf4797546aa75d814abead542af`

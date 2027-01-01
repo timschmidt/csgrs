@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,002 Rust files match explicit versions and 1,778
+At this checkpoint 2,012 Rust files match explicit versions and 1,772
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66993,6 +66993,9 @@ covers matrix and sign certificates, radical projection, chart proof
 reuse, scalar shortcuts and preimage initialization. The [conic review](rustdoc-audit.part-6.md#conic-chart-storage-and-retraced-contacts-1-january-2027)
 covers chart storage, retraced circle visits, endpoint refusals
 and the family labels for SVG region replay.
+The [contact review](rustdoc-audit.part-6.md#monotone-contact-identity-and-rational-graph-clipping-1-january-2027)
+covers independent roots of one equation, mapped comparisons,
+finite chord clipping and rational graph boundaries.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
@@ -67852,9 +67855,11 @@ under both policies.
 Separate scalar payload allocation from the checked Cramer columns
 and dense and sparse solve workspaces. Follow the original denominator
 guard into endpoint subtraction.
-Track the `polynomial_subtract` square-edge difference.
-Check the temporary polynomial arithmetic before the monotone lift
-in `bezier_offset/recursive_field.rs` and nested projections.
+Check temporary polynomial arithmetic in nested projections and
+the shared squared-speed rows in recursive parallel expressions.
+The incidence system and the prepared interval table now have
+fallible owners. Their nested scalar and coefficient storage needs
+separate review.
 Preserve the actual reduction error from Hypersolve products over
 symbolic leading coefficients through optional side predicates and
 projective Horner products. Check repeated speed reduction in joint bases.
