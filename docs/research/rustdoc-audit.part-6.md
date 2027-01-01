@@ -28834,3 +28834,78 @@ digest `f7fe26b530e1c1c795eaba3bdbda962db9aa24d66c16be2bb1e0e1354be30a59`).
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/affine_rank.rs` `28d1a8d6699629f18f6989acf87528a58d940f1405b9033ca686c899954197af`
 - Whole-file SHA-256 `crates/hypersolve/src/sparse_pattern.rs` `a234132926c31b32fbca42fe14be16b52adba14d24e546f589596f7c0da04600`
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/sparse_pattern.rs` `5e41618d5f3f114e92e7460fa4d8f326f8a893c78568dd4e5411b6b952ac9975`
+
+## Dense solves and simplex projection (1 January 2027)
+
+Hypersolve owns convex projection, dense elimination and residual
+evidence. Hyperphysics consumes the projection and Hypercircuit
+replays real MNA candidates. P3–P6, P8–P11, P19–P20, P30 and
+P35–P37 apply to the retained evidence, resource stops and retry.
+
+Reviewed the root module including feature gates and binding summaries.
+The public names and targets of all 567 root imports matched the
+parent inventory, including six Hyperlimit imports and the wildcard
+with 44 public members. Read the projection and replay implementations,
+the circuit error and MNA modules and the tests listed below. The root
+review does not credit the files behind its imports. Only the affected
+paths in Bareiss and the parent storage harness were reviewed here.
+
+For equal positive coordinate dimensions, projection searches every
+nonempty subset within the vertex cap. A singular affine system can
+defer to a smaller subset. An unresolved ordering can retain the
+farther point. The regression keeps unit weight on the first of two
+positive points even though the second is closer, and requires
+`Unknown`. Only `Certified` proves minimality. The public and private
+pages now explain the feasible upper bound.
+
+Refusing 336 bytes for singleton coordinates, 72 for a segment's Gram
+table or 48 for an identity solve aborted three separate parent
+processes. Checked vector reservations now stop these operations.
+The tests withhold provisional results, refuse the second batch
+receipt and exercise both policies, dense staging from sparse terms,
+a rejected residual and a successful retry. GJK recovers separation
+at distance three. Real MNA reports either refused replay table and
+then accepts all seven equations on retry. See the
+[caller changes](../MIGRATIONS.md#dense-replay-storage-2027-01-01)
+and [measurements](feature-tradeoffs.md#dense-solves-and-simplex-projection-1-january-2027).
+Sparse replay still allocates ordinary vectors and lacks work polls.
+Scalar payloads, circuit assembly and circuit elimination storage
+remain outside the checked vector contract.
+
+The physics trace failed on the parent and patch at 98 events
+against 97 expected. Rebuilding the original fixture at `dc904893c`
+isolated every difference to rational paths. Totals changed from
+46/97/459/531/33 to 46/98/464/545/35. The test checks all 29
+observed rational paths separately, retains the other totals
+38/82/439/432/32 and the predicate counts 0/2/24/36/12, and rejects
+approximation and unknown facts. All five full dispatch snapshots
+and twelve solver trace summaries matched between parent and patch.
+
+The targeted runs passed 3,163 solver test executions across both
+feature modes, doctests, registry and atlas, 40 filtered benchmark
+cases and 45 circuit, physics and interpolation tests. Two guided
+AddressSanitizer targets completed 1,024 runs each. Formatting,
+targeted Clippy, stable private docs, nightly inventories, field,
+link, binding and derived checks passed. Expanded tests covered
+761 solver unit tests, 796 integration tests and three consumer tests.
+Separate generated annotations covered the compiler's missing
+`Eq` method docs at 100 unit and two integration sites. All 1,298
+block-local declarations had literal documentation. The source scan
+resolved the remaining 2,060 declarations to 2,056 module files
+with inner docs and four README includes. This inventory does not
+establish full semantic coverage. The owner's full-check waiver applies.
+
+Local evidence branch `rustdoc-facade-20270101` at
+`5563b9750f627bd891b667d77072c915bbbc2c61` retains
+`docs/evidence/2027-01-01-facade` (102 files, 621,865 bytes,
+digest `6b7127a272be1227b56aded79b9bd5092bdc5b45ac06928595582c06dbf1c481`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/lib.rs` `ea71e1cfda9f1c5b1e972f430e696d2f4e2e44312fbd16700612db4fdeee6192`
+- Whole-file SHA-256 `crates/hypersolve/src/simplex_projection.rs` `e38031d7160a083e79775e89c954195c1a10457c4502e3935c63f7fd90b198d8`
+- Whole-file SHA-256 `crates/hypersolve/src/residual_replay.rs` `191e2e79374f905b6a3659339311c15e9dcc383dde147cf7c1b142ff7ce95c80`
+- Whole-file SHA-256 `crates/hypercircuit/src/error.rs` `97a9aab5b61899b75aaae9a94e421b878368cbd856087181252b8997038794b6`
+- Whole-file SHA-256 `crates/hypercircuit/src/mna.rs` `d17008e9266c641a8059f839d2d85ca269948c2f904a03ccac9b207bb921d440`
+- Whole-file SHA-256 `crates/hyperphysics/tests/gjk_dispatch.rs` `496ec41fb86ea3f39c5a3b30fab1adcf35b720fd75368795514e81488f63a4a6`
+- Whole-file SHA-256 `crates/hyperphysics/tests/gjk_storage.rs` `bdff3e27440a0806e20076ea4194d2bd3bee2b811933cba67e26b0a013e32c97`
+- Whole-file SHA-256 `crates/hypercircuit/tests/mna_replay_storage.rs` `031450f70384ac6031f3cb017b394d5c447a26ad17e42a0517f446e31a0cebee`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/simplex_projection.rs` `a86bc0ad55efbd05fb666a66c3b447444f99fd2ab77223f971d5c2953350a51d`

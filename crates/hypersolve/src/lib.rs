@@ -14,6 +14,11 @@
 //! when passing a result to another operation. Each query specifies which
 //! selection proofs the caller supplies and which checks it repeats.
 //!
+//! For a linear solve, inspect the candidate's residual replay and its
+//! certainty. For [`project_origin_onto_simplex`], only
+//! [`SimplexProjectionStatus::Certified`] proves minimal distance.
+//! An unresolved comparison can leave a feasible point and an upper bound.
+//!
 //! Inspect [`PredicateOutcome`] for the certainty of a local decision.
 //! The optional `expression-program` feature adds owned evaluation graphs.
 //! Graph limits, enclosure precision and [`work_budget`] counters cover
@@ -489,7 +494,7 @@ pub use bareiss::BareissDeterminantMethod;
 /// Carries the determinant expression and evidence about its construction.
 ///
 pub use bareiss::BareissDeterminantReport;
-/// Identifies shape, pivot and arithmetic failures during dense elimination.
+/// Distinguishes shape, pivot and arithmetic failures from denied work and unavailable storage.
 ///
 pub use bareiss::BareissError;
 /// Records candidate columns and their individual replay qualifications.
@@ -510,7 +515,7 @@ pub use bareiss::SparseBareissSolveReport;
 /// Links a deterministic symmetric permutation to the elimination and source solution.
 ///
 pub use bareiss::SparseMinimumDegreeBareissSolveReport;
-/// Records sparse triangular factors and the solution in original variable order.
+/// Records upper rows, pivots and the solution in original variable order.
 ///
 pub use bareiss::SparsePatternPreservingBareissSolveReport;
 /// Tries fraction-free elimination first to construct a square matrix determinant.
@@ -690,7 +695,7 @@ pub use curve_resultant::divide_univariate_polynomial_exact;
 /// Extracts common univariate factors on either axis of two equations.
 ///
 pub use curve_resultant::extract_bivariate_polynomial_system_axis_factors;
-/// Computes a monic common divisor by exact polynomial arithmetic.
+/// Seeks a monic greatest common divisor, returning zero for two zero polynomials.
 ///
 pub use curve_resultant::greatest_common_divisor_univariate_polynomials_exact;
 /// Builds rational recovery maps for the coordinate removed by elimination.
@@ -857,7 +862,7 @@ pub use direct::EqualitySubstitutionValidation;
 /// Uses an existing binding to reconstruct and check each connected component.
 ///
 pub use direct::apply_equality_substitution_classes;
-/// Visits substitutions once in order using available right-hand bindings.
+/// Overwrites left-hand bindings in one ordered pass without validating consistency.
 ///
 pub use direct::apply_ordered_substitutions;
 /// Generates roots of direct quadratic rows and replays each candidate.
@@ -1240,7 +1245,7 @@ pub use real_interval::RealInterval;
 /// Reuse isolated roots for refinement, interval bounds and selected tensor sign queries.
 ///
 pub use represented_root::*;
-/// Rejects incompatible data during evaluation of a dense linear candidate.
+/// Distinguishes incompatible shapes and unresolved signs from work or storage refusal.
 ///
 pub use residual_replay::DenseResidualReplayError;
 /// Retains residual evidence for a candidate vector against a dense system.
@@ -1461,10 +1466,10 @@ pub use simplex_projection::SimplexProjectionReport;
 /// Describes the strength of the evidence for a proposed closest point.
 ///
 pub use simplex_projection::SimplexProjectionStatus;
-/// Minimizes distance to the origin over a convex hull with default vertex limits.
+/// Searches the hull of up to eight vertices for a certified minimum or a feasible upper bound.
 ///
 pub use simplex_projection::project_origin_onto_simplex;
-/// Enumerates vertex subsets under explicit limits to minimize squared distance.
+/// Checks vertex subsets under explicit limits and reports whether minimality was proved.
 ///
 pub use simplex_projection::project_origin_onto_simplex_with_config;
 
@@ -1552,7 +1557,7 @@ pub use sketch::SketchParameterDomain;
 /// Addresses a parameter within the sketch that owns it.
 ///
 pub use sketch::SketchParameterHandle;
-/// References a coordinate pair in a retained workplane.
+/// References the two scalar parameters of a planar point.
 ///
 pub use sketch::SketchPoint2;
 /// Represents a free spatial point by three coordinate parameters.
@@ -1778,7 +1783,7 @@ pub use sketch_workplanes::sketch_workplane_frame;
 ///
 pub use sketch_workplanes::sketch_workplane_frame_with_policy;
 
-/// Adds a numerical proposal weight toward a dragged target on one variable.
+/// Pulls a variable toward a drag target during seeded numerical proposals.
 ///
 pub use solver::DraggedParameterWeight;
 /// Sets iteration bounds, stopping thresholds and the numerical proposal engine.
@@ -1787,7 +1792,7 @@ pub use solver::SolverConfig;
 /// Pairs a starting problem with its proposal configuration.
 ///
 pub use solver::SolverState;
-/// Runs the configured proposal loop and reports its last evaluation and stop.
+/// Consumes the starting problem and reports proposal diagnostics, without certifying a solution.
 ///
 pub use solver::run_proposal;
 

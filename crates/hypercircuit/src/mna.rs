@@ -253,6 +253,9 @@ impl LinearMnaSystem {
     /// entry of `A*x − b` under the strict predicate policy. A decided nonzero
     /// residual gives a rejected report. An undecided sign gives an error. A
     /// denied solver scope returns [`CircuitError::WorkDenied`] with its receipt.
+    /// If either dense replay vector cannot be reserved, return
+    /// [`CircuitError::ReplayStorageUnavailable`]. Identity validation and
+    /// scalar operations may still allocate separately.
     pub fn replay_candidate(&self, candidate: &[Real]) -> CircuitResult<ResidualReplayReport> {
         if candidate.len() != self.unknowns.len() {
             return Err(CircuitError::CandidateLengthMismatch);
@@ -273,6 +276,7 @@ impl LinearMnaSystem {
             PredicatePolicy::STRICT,
         )
         .map_err(|error| match error {
+            DenseResidualReplayError::StorageUnavailable => CircuitError::ReplayStorageUnavailable,
             DenseResidualReplayError::WorkDenied(error) => CircuitError::WorkDenied(error),
             DenseResidualReplayError::DimensionMismatch => CircuitError::CandidateLengthMismatch,
             DenseResidualReplayError::UnknownResidual => CircuitError::UnknownResidual,

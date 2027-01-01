@@ -1,15 +1,20 @@
-//! Exact projection of the origin onto a small convex simplex.
+//! Project the origin onto a small convex hull with exact arithmetic.
 //!
 //! Collision, distance, and geometric optimization algorithms repeatedly need
 //! the closest point in the convex hull of a handful of points. This module
-//! enumerates every nonempty face, solves its equality-constrained Gram system
-//! with fraction-free Bareiss elimination, rejects negative barycentric
-//! coordinates, and compares the retained squared distances exactly.
+//! enumerates nonempty vertex subsets and solves the affine projection on
+//! each independent subset. Every minimum has a representation with positive
+//! weights on an independent subset, even for repeated or dependent inputs.
+//! An unresolved comparison or solve leaves a feasible upper bound.
 
 use std::cmp::Ordering;
 
 use hyperreal::{Real, RealSign};
 
+use crate::bareiss::filled_grid;
+use crate::bivariate_arithmetic::zero_power_row;
+use crate::integer_interpolation::{array_row, reserved_row};
+use crate::root_isolation::copy_row;
 use crate::{BareissError, PredicatePolicy, solve_dense_linear_system_bareiss};
 
 /// Configuration for exact small-simplex projection.
@@ -35,7 +40,7 @@ impl Default for SimplexProjectionConfig {
 /// An input or resource failure that prevents simplex projection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SimplexProjectionError {
-    /// A determinant workspace was refused during a face solve.
+    /// A subset, candidate, dense solve or replay table could not be reserved.
     StorageUnavailable,
     /// Active work denial during face enumeration or its dense Gram solve.
     WorkDenied(
@@ -53,6 +58,13 @@ pub enum SimplexProjectionError {
         /// Smaller of the configured cap and `usize::BITS - 1`.
         max_vertices: usize,
     },
+}
+
+impl From<std::collections::TryReserveError> for SimplexProjectionError {
+    /// A missing table cannot justify discarding a subset from the minimum search.
+    fn from(_: std::collections::TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
 }
 
 /// Proof status for the returned closest-point candidate.
@@ -78,7 +90,7 @@ pub struct SimplexProjectionReport {
     pub barycentric_weights: Vec<Real>,
     /// Source vertex indices carrying nonzero candidate weights.
     pub active_vertices: Vec<usize>,
-    /// Number of nonempty faces inspected.
+    /// Number of nonempty vertex subsets inspected, including dependent subsets.
     pub inspected_faces: usize,
     /// Number of affine-dependent faces skipped after a certified singular solve.
     pub singular_faces: usize,
@@ -88,7 +100,9 @@ pub struct SimplexProjectionReport {
     pub unknown_orderings: usize,
 }
 
-/// Project the origin onto a small convex simplex using default limits.
+/// Search the convex hull of up to eight vertices for a point closest to the origin.
+/// Check [`SimplexProjectionReport::status`] before treating the distance as minimal.
+/// See [`project_origin_onto_simplex_with_config`] for input and failure conditions.
 pub fn project_origin_onto_simplex(
     vertices: &[Vec<Real>],
 ) -> Result<SimplexProjectionReport, SimplexProjectionError> {
@@ -100,7 +114,13 @@ pub fn project_origin_onto_simplex(
 /// dependencies are allowed. Each nonempty subset supplies a candidate affine
 /// projection. Negative weights exclude it, and singular systems defer to smaller
 /// subsets. Equal distances retain the first candidate in ascending subset-mask
-/// order. Unresolved solves or comparisons qualify the returned feasible witness.
+/// order. With [`SimplexProjectionStatus::Unknown`], the returned point is
+/// feasible but its squared norm only bounds the minimum from above.
+///
+/// Enumeration visits `2^n - 1` subsets for `n` vertices. Invalid shapes and
+/// vertex limits are checked first. Work denial and refused vector reservations
+/// discard all provisional candidates. Polls between subsets and during the
+/// solve do not bound individual scalar operations or their allocations.
 pub fn project_origin_onto_simplex_with_config(
     vertices: &[Vec<Real>],
     config: SimplexProjectionConfig,
@@ -120,6 +140,8 @@ pub fn project_origin_onto_simplex_with_config(
     }
 
     let poll = || crate::work_budget::check_work().map_err(SimplexProjectionError::WorkDenied);
+    poll()?;
+    let mut indices = reserved_row(vertices.len())?;
     let mut best: Option<FaceCandidate> = None;
     let mut inspected_faces = 0;
     let mut singular_faces = 0;
@@ -128,11 +150,10 @@ pub fn project_origin_onto_simplex_with_config(
     for mask in 1_usize..(1_usize << vertices.len()) {
         poll()?;
         inspected_faces += 1;
-        let indices = (0..vertices.len())
-            .filter(|index| mask & (1_usize << index) != 0)
-            .collect::<Vec<_>>();
+        indices.clear();
+        indices.extend((0..vertices.len()).filter(|index| mask & (1_usize << index) != 0));
         let candidate = if indices.len() == 1 {
-            Some(single_vertex_candidate(vertices, indices[0]))
+            Some(single_vertex_candidate(vertices, indices[0])?)
         } else {
             match solve_face(vertices, &indices, config.min_precision)? {
                 FaceSolve::Candidate(candidate) => Some(candidate),
@@ -212,16 +233,19 @@ enum FaceSolve {
 }
 
 /// Use the vertex itself with unit weight, which requires no linear solve.
-fn single_vertex_candidate(vertices: &[Vec<Real>], index: usize) -> FaceCandidate {
-    let point = vertices[index].clone();
-    let mut weights = vec![Real::zero(); vertices.len()];
+fn single_vertex_candidate(
+    vertices: &[Vec<Real>],
+    index: usize,
+) -> Result<FaceCandidate, SimplexProjectionError> {
+    let point = copy_row(&vertices[index])?;
+    let mut weights = zero_power_row(vertices.len())?;
     weights[index] = Real::one();
-    FaceCandidate {
+    Ok(FaceCandidate {
         squared_distance: squared_norm(&point),
         point,
         weights,
-        active_vertices: vec![index],
-    }
+        active_vertices: array_row([index])?,
+    })
 }
 
 /// Solve the Gram system with a sum-to-one multiplier, then check each weight before constructing the point.
@@ -231,7 +255,7 @@ fn solve_face(
     min_precision: i32,
 ) -> Result<FaceSolve, SimplexProjectionError> {
     let count = indices.len();
-    let mut matrix = vec![vec![Real::zero(); count + 1]; count + 1];
+    let mut matrix = filled_grid(count + 1, count + 1, Real::zero())?;
     for row in 0..count {
         for column in 0..count {
             matrix[row][column] = dot(&vertices[indices[row]], &vertices[indices[column]]);
@@ -239,7 +263,7 @@ fn solve_face(
         matrix[row][count] = Real::one();
         matrix[count][row] = Real::one();
     }
-    let mut rhs = vec![Real::zero(); count + 1];
+    let mut rhs = zero_power_row(count + 1)?;
     rhs[count] = Real::one();
     let solution = match solve_dense_linear_system_bareiss(
         &matrix,
@@ -275,9 +299,9 @@ fn solve_face(
     }
 
     let dimension = vertices[0].len();
-    let mut point = vec![Real::zero(); dimension];
-    let mut weights = vec![Real::zero(); vertices.len()];
-    let mut active_vertices = Vec::new();
+    let mut point = zero_power_row(dimension)?;
+    let mut weights = zero_power_row(vertices.len())?;
+    let mut active_vertices = reserved_row(count)?;
     for (local_index, &source_index) in indices.iter().enumerate() {
         let weight = local_weights[local_index].clone();
         weights[source_index] = weight.clone();
@@ -365,6 +389,22 @@ mod tests {
                 }
             );
         }
+    }
+
+    /// The second point is closer by a hidden positive displacement.
+    /// Failing to order the squared norms must leave only an upper bound.
+    #[test]
+    fn an_open_order_does_not_certify_an_incumbent_minimum() {
+        let delta = crate::test_support::positive_below_terminal_precision();
+        let vertices = [point(&[1]), vec![Real::one() - delta]];
+        let report = project_origin_onto_simplex(&vertices).unwrap();
+        assert_eq!(report.status, SimplexProjectionStatus::Unknown);
+        assert_eq!(report.inspected_faces, 3);
+        assert_eq!(report.unknown_orderings, 1);
+        assert_eq!(report.active_vertices, [0]);
+        assert_eq!(report.barycentric_weights, point(&[1, 0]));
+        assert_eq!(report.closest_point, vertices[0]);
+        assert_eq!(report.squared_distance, Real::one());
     }
 
     /// The perpendicular foot on x = 2 bisects the supplied segment.

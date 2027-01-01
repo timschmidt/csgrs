@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- Handle [`CircuitError::ReplayStorageUnavailable`](../../docs/MIGRATIONS.md#dense-replay-storage-2027-01-01)
+  when either real MNA replay vector cannot be reserved.
 - Stream selected copper regions into HyperDRC for paste overhang
   and solder-mask expansion. Retain board order and bare surfaces.
 - Gerber Job export requires positive, correctly rounded dimensions.

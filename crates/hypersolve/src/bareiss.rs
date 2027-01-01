@@ -17,14 +17,16 @@ use hyperlimit::{Certainty as PredicateCertainty, PredicateOutcome, PredicatePol
 use hyperreal::{CertifiedRealSign, Rational, Real, RealSign};
 use num::{BigInt, One, Zero};
 
+use crate::bivariate_arithmetic::zero_power_row;
 use crate::integer_interpolation::{
-    divide_integer_row, integer_polynomial_product, reserved_row, sturm_primitive_row,
+    collect_row, divide_integer_row, integer_polynomial_product, reserved_row, sturm_primitive_row,
 };
 use crate::residual_replay::{
     DenseResidualReplayReport, SparseResidualReplayError, SparseResidualReplayReport,
     SparseResidualTerm, replay_assembled_sparse_rows, replay_dense_linear_residuals,
     replay_sparse_linear_residuals, weaker_certainty,
 };
+use crate::root_isolation::copy_row;
 use crate::sparse_pattern::{
     SparsePatternEntryStatus, SparsePatternError, SymbolicSparseFactorizationReport,
     analyze_sparse_bareiss_elimination_pattern,
@@ -33,7 +35,7 @@ use crate::sparse_pattern::{
 /// Failure mode for exact Bareiss-style dense linear algebra.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BareissError {
-    /// A determinant or rank workspace, including its index lists, could not be reserved.
+    /// A determinant, rank, dense solve or dense replay table could not be reserved.
     StorageUnavailable,
     /// The active work scope refused further computation.
     WorkDenied(
@@ -89,9 +91,9 @@ pub enum SparseBareissError {
         /// Offending term column.
         column: usize,
     },
-    /// The materialized exact dense Bareiss solve failed.
+    /// Reserving the dense matrix or solving its exact system failed.
     DenseSolve(
-        /// Dense elimination or replay failure after materialization.
+        /// Failure during matrix reservation, dense elimination or replay.
         BareissError,
     ),
     /// Symbolic sparse pattern analysis failed.
@@ -359,6 +361,16 @@ fn integer_scaled_rational_matrix(
     Ok(Some((work, scales)))
 }
 
+/// Copy the outer table and each coefficient or right-hand-side vector
+/// with separate reservations. Scalar clones can still allocate internally.
+fn copy_matrix(matrix: &[Vec<Real>]) -> Result<Vec<Vec<Real>>, TryReserveError> {
+    let mut work = reserved_row(matrix.len())?;
+    for row in matrix {
+        work.push(copy_row(row)?);
+    }
+    Ok(work)
+}
+
 /// Reserve each row of a rectangular matrix before cloning its initial
 /// value. Element storage, if any, is separate from the row reservations.
 pub(crate) fn filled_grid<T: Clone>(
@@ -558,13 +570,7 @@ pub fn determinant_bareiss(
 
     let (mut work, mut row_scales) = match integer_scaled_rational_matrix(matrix)? {
         Some((work, scales)) => (work, Some(scales)),
-        None => {
-            let mut work = reserved_row(n)?;
-            for row in matrix {
-                work.push(crate::root_isolation::copy_row(row)?);
-            }
-            (work, None)
-        }
+        None => (copy_matrix(matrix)?, None),
     };
     let mut pivot_scale = Real::one();
     let mut swaps = 0;
@@ -665,6 +671,8 @@ pub fn determinant_bareiss(
 /// construction evidence and the policy-qualified `A*x-b` replay. A zero
 /// established only by terminal approximation leaves singularity undecided.
 /// An active work denial returns [`BareissError::WorkDenied`] with its receipt.
+/// Refused matrix, solution or replay storage returns [`BareissError::StorageUnavailable`]
+/// without switching algorithms. Scalar payloads can allocate separately.
 pub fn solve_dense_linear_system_bareiss(
     matrix: &[Vec<Real>],
     rhs: &[Real],
@@ -677,10 +685,10 @@ pub fn solve_dense_linear_system_bareiss(
 
     check_dense_work()?;
     let n = matrix.len();
-    let mut work = matrix.to_vec();
-    let mut rhs_work = rhs.to_vec();
+    let mut work = copy_matrix(matrix)?;
+    let mut rhs_work = copy_row(rhs)?;
     let mut swaps = 0;
-    let mut pivots = Vec::with_capacity(n.saturating_sub(1));
+    let mut pivots = reserved_row(n.saturating_sub(1))?;
     let mut previous_pivot = Real::one();
     let mut solve_certainty = PredicateCertainty::Exact;
 
@@ -710,7 +718,8 @@ pub fn solve_dense_linear_system_bareiss(
         }
 
         let pivot_value = work[pivot][pivot].clone();
-        let pivot_work_row = work[pivot].clone();
+        let (prefix, remaining) = work.split_at_mut(pivot + 1);
+        let pivot_work_row = &prefix[pivot];
         let pivot_rhs = rhs_work[pivot].clone();
         pivots.push(BareissPivot {
             pivot,
@@ -718,13 +727,14 @@ pub fn solve_dense_linear_system_bareiss(
             value: pivot_value.clone(),
         });
 
-        for row in (pivot + 1)..n {
+        for (offset, current) in remaining.iter_mut().enumerate() {
+            let row = pivot + 1 + offset;
             check_dense_work()?;
-            let eliminand = work[row][pivot].clone();
+            let eliminand = current[pivot].clone();
             for column in (pivot + 1)..n {
                 let Some(updated) = bareiss_update(
                     &pivot_value,
-                    &work[row][column],
+                    &current[column],
                     &eliminand,
                     &pivot_work_row[column],
                     &previous_pivot,
@@ -736,7 +746,7 @@ pub fn solve_dense_linear_system_bareiss(
                         policy,
                     );
                 };
-                work[row][column] = updated;
+                current[column] = updated;
             }
             rhs_work[row] = match bareiss_update(
                 &pivot_value,
@@ -755,7 +765,7 @@ pub fn solve_dense_linear_system_bareiss(
                     );
                 }
             };
-            work[row][pivot] = Real::zero();
+            current[pivot] = Real::zero();
         }
         previous_pivot = pivot_value;
     }
@@ -781,7 +791,7 @@ pub fn solve_dense_linear_system_bareiss(
         method: BareissDeterminantMethod::FractionFree,
     };
 
-    let mut solution = vec![Real::zero(); n];
+    let mut solution = zero_power_row(n)?;
     for row in (0..n).rev() {
         check_dense_work()?;
         let trailing_sum = ((row + 1)..n).fold(Real::zero(), |sum, column| {
@@ -791,10 +801,11 @@ pub fn solve_dense_linear_system_bareiss(
             quotient_after_nonzero(rhs_work[row].clone() - trailing_sum, &work[row][row])
                 .map_err(|_| BareissError::UnsupportedSolutionDivision { column: row })?;
     }
-    let numerators = solution
-        .iter()
-        .map(|value| value.clone() * determinant.determinant.clone())
-        .collect::<Vec<_>>();
+    let numerators = collect_row(
+        solution
+            .iter()
+            .map(|value| value.clone() * determinant.determinant.clone()),
+    )?;
 
     let residual_replay =
         replay_dense_linear_residuals(matrix, rhs, &solution, min_precision, policy)
@@ -825,6 +836,8 @@ pub fn solve_dense_linear_system_bareiss(
 /// established only by terminal approximation leaves singularity undecided,
 /// including for an empty batch, which still checks the matrix. A denied work
 /// scope blocks all batches before a solution or residual report can be returned.
+/// A refused workspace or output table stops the whole batch with
+/// [`BareissError::StorageUnavailable`]. Scalar payloads can allocate separately.
 pub fn solve_dense_linear_system_bareiss_multi_rhs(
     matrix: &[Vec<Real>],
     right_hand_sides: &[Vec<Real>],
@@ -839,10 +852,10 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
 
     check_dense_work()?;
     let n = matrix.len();
-    let mut work = matrix.to_vec();
-    let mut rhs_work = right_hand_sides.to_vec();
+    let mut work = copy_matrix(matrix)?;
+    let mut rhs_work = copy_matrix(right_hand_sides)?;
     let mut swaps = 0;
-    let mut pivots = Vec::with_capacity(n.saturating_sub(1));
+    let mut pivots = reserved_row(n.saturating_sub(1))?;
     let mut previous_pivot = Real::one();
     let mut solve_certainty = PredicateCertainty::Exact;
 
@@ -874,24 +887,22 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
         }
 
         let pivot_value = work[pivot][pivot].clone();
-        let pivot_work_row = work[pivot].clone();
-        let pivot_rhs = rhs_work
-            .iter()
-            .map(|rhs| rhs[pivot].clone())
-            .collect::<Vec<_>>();
+        let (prefix, remaining) = work.split_at_mut(pivot + 1);
+        let pivot_work_row = &prefix[pivot];
         pivots.push(BareissPivot {
             pivot,
             row: pivot_row,
             value: pivot_value.clone(),
         });
 
-        for row in (pivot + 1)..n {
+        for (offset, current) in remaining.iter_mut().enumerate() {
+            let row = pivot + 1 + offset;
             check_dense_work()?;
-            let eliminand = work[row][pivot].clone();
+            let eliminand = current[pivot].clone();
             for column in (pivot + 1)..n {
                 let Some(updated) = bareiss_update(
                     &pivot_value,
-                    &work[row][column],
+                    &current[column],
                     &eliminand,
                     &pivot_work_row[column],
                     &previous_pivot,
@@ -903,14 +914,14 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
                         policy,
                     );
                 };
-                work[row][column] = updated;
+                current[column] = updated;
             }
-            for (rhs_index, rhs) in rhs_work.iter_mut().enumerate() {
+            for rhs in &mut rhs_work {
                 rhs[row] = match bareiss_update(
                     &pivot_value,
                     &rhs[row],
                     &eliminand,
-                    &pivot_rhs[rhs_index],
+                    &rhs[pivot],
                     &previous_pivot,
                 ) {
                     Some(value) => value,
@@ -924,7 +935,7 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
                     }
                 };
             }
-            work[row][pivot] = Real::zero();
+            current[pivot] = Real::zero();
         }
         previous_pivot = pivot_value;
     }
@@ -950,9 +961,9 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
         method: BareissDeterminantMethod::FractionFree,
     };
 
-    let mut solutions = Vec::with_capacity(rhs_work.len());
+    let mut solutions = reserved_row(rhs_work.len())?;
     for rhs in &rhs_work {
-        let mut solution = vec![Real::zero(); n];
+        let mut solution = zero_power_row(n)?;
         for row in (0..n).rev() {
             check_dense_work()?;
             let trailing_sum = ((row + 1)..n).fold(Real::zero(), |sum, column| {
@@ -964,23 +975,21 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
         }
         solutions.push(solution);
     }
-    let numerators = solutions
-        .iter()
-        .map(|solution| {
+    let mut numerators = reserved_row(solutions.len())?;
+    for solution in &solutions {
+        numerators.push(collect_row(
             solution
                 .iter()
-                .map(|value| value.clone() * determinant.determinant.clone())
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let residual_replays = right_hand_sides
-        .iter()
-        .zip(&solutions)
-        .map(|(rhs, solution)| {
+                .map(|value| value.clone() * determinant.determinant.clone()),
+        )?);
+    }
+    let mut residual_replays = reserved_row(solutions.len())?;
+    for (rhs, solution) in right_hand_sides.iter().zip(&solutions) {
+        residual_replays.push(
             replay_dense_linear_residuals(matrix, rhs, solution, min_precision, policy)
-                .map_err(map_dense_replay_error)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+                .map_err(map_dense_replay_error)?,
+        );
+    }
     let certainty = residual_replays.iter().fold(
         weaker_certainty(solve_certainty, determinant_certainty),
         |certainty, replay| weaker_certainty(certainty, replay.certainty),
@@ -1025,9 +1034,9 @@ fn solve_dense_linear_system_bareiss_multi_rhs_cramer(
         });
     };
 
-    let mut solutions = Vec::with_capacity(right_hand_sides.len());
-    let mut numerators = Vec::with_capacity(right_hand_sides.len());
-    let mut residual_replays = Vec::with_capacity(right_hand_sides.len());
+    let mut solutions = reserved_row(right_hand_sides.len())?;
+    let mut numerators = reserved_row(right_hand_sides.len())?;
+    let mut residual_replays = reserved_row(right_hand_sides.len())?;
     let mut certainty = determinant_certainty;
     for rhs in right_hand_sides {
         let (solution, rhs_numerators) =
@@ -1092,9 +1101,9 @@ fn solve_cramer_coordinates(
     determinant_inverse: &Real,
     min_precision: i32,
 ) -> Result<(Vec<Real>, Vec<Real>), BareissError> {
-    let mut replaced = matrix.to_vec();
-    let mut numerators = Vec::with_capacity(matrix.len());
-    let mut solution = Vec::with_capacity(matrix.len());
+    let mut replaced = copy_matrix(matrix)?;
+    let mut numerators = reserved_row(matrix.len())?;
+    let mut solution = reserved_row(matrix.len())?;
     for column in 0..matrix.len() {
         check_dense_work()?;
         for (row, value) in rhs.iter().enumerate() {
@@ -1114,6 +1123,8 @@ fn solve_cramer_coordinates(
 /// under strict predicate policy and replay the candidate against the source terms.
 /// Requires a square shape and one RHS value per row. Returns typed shape, index,
 /// dense solve and sparse replay errors. Dense matrix storage is quadratic in the order.
+/// A refused dense table preserves [`BareissError::StorageUnavailable`] inside
+/// [`SparseBareissError::DenseSolve`]. Sparse replay has its own storage contract.
 pub fn solve_sparse_linear_system_bareiss(
     row_count: usize,
     column_count: usize,
@@ -1126,7 +1137,8 @@ pub fn solve_sparse_linear_system_bareiss(
     }
 
     check_dense_work().map_err(SparseBareissError::DenseSolve)?;
-    let mut dense_matrix = vec![vec![Real::zero(); column_count]; row_count];
+    let mut dense_matrix = filled_grid(row_count, column_count, Real::zero())
+        .map_err(|error| SparseBareissError::DenseSolve(error.into()))?;
     for term in terms {
         if term.row >= row_count || term.column >= column_count {
             return Err(SparseBareissError::TermOutOfBounds {
@@ -1680,9 +1692,12 @@ fn sparse_quotient_after_division_failure(
     quotient_after_nonzero(numerator, denominator)
 }
 
-/// Translate shape and unresolved-residual failures into solve diagnostics.
+/// Preserve dense replay failures, including storage and work denial, in the solve result.
 fn map_dense_replay_error(error: crate::residual_replay::DenseResidualReplayError) -> BareissError {
     match error {
+        crate::residual_replay::DenseResidualReplayError::StorageUnavailable => {
+            BareissError::StorageUnavailable
+        }
         crate::residual_replay::DenseResidualReplayError::WorkDenied(error) => {
             BareissError::WorkDenied(error)
         }

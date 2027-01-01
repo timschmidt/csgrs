@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Dense solves and simplex projection (1 January 2027)
+
+Keep the [checked workspaces](rustdoc-audit.part-6.md#dense-solves-and-simplex-projection-1-january-2027).
+A refused vector could abort the parent process. Dense elimination
+now borrows each pivot row, including its right-hand entries in a
+batch. Projection reuses one subset index vector. Refused storage
+stops the operation even if earlier faces or columns succeeded.
+
+The release probe alternated six batches per build on logical CPU 17.
+Each batch timed 10,000 completed calls including result checks and
+drop. Entries are median nanoseconds per call. Both policies solved
+the same two by two system with determinant −3. The segment search
+inspected three subsets and certified the midpoint.
+
+| Input | Parent | Revised |
+| --- | ---: | ---: |
+| Single RHS, `STRICT` | 2,784.4 | 2,824.1 |
+| Two RHS, `STRICT` | 5,149.3 | 5,100.8 |
+| Single RHS, `APPROXIMATE_512` | 2,820.0 | 2,835.3 |
+| Two RHS, `APPROXIMATE_512` | 5,115.5 | 5,091.0 |
+| Segment projection | 9,111.6 | 9,147.2 |
+
+The ranges overlapped in all five cases. The development example
+lost 6,228 text and 184 data bytes and gained 2,312 BSS bytes.
+These observations establish neither a general speedup nor a shipped
+size or memory bound. Revisit single-column and projection costs
+when extending checked storage to sparse replay.
+
 ### Affine ranks and sparse schedules (1 January 2027)
 
 Keep the [checked reservations](rustdoc-audit.part-6.md#affine-ranks-and-sparse-schedules-1-january-2027).

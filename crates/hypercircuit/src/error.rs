@@ -23,6 +23,8 @@ pub enum CircuitError {
     DuplicateUnknown,
     /// Candidate or equation dimensions disagree with the ordered MNA unknowns.
     CandidateLengthMismatch,
+    /// The dense real MNA replay could not reserve the residuals or their sign receipts.
+    ReplayStorageUnavailable,
     /// A replay residual sign could not be certified.
     UnknownResidual,
     /// A resistance value was certified negative.
@@ -58,6 +60,7 @@ impl Display for CircuitError {
             Self::CandidateLengthMismatch => {
                 "MNA candidate or equation dimensions disagree with the unknown count"
             }
+            Self::ReplayStorageUnavailable => "dense MNA residual replay storage unavailable",
             Self::UnknownResidual => "replay residual could not be certified",
             Self::IndeterminateResistance => "electrothermal resistance sign is undecided",
             Self::NegativeResistance => "resistance is negative",

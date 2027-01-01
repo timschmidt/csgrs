@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Dense replay storage (2027-01-01)
+
+Exhaustive matches on `hypersolve::DenseResidualReplayError` must
+handle `StorageUnavailable`. A refused residual or sign table prevents
+replay. Keep that failure separate from `UnknownResidual`, which
+requires an unresolved sign. The dense solver and simplex projection
+use their existing storage errors and discard provisional results.
+
+Hypercircuit maps this case to `CircuitError::ReplayStorageUnavailable`
+for real MNA replay, including replay within `LinearMnaSystem::solve_exact`.
+Update exhaustive matches on that error too. After restoring storage,
+retry on the original inputs. These checks cover vector reservations.
+Scalar payloads and circuit assembly can still allocate separately.
+
 ## Hypersolve proposal methods (2027-01-01)
 
 Call `run_proposal(state)` in place of `solve_damped_least_squares(state)`.

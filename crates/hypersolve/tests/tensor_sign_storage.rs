@@ -11479,3 +11479,6 @@ mod affine_rank;
 
 #[path = "tensor_sign_storage/sparse_pattern.rs"]
 mod sparse_pattern;
+
+#[path = "tensor_sign_storage/simplex_projection.rs"]
+mod simplex_projection;

@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle [dense replay storage refusal](../../docs/MIGRATIONS.md#dense-replay-storage-2027-01-01)
+  in exhaustive matches. A refused dense solve or simplex workspace
+  now stops the operation before publishing any candidate.
 - Sparse symbolic elimination returns `SparsePatternError::StorageUnavailable`
   when the source permutation or pivot schedule cannot be reserved.
 - Exact affine rank analysis reports `Stopped(BareissError::StorageUnavailable)`

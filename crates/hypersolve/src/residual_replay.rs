@@ -4,7 +4,11 @@
 //! Sparse replay combines duplicate entries and requires strict sign decisions.
 //! Both return residuals in equation order. With zero equations, every candidate
 //! of the declared width satisfies the system. Replay establishes feasibility
-//! only. Solving a square system and detecting singularity belong to [`crate::direct`].
+//! only. See [`crate::bareiss`] for solving square linear systems.
+//!
+//! Dense replay checks its two report reservations and polls for denied work.
+//! Sparse assembly and replay use ordinary allocation and do not poll the
+//! solver work scope. The sign refinement floor does not cap total work.
 
 use std::collections::BTreeMap;
 
@@ -14,6 +18,8 @@ use hyperreal::{CertifiedRealSign, Real, RealSign};
 /// Error returned by dense residual replay.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DenseResidualReplayError {
+    /// The residual vector or the corresponding sign receipts could not be reserved.
+    StorageUnavailable,
     /// The active work scope denied completion of the replay.
     WorkDenied(
         /// First recorded denial, including its original kind and quantities.
@@ -288,7 +294,9 @@ impl SparseResidualBatchReport {
 /// call without a report. The refinement bound limits the first sign probe only.
 /// The residual values remain exact if the selected policy consumes an approximation.
 /// For a valid shape, an active work denial or cancellation takes precedence over
-/// a residual report, including when there are no equations.
+/// a residual report, including when there are no equations. Refusal of either
+/// report vector gives [`DenseResidualReplayError::StorageUnavailable`]. This
+/// covers vector slots only. Scalar operations may allocate separately.
 pub fn replay_dense_linear_residuals(
     matrix: &[Vec<Real>],
     rhs: &[Real],
@@ -302,7 +310,8 @@ pub fn replay_dense_linear_residuals(
 
     let poll = || crate::work_budget::check_work().map_err(DenseResidualReplayError::WorkDenied);
     poll()?;
-    let mut residuals = Vec::with_capacity(matrix.len());
+    let mut residuals = crate::integer_interpolation::reserved_row(matrix.len())
+        .map_err(|_| DenseResidualReplayError::StorageUnavailable)?;
     for (row, rhs) in matrix.iter().zip(rhs) {
         poll()?;
         let mut sum = Real::zero();
@@ -314,7 +323,8 @@ pub fn replay_dense_linear_residuals(
 
     let mut accepted = true;
     let mut certainty = PredicateCertainty::Exact;
-    let mut rows = Vec::with_capacity(residuals.len());
+    let mut rows = crate::integer_interpolation::reserved_row(residuals.len())
+        .map_err(|_| DenseResidualReplayError::StorageUnavailable)?;
     for (row_index, residual) in residuals.iter().enumerate() {
         let decision = dense_residual_sign(residual, min_precision, policy);
         poll()?;
@@ -693,8 +703,8 @@ mod tests {
             let matrix = [vec![real(1), real(0)], vec![real(0), real(1)]];
             let rhs = [real(0), real(0)];
             let mut candidate = [real(0), real(0)];
-            // sin(e)^2 + cos(e)^2 = 1 is outside the currently admitted
-            // polynomial relationships between opaque trigonometric atoms.
+            // The fixture checks the Pythagorean identity exactly, then
+            // supplies a different zero from the sine addition formula.
             candidate[terminal_row] = crate::test_support::terminal_zero();
             for policy in [
                 PredicatePolicy::STRICT,
