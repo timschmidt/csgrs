@@ -53,8 +53,8 @@ fn decimal_rounding_keeps_fixed_places_scientific_places_and_exact_ties_distinct
 
 #[test]
 /// Check the notation marker for eight signed rational boundary/near-boundary inputs.
-/// Repeat after an interval query whose return is discarded; this asserts notation stability,
-/// not a specific cache transition or complete output digits.
+/// Require a certified enclosure before repeating the marker check. This does
+/// not establish a particular cache transition or check the remaining digits.
 fn notation_boundaries_are_defined_by_exact_magnitude() {
     for (token, scientific) in [
         ("1/524288", false),
@@ -69,7 +69,7 @@ fn notation_boundaries_are_defined_by_exact_magnitude() {
         let value = scalar(token);
         for prepared in [false, true] {
             if prepared {
-                let _ = value.certified_rational_interval(-256);
+                assert!(value.certified_rational_interval(-256).is_some());
             }
             assert_eq!(
                 value.try_decimal(6, -256).unwrap().contains('e'),
@@ -82,7 +82,7 @@ fn notation_boundaries_are_defined_by_exact_magnitude() {
 
 #[test]
 /// Check six-place pi/root/scaled-pi strings before and after a finer interval query.
-/// The query result is discarded; equality of the repeated output is the asserted contract.
+/// Require the finer enclosure to succeed and the rounded strings to remain identical.
 fn computable_values_use_certified_enclosures_in_both_notations() {
     for (value, expected) in [
         (Real::pi(), "3.141593"),
@@ -91,7 +91,7 @@ fn computable_values_use_certified_enclosures_in_both_notations() {
         (Real::pi() * scalar("1e40"), "3.141593e40"),
     ] {
         assert_eq!(value.try_decimal(6, -256).unwrap(), expected);
-        let _ = value.certified_rational_interval(-512);
+        assert!(value.certified_rational_interval(-512).is_some());
         assert_eq!(value.try_decimal(6, -256).unwrap(), expected);
     }
 }
@@ -106,7 +106,7 @@ fn unresolved_zero_rounding_and_notation_remain_typed() {
         (unresolved_zero() + scalar("1/524288"), Problem::Exhausted),
     ] {
         assert_eq!(value.try_decimal(6, -256), Err(error));
-        let _ = value.certified_rational_interval(-512);
+        assert!(value.certified_rational_interval(-512).is_some());
         assert_eq!(value.try_decimal(6, -256), Err(error));
     }
     assert_eq!(Real::pi().try_decimal(6, 0), Err(Problem::Exhausted));
@@ -119,7 +119,7 @@ fn final_value_abort_does_not_become_a_number() {
     for prepared in [false, true] {
         let mut value = Real::pi();
         if prepared {
-            let _ = value.certified_rational_interval(-256);
+            assert!(value.certified_rational_interval(-256).is_some());
         }
         value.abort(Arc::new(AtomicBool::new(true)));
         assert_eq!(value.try_decimal(6, -256), Err(Problem::Cancelled));

@@ -291,3 +291,25 @@ fn checked_rational_division_preserves_domain_and_exact_quotient() {
     assert_eq!(quotient, from_oracle(&exact));
     assert_eq!(&quotient * &divisor, dividend);
 }
+
+/// Just below, at and just above a multiple of d*2^k, truncation
+/// changes by one at the multiple for both signs. Exercise discarded
+/// bits across limb boundaries and consume the signed integer again.
+#[test]
+fn negative_shifts_truncate_the_magnitude_before_restoring_sign() {
+    for bits in [1, 31, 32, 63, 64, 65, 127, 128, 129, 4097] {
+        for divisor in [3_u64, 10, u64::MAX] {
+            let boundary = (BigInt::from(divisor) * 7_u8) << bits as usize;
+            for offset in [-1, 0, 1] {
+                for sign in [-1, 1] {
+                    let numerator = (&boundary + offset) * sign;
+                    let ratio = Rational::from_bigint_fraction(numerator, divisor.into()).unwrap();
+                    let expected = sign * if offset < 0 { 6 } else { 7 };
+                    let result = ratio.shifted_big_integer(-bits);
+                    assert_eq!(result, BigInt::from(expected));
+                    assert_eq!(Rational::from_bigint(result), Rational::from(expected));
+                }
+            }
+        }
+    }
+}

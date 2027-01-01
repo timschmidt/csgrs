@@ -1025,11 +1025,14 @@ impl Rational {
 
     /// Return `trunc(self * 2^shift)` as a signed arbitrary-width integer.
     ///
-    /// Positive shifts expand the numerator and negative shifts expand the
-    /// denominator before unsigned division and sign restoration. Truncation is
-    /// toward zero, including for negative values. Valid unreduced parts are
-    /// consumed directly without canonicalization. Accepted `i32` shifts can
-    /// allocate large integers; there is no typed exhaustion or cancellation.
+    /// Shift the unsigned numerator, divide by the stored denominator, then
+    /// restore the sign to truncate toward zero. For a negative shift `-k`,
+    /// discarding the low `k` bits before division is exact for this purpose
+    /// because `floor(floor(n / 2^k) / d) = floor(n / (2^k d))` for positive
+    /// integer `d`. This also handles `i32::MIN` without expanding the divisor.
+    ///
+    /// Unreduced ratios need no canonicalization. Positive shifts and division
+    /// can allocate large integers without typed exhaustion or cancellation.
     ///
     /// # Example
     ///
@@ -1044,7 +1047,7 @@ impl Rational {
         if shift >= 0 {
             return self.left_shifted_big_integer(shift as u32);
         }
-        let whole = &self.numerator / (&self.denominator << shift.unsigned_abs() as usize);
+        let whole = (&self.numerator >> shift.unsigned_abs()) / &self.denominator;
         BigInt::from_biguint(self.sign, whole)
     }
 
@@ -1060,8 +1063,10 @@ impl Rational {
     /// The endpoints are `floor(self/grid)*grid` and `ceil(self/grid)*grid`, with
     /// sign-correct ordering and a singleton for values already on the grid.
     /// Zero returns canonical zeros. Reduced dyadics on a nonpositive-precision
-    /// grid can reuse their shared handles without division; other valid ratios,
-    /// including unreduced ones, use exact quotient/remainder and reconstruction.
+    /// grid reuse their shared handles. For a finer grid than the stored
+    /// denominator width, test a deferred ratio for exact dyadic membership
+    /// before expanding the numerator. A hit shares one reduced endpoint
+    /// without warming the source cache. Other cases use grid division.
     ///
     /// This constructs rational endpoints, not approximate floats. Large shifts
     /// and result reductions have no total work/memory limit or cancellation;
@@ -1070,14 +1075,34 @@ impl Rational {
         if self.is_zero() {
             return [Self::zero(), Self::zero()];
         }
-        if precision <= 0
-            && self
-                .dyadic_denominator_shift_if_reduced()
-                .is_some_and(|shift| shift <= u64::from(precision.unsigned_abs()))
-        {
-            // Already on this grid: preserve the shared exact payload without
-            // constructing shifted integers or performing a division.
-            return [self.clone(), self.clone()];
+        if precision <= 0 {
+            let bits = u64::from(precision.unsigned_abs());
+            let retained = self
+                .retained_facts
+                .load(std::sync::atomic::Ordering::Relaxed);
+            if retained & RETAINED_UNREDUCED_INTERNAL == 0 {
+                if self
+                    .dyadic_denominator_shift_from_retained(retained)
+                    .is_some_and(|shift| shift <= bits)
+                {
+                    return [self.clone(), self.clone()];
+                }
+            } else if bits > self.denominator.bits() {
+                // For d = odd * 2^k and a grid with at least k fractional
+                // bits, n/d lies on the grid exactly when odd divides n.
+                // Probe only when the grid would outgrow the stored divisor.
+                let k = self
+                    .denominator
+                    .trailing_zeros()
+                    .expect("positive denominator");
+                let odd = &self.denominator >> k;
+                let (units, rest) = num::Integer::div_rem(&self.numerator, &odd);
+                if rest.is_zero() {
+                    let point =
+                        Self::from_fraction_parts_reduced(self.sign, units, BigUint::one() << k);
+                    return [point.clone(), point];
+                }
+            }
         }
         let (floor, remainder) = if precision < 0 {
             num::Integer::div_rem(

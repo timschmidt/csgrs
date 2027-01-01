@@ -77,11 +77,11 @@ fn supported_numeric_text_forms_parse_losslessly() {
         ("-0", Rational::zero()),
         (
             "123456789012345678901234567890",
-            "123456789012345678901234567890".parse().unwrap(),
+            Rational::from(123_456_789_012_345_678_901_234_567_890_i128),
         ),
         (
             "-98765432109876543210987654321",
-            "-98765432109876543210987654321".parse().unwrap(),
+            Rational::from(-98_765_432_109_876_543_210_987_654_321_i128),
         ),
         ("1/2", q(1, 2)),
         ("-7/13", q(-7, 13)),
@@ -227,7 +227,8 @@ proptest! {
 
     #[test]
     /// Generate six-digit decimal mantissas, exponents -18..=18, either exponent case and optional nonnegative plus signs.
-    /// Compare scientific parsing with the parsed mantissa times exact 10^exponent, then check rational storage and replay.
+    /// Check the mantissa in integer millionths before scaling it by an exact
+    /// power of ten. Then check the scientific literal, rational storage and replay.
     fn generated_scientific_text_matches_exact_decimal_scaling(
         whole in -1_000_000_i64..=1_000_000,
         fractional in 0_u32..1_000_000,
@@ -244,6 +245,9 @@ proptest! {
         };
         let text = format!("{mantissa_text}{exponent_marker}{exponent_text}");
         let mantissa = mantissa_text.parse::<Rational>().unwrap();
+        let digits = whole.abs() * 1_000_000 + i64::from(fractional);
+        let signed = if whole < 0 { -digits } else { digits };
+        prop_assert_eq!(&mantissa, &q(signed, 1_000_000));
         let scale = Rational::new(10).powi(exponent.into()).unwrap();
         let expected = mantissa * scale;
         let rational: Rational = text.parse().unwrap();
@@ -258,10 +262,12 @@ proptest! {
 
     #[test]
     /// Generate numerators in +/-1,000,000 and positive denominators 1..=1,000,000.
-    /// Require parser agreement, rational extraction and both replay formats, without assuming unique sampled values.
+    /// Compare with the integer-pair constructor and require parser agreement,
+    /// rational extraction and both replay formats.
     fn generated_fraction_text_roundtrips_as_exact_rational(numerator in -1_000_000_i64..=1_000_000, denominator in 1_u64..=1_000_000) {
         let text = format!("{numerator}/{denominator}");
         let rational: Rational = text.parse().unwrap();
+        prop_assert_eq!(&rational, &q(numerator, denominator));
         let real: Real = text.parse().unwrap();
 
         prop_assert_eq!(real.clone(), rational.clone());

@@ -14,6 +14,17 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational shifts and dyadic grids (1 January 2027)
+
+Keep the [shift and grid changes](rustdoc-audit.part-6.md#rational-shifts-and-dyadic-grids-1-january-2027).
+Against `8c387a9a3`, two release probe runs at −65,536 measured
+8,208 → 0 requested bytes for a quotient that truncates to zero and
+41,328 → 104 for a deferred dyadic singleton. Their median times fell
+89.23–89.74% and 98.38–98.39% respectively. A reduced third at −8
+still requested 208 bytes and took 0.50–0.73% longer. Development
+probe text grew by 868 bytes. Recheck deferred non-dyadics on fine
+grids where a failed divisibility test precedes the full division.
+
 ### Signed rational product slices (1 January 2027)
 
 Keep the [typed length error](rustdoc-audit.part-6.md#signed-rational-product-slices-1-january-2027).

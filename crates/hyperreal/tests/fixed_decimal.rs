@@ -51,13 +51,21 @@ fn symbolic_values_use_the_requested_decimal_places() {
 
 #[test]
 /// For both signs of pi*10^-100, preserve six-place fixed output after 110-place scientific display.
-/// Assert the sign of rounded display zero; the scientific string itself is discarded.
+/// Check the scientific prefix, precision and exponent, then the sign of rounded display zero.
 fn tiny_symbolic_values_keep_fixed_notation_after_cache_warming() {
     for sign in [1, -1] {
         let tiny: Real = "1e-100".parse().unwrap();
         let value = Real::from(sign) * Real::pi() * tiny;
         let before = format!("{:.6}", value.fixed_decimal());
-        let _ = format!("{value:.110e}");
+        let scientific = format!("{value:.110e}");
+        let mantissa = scientific.strip_suffix("e-100").unwrap();
+        let unsigned = if sign < 0 {
+            mantissa.strip_prefix('-').unwrap()
+        } else {
+            mantissa
+        };
+        assert!(unsigned.starts_with("3.14159265"));
+        assert_eq!(unsigned.len(), 112);
         assert_eq!(format!("{:.6}", value.fixed_decimal()), before);
         assert_eq!(before, if sign > 0 { "0.000000" } else { "-0.000000" });
     }

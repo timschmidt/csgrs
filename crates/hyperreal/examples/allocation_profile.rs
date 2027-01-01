@@ -360,8 +360,9 @@ struct Measurement {
 /// requires its interval, requests a lossy float and constructs/drops an inverse
 /// before dropping the value. No numeric query is made on the returned inverse.
 ///
-/// Warm-up discards the interval Option; measured interval and inverse failures
-/// panic. Float Options are discarded throughout. Zero iterations is allowed here
+/// Warm-up and measurement both require a certified interval and a finite
+/// float. A missing result or failed inverse panics before the row can be
+/// reported. The float remains approximate. Zero iterations is allowed here
 /// (the CLI rejects it). Snapshots include temporary query results but exclude CSV
 /// formatting; shared caches can survive every value. No cancellation or total-work
 /// limit is installed. Counter subtraction assumes no overflow or concurrent reset.
@@ -369,8 +370,11 @@ fn measure(recipe: Recipe, iterations: u64) -> Measurement {
     // Populate shared constants and process-lifetime caches outside the measured
     // window. Each measured value and all of its owned accelerators are dropped.
     let warm = recipe.real();
-    black_box(warm.certified_rational_interval(-128));
-    black_box(warm.to_f64_lossy());
+    black_box(
+        warm.certified_rational_interval(-128)
+            .expect("warm representative is certifiable"),
+    );
+    assert!(black_box(warm.to_f64_lossy()).is_some_and(f64::is_finite));
     drop(warm);
 
     let before = snapshot();
@@ -384,7 +388,7 @@ fn measure(recipe: Recipe, iterations: u64) -> Measurement {
                 .certified_rational_interval(-128)
                 .expect("finite representative is certifiable"),
         );
-        black_box(value.to_f64_lossy());
+        assert!(black_box(value.to_f64_lossy()).is_some_and(f64::is_finite));
         black_box(value.inverse_ref().expect("representative is nonzero"));
         drop(value);
     }
@@ -473,8 +477,11 @@ fn main() {
 /// use no allocation when its exact signed result has already been published.
 /// The integer mode must handle the first 53 − 1 and 1 − 53 without
 /// heap storage while a nested reuse-only calculation stays private.
-/// Finally compare peak live storage during exact wide cancellation without
-/// running a second allocator-sensitive test in parallel.
+/// Require large right shifts and fine-grid singleton bounds to use at
+/// most the storage of the reduced result, even at the precision limit.
+/// Compare peak live storage during exact wide cancellation. Finally
+/// require all profile recipes to complete warm-up and one measurement
+/// without running another test against the process-wide allocator.
 #[test]
 fn opposite_units_reuse_warm_storage_without_allocating() {
     use hyperreal::TransientArithmetic;
@@ -837,6 +844,10 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
     }
 
     wide_product_storage();
+    binary_grid_storage();
+    for recipe in RECIPES {
+        black_box(measure(recipe, 1));
+    }
 }
 
 /// Compare two lengths whose unsigned subtotals need the same number
@@ -864,4 +875,44 @@ fn wide_product_storage() {
         long <= short,
         "wide cancellation grew from {short} to {long} bytes"
     );
+}
+
+/// Large negative shifts and fine grids need no shift-sized storage when
+/// the integer vanishes and a deferred line coordinate is already on the
+/// grid. Measure a modest shift first so a regression fails before the
+/// full i32 boundary. Run inside the sole allocator-sensitive test.
+#[cfg(test)]
+fn binary_grid_storage() {
+    for sign in [1, -1] {
+        let x = f64::from(sign) * 6.0;
+        let line = hyperreal::ExactDyadicLine2::from_f64([0., 0.], [x, 6.]).unwrap();
+        let (_, [coordinate, _]) = line.intersection_point_f64([0., 1.5], [x, 1.5]).unwrap();
+        let raw = coordinate.exact_rational_ref().unwrap();
+        let width = raw.reduction_input_bits();
+        assert!(width > 0);
+        let base = snapshot();
+        let expected = Rational::from_bigint_fraction((sign * 3).into(), 2_u8.into()).unwrap();
+        let endpoint_bytes = snapshot().allocated_bytes - base.allocated_bytes;
+        for precision in [-(1 << 20), i32::MIN] {
+            let before = snapshot();
+            let integer = black_box(raw).shifted_big_integer(black_box(precision));
+            let middle = snapshot();
+            let bounds = black_box(&coordinate)
+                .certified_dyadic_interval(black_box(precision))
+                .unwrap();
+            let after = snapshot();
+            assert_eq!(integer, num::BigInt::ZERO);
+            assert_eq!(bounds, [expected.clone(), expected.clone()]);
+            assert_eq!(raw.reduction_input_bits(), width);
+            let shift_bytes = middle.allocated_bytes - before.allocated_bytes;
+            let grid_bytes = after.allocated_bytes - middle.allocated_bytes;
+            assert_eq!(shift_bytes, 0, "precision {precision}");
+            assert!(
+                grid_bytes <= endpoint_bytes,
+                "{grid_bytes} bytes at {precision}"
+            );
+            assert_eq!(bounds[0].storage_identity(), bounds[1].storage_identity());
+            assert_eq!(bounds[0].reduction_input_bits(), 0);
+        }
+    }
 }

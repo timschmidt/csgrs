@@ -65,3 +65,59 @@ fn generated_coordinate_width_is_available_before_and_after_reduction() {
         }
     }
 }
+
+/// A lazy determinant quotient can land exactly on a fine grid or
+/// between adjacent units. Check the next coarser grid too. The source
+/// stays deferred until a caller explicitly asks for its canonical parts.
+#[test]
+fn deferred_grid_probes_preserve_the_input_and_round_outward() {
+    for sign in [1, -1] {
+        for (rise, n, d, lower, upper) in [
+            (6., 3, 2, 384, 384),
+            (9., 1, 1, 256, 256),
+            (27., 1, 3, 85, 86),
+        ] {
+            let x = f64::from(sign) * 6.;
+            let line = ExactDyadicLine2::from_f64([0., 0.], [x, rise]).unwrap();
+            let (_, [point, _]) = line.intersection_point_f64([0., 1.5], [x, 1.5]).unwrap();
+            let raw = point.exact_rational_ref().unwrap();
+            let width = raw.reduction_input_bits();
+            assert!(width > 0);
+            let expected = Rational::fraction(i64::from(sign) * n, d).unwrap();
+            for precision in [-128, -8, 0, -8] {
+                let grid = || point.certified_dyadic_interval(precision).unwrap();
+                #[cfg(feature = "dispatch-trace")]
+                let bounds = {
+                    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+                    reset();
+                    let bounds = with_recording(grid);
+                    let trace = take_trace();
+                    assert_eq!(trace.operation_count("rational", "canonicalization"), 0);
+                    if precision == -128 {
+                        let endpoints = if d == 3 { 2 } else { 1 };
+                        assert_eq!(trace.rational.temporary_rationals, endpoints);
+                        assert_eq!(trace.rational.gcds, 0);
+                    }
+                    bounds
+                };
+                #[cfg(not(feature = "dispatch-trace"))]
+                let bounds = grid();
+                assert!(bounds[0] <= expected && bounds[1] >= expected);
+                assert_eq!(bounds[0] == bounds[1], d == 1 || (d == 2 && precision < 0));
+                if precision == -8 {
+                    let pair = if sign < 0 {
+                        [-upper, -lower]
+                    } else {
+                        [lower, upper]
+                    };
+                    assert_eq!(bounds, pair.map(|k| Rational::fraction(k, 256).unwrap()));
+                }
+                assert_eq!(raw.reduction_input_bits(), width);
+            }
+            assert_eq!(raw.numerator(), expected.numerator());
+            assert_eq!(raw.denominator(), expected.denominator());
+            assert_eq!(raw.sign(), expected.sign());
+            assert_eq!(raw.reduction_input_bits(), width);
+        }
+    }
+}

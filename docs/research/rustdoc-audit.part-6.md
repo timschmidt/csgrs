@@ -26838,3 +26838,113 @@ digest `b4fb6d209017fb1bc10d516d9ceb246b435d8d32d21ca56e14b9577e9fcfb0ec`).
 - Whole-file SHA-256 `crates/hyperreal/tests/rational_translation_signal.rs` `980fb92ecdac4867a036e9b9f005ffd7c243228344cd1f04cf0abf7637355c17`
 - Whole-file SHA-256 `crates/hyperreal/tests/reduction_input_bits.rs` `961dd025299b0cf7db4b33d66d340ddf5c2626406af8989bdbbf5f2976d8bf5f`
 - Whole-file SHA-256 `crates/hyperreal/benches/support/promoted_rational.rs` `276f8eb533f0a244ebca6bbe853e136111dc15f29d6ecada30ce1642f94a151b`
+
+## Rational shifts and dyadic grids (1 January 2027)
+
+Reviewed thirteen Hyperreal files against `8c387a9a3` for P1, P3–P6,
+P10 and P35–P37. Ten gain current whole-file records. Rechecked the
+changes in three previously reviewed integration suites. Selected
+arithmetic unit tests, conversion callers and benchmark consumers
+provided context. The large included unit suite remains open.
+
+### Exact quotients and enclosures
+
+The parent requested 131,088 bytes to truncate a deferred line
+coordinate of 3/2 at binary shift −1,048,576. The answer is zero.
+The matching singleton grid requested another 655,728 bytes. Reproduced
+the shift failure against a budget allowing the grid to construct one
+reduced endpoint. The regression measures that moderate shift before
+attempting `i32::MIN`, checks both signs and requires shared storage
+and preservation of the source reduction width.
+
+For a magnitude n/d, discarding k low bits before integer division by
+positive d gives the same quotient as division by d times 2^k. Restore
+the sign last. Tested both sides of 7d times 2^k across limb boundaries
+through k = 4,097 and consumed the signed integer as a rational.
+For a deferred denominator d = odd times 2^k and fractional grid width
+greater than the stored denominator width, divisibility by odd decides
+membership. A hit reduces the quotient over 2^k once. A miss still needs
+the outward quotient and remainder. The reduced path shares a retained
+fact read. At −128 the line cases ±3/2, ±1 and ±1/3 require one or two
+temporary rationals, no source canonicalization and no general GCD.
+Also checked exact 1/256 bounds, integer grids and reuse. Positive shifts
+and genuinely large bounds can still allocate without a total work cap.
+
+In each of two release runs, ten alternating pairs on one CPU measured
+2,000 calls after 100 warm-ups, including value checks. At −65,536 the
+deferred singleton fell from 41,328 requested bytes to 104. At −128 it
+fell from 352 to 104. Shifting 2^600 by −480 fell from 240 to 40.
+A reduced third at −8 cost 1.55–2.28 ns more at the median. The earlier
+two-read candidate cost 1.79–2.19% more on that case. Development probe
+text grew from 1,502,948 to 1,503,816 bytes. See the
+[tradeoff record](feature-tradeoffs.md#rational-shifts-and-dyadic-grids-1-january-2027).
+These observations cover the measured calls and requested storage only.
+
+### Text, rounding and test evidence
+
+Checked rational sign, canonical parts and integer range decisions,
+float head and sticky bits, subnormal units and enclosure ordering.
+The internal signed i64 magnitude path excludes the minimum integer.
+Improper mixed output needs the mixed parser. Alternate decimal output
+truncates with a default limit of 1,000 places. Traced the word parser,
+backend and 8,192-byte tree split, and net scientific expansion after
+zero cancellation. Long integers, millionths and generated fractions
+now have integer-based expectations independent of text parsing.
+
+Traced Real display and fixed views separately from checked rounding.
+The checked adaptive window includes 2^-19 and excludes 2^60 in
+magnitude. Checked rounding handles exact rationals first, then checks
+stops and structural zero and refines at 0, −16, −40 and finer scales
+subject to the floor. Reviewed endpoint agreement, signed zero, ties
+to even, carry, 19-digit chunks, 152-digit blocks and reservation errors.
+The digit and input-bit limits leave limb allocations outside a total
+memory bound. Reviewed directed MPFR brackets including 4,608 scientific
+outputs, unresolved zero, exhaustion, cancellation and retry. Tests now
+require successful preparation before checking repeat output. The
+profile checks intervals and finite projections for all twenty recipes
+and requires inverse construction during measurement.
+
+### Validation
+
+Stable Clippy denied warnings on the affected library, tests and example.
+All-feature and no-default runs passed 280 and 240 selected library
+tests respectively, plus 64 and 63 integration and example tests.
+The existing two-billion-bit log stress test stayed ignored in both.
+Also passed 38 additional all-feature integration tests, 57 doctests,
+both 20-row profile runs and default private docs. Downstream checks
+passed 31 Hyperinterval, 144 Hypersolve, nine Hypersdf, ten Hypervoxel,
+27 Hyperpath and eleven Hyperbrep tests. The original cylinder unit
+filter selected none. The corrected height filter passed alongside
+the ten section tests.
+
+Nightly all-feature docs checked 810 private and 141 public pages,
+547 fields and 464 private and 176 public derived methods. Expanded
+registrations matched 1,294 library tests, 76 passing integration tests
+and the profile test. Verified supplemental notes for the 30 generated
+Eq checks missing prose on raw expanded pages. After strengthening
+three preparation suites, repeated their Clippy, stable and nightly
+tests and expansion checks with fresh paired docs. Workspace formatting
+passed. Standalone formatting of the included fragment showed the same
+eleven differences as the parent. The source inventory found 105,174
+literal docs in 107,226 declarations, 2,048 inner docs, four README
+includes, 1,305 documented local declarations and 115 matching
+integration digests. Full CI was waived for this session.
+
+Local evidence branch `rustdoc-digits-20270101` at
+`8c273cfd1edce06a25189542da9664d2a47b0d3a` retains
+`docs/evidence/2027-01-01-digits` (83 files, 323,735 bytes,
+digest `f2b176c358f28d76b1dd57e679f8eaf8076bc2abcb9f1aebfa9f5f887802cc56`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/queries_conversion.rs` `7493f513864bb0ba79a10761e30fb6eea3eab5b1fbb8c015863166532380e067`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/format_parse.rs` `878075fdc0f91c205fe2a8635514d67b18c2061fdec1425aefd01b832adeea68`
+- Whole-file SHA-256 `crates/hyperreal/tests/numeric_roundtrip_formats.rs` `b4c32b427cccb03eacf1ce8d293aa06cd567cc1f8b21c8ab25042fd49aa11eff`
+- Whole-file SHA-256 `crates/hyperreal/examples/allocation_profile.rs` `8c185ea737864ca65ac9f44e44cf3d0df6ab84a76aebd1861f7ad345620b043d`
+- Whole-file SHA-256 `crates/hyperreal/tests/rational_oracle.rs` `c53b14634f11a0b0f38c115a81b23f127914292b8bb19cfaa93b401bacff49cd`
+- Whole-file SHA-256 `crates/hyperreal/tests/reduction_input_bits.rs` `d10e4913f99cc9d6ca27357797c656356955d7a632b737a53c23f8afddfad69e`
+- Whole-file SHA-256 `crates/hyperreal/tests/fixed_decimal.rs` `7e847b4b49181d23ebd07e3f162819e3e235f5a79a2cca824b2d5f3931a3ff6c`
+- Whole-file SHA-256 `crates/hyperreal/tests/checked_decimal.rs` `f6614fe0c5701cc7de0f1f1723bdadede5364dd8d83f59f7bae27a3129a92028`
+- Whole-file SHA-256 `crates/hyperreal/tests/checked_scientific.rs` `ded20b4da6871c356cab5e766b274a504d1cb35797df80380e8e60e7ff60e11b`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/format_parse.rs` `4c16d535431703d7ed6cf6552cd51a6fbbce57ee550cd9e8b2b147dada2664ac`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/decimal.rs` `1572c8e9e34ac3c1dfad429c9af741d8fe787c2f8c6f53c499b15c0fd3872637`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/scientific.rs` `62e114e9947828fbd995d4b07a3ede28c744425f1eaf53e84a9f98e2783ec5e7`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/decimal_digits.rs` `e36247b5e4f7258e9696ce7211b2db9a8dc0b232a1074a30f74e2f6b0b62c9cc`

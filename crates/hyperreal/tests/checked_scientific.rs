@@ -422,7 +422,7 @@ fn checked_binary64_refinement() {
     let mut value =
         unresolved_zero() + scalar("1.000000000000000111022302462515654042363166809082031251");
     value.abort(flag.clone());
-    let _ = value.to_f64_lossy();
+    assert!(value.to_f64_lossy().is_some_and(f64::is_finite));
     assert_eq!(value.to_f64_rounded(-80), Err(Problem::Exhausted));
     assert_eq!(value.to_f64_rounded(-256), Ok(1.0_f64.next_up()));
     flag.store(true, Ordering::Relaxed);
