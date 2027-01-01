@@ -6766,7 +6766,7 @@ impl BezierParallel2 {
 
     /// Accept implicit unit weight under live work. For an explicit weight isolate roots
     /// on the closed unit interval. A zero polynomial or any root yields boundary
-    /// uncertainty.
+    /// uncertainty. A refused coefficient copy stops before normalization.
     pub(super) fn certify_finite_weight(
         weight: Option<&[Real]>,
         policy: &CurveContext,
@@ -6775,7 +6775,8 @@ impl BezierParallel2 {
             let Some(weight) = weight else {
                 return Ok(Classification::Decided(()));
             };
-            let weight_polynomial = match polynomial_from_coefficients(weight.to_vec(), policy)? {
+            let coefficients = decided!(crate::storage::copy(weight), Ok);
+            let weight_polynomial = match polynomial_from_coefficients(coefficients, policy)? {
                 Classification::Decided(Some(polynomial)) => polynomial,
                 Classification::Decided(None) => {
                     return Ok(Classification::Uncertain(UncertaintyReason::Boundary));

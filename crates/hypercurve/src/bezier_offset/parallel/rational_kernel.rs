@@ -58,7 +58,9 @@ impl BezierParallel2 {
     /// The general system certifies finite weights and
     /// regularity for nonzero distance, then eliminates the perpendicularity and
     /// squared-distance equations. Common factors can contribute selected pairs,
-    /// overlaps, and residual equations. A degenerate residual needs further replay.
+    /// overlaps, and residual equations. A geometric decline allows further
+    /// replay. Refused component storage or work stops both the initial
+    /// search and the search after a degenerate projection.
     pub(in crate::bezier_offset) fn intersection_candidate_system_with_tangent_field(
         &self,
         other: &RationalBezier2,
@@ -71,13 +73,13 @@ impl BezierParallel2 {
         };
         if distance_sign == RealSign::Zero {
             let source = self.source().to_rational_bezier()?;
-            if let Classification::Decided(candidates) =
-                source.intersection_candidates_classified(other, policy)?
-                && !matches!(
-                    candidates,
-                    CurveIntersectionCandidates2::DegenerateResultant
-                )
-            {
+            if let Some(candidates) = decided!(
+                optional_predicate(source.intersection_candidates_classified(other, policy)?),
+                Ok
+            ) && !matches!(
+                candidates,
+                CurveIntersectionCandidates2::DegenerateResultant
+            ) {
                 return Ok(Classification::Decided(
                     BezierParallelIntersectionCandidateSystem2::projected(candidates, None),
                 ));
@@ -181,6 +183,24 @@ impl BezierParallel2 {
                 ));
             }
         }
+        // Use the same selector and refusal rule before projection and
+        // after a degenerate resultant. Build the branch only on demand.
+        let components = |system: &[BivariatePolynomial; 2]| -> CurveResult<_> {
+            let branch = parallel_rational_component_branch(
+                &source,
+                differential,
+                self.distance(),
+                other_power,
+                distance_sign,
+            )?;
+            let config = CurveIntersectionResultantConfig {
+                min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
+                max_resultant_degree: MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE,
+            };
+            Ok(optional_specialization(parameter_component_system(
+                system, &branch, policy, config,
+            )?))
+        };
         if other.degree() >= 4
             && decided!(sampled_fibers_suggest_component(equations.each_ref()), Ok)
         {
@@ -214,29 +234,8 @@ impl BezierParallel2 {
                 {
                     return Ok(Classification::Decided(system));
                 }
-                let branch = parallel_rational_component_branch(
-                    &source,
-                    differential,
-                    self.distance(),
-                    other_power,
-                    distance_sign,
-                )?;
-                let config = CurveIntersectionResultantConfig {
-                    min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
-                    max_resultant_degree: MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE,
-                };
-                match parameter_component_system(component_equations, &branch, policy, config)? {
-                    Classification::Decided(Some(component)) => {
-                        return parallel_candidate_system_from_parameter_components(
-                            component, policy,
-                        );
-                    }
-                    Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                        return Ok(Classification::Uncertain(
-                            UncertaintyReason::BudgetExhausted,
-                        ));
-                    }
-                    _ => {}
+                if let Some(component) = decided!(components(component_equations)?, Ok) {
+                    return parallel_candidate_system_from_parameter_components(component, policy);
                 }
             }
         }
@@ -291,23 +290,9 @@ impl BezierParallel2 {
             candidate_system.candidates,
             CurveIntersectionCandidates2::DegenerateResultant
         ) && let Some(component_equations) = candidate_system.replay_equations.as_ref()
+            && let Some(component) = decided!(components(component_equations)?, Ok)
         {
-            let branch = parallel_rational_component_branch(
-                &source,
-                differential,
-                self.distance(),
-                other_power,
-                distance_sign,
-            )?;
-            let config = CurveIntersectionResultantConfig {
-                min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
-                max_resultant_degree: MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE,
-            };
-            if let Classification::Decided(Some(component)) =
-                parameter_component_system(component_equations, &branch, policy, config)?
-            {
-                return parallel_candidate_system_from_parameter_components(component, policy);
-            }
+            return parallel_candidate_system_from_parameter_components(component, policy);
         }
         Ok(Classification::Decided(candidate_system))
     }

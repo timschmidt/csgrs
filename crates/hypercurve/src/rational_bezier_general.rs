@@ -3127,14 +3127,16 @@ impl RationalBezier2 {
     /// Require a finite denominator on the requested interval. Inside the unit chart try
     /// a retained circle and injective endpoints before solving both homogeneous point
     /// equations. Identically zero residuals admit every parameter. A refused
-    /// result slot or exhausted work scope blocks publication of the visits.
+    /// polynomial row, root owner or result slot blocks publication, as
+    /// does exhausted work. Keep those reasons on the classification
+    /// channel even when a nested construction returns a kernel error.
     pub(crate) fn point_incidence_on_range(
         &self,
         point: &Point2,
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierPointIncidence2>> {
-        crate::policy::classify_result_with_work(|| {
+        let incidence = crate::policy::classify_result_with_work(|| {
             let unit = CurveParameterRange2::unit();
             let domain = CurveParameterDomain2::new(range, None);
             let unit_covers_range = decided!(
@@ -3206,7 +3208,8 @@ impl RationalBezier2 {
             Ok(domain
                 .finite_roots(&polynomial, policy)?
                 .map(RationalBezierPointIncidence2::Parameters))
-        })
+        });
+        crate::policy::classify_resource_errors(incidence)
     }
 
     /// Test whether any parameter in the closed unit interval maps to `point`.
@@ -3235,7 +3238,7 @@ impl RationalBezier2 {
     }
 
     /// Answer unit-chart membership for internal predicates. Preserve incidence
-    /// uncertainty, mapping scalar errors to sign uncertainty and other invalid
+    /// uncertainty and resource refusal, mapping scalar errors to sign uncertainty and other invalid
     /// computations to unsupported.
     pub(crate) fn contains_point_classified(
         &self,
@@ -3968,11 +3971,9 @@ impl RationalBezier2 {
             Axis2::X => &power_basis.x_numerator,
             Axis2::Y => &power_basis.y_numerator,
         };
-        let coefficients = coordinate
-            .iter()
-            .zip(&power_basis.weight)
-            .map(|(coordinate, weight)| coordinate - target * weight)
-            .collect::<Vec<_>>();
+        let pairs = coordinate.iter().zip(&power_basis.weight);
+        let mut coefficients = decided!(crate::storage::workspace(pairs.len()), Ok);
+        coefficients.extend(pairs.map(|(coordinate, weight)| coordinate - target * weight));
         if coefficients
             .iter()
             .all(|control| is_zero(control, policy) == Some(true))
@@ -4988,7 +4989,8 @@ impl RationalBezier2 {
 
     /// Try line or conic evidence and collect paired endpoint visits in both directions.
     /// Check polynomial graph containment or compare restricted control nets. Multiple
-    /// competing intervals remain unresolved.
+    /// competing intervals remain unresolved. A refused contact or
+    /// coordinate row stops replay before any overlap is published.
     fn partial_image_overlap(
         &self,
         other: &Self,
@@ -5006,7 +5008,7 @@ impl RationalBezier2 {
                 Classification::Uncertain(reason) => return Classification::Uncertain(reason),
             }
         }
-        let mut contacts = Vec::with_capacity(4);
+        let mut contacts = decided!(crate::storage::workspace(4));
         for (first_parameter, point) in [
             (Real::zero(), self.start().clone()),
             (Real::one(), self.end().clone()),
@@ -5014,11 +5016,11 @@ impl RationalBezier2 {
             if shared_quadratic_conic {
                 match shared_conic_endpoint_parameter(self, &first_parameter, other, policy) {
                     Classification::Decided(Some(second_parameter)) => {
-                        push_unique_parameter_overlap_contact(
+                        decided!(push_unique_parameter_overlap_contact(
                             &mut contacts,
                             BezierParameter2::Exact(first_parameter.clone()),
                             BezierParameter2::Exact(second_parameter),
-                        );
+                        ));
                         continue;
                     }
                     Classification::Decided(None) => {}
@@ -5040,11 +5042,11 @@ impl RationalBezier2 {
                     parameters,
                 ))) => {
                     for second_parameter in parameters {
-                        push_unique_parameter_overlap_contact(
+                        decided!(push_unique_parameter_overlap_contact(
                             &mut contacts,
                             BezierParameter2::Exact(first_parameter.clone()),
                             second_parameter,
-                        );
+                        ));
                     }
                 }
                 Ok(Classification::Decided(RationalBezierPointIncidence2::EntireCurve)) => {
@@ -5064,11 +5066,11 @@ impl RationalBezier2 {
             if shared_quadratic_conic {
                 match shared_conic_endpoint_parameter(other, &second_parameter, self, policy) {
                     Classification::Decided(Some(first_parameter)) => {
-                        push_unique_parameter_overlap_contact(
+                        decided!(push_unique_parameter_overlap_contact(
                             &mut contacts,
                             BezierParameter2::Exact(first_parameter),
                             BezierParameter2::Exact(second_parameter.clone()),
-                        );
+                        ));
                         continue;
                     }
                     Classification::Decided(None) => {}
@@ -5090,11 +5092,11 @@ impl RationalBezier2 {
                     parameters,
                 ))) => {
                     for first_parameter in parameters {
-                        push_unique_parameter_overlap_contact(
+                        decided!(push_unique_parameter_overlap_contact(
                             &mut contacts,
                             first_parameter,
                             BezierParameter2::Exact(second_parameter.clone()),
-                        );
+                        ));
                     }
                 }
                 Ok(Classification::Decided(RationalBezierPointIncidence2::EntireCurve)) => {
@@ -5122,7 +5124,9 @@ impl RationalBezier2 {
             }
         }
 
-        match self.certified_polynomial_graph_component(other, policy) {
+        match crate::policy::classify_resource_errors(
+            self.certified_polynomial_graph_component(other, policy),
+        ) {
             Ok(Classification::Decided(true)) => {
                 match overlap_from_parameter_contacts(&contacts, policy) {
                     Classification::Decided(Some(overlap)) => {
@@ -5169,16 +5173,16 @@ impl RationalBezier2 {
         if decided!(self.has_certified_injective_axis(policy))
             && decided!(other.has_certified_injective_axis(policy))
         {
-            let represented = contacts
-                .iter()
-                .map(|(first, second)| Some((first.scalar()?.clone(), second.scalar()?.clone())))
-                .collect::<Option<Vec<_>>>();
-            represented.map_or_else(
-                || Classification::Decided(RationalBezierSharedComponentReplay::Unresolved),
-                |contacts| {
-                    Classification::Decided(RationalBezierSharedComponentReplay::Contacts(contacts))
-                },
-            )
+            let mut represented = decided!(crate::storage::workspace(contacts.len()));
+            for (first, second) in contacts {
+                let (Some(first), Some(second)) = (first.scalar(), second.scalar()) else {
+                    return Classification::Decided(
+                        RationalBezierSharedComponentReplay::Unresolved,
+                    );
+                };
+                represented.push((first.clone(), second.clone()));
+            }
+            Classification::Decided(RationalBezierSharedComponentReplay::Contacts(represented))
         } else {
             Classification::Decided(RationalBezierSharedComponentReplay::Unresolved)
         }
@@ -5880,8 +5884,9 @@ impl RationalBezier2 {
     }
 
     /// Recognize one affine nonconstant axis and a polynomial dependent coordinate. Use a
-    /// known linear parameterization directly or require a constant nonzero weight in the
-    /// power basis.
+    /// known linear parameterization directly, retaining even a zero dependent slope.
+    /// Otherwise require a constant nonzero weight and trim the divided power row.
+    /// Refused row storage or cancellation leaves recognition undecided.
     fn polynomial_graph(
         &self,
         axis: Axis2,
@@ -5908,7 +5913,13 @@ impl RationalBezier2 {
                     axis,
                     origin: axis_start.clone(),
                     scale,
-                    dependent: vec![dependent_start.clone(), dependent_end - dependent_start],
+                    dependent: decided!(
+                        crate::policy::classification_after_work(crate::storage::pair(
+                            dependent_start.clone(),
+                            dependent_end - dependent_start,
+                        )),
+                        Ok
+                    ),
                 })),
                 Some(true) => Classification::Decided(None),
                 None => Classification::Uncertain(UncertaintyReason::RealSign),
@@ -5947,10 +5958,12 @@ impl RationalBezier2 {
                 None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
         }
-        let dependent = dependent_numerator
-            .iter()
-            .map(|coefficient| coefficient / &basis.weight[0])
-            .collect::<Result<Vec<_>, _>>()?;
+        let dependent = crate::storage::collect_exact(
+            dependent_numerator
+                .iter()
+                .map(|coefficient| coefficient / &basis.weight[0]),
+        )?;
+        let dependent = decided!(crate::policy::classification_after_work(dependent), Ok);
         let dependent = decided!(trim_power_polynomial(dependent, policy), Ok);
         Ok(Classification::Decided(Some(PolynomialGraph2 {
             axis,
@@ -6263,27 +6276,28 @@ fn quadratic_homogeneous_blossom(
 }
 
 /// Coalesce only paired visits proved equal on both charts by strict comparisons. Keep
-/// distinct or unresolved pairs for later replay.
+/// distinct or geometrically unresolved pairs for later replay. Denied
+/// comparisons and failed contact growth stop the enumeration.
 fn push_unique_parameter_overlap_contact(
     contacts: &mut Vec<(BezierParameter2, BezierParameter2)>,
     first: BezierParameter2,
     second: BezierParameter2,
-) {
-    // Endpoints are replayed from both curve charts. Independently constructed
-    // witnesses for the same parameter pair must remain one contact, or a
-    // single shared interval can look like multiple overlapping components.
-    if contacts.iter().any(|contact| {
-        matches!(
-            contact.0.same_value(&first, &CurveContext::STRICT),
-            Ok(Classification::Decided(true))
-        ) && matches!(
-            contact.1.same_value(&second, &CurveContext::STRICT),
-            Ok(Classification::Decided(true))
-        )
-    }) {
-        return;
+) -> Classification<()> {
+    // An ordinary undecided comparison cannot remove a distinct visit.
+    // A resource failure must stop the query before another comparison.
+    let same =
+        |a: &BezierParameter2, b: &BezierParameter2| match crate::policy::classify_resource_errors(
+            a.same_value(b, &CurveContext::STRICT),
+        ) {
+            Ok(result) => crate::policy::optional_predicate(result),
+            Err(_) => Classification::Decided(None),
+        };
+    for (a, b) in contacts.iter() {
+        if decided!(same(a, &first)) == Some(true) && decided!(same(b, &second)) == Some(true) {
+            return Classification::Decided(());
+        }
     }
-    contacts.push((first, second));
+    crate::storage::push(contacts, (first, second))
 }
 
 /// For a certified common arc require exactly two endpoint pairs, each distinct on both

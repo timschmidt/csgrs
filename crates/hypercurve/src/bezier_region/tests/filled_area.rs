@@ -174,3 +174,10 @@ fn retained_projection_reason() {
         );
     }
 }
+
+/// Each source edge overlaps itself in the simplicity report.
+/// Losing its first evidence row must also block even parity.
+#[test]
+fn simplicity_overlap_storage() {
+    retry_row::<crate::CurvePathIntersectionOverlap2>(1, 0);
+}

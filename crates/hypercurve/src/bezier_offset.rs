@@ -82,7 +82,7 @@ use selected_dense::*;
 use crate::CurvePointData2;
 use crate::classify::product_sign;
 use crate::policy::{optional_coordinate_proof, polynomial_proof};
-use crate::storage::coefficient_storage;
+use crate::storage::{coefficient_storage, shared_events};
 use hypersolve::RealInterval;
 use hypersolve::algebraic_fiber::isolate_bivariate_fiber_roots_at_algebraic_parameter_complete;
 use hypersolve::bivariate_arithmetic::{

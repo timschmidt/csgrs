@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Path intersections now report refused storage for shared evidence
+  and split topology. Retrying preserves source indices and exact cuts.
+  Point incidence and zero-distance projection propagate resource
+  failures to callers, including the boundary checks for filled area.
+  Analytic parallel intersections also preserve refusals when selecting
+  a shared component before or after projection.
+
 - Preserve small turns during polyline reconstruction and keep the
   direction of semicircular fits across changes of length unit.
   Zero distance allowance requires ordered collinearity of the

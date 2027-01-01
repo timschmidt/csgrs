@@ -2490,3 +2490,77 @@ fn analytic_parallel_circle_fast_path_excludes_other_support_contacts() {
         assert!(contact.is_certified_transverse());
     }
 }
+
+/// The degree-six target exposes an implicit component before projection.
+/// The quadratic target needs residual replay of t=u² after projection.
+/// A refused support must stop either search before another solver can
+/// report the same overlap. Both charts traverse the full unit interval.
+#[test]
+fn component_projection_owner_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for cancel in [false, true] {
+            for (parallel, target) in [
+                (
+                    nonlinearly_reparameterized_parabola()
+                        .parallel_left(Real::one())
+                        .unwrap(),
+                    rationally_reparameterized_parabola_parallel(),
+                ),
+                (
+                    QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
+                        .parallel_left(r(1))
+                        .unwrap(),
+                    RationalBezier2::try_new(vec![p(0, 1), p(0, 1), p(2, 1)], vec![r(1); 3])
+                        .unwrap(),
+                ),
+            ] {
+                let query = || parallel.intersections(&target, &policy).unwrap();
+                let interrupt = |cancel| {
+                    crate::storage::interrupt_owner::<hypersolve::BivariatePolynomial, _>(
+                        0, cancel, query,
+                    )
+                };
+                if cancel {
+                    let token = crate::CancellationToken::new();
+                    let stopped = hypersolve::work_budget::with_cancellable_budget(
+                        crate::WorkBudget::UNLIMITED,
+                        &token,
+                        || {
+                            assert!(matches!(
+                                interrupt(Some(token.clone())),
+                                Classification::Uncertain(
+                                    crate::UncertaintyReason::BudgetExhausted
+                                )
+                            ));
+                        },
+                    );
+                    assert_eq!(
+                        stopped.result.unwrap_err().kind(),
+                        crate::WorkKind::Cancellation
+                    );
+                } else {
+                    assert!(matches!(
+                        interrupt(None),
+                        Classification::Uncertain(crate::UncertaintyReason::StorageUnavailable)
+                    ));
+                }
+                let set = decided(query());
+                let span = only_parallel_overlap(&set);
+                for axis in [span.first_range(), span.second_range()] {
+                    assert_eq!(axis.scalar_endpoints(), Some((&Real::zero(), &Real::one())));
+                }
+                assert_eq!(span.orientation(), CurveOverlapOrientation2::Same);
+                assert!(span.includes_start() && span.includes_end());
+                let counts = match (target.degree(), policy.permits_approximate_512()) {
+                    (6, false) => (106, 9075),
+                    (6, true) => (106, 9105),
+                    (2, false) => (0, 162),
+                    (2, true) => (0, 218),
+                    _ => unreachable!(),
+                };
+                let warm = decided(crate::test_support::check_rational_dispatch(counts, query));
+                assert_eq!(set, warm);
+            }
+        }
+    }
+}

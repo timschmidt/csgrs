@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,097 Rust files match explicit versions and 1,694
+At this checkpoint 2,112 Rust files match explicit versions and 1,680
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67013,6 +67013,9 @@ The [filled-area review](rustdoc-audit.part-6.md#filled-area-of-repeated-boundar
 covers repeated units, parity, qualified chords and failed proof storage.
 The [polyline review](rustdoc-audit.part-6.md#scale-aware-polyline-fitting-1-january-2027)
 covers extreme scales, projected collinearity and directed arc fitting.
+The [path review](rustdoc-audit.part-6.md#path-intersection-evidence-and-retries-1-january-2027)
+covers shared reports, split ownership, point incidence and resource
+failures during projection and parameter component selection.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
@@ -67875,13 +67878,18 @@ guard into endpoint subtraction.
 Follow temporary polynomial arithmetic in nested projections and frame
 construction. Check scalar payloads and the prepared interval table
 separately from the shared speed and norm owners.
-Follow the simplicity proof into `curve_path_intersection.rs`.
-The candidate and evidence vectors have checked reservations. Test
-the shared report and topology owners, their slices and individual
-split lists for refusal, cancellation and retry. Include an empty
-candidate table and a point-image component. Check that filled area
-receives the original failure. Trace set-only line fits separately
-through Boolean carrier exclusion and pair dispatch.
+Keep the five path sweeps as callers for the remaining refusals.
+In `2027-01-01-path`, replay `updated-cross-s.tsv` requests 2 and 4
+through rational subtraction. For the constant quadratic follow
+16 integer conversions and 38 Hypersolve arithmetic allocations
+in `updated-trace.log`. Test both policies and fresh retries.
+In `bezier_offset/parallel/rational_kernel.rs`, trace retained
+range membership, bivariate pair replay and branch sign uncertainty
+before treating an isolated pair as pending. In
+`polynomial_curve_abscissa.rs`, check the affine-query grids,
+univariate rows and homogeneous clones before the denominator guard.
+Trace set-only line fits separately through Boolean carrier
+exclusion and pair dispatch.
 Check long, nearly straight fits with mixed absolute and relative
 tolerances close to a rounding boundary. Measure the cost of checking
 successive prefixes and keep the first failing prefix rule.

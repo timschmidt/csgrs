@@ -456,3 +456,96 @@ fn shifted_contact_records() {
         }
     }
 }
+
+/// The zero-offset source crosses the vertical line at t = 1/2.
+/// A refused bound must stop the rational projection before it can
+/// fall through to the general parallel equations.
+#[test]
+fn zero_offset_projection_storage() {
+    let source = line();
+    let target =
+        RationalBezier2::try_new(vec![point(1, -1), point(1, 1)], vec![Real::one(); 2]).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || source.intersection_candidates(&target, &policy);
+        let refusal = crate::bbox::tests::refuse_bound_point(0, run);
+        assert!(
+            matches!(
+                refusal,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ),
+            "{refusal:?}"
+        );
+        let CurveIntersectionCandidates2::Candidates {
+            first_parameters,
+            second_parameters,
+        } = decided_ok(run())
+        else {
+            panic!("one crossing")
+        };
+        for roots in [first_parameters, second_parameters] {
+            let [root] = roots.as_slice() else {
+                panic!("one root")
+            };
+            assert!(decided_ok(
+                root.same_value(&BezierParameter2::Exact(ratio(1, 2)), &policy)
+            ));
+        }
+    }
+}
+
+/// The interior point needs an exact root of 2t − 1. Refusal of
+/// either coordinate polynomial or the Sturm sequence is inconclusive.
+#[test]
+fn point_incidence_storage() {
+    let source =
+        RationalBezier2::try_new(vec![point(0, 3), point(2, 3)], vec![Real::one(); 2]).unwrap();
+    let middle = point(1, 3);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || source.contains_point_classified(&middle, &policy);
+        let refused = Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        assert_eq!(
+            crate::storage::interrupt_owner::<hypersolve::UnivariateSturmSequence, _>(
+                0, None, query
+            ),
+            refused
+        );
+        for skip in 0..2 {
+            assert_eq!(
+                crate::storage::interrupt_workspace_for::<Real, _>(2, skip, None, query),
+                refused
+            );
+        }
+        assert_eq!(query(), Classification::Decided(true));
+    }
+}
+
+/// Copy explicit weights before isolating any poles. On retry,
+/// 1 + t has no unit root, while 1 − t vanishes at the closed end.
+/// A zero weight stops at normalization, before any solver workspace.
+#[test]
+fn finite_weight_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (values, expected) in [
+            (
+                [0, 0],
+                Classification::Uncertain(UncertaintyReason::Boundary),
+            ),
+            ([1, 1], Classification::Decided(())),
+            (
+                [1, -1],
+                Classification::Uncertain(UncertaintyReason::Boundary),
+            ),
+        ] {
+            let coefficients = values.map(Real::from);
+            let check =
+                || BezierParallel2::certify_finite_weight(Some(&coefficients), &policy).unwrap();
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<Real, _>(2, check),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(check(), expected);
+        }
+    }
+}

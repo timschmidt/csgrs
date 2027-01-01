@@ -151,19 +151,6 @@ pub(crate) struct ParallelIntersectionSet2<C, P> {
     supplement: Option<triomphe::Arc<ParallelIntersectionSupplement2<P>>>,
 }
 
-/// Move a nonempty list into its final shared owner. An interrupted
-/// operation cannot publish an empty answer or a partially filled slice.
-pub(super) fn shared_events<T>(
-    values: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
-) -> Classification<Option<triomphe::Arc<[T]>>> {
-    decided!(crate::policy::decided_after_work(()));
-    let values = values.into_iter();
-    if values.len() == 0 {
-        return Classification::Decided(None);
-    }
-    crate::storage::share_slice(values).map(Some)
-}
-
 /// Exact incident-cell pair result, retaining every discovered correspondence
 /// and point-image family beside the ordinary finite kernel evidence.
 pub(crate) struct BezierParallelPairDomainIntersectionSet2 {

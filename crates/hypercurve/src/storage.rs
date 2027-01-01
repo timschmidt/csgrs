@@ -192,6 +192,19 @@ pub(crate) fn reserve(
     allocate_slots(len, allocate)
 }
 
+/// Move a nonempty list into its final shared owner. An interrupted
+/// operation cannot publish an empty answer or a partially filled slice.
+pub(crate) fn shared_events<T>(
+    values: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
+) -> Classification<Option<triomphe::Arc<[T]>>> {
+    decided!(crate::policy::decided_after_work(()));
+    let values = values.into_iter();
+    if values.len() == 0 {
+        return Classification::Decided(None);
+    }
+    share_slice(values).map(Some)
+}
+
 /// Allocate and fill one immutable slice, including its reference count.
 /// Only pass trusted, nonpanicking exact iterators over completed values.
 /// A refused allocation drops those values before any owner can escape.

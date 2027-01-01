@@ -201,3 +201,29 @@ fn residual_chart_storage() {
     );
     verify(decided(run()));
 }
+
+/// A horizontal line has constant dependent coordinate three and
+/// the quadratic has y = t². Both use x = 2t. Keep the line's
+/// explicit zero slope and the full degree of the parabola on retry.
+#[test]
+fn graph_coefficient_storage() {
+    let line = RationalBezier2::try_new(vec![pt!(0, 3), pt!(2, 3)], vec![r!(1); 2]).unwrap();
+    let parabola =
+        RationalBezier2::try_new(vec![pt!(0, 0), pt!(1, 0), pt!(2, 1)], vec![r!(1); 3]).unwrap();
+    parabola.homogeneous_power_basis().unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (curve, coefficients) in [
+            (&line, vec![r!(3), r!(0)]),
+            (&parabola, vec![r!(0), r!(0), r!(1)]),
+        ] {
+            let query = || curve.polynomial_graph(Axis2::X, &policy).unwrap();
+            let check = |g: Option<PolynomialGraph2>| {
+                let g = g.unwrap();
+                assert_eq!((g.origin, g.scale), (r!(0), r!(2)));
+                assert_eq!(g.dependent, coefficients);
+            };
+            check(decided(query()));
+            interrupt(coefficients.len(), 0..1, query, check);
+        }
+    }
+}

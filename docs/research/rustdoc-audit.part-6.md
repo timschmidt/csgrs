@@ -31812,3 +31812,153 @@ digest `11dc0e8748c51b16cfdb1f1a04f4817496398fb37c8fa07727c9f7798ef4c568`).
 - Whole-file SHA-256 `crates/hypercurve/src/finite_projection_chart_tests.rs` `990059e0ca91ba4c06f240a75fb07ecc79fc6885e5ed5249ec989774f1f9a423`
 - Whole-file SHA-256 `crates/hypercurve/benches/finite_projection.rs` `ad6af2fa4994910ec2870b72d36e74b2832bda29036fb79deb7fd5278797bd45`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/projection_tests.rs` `cad558a0e3ec39e52782bb0f07bf9c2b04fac6ab146e71d2172794cb5f833bc7`
+
+## Path intersection evidence and retries (1 January 2027)
+
+At `c3398caae` ten existing path and filled-area tests passed.
+The new refusal probes reached unchecked owners even when bounds
+excluded every pair. The first repair still let cancellation move
+from the split table to the next source edge. The next probes exposed
+a lost root-owner failure, a successful zero-distance fallback after
+a refused bound, and unguarded graph and weight coefficients. A
+zero polynomial isolates the weight copy because it needs no solver
+workspace. The earlier test with nonzero weights could instead hit
+a later allocation.
+
+Hypercurve owns the distinction between intersection evidence and
+arrangement of split pieces (P6, P8–P10, P17–P20, P30, P35–P37).
+The report now shares compact nonempty rows of contacts, overlaps,
+blockers and point-image families. Failure to store even a blocker
+withholds the report. A complete report is required before splitting.
+Each split keeps a checked owner for its pieces, with the source
+family on refusal. Both lists of splits move into the topology.
+Neither input can acquire a partial result. Tests interrupt the
+empty report, a crossing, coincident lines, a pole and a constant
+quadratic. Clones share their evidence. A twice-wound square must
+finish the simplicity proof before reporting area zero under even
+parity or four under nonzero winding.
+
+Rational point queries now keep nested storage and work failures on
+the classification channel. They reserve both coordinate rows and
+preserve the first denied comparison when collecting distinct visits.
+Zero-distance projection can still fall back on a degenerate
+resultant or a geometric decline.
+Tests also distinguish a horizontal line's explicit zero slope from
+the trimmed polynomial row for the graph x = 2t, y = t².
+
+Two additional regressions refused the bivariate support for a
+shared component. The degree-six rational chart of a parabola offset
+reached component extraction before projection. The quadratic target
+(2u², 1) reached it after a degenerate projection against (2t, 1).
+Both had returned a decided overlap despite refusal. Both searches
+now use the same branch selector and stop on resource failure.
+After refusal or cancellation, a fresh attempt gives one same-direction
+overlap with both closed unit domains and no isolated contacts.
+
+The eight successful component dispatch traces matched across this
+last repair, including the cold and warm calls in each policy.
+The test pins warm exact-rational comparisons and multiplications.
+The parabola used 106 and 9,075 under strict predicates, 106 and
+9,105 with the approximate terminal permitted. The quadratic used
+zero and 162 or zero and 218 respectively. All stayed certified.
+
+The [cost comparison](feature-tradeoffs.md#path-intersection-evidence-and-retries-1-january-2027)
+uses a release consumer with exact checks on the returned topology.
+Each row below counts one refused allocation per process after one
+successful call, repeated separately for each policy. Counts agreed
+across policies. A typed refusal required `StorageUnavailable`, zero
+net live bytes and a successful retry on the same inputs. The probe
+checked source indices, midpoint cuts, reversed traversal, point-family
+counts or crossing coordinates as applicable.
+
+| Case | Parent typed / abort / success after refusal | Revised typed / abort / success after refusal |
+| --- | ---: | ---: |
+| Disjoint | 8 / 10 / 0 | 13 / 0 / 0 |
+| One crossing after a filtered rational edge | 38 / 12 / 0 | 44 / 2 / 0 |
+| Reversed overlap | 20 / 9 / 0 | 25 / 0 / 0 |
+| Nine crossings | 211 / 17 / 0 | 225 / 0 / 0 |
+| Constant quadratic | 222 / 78 / 28 | 269 / 54 / 0 |
+
+The remaining aborts are real limits of this change. Strict traces
+locate two in Hyperreal's rational subtraction and sixteen in rational
+construction from integers. The other 38 are Hypersolve coefficient
+and grid allocations during bivariate arithmetic. The five completed
+queries kept their dispatch counts and consumed no approximation.
+The sweep does not cover arbitrary inputs, cold refusals or all scalar
+allocations. No failure here implicated CORE.
+
+The twenty files below cover 12,169 lines, including the separate
+path test module, boundary and support tests, chart and projection
+tests, self contacts, incidence, residual replay, operand exchange,
+storage, selected polynomial coordinates and two benchmarks. The
+benchmarks count variants or events and cannot establish coordinate
+equality. Review of
+`rational_bezier_general.rs`, `bezier_offset.rs` and
+`bezier_offset/parallel.rs` was limited to the affected paths.
+
+For polynomial pairs, check the signs of the selected ordinates
+separately from the support equations. The tests consume split
+pieces after a quintic crossing and a degree-37 section, and check
+both orientations of a clipped overlap. Other tests check the two
+sides of a probe contact with displacements of 2⁻⁸⁰ and reconstruct
+regularized regions. Abscissa replay keeps the shared base and
+denominator guard. The test for work denial does not cover allocation
+failure in the coefficient copies before that guard.
+
+The evidence archive keeps the initial failures and intermediate
+revisions, including the Clippy finding on a nested condition.
+Use the `updated` sweeps and traces, `end-focus`, `end-lean` and
+`new-all` logs for the final revision. Verification used the owner's
+focused-check waiver. The complete CI matrix was omitted.
+
+- Hypercurve passed 295 focused unit tests with all features and
+  293 without defaults, plus four polynomial fragment tests and
+  three probe tests per configuration. Seven release integration
+  suites passed 135 tests per configuration and selected abscissas
+  passed eleven more. The three release benchmarks completed all
+  35 cases per configuration. Their event totals are smoke checks.
+- The no-default WASI build passed 64 unit and two path integration
+  tests, including 32-bit pair-count overflow. HyperBrep passed
+  17 wire and prism tests. Enabling layout ran all 16 HyperCircuit
+  board tests after an initial selection ran none. Both downstream
+  csgrs storage checks passed.
+- Formatting, Hypercurve library and test Clippy with denied warnings,
+  and private docs passed. Nightly public and private links passed
+  for 603 and 4,215 pages with all features, 494 and 3,861 without
+  defaults. Field checks covered 3,449 and 3,315 fields. Generated
+  method checks covered 671 and 2,321 in the first build, 638 and
+  2,271 in the second. Expanded tests had documentation for all 4,037
+  and 3,913 library cases, 149 integration cases and the 28 authored
+  functions of the three expanded benchmarks.
+- The repository scan found literal docs for 105,812 of 107,911
+  declarations. The other 2,099 resolve to 2,095 inner module docs
+  and four README inclusions. All 1,296 block-local declarations
+  and 115 integration digests passed. Of 3,792 tracked Rust files,
+  2,112 now match a whole-file review and 1,680 still need one.
+  These inventories do not prove full semantic coverage.
+
+Local evidence branch `rustdoc-path-20270101` at
+`2ba6d3f5b536955e780969bb91d8ec8fef28cfac` retains
+`docs/evidence/2027-01-01-path` (385 files, 1,636,328 bytes,
+digest `147bdfa791bafb3ad08d2ea65ea7c94183e016c0074f2d8b5f26ce6744f79659`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_path_intersection.rs` `e83fb89e26735f22b211667dfdf42b1088afd75f2d99fccf771bafae35c49f60`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_path_intersection/tests.rs` `4b93a4190732f609dbf8d68a8050d5fc4d879ae2b8aa5236ec72d94613275788`
+- Whole-file SHA-256 `crates/hypercurve/src/storage.rs` `22775b227e30a71530b844092986284c21b5f5c84ce04cd631ded781e85ecfe5`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/filled_area.rs` `540a715a01e89d24a115212e7240286428112e4700d4a42eed3e5d717373a8da`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/projection_tests.rs` `e56fdc888def15265310311abdb42d9f4bbb1f60695b0a0dff0a00479ce5f9aa`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/chart_tests.rs` `a1cb2093de63157188dffd943a9cce7f47c027a54583aafdd92c0c2f5fd8fe10`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/certified_successor_tests/pair_storage.rs` `2b88a94cc7ad4814811af2f4cb47c6005f876b3a6371e2c20c4994e46f876c15`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/contact_index_tests.rs` `a21a44f7fc663f18c4fc32f215dbc6d8afb577ed3217611c472247d32aa1730b`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support_intersection/endpoint_admission_tests.rs` `9b825393da3e2d0c18556430bed79897403c4fe5694be4a52c55c3d23d6d0052`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_self_contacts.rs` `906827f2b237fa1dd05c57606026164d1ef769e66af33ee2981b40c314202ca6`
+- Whole-file SHA-256 `crates/hypercurve/benches/intersection.rs` `192680731f1196155e571b560a1d5254ad256c30d039040a7d28a6e54562825b`
+- Whole-file SHA-256 `crates/hypercurve/benches/intersection_sweep.rs` `2ecb60e53b3605a45f3d3387e84d8631a0652426fd483241e9de9f28868ccae8`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs` `000978c82d967be3982b8f9cc49647a0b4edf0c3f188b15d4b1366739bebae19`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel_pair_sets.rs` `eced9379611ec72df6c2f5ec3e3c9e69d4d014e6c7f0e3600c46099db13ece89`
+- Whole-file SHA-256 `crates/hypercurve/src/parallel_kernel_tests.rs` `bff67d787629de14f20fca3739ab82956deb299e8f54de3e40a859a427436ecc`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_fragment_tests.rs` `e35ef2affa05dc5bc07f933749447ce1e95d92996371360a6d140c0849c3c832`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_probe_contacts.rs` `64f3c9ccdec2ad60957b79acd002a017d01a87b029654971f220c824969cdc7b`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_abscissa.rs` `f37c7aa5f858a0c5a76259de6258bb134e7933d2cf008af19c913123ca512603`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_curve_pairs.rs` `11c4c38ae1ecb8dd4c96f1006760ad833925e0e01a82b9c551cd211634f91157`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_selected_abscissas.rs` `c01831da2df896b6f5473f3ae285fef26cb0efb02ccb7efe5dc655f25469c97e`

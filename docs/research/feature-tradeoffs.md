@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Path intersection evidence and retries (1 January 2027)
+
+Keep the [checked path reports and splits](rustdoc-audit.part-6.md#path-intersection-evidence-and-retries-1-january-2027).
+The two split tables move directly into the topology. Independently
+cloneable splits still own their pieces. Keeping growable evidence
+buffers in the report cost 2,392 extra live bytes for nine crossings.
+Compacting nonempty rows before publication instead saves 152 bytes
+on that fixture. Its median rose by 1.3–1.8% in the first trial.
+After fixing component selection the change was under 0.5% in both
+policies. Recheck larger simultaneous contact lists before drawing
+a general conclusion about time.
+
+| Warm topology | Requests | Requested bytes | Peak extra bytes | Live at return | Strict ns | Approximate terminal permitted ns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Disjoint | 18 → 13 | 1,280 → 1,104 | 1,112 → 1,008 | 376 → 272 | 1,628.5 → 1,412 | 1,626.5 → 1,422 |
+| One crossing | 50 → 46 | 9,448 → 8,200 | 5,784 → 5,720 | 3,992 → 3,896 | 22,450 → 21,518 | 22,490.5 → 21,552.5 |
+| Reversed overlap | 29 → 25 | 6,568 → 4,632 | 4,304 → 2,864 | 928 → 840 | 12,280.5 → 12,008.5 | 12,347 → 12,074.5 |
+| Nine crossings | 228 → 225 | 61,632 → 61,600 | 35,992 → 35,872 | 26,984 → 26,832 | 129,548.5 → 129,006.5 | 130,152.5 → 130,167 |
+| Constant quadratic | 328 → 323 | 39,410 → 38,442 | 10,840 | 2,296 → 2,192 | 185,144.5 → 182,423.5 | 186,231.5 → 183,038.5 |
+
+Compare `c3398caae` with the revision using the same release consumer.
+On CPU 17 each median uses 144 samples of eight complete queries with
+destruction. Twelve groups ran the original, revised, revised and
+original processes in that order. The separate allocation pass counted
+requested heap bytes above the pre-call baseline through return,
+before inspecting the topology. Both policies gave the same storage
+figures and preserved their dispatch counts with no approximation
+events. The development executable grew 24,352 bytes. These measures
+exclude allocator overhead, stack usage and shipped binaries.
+
 ### Scale-aware polyline fitting (1 January 2027)
 
 Keep the [scale and direction checks](rustdoc-audit.part-6.md#scale-aware-polyline-fitting-1-january-2027).
