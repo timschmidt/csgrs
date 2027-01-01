@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,685 Rust files match explicit versions and 2,038
+At this checkpoint 1,693 Rust files match explicit versions and 2,030
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66872,9 +66872,11 @@ cover the updated pins and packaged consumers. The
 identified six distance benchmarks that could discard unevaluated results.
 The [distance checks](rustdoc-audit.part-6.md#checked-point-distances-and-native-completion-1-january-2027)
 now cover all six. The [relation review](rustdoc-audit.part-6.md#retained-relation-operands-1-january-2027)
-covers the 29 retained selectors and curve callers. Continue with
-triangle, determinant, linear and polynomial comparisons and their
-remaining benchmark and integration targets.
+covers the 29 retained selectors and curve callers. The
+[triangle and determinant review](rustdoc-audit.part-6.md#spatial-triangle-operands-and-determinant-observations-1-january-2027)
+covers spatial inputs, linear projections and the fixed cubic. Continue
+with the linear and polynomial adapters, remaining polynomial workloads
+and the outstanding comparison integration targets.
 Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check point snapshot allocation and nested polygon copies. Continue polygon, surface
 arrangement and mesh reviews. Reconcile generated solver members separately.

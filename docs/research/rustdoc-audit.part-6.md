@@ -26031,3 +26031,94 @@ digest `a3d1cdfe35b1f8768fe2e5451d299722cc6315d9f1f89aa995951234a549dd79`).
 - Whole-file SHA-256 `crates/comparisons/src/lines.rs` `f3c7fa42266b08940ed6fd78deee528e9eff4b9ceff94aedc059eca8f809d635`
 - Whole-file SHA-256 `crates/comparisons/src/relation_benchmark.rs` `b5b137f91cf5cffeba9e4d148339d4a279e4c6c766f0fa0a0efb87d039fcfacc`
 - Whole-file SHA-256 `crates/comparisons/src/spatial.rs` `618bf8495aa4c82f5627f51b03315ec5943a56e2eac4ede72fd7236a23e243c2`
+
+## Spatial triangle operands and determinant observations (1 January 2027)
+
+The comparison harness owns the seven spatial triangle selectors and
+the witnesses consumed by its timing and allocation runners. P6, P9,
+P19 and P35–P37 require valid operands, certified decisions on the
+Hyper side and honest limits on the observed CORE answers. Reviewed
+the files listed below, carrying forward the unchanged parts of the
+crate root and spatial test suite from their matching parent digests.
+Traced the native setup, measurement and solver paths they call.
+Those traces cover selected paths in the larger implementations.
+
+### Operand counts and geometry
+
+At `c61845c5582cbfb7a72bbcf76614b91836adde77` the catalog test found
+18 coordinates for the 12-coordinate coplanarity query. Native setup
+already selected the required prefix. Hyper lifted the two unused
+points. [The public slice](../../crates/comparisons/src/triangle_benchmark.rs)
+now supplies only 12, 15 or 18 integers. Both adapters use its full
+length. Checked all seven selectors, every input coordinate, repeated
+calls under both policies, rejection of unknown and terminal decisions
+and the distinction between an unbounded line and a finite segment.
+
+Added [T9 and T10](../../crates/comparisons/CORE_BUG_REPORT.md#parallel-and-coplanar-triangle-cuts).
+With z = 1 fixed, three lines parallel to the triangle edges produced
+false hits against z = 0. Hyper certified four misses, including the
+oblique control, for both lines and segments under both policies.
+For y = x the coplanar intersection includes the interval from (0,0)
+to (3,3), yet CORE missed both cuts. For y = x + 8 it reported two
+false hits. The regression also checks the nearby crossings and both
+endpoint orders. The report probe and both named triangle pairs were
+repeated in standalone processes on the pinned CORE revision. The
+latter two returned true on a disjoint first edge of dimension −1.
+A different edge establishes the actual contact. Neither benchmark
+validates the shortcut. Rechecked the earlier report and kept these
+observations separate from the 40 serial failures and four controls.
+
+### Independent arithmetic checks
+
+Recomputed the 123 targets in all 17 linear projection fixtures with
+integer arithmetic. Checked the row-major matrix products, transposes
+and signed determinants 28 and 267. Both inverse workloads include
+the two identity products. Checked the wedge 61, planar determinant
+215, oriented circle determinant 15,920 and spatial determinant −4,146.
+The fixed projection targets are exactly representable. Larger native
+projections can lose information. For the monic cubic the integer roots
+1, 2 and 3 give discriminant 4 and closed count two on [1,2]. Traced
+the lower-endpoint correction, certified Sturm decisions and isolator
+ownership. The native discriminant proxy agrees here and still has
+the separate R9 counterexample.
+
+### Focused validation
+
+Comparison suites passed with all features (247 passed, 18 ignored)
+and defaults (201 passed, 13 ignored). Criterion test mode completed
+417 default runs and 480 with curve, mesh and path. All 380 paired
+worker rows preserved keys, checksums and allocator counters. Checked
+the default and historical 392-row sweeps separately. Recorded the
+[development size change](feature-tradeoffs.md#spatial-triangle-operands-1-january-2027).
+No latency claim. Checked workspace formatting, comparison Clippy on
+all targets and features with warnings denied, strict private docs,
+nine Python probes, 21 Node tests and release lockfiles.
+
+Nightly checked 393 private and 225 public library pages, 67 fields
+and 62 private and 49 public derived methods. Matched 72 library, 14
+sweep, 11 inventory, one publication and 25 spatial tests to compiled
+lists. Checked 415, 79, 13, two and 13 test pages respectively, plus
+17 comparable and ten mesh benchmark pages. Reverified supplementary
+notes for three hidden Eq checks missing inline docs. Matched all 115
+integration digests and 1,303 block locals. Of 107,186 declarations,
+105,134 had literal docs, 2,048 used inner module docs and four
+included READMEs. Repository-wide semantic review remains open.
+The full workflow matrix was waived for this session.
+
+Local evidence branch `rustdoc-triangles-20270101` at
+`66bfc0d2b93eab06183c4d9d665ce7a55301f98d` retains
+`docs/evidence/2027-01-01-triangles` (99 files, 556,285 bytes,
+digest `d3c59fc1dd18db3a230474efc1ed6652ccf80cfd4bc7a7cb161493fe6f1e4ea2`).
+
+- Whole-file SHA-256 `crates/comparisons/benches/meshes.rs` `6e67239dfb664102f1ff769be29c1acb977c49d0e4b95fccf8bdbd8752faaa73`
+- Whole-file SHA-256 `crates/comparisons/cpp/linear_inputs.h` `a52a4c12d39c1b3668d8a36c52ad7d74844f6bed1647fe332fb32dea9b058a2b`
+- Whole-file SHA-256 `crates/comparisons/cpp/triangle_query.h` `31c7ecfeb43044234f3c6d43d88fb964e69184c573953754b0d7c06677e27023`
+- Whole-file SHA-256 `crates/comparisons/src/cubic_benchmark.rs` `d0723a3bb0b86887da1875792253c50c444e4fe856c6011b5a94da5cc45404a2`
+- Whole-file SHA-256 `crates/comparisons/src/determinant_benchmark.rs` `7db7e94407d0f5781803b5d87e2e14c2f85456ef2687efe0d6c183bd4555c0fb`
+- Whole-file SHA-256 `crates/comparisons/src/determinants.rs` `850cfc1dda98aab2fce312707c268e6ccbd1a7cefc786026b343a6b07c112d00`
+- Whole-file SHA-256 `crates/comparisons/src/lib.rs` `c0663ccc6aa3fe6773baff27e3cf9cd9c37cec2bceb1acf155548a6dd87054b1`
+- Whole-file SHA-256 `crates/comparisons/src/linear_benchmark.rs` `776c9f2f0feb0a2ab565ef9b87befc3de4760e463afddc4c2b81a25398820cda`
+- Whole-file SHA-256 `crates/comparisons/src/matrix_benchmark.rs` `bc3034816b4d067d89c5d711bfd079f43b347799ec02da3bf168e7ddda486385`
+- Whole-file SHA-256 `crates/comparisons/src/triangle_benchmark.rs` `3ccf074adbbe641b3d5126df10c417a9f8aabbbb1e88b04e17311ba3f31b1f77`
+- Whole-file SHA-256 `crates/comparisons/src/triangles.rs` `1dfa91e92abb00e3b32abf69dc6023ff91c26c97de5e4a57bf3222d7a444590e`
+- Whole-file SHA-256 `crates/comparisons/tests/geometry_3d.rs` `cabe84e20f13c8c16e2bf68ed48b8f50ad8d6c20753837942f6ceb03b3d4754d`

@@ -21,8 +21,8 @@ The serial counts below exclude these probes, the [circle distance
 comparison](#circle-distance-conventions) (C3), the [singleton segment
 probe](#singleton-segments-off-the-line) (S3), [spatial reversal and
 plane intersections](#spatial-reversal-and-plane-intersections) (S4,
-P5 and P6) and the student example
-findings (X1–X2).
+P5 and P6), [parallel and coplanar triangle cuts](#parallel-and-coplanar-triangle-cuts)
+(T9 and T10) and the student example findings (X1–X2).
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
 the serial reproducer found 40 failed checks and passed four
@@ -1064,6 +1064,88 @@ int main(int argc, char**) {
             << xy.intersects(Segment3d(a,b)) << ' '
             << xy.intersects(Segment3d(a,c)) << ' '
             << xy.intersects(Segment3d(c,Point3d(1,0,1))) << '\n';
+}
+```
+
+## Parallel and coplanar triangle cuts
+
+On 1 January 2027 I tested the same triangle as in T6, with vertices
+A = (0,0,0), B = (6,0,0) and C = (0,6,0). The table columns show
+`Triangle3d::do_intersect` for the entire line DE and the closed
+segment DE. Both overloads return Booleans.
+
+**T9.** Take D = (1,1,1) and E = D + (dx,dy,0). The line stays at
+z = 1 while the triangle lies at z = 0. The plane query correctly
+reports dimension −1 in every row. The line query reports a hit for
+each direction parallel to a triangle edge.
+
+| (dx,dy) | Expected line, segment | Observed line, segment |
+| --- | --- | --- |
+| (0,1) | `0 0` | `1 0` |
+| (1,−1) | `0 0` | `1 0` |
+| (1,0) | `0 0` | `1 0` |
+| (1,1) | `0 0` | `0 0` |
+
+In `ext/geom3d/triangle3d.cpp:127–153`, a zero orientation suffices
+to accept the line. Parallel supporting lines are coplanar even when
+they have no common point. Please reject lines parallel to and outside
+the triangle plane before testing the edges. For transverse probes,
+T6 still requires a finite edge test.
+
+**T10.** Now take D = (−1,y,0) and E = (5,y+6,0). Writing k = y+1,
+the line meets the triangle exactly where max(0,−k) ≤ x ≤ (6−k)/2.
+For these rows the segment covers every such point. At y = −1 the
+intersection runs from A to (3,3,0), yet both overloads return false.
+At y = 7 both return true for an empty intersection.
+
+| y | Line dimensions against AB, BC, AC | Expected line, segment | Observed line, segment |
+| --- | --- | --- | --- |
+| −2 | `0 0 -1` | `1 1` | `1 1` |
+| −1 | `0 0 0` | `1 1` | `0 0` |
+| 0 | `-1 0 0` | `1 1` | `1 1` |
+| 7 | `-1 -1 -1` | `0 0` | `1 1` |
+
+The coplanar branches at `triangle3d.cpp:92–106,127–137` convert edge
+dimensions directly to Booleans. Compare each dimension with zero
+using `>= 0` so a point counts and a disjoint edge does not. The two
+positive controls currently succeed because each misses one edge.
+
+Save the block as `cuts.cpp` and use the [build settings](#reproduction).
+The first four lines print dx, dy, plane dimension and both Booleans.
+The last four print y, the three edge dimensions and both Booleans.
+
+```bash
+g++ "${flags[@]}" cuts.cpp "${sources[@]}" -lmpfr -lgmp -o cuts
+./cuts
+```
+
+```cpp
+#include <iostream>
+#include <CORE/CORE.h>
+#include <CORE/geometry3d.h>
+
+int main() {
+  Point3d a(0,0,0), b(6,0,0), c(0,6,0);
+  Triangle3d t(a,b,c);
+  for (int dx : {0,1}) {
+    for (int dy : {-1,0,1}) {
+      if (!dx && dy <= 0) continue;
+      Point3d d(1,1,1), e(1+dx,1+dy,1);
+      Line3d l(d,e);
+      std::cout << dx << " " << dy << " " << t.toPlane().intersects(l)
+                << " " << t.do_intersect(l) << " "
+                << t.do_intersect(Segment3d(d,e)) << "\n";
+    }
+  }
+  for (int y : {-2,-1,0,7}) {
+    Point3d d(-1,y,0), e(5,y+6,0);
+    Line3d l(d,e);
+    Segment3d s(d,e);
+    std::cout << y << " " << Segment3d(a,b).intersects(l)
+              << " " << Segment3d(b,c).intersects(l)
+              << " " << Segment3d(a,c).intersects(l)
+              << " " << t.do_intersect(l) << " " << t.do_intersect(s) << "\n";
+  }
 }
 ```
 

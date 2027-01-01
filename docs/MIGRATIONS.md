@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Spatial triangle operands (2027-01-01)
+
+[`TriangleBenchmark::coordinates()`](../crates/comparisons/src/triangle_benchmark.rs)
+now borrows a static slice containing only the requested sites. Use its
+length directly. Point queries have 12 integers, lines and segments 15,
+and triangle pairs 18. Copy the slice if a caller needs mutable storage.
+The [named workloads](../crates/comparisons/INTEGRATION.md#spatial-triangle-workloads)
+keep their selectors, geometric inputs and expected Booleans.
+
 ## Retained planar relations (2027-01-01)
 
 Pass the exact coordinate count to [`ec_benchmark_relation_new`](../crates/comparisons/cpp/exactcore_bench.h).

@@ -463,6 +463,42 @@ fn triangle_line_hit_behind_the_segment_is_a_distinct_workload() {
     assert!(triangles::reports_line_hit(coordinates).unwrap());
 }
 
+/// CORE T9. At z = 1 the whole line misses z = 0, including when its
+/// direction is parallel to an edge. Only the oblique control reports a miss.
+#[test]
+fn triangle_line_reports_hits_in_a_separate_parallel_plane() {
+    for (dx, dy, observed) in [(0, 1, true), (1, -1, true), (1, 0, true), (1, 1, false)] {
+        let mut sites = [0, 0, 0, 6, 0, 0, 0, 6, 0, 1, 1, 1, 1 + dx, 1 + dy, 1];
+        for _ in 0..2 {
+            assert_eq!(spatial::plane3_line_reported_dimension(sites), Ok(-1));
+            assert_eq!(triangles::reports_segment_hit(sites), Ok(false));
+            assert_eq!(triangles::reports_line_hit(sites), Ok(observed));
+            sites[9..].rotate_left(3);
+        }
+    }
+}
+
+/// CORE T10. On y = x + k, the closed triangle cuts out the interval
+/// max(0, −k) ≤ x ≤ (6 − k)/2. All hits also lie in the segment −1 ≤ x ≤ 5.
+/// A vertex crossing disappears and a separated line produces a false hit.
+#[test]
+fn triangle_coplanar_reports_invert_vertex_and_disjoint_cases() {
+    for (k, expected, observed) in [
+        (-1, true, true),
+        (0, true, false),
+        (1, true, true),
+        (8, false, true),
+    ] {
+        let mut sites = [0, 0, 0, 6, 0, 0, 0, 6, 0, -1, k - 1, 0, 5, k + 5, 0];
+        assert_eq!(2 * 0.max(-k) <= 6 - k, expected);
+        for _ in 0..2 {
+            assert_eq!(triangles::reports_line_hit(sites), Ok(observed));
+            assert_eq!(triangles::reports_segment_hit(sites), Ok(observed));
+            sites[9..].rotate_left(3);
+        }
+    }
+}
+
 /// Pin the C operation numbers, point domains and expected Booleans independently
 /// of the shared dispatcher. The retired IDs must never pick up the new inputs.
 #[test]
@@ -484,11 +520,17 @@ fn triangle_catalog_preserves_domains_across_measurement_paths() {
         let query = TriangleBenchmark::from_id(&id).unwrap();
         let coordinates = [0, 0, 0, 13, 0, 0, 0, 17, 0, x, y, z, 3, 4, 19, 19, 19, 3];
         assert_eq!(query as usize, operation);
-        assert_eq!(query.coordinates(), coordinates);
+        let n = [12, 12, 12, 12, 15, 15, 18][operation];
+        assert_eq!(query.coordinates().len(), n, "{name}");
+        assert_eq!(query.coordinates(), &coordinates[..n]);
         assert_eq!(query.expected(), expected);
-        assert_eq!(query.oracle_runner()(), expected);
+        let oracle = query.oracle_runner();
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            assert_eq!(query.hyper_runner(policy)(), expected);
+            let hyper = query.hyper_runner(policy);
+            for _ in 0..2 {
+                assert_eq!(oracle(), expected);
+                assert_eq!(hyper(), expected);
+            }
         }
         PreparedBenchmark::new(&id)
             .unwrap()

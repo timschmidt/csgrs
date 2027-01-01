@@ -420,7 +420,7 @@ checks in [`tests/meshes.rs`](tests/meshes.rs).
 | `line-point-distance-3d` | matched | `Line3d::distance` | cross-product line metric | Distinct endpoints agree. Collapse gives an error. |
 | `segment-point-distance-3d` | adapted | `Segment3d::distance` | projection-clamped segment metric | Equal endpoints use point distance. CORE otherwise divides by zero. |
 | `plane-point-distance-3d` | matched | absolute plane expression over normal norm | `Plane3` expression metric | A zero normal gives an error. Mesh fixtures exercise sidedness separately. |
-| `triangle-relations-3d` | divergent | point/segment/line/triangle containment and intersections | triangle classifiers and `hypermesh::ConvexPolygon` | [Named cases](INTEGRATION.md#spatial-triangle-workloads) check planar membership and transverse hits. The oracle accepts off-plane and beyond-edge points and converts disjoint dimension `-1` to boolean `true` in several paths |
+| `triangle-relations-3d` | divergent | point/segment/line/triangle containment and intersections | triangle classifiers and `hypermesh::ConvexPolygon` | [Named cases](INTEGRATION.md#spatial-triangle-workloads) check planar membership and transverse hits. The oracle accepts off-plane and beyond-edge points. It [misses a coplanar crossing and invents parallel hits](CORE_BUG_REPORT.md#parallel-and-coplanar-triangle-cuts). Even the named triangle pair returns true on a disjoint first edge. |
 
 ### Univariate and bivariate polynomials (13 families)
 

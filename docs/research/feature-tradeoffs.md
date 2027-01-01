@@ -14,6 +14,17 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Spatial triangle operands (1 January 2027)
+
+Keep the [exact query lengths](rustdoc-audit.part-6.md#spatial-triangle-operands-and-determinant-observations-1-january-2027).
+The previous coplanarity fixture exposed 18 integers for a 12-integer
+query. Only supplied points are lifted now. The Hyper worker still
+reserves space for the largest case. Live setup stayed at 872 bytes
+on all seven rows. Counts, requested bytes and peaks matched the
+parent across 380 worker rows. The development binary grew by 4,496
+bytes on disk and 2,480 bytes of text. Recheck when changing the
+retained representation. No shipped binary or latency claim is made.
+
 ### Retained relation operands (1 January 2027)
 
 Keep the [selector-specific inputs](rustdoc-audit.part-6.md#retained-relation-operands-1-january-2027).

@@ -53,6 +53,7 @@ pub fn reports_interior(coordinates: [i64; 12]) -> Result<bool, OracleError> {
 
 /// CORE’s intersection report for closed segment DE, allowing a singleton. Coplanar
 /// disjoint segments and transverse hits on edge extensions can give true.
+/// A coplanar segment crossing a vertex and the opposite edge can give false.
 pub fn reports_segment_hit(coordinates: [i64; 15]) -> Result<bool, OracleError> {
     // SAFETY: selector 4 reads exactly 15 live coordinates.
     let status = unsafe { ec_triangle3_relation(4, coordinates.len(), coordinates.as_ptr()) };
@@ -60,7 +61,8 @@ pub fn reports_segment_hit(coordinates: [i64; 15]) -> Result<bool, OracleError> 
 }
 
 /// CORE’s intersection report for the entire line DE. Equal endpoints give −3.
-/// Native edge-extension and coplanar dimension tests can report false hits.
+/// A line parallel to an edge in a separate plane can give true, as can an
+/// edge-extension hit. Coplanar queries can both invent and miss contacts.
 pub fn reports_line_hit(coordinates: [i64; 15]) -> Result<bool, OracleError> {
     // SAFETY: selector 5 reads exactly 15 live coordinates.
     let status = unsafe { ec_triangle3_relation(5, coordinates.len(), coordinates.as_ptr()) };
@@ -70,8 +72,9 @@ pub fn reports_line_hit(coordinates: [i64; 15]) -> Result<bool, OracleError> {
 /// CORE’s intersection report for triangles ABC and DEF. An edge of ABC in the
 /// plane of DEF gives −9 even if the third vertex lies off that plane. This guard
 /// is directional because CORE tests edges of the first operand only. Disjoint
-/// triangles can return true because CORE treats dimension −1 as a Boolean. Native
-/// intersection objects can leak on this path.
+/// triangles can return true because CORE treats dimension −1 as a Boolean. A
+/// dimension of zero can likewise hide a real contact, so reversing the operands
+/// can change the result. Native intersection objects can leak on this path.
 pub fn reports_triangle_hit(coordinates: [i64; 18]) -> Result<bool, OracleError> {
     // SAFETY: selector 6 reads exactly 18 live coordinates.
     let status = unsafe { ec_triangle3_relation(6, coordinates.len(), coordinates.as_ptr()) };

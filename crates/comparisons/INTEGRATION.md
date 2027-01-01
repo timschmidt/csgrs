@@ -929,6 +929,13 @@ and strict queries then report a hit. The [tests](tests/geometry_3d.rs)
 also cover an edge extension, disjoint dimension −1 interpreted as
 true and off-plane containment.
 
+A line parallel to an edge can also report a hit while entirely
+outside the triangle plane. In the plane, the line y = x and the
+segment from (−1,−1) to (5,5) both cut the triangle with vertices
+(0,0), (6,0), (0,6) from (0,0) to (3,3). Both Boolean queries miss
+that interval. The [standalone reproducer](CORE_BUG_REPORT.md#parallel-and-coplanar-triangle-cuts)
+includes parallel directions, nearby crossings and a disjoint control.
+
 Run small comparisons serially. Both native triangle-pair overloads
 can lose allocated intersection objects. On the named Boolean pair,
 eight direct calls left 101,440 tracked payload bytes live after
@@ -950,8 +957,10 @@ For the line query, the archived Hyper runner tested the finite segment.
 Both happened to hit. Treat rows 1, 3 and 5 as historical mismatches.
 The published aggregate numbers still include those rows.
 
-The current IDs below use the prefix `geometry3.triangle_`. Only D varies.
-Each path now checks the indicated answer during measurement. This changes
+The current IDs below use the prefix `geometry3.triangle_`. The
+[shared fixture](src/triangle_benchmark.rs) returns just ABC and D for
+point queries. Linear queries add E and the triangle pair also adds F.
+Only D varies. Each path now checks the indicated answer during measurement. This changes
 the measured work even when the coordinates are unchanged.
 
 | Old index | Current suffix | D | Expected | Geometric reason |
@@ -964,8 +973,13 @@ the measured work even when the coordinates are unchanged.
 | 5 | `intersects_line` | (3,4,2) | true | The hit lies behind D in the direction away from E |
 | 6 | `intersects_triangle` | (3,4,−2) | true | Edge DE of DEF pierces ABC |
 
-The new fixtures exercise ordinary contacts. They do not resolve the external
-oracle's beyond-edge containment or disjoint-intersection errors. Keep the
+For the last row, AB has y = 0 and all of DEF has y ≥ 4. CORE reports
+dimension −1 for AB against DEF and immediately returns true because it
+uses that dimension as a Boolean. The same shortcut occurs for
+`mesh.triangle_triangle_intersection.checked`, where AB has y ≤ 2 and
+DEF has y = 4. In both fixtures DE really crosses ABC, but the native
+Boolean returns before testing that edge. Agreement on these inputs
+cannot validate the native algorithm. Keep the
 `divergent-family` qualification on the named cases. The separate mesh
 and scaling fixtures have their own inputs. Use a fresh Criterion directory
 to avoid combining retired and current IDs in a single campaign.

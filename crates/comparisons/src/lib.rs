@@ -198,12 +198,12 @@ impl PreparedBenchmark {
     pub fn new(operation_id: &str) -> Result<Self, OracleError> {
         let (native, constructor) = if let Some(query) = TriangleBenchmark::from_id(operation_id) {
             let coordinates = query.coordinates();
-            // SAFETY: the fixture copies the selected prefix of the 18 live integers.
+            // SAFETY: the fixture copies the exact slice for this selector.
             let native = unsafe {
                 ec_benchmark_triangle_new(
                     query as i32,
                     coordinates.as_ptr(),
-                    query.coordinate_count(),
+                    coordinates.len(),
                     i32::from(query.expected()),
                 )
             };
@@ -543,12 +543,7 @@ mod smoke_tests {
         let coordinates = query.coordinates();
         // SAFETY: the adapter copies the live array before returning a unique fixture.
         let native = unsafe {
-            ec_benchmark_triangle_new(
-                query as i32,
-                coordinates.as_ptr(),
-                query.coordinate_count(),
-                0,
-            )
+            ec_benchmark_triangle_new(query as i32, coordinates.as_ptr(), coordinates.len(), 0)
         };
         let mut fixture = PreparedBenchmark {
             native: NonNull::new(native).unwrap(),
