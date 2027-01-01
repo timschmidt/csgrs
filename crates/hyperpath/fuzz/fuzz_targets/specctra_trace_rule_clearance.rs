@@ -65,7 +65,7 @@ fuzz_target!(|data: &[u8]| {
     let report =
         audit_specctra_trace_rule_clearances(&[first, second], &[rule], PredicatePolicy::STRICT)
             .unwrap();
-    assert_eq!(report.pairs.len(), 1);
+    assert_eq!(report.pairs().len(), 1);
 
     let expected_status = if !same_layer || same_net {
         SpecctraRouteRuleTraceClearanceStatus::NotApplicable
@@ -76,5 +76,5 @@ fuzz_target!(|data: &[u8]| {
     } else {
         SpecctraRouteRuleTraceClearanceStatus::CertifiedClear
     };
-    assert_eq!(report.pairs[0].status, expected_status);
+    assert_eq!(report.pairs()[0].status, expected_status);
 });

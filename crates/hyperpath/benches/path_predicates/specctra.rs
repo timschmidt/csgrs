@@ -284,7 +284,7 @@ pub(super) fn register(c: &mut impl Cases) {
             )
         },
         |v| {
-            assert_eq!(v.items.len(), 1);
+            assert_eq!(v.items().len(), 1);
             assert!(v.all_widths_certified())
         },
     );
@@ -319,7 +319,7 @@ pub(super) fn register(c: &mut impl Cases) {
             )
         },
         |v| {
-            assert_eq!(v.pairs.len(), 1);
+            assert_eq!(v.pairs().len(), 1);
             assert!(v.all_clearances_certified())
         },
     );

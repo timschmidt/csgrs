@@ -165,7 +165,7 @@ fn route_audit_distinguishes_touching_copper_from_positive_spacing() {
                 width: Real::zero(),
             };
             let audit = audit_specctra_trace_rule_clearances(&traces, &[rule], policy).unwrap();
-            let pair = &audit.pairs[0];
+            let pair = &audit.pairs()[0];
             assert_eq!(pair.status, expected);
             let witness = pair.clearance_report.as_ref().unwrap();
             assert_eq!(
@@ -213,8 +213,8 @@ fn diagonal_trace_pairs_use_euclidean_spacing() {
                 width: Real::zero(),
             };
             let audit = audit_specctra_trace_rule_clearances(&traces, &[rule], policy).unwrap();
-            assert_eq!(audit.pairs[0].status, expected);
-            let evidence = audit.pairs[0].clearance_report.as_ref().unwrap();
+            assert_eq!(audit.pairs()[0].status, expected);
+            let evidence = audit.pairs()[0].clearance_report.as_ref().unwrap();
             assert!(evidence.axis_gap.is_none());
             assert_eq!(
                 evidence.centerline_intersection,
@@ -288,7 +288,7 @@ fn unresolved_copper_contact_stays_unknown_under_both_policies() {
             clearance: Real::zero(),
         };
         let audit = audit_specctra_trace_rule_clearances(&traces, &[rule], policy).unwrap();
-        let pair = &audit.pairs[0];
+        let pair = &audit.pairs()[0];
         assert_eq!(pair.status, SpecctraRouteRuleTraceClearanceStatus::Unknown);
         assert_eq!(
             pair.clearance_report
@@ -331,7 +331,7 @@ fn route_end_caps_use_both_coordinate_gaps() {
                     };
                     let audit =
                         audit_specctra_trace_rule_clearances(&traces, &[rule], policy).unwrap();
-                    let pair = &audit.pairs[0];
+                    let pair = &audit.pairs()[0];
                     assert_eq!(
                         pair.status,
                         SpecctraRouteRuleTraceClearanceStatus::NoShortViolation
@@ -515,8 +515,8 @@ fn dominated_rule_ties_do_not_hide_a_certified_maximum() {
                     policy,
                 )
                 .unwrap();
-                assert_eq!(widths.items.len(), 3);
-                for item in widths.items {
+                assert_eq!(widths.items().len(), 3);
+                for item in widths.items() {
                     assert_eq!(item.selected_rule_indices, [0, 2, 3]);
                     assert_eq!(item.effective_width, Some(Real::from(2)));
                     assert_eq!(item.effective_clearance, Some(Real::from(2)));
@@ -526,9 +526,9 @@ fn dominated_rule_ties_do_not_hide_a_certified_maximum() {
                     );
                 }
                 let report = audit_specctra_trace_rule_clearances(&traces, &rules, policy).unwrap();
-                assert_eq!(report.pairs[0].required_clearance, Some(Real::from(2)));
+                assert_eq!(report.pairs()[0].required_clearance, Some(Real::from(2)));
                 assert_eq!(
-                    report.pairs[0].status,
+                    report.pairs()[0].status,
                     SpecctraRouteRuleTraceClearanceStatus::CertifiedClear
                 );
             }
@@ -568,7 +568,7 @@ fn rational_via_and_rule_dispatch() {
             assert_eq!(report.acceptance, ViaFabricationAcceptance::Accepted);
             import_specctra_trace_record(&trace, policy).unwrap();
             let audit = audit_specctra_route_rule_widths(&[trace], &[], &rules, policy).unwrap();
-            assert_eq!(audit.items[0].effective_width, Some(Real::from(2)));
+            assert_eq!(audit.items()[0].effective_width, Some(Real::from(2)));
         });
         let counted = dispatch_trace::take_trace();
         assert_eq!(
@@ -817,5 +817,211 @@ fn rule_order_location() {
                 })
             );
         }
+    }
+}
+
+/// A proved negative diameter invalidates the audit after an unknown
+/// earlier diameter, unmatched rule sign or selected rule maximum.
+#[test]
+fn later_negative_diameter_rejects_an_incomplete_audit() {
+    use hyperpath::{
+        DimensionError, SpecctraRouteRuleAuditError as Error, SpecctraRouteRuleItemKind as Kind,
+        audit_specctra_route_rule_widths,
+    };
+    let trace = |width| SpecctraTraceRecord {
+        net: NetId(1),
+        layer: TraceLayer(0),
+        start: point(0, 0),
+        end: point(1, 0),
+        width,
+    };
+    let arc = SpecctraArcWireRecord {
+        net: NetId(2),
+        layer: TraceLayer(0),
+        width: (-1).into(),
+        arc: ExplicitCircularArc::new(
+            point(0, 0),
+            Real::one(),
+            point(1, 0),
+            point(0, 1),
+            ArcDirection::Ccw,
+            PredicatePolicy::STRICT,
+        )
+        .unwrap(),
+    };
+    let rule = |net, width| SpecctraRouteRuleRecord {
+        net,
+        layer: None,
+        width,
+        clearance: Real::one(),
+    };
+    let negative = |item_kind, item_index| Error::RouteWidth {
+        item_kind,
+        item_index,
+        error: DimensionError::Negative,
+    };
+    for policy in POLICIES {
+        let unknown = trace(hidden_positive());
+        let bad = trace((-1).into());
+        let bad_arc = std::slice::from_ref(&arc);
+        let errors = [
+            audit_specctra_trace_rule_clearances(&[unknown.clone(), bad.clone()], &[], policy)
+                .unwrap_err(),
+            audit_specctra_route_rule_widths(&[unknown], bad_arc, &[], policy).unwrap_err(),
+            audit_specctra_route_rule_widths(
+                &[bad],
+                bad_arc,
+                &[rule(Some(NetId(9)), hidden_positive())],
+                policy,
+            )
+            .unwrap_err(),
+            audit_specctra_route_rule_widths(
+                &[trace(1.into())],
+                bad_arc,
+                &[
+                    rule(None, 1.into()),
+                    rule(None, Real::one() + hidden_positive()),
+                ],
+                policy,
+            )
+            .unwrap_err(),
+        ];
+        assert_eq!(
+            errors,
+            [
+                negative(Kind::Trace, 1),
+                negative(Kind::Arc, 0),
+                negative(Kind::Trace, 0),
+                negative(Kind::Arc, 0)
+            ]
+        );
+    }
+}
+
+/// Inject allocation failure only on the calling test thread.
+#[path = "../../hypermesh/src/test_allocation.rs"]
+mod test_allocation;
+
+/// Refuse each fixed audit buffer separately, then retry the same unruled wires.
+#[test]
+fn refused_audit_storage() {
+    use hyperpath::{SpecctraRouteRuleItemAudit, audit_specctra_route_rule_widths};
+    let traces = vec![
+        SpecctraTraceRecord {
+            net: NetId(1),
+            layer: TraceLayer(0),
+            start: point(0, 0),
+            end: point(1, 0),
+            width: Real::one()
+        };
+        17
+    ];
+    use hyperpath::{
+        PcbTrace, SpecctraRouteRuleAuditError::StorageUnavailable,
+        SpecctraRouteRuleTraceClearancePairAudit,
+    };
+    use std::alloc::Layout;
+    let run = || audit_specctra_route_rule_widths(&traces, &[], &[], PredicatePolicy::STRICT);
+    let layout = Layout::array::<SpecctraRouteRuleItemAudit>(traces.len()).unwrap();
+    assert_eq!(
+        test_allocation::refuse(Some(layout), 0, run),
+        Err(StorageUnavailable {
+            elements: 17,
+            element_bytes: size_of::<SpecctraRouteRuleItemAudit>()
+        })
+    );
+    assert!(run().unwrap().has_unruled_item());
+
+    let spacing = || audit_specctra_trace_rule_clearances(&traces, &[], PredicatePolicy::STRICT);
+    for (layout, elements) in [
+        (Layout::array::<PcbTrace>(17).unwrap(), 17),
+        (
+            Layout::array::<SpecctraRouteRuleTraceClearancePairAudit>(136).unwrap(),
+            136,
+        ),
+    ] {
+        assert_eq!(
+            test_allocation::refuse(Some(layout), 0, spacing),
+            Err(StorageUnavailable {
+                elements,
+                element_bytes: layout.size() / elements
+            })
+        );
+    }
+    let report = spacing().unwrap();
+    assert!(report.widths().has_unruled_item());
+    assert!(report.has_unruled_pair());
+    assert_eq!(report.widths().items().len(), 17);
+    assert_eq!(report.pairs().len(), 136);
+    let mut pairs = report.pairs().iter();
+    for first in 0..17 {
+        for second in first + 1..17 {
+            let row = pairs.next().unwrap();
+            assert_eq!((row.first_index, row.second_index), (first, second));
+            assert_eq!(
+                row.status,
+                SpecctraRouteRuleTraceClearanceStatus::NoApplicableRule
+            );
+        }
+    }
+}
+
+/// With fewer than two wires, spacing passes vacuously. A lone unruled
+/// diameter still prevents certification of all widths.
+#[test]
+fn empty_pair_set_preserves_width_findings() {
+    let wire = SpecctraTraceRecord {
+        net: NetId(1),
+        layer: TraceLayer(0),
+        start: point(0, 0),
+        end: point(10, 0),
+        width: Real::one(),
+    };
+    for policy in POLICIES {
+        for traces in [&[][..], std::slice::from_ref(&wire)] {
+            let report = audit_specctra_trace_rule_clearances(traces, &[], policy).unwrap();
+            assert!(report.pairs().is_empty());
+            assert!(report.all_clearances_certified());
+            assert_eq!(report.widths().items().len(), traces.len());
+            assert_eq!(report.widths().all_widths_certified(), traces.is_empty());
+            assert_eq!(report.widths().has_unruled_item(), !traces.is_empty());
+        }
+    }
+}
+
+/// Verify the predicate counts for two parallel ruled traces, including
+/// width admission and lowering, under both terminal policies.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn rational_pair_dispatch() {
+    use hyperreal::dispatch_trace;
+    let traces = [0, 1].map(|n| SpecctraTraceRecord {
+        net: NetId(n),
+        layer: TraceLayer(0),
+        start: point(0, 3 * i64::from(n)),
+        end: point(10, 3 * i64::from(n)),
+        width: Real::from(n + 1),
+    });
+    let rules = [SpecctraRouteRuleRecord {
+        net: None,
+        layer: None,
+        width: Real::one(),
+        clearance: Real::zero(),
+    }];
+    for policy in POLICIES {
+        dispatch_trace::reset();
+        let report = dispatch_trace::with_recording(|| {
+            audit_specctra_trace_rule_clearances(&traces, &rules, policy)
+        })
+        .unwrap();
+        let trace = dispatch_trace::take_trace();
+        assert!(report.widths().all_widths_certified());
+        assert!(report.all_clearances_certified());
+        assert_eq!(
+            trace.operation_count("hyperlimit", "resolve_real_sign_direct"),
+            9
+        );
+        assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), 19);
+        assert_eq!(trace.correlation_summary().approximation_events, 0);
     }
 }

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,653 Rust files match explicit versions and 2,063
+At this checkpoint 1,658 Rust files match explicit versions and 2,063
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66865,8 +66865,8 @@ cached facts and dispatch obligations.
 Check optional extrema for polygonal board margins, axial and rounded rectangle gaps
 and ambiguous projections in trace-to-pad spacing. Check whether the
 new capsule bounds can also settle contact without losing short precedence.
-Review the rest of `path_primitives.rs` from Specctra through the
-generated properties. Check repeated tangent norm queries and the
+After [Specctra audit integrity](rustdoc-audit.part-6.md#specctra-audit-integrity-31-december-2026),
+review the generated properties in `path_primitives.rs` from line 259. Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check point snapshot allocation and nested polygon copies. Continue polygon, surface
 arrangement and mesh reviews. Reconcile generated solver members separately.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),

@@ -25299,3 +25299,107 @@ digest `28980b7f5ed52c3bd5e5994f258866b251db932f76d2a1140a41fb7b2402d07a`).
 - Whole-file SHA-256 `crates/hyperpath/tests/offset_domain.rs` `0f6bb41657eca6b10be7b2ac414ddd732c6335d2704317ff9bedb1fab3ea22b1`
 - Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/add_sub.rs` `0cb6ccd55ed2fe7113473c272e38479b79d64f8f0b158e935ab9803f66c121b9`
 - Whole-file SHA-256 `crates/hyperreal/tests/fallible_sums.rs` `e934292c4655e43e6fe17d99b874bfbe553b44672fa310a49986a4119d2021c9`
+
+## Specctra audit integrity (31 December 2026)
+
+Reviewed the 18 ordinary Specctra tests on lines 249–1407 of
+`crates/hyperpath/tests/path_primitives.rs` at `5eb8db3c6`, their
+five new modules and the related generated grid and audit cases.
+Matched previous whole-file hashes before reviewing changes to the
+audit, interchange and PCB tests, benchmark, performance atlas, README
+test, both fuzz drivers and changelog. Hyperpath owns record admission,
+selection, report storage and the aggregate verdicts. Applied P6, P9,
+P10 and P35–P37.
+
+### What the report certifies
+
+Two coincident unit-width wires on different nets fail minimum width
+two and clearance one. A caller could clear the two public vectors
+and change both aggregate answers from false to true. The same program
+now fails to compile at both writes. Two compile-fail examples guard
+these boundaries. A clearance report owns the original width audit.
+Callers borrow its rows and the lexicographically ordered pair slice.
+Widths and spacing remain independent. Empty input passes both checks.
+One unruled trace passes the empty pair check and fails width certification.
+Updated all readers directly and recorded the
+[migration](../MIGRATIONS.md#specctra-audit-reports-2026-12-31).
+
+The parent missed four negative diameters. An undecided trace sign
+masked a negative trace or arc, an unmatched rule with unresolved width
+masked a negative trace, and an unresolved selected maximum masked a
+negative arc. Preserve the first missing proof while checking independent
+diameter signs in source order. A proved negative identifies its own
+slice and index. Rule validation still rejects a proved negative rule
+before scanning wires. An undecided comparison against an established
+minimum remains an item finding. Both policies pass these regressions.
+
+Refusing the 3,264-byte item buffer for 17 traces aborted the parent.
+The audit now checks reservations for items, selected and deferred
+rule indices, lowered traces and pairs. Halve the even factor before
+multiplying to count unordered pairs. Boundary tests cover a representable
+result with an overflowing doubled count, count overflow and impossible
+array layout. Separate refusals of the three fixed buffers report the
+minimum element count and element size. Retry returns all 17 widths
+and all 136 pairs in order. The pair array is quadratic. These checks
+do not bound scalar allocations or overall memory use.
+
+### Replay and documentation
+
+The move retained all 356 ordinary bodies and all 465 test names
+after stripping module prefixes. Eight bodies subsequently changed.
+Checked signed hundredths, via export, wire and arc joins, per-family
+indices, rule minima, the first failed pair and centerline gaps of
+10, 4 and 6. Checked all three path segments and canonical replay.
+Only six field reads changed in the generated block. Fixture macros,
+configuration and seed bytes matched.
+
+For 0, 1, 2, 5 and 16 traces, each with 0, 1, 3, 4 and 5 rules,
+all 50 debug dumps of item rows, pair rows and dispatch traces matched
+the parent byte for byte across both policies. No approximation events.
+The two-wire single-rule test pins nine direct signs and 19 comparisons.
+The development path test executable grew from 32,194,496 to 32,223,008
+bytes and its text section from 14,393,031 to 14,407,991. No shipped
+size or throughput claim.
+
+### Checks and remaining scope
+
+Passed 878 all-feature Hyperpath tests including doctests and 465 path
+tests under each feature selection. Passed 524 tests each on Rust 1.95
+and WASI, five performance atlas tests and 16 Specctra benchmark smoke
+cases. Both fuzz drivers passed 260 fixed inputs each. Passed all-target
+Hyperpath Clippy, both fuzz target Clippy checks, the Hyperdrc all-feature
+library check, formatting and 15 inventory tests. Full workflows were waived.
+
+Checked links across 1,400 private and 602 public pages, 1,330 fields
+and 1,269 private and 1,095 public derived methods. Verified 859 expanded
+tests on 29 targets, both nightly path listings, the five module pages
+and 18 test descriptions. Regenerated and verified supplementary notes
+for 68 hidden Eq methods in the test library and two in the path test.
+Of 107,143 parsed declarations, 105,093 had literal docs, 2,047 used
+module inner docs and three included READMEs. Checked 1,303 block-local
+declarations and all 115 integration digests. Verified the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) against
+archived results. No upstream run or new finding.
+
+Whole-file records cover 159 of 160 Hyperpath Rust files. Resume the
+4,380-line path test root at the generated properties on line 259.
+
+Local evidence branch `rustdoc-specctra-20261231` at
+`df400f9b49510d190440de8021adfe333622d6be` retains
+`docs/evidence/2026-12-31-specctra` (123 files, 1,066,561 bytes,
+digest `dcb4a550b8695e04d5d53e00d7c274ae9afeef111c41a0ca6652d45edbd2d392`).
+
+- Whole-file SHA-256 `crates/hyperpath/CHANGELOG.md` `a356ef4696d70a273b16c3de2355bbeb105f32d1b89073b5f98e634c886eff4d`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/grid.rs` `10cacc2431a6a25a5630c1e340d479122d482d6d301f855a8947fb873daf1c7d`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/records.rs` `a21786aeabf44ce2c8d821f85daba68a78b7408cb4773fe34bc88cbb7c0d24c7`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/widths.rs` `942951b931ad411e67de9a85e2f61e87ffe2dfb8b28d55becf57ea71a5626779`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/spacing.rs` `1504b70bc7ac7e957d2cadb67885cd0fe919e5bc3282117bc9d5589895749a96`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/syntax.rs` `d321a6861edf3a27745e15a69965d4cce0f94d5a0894100c95f52ae5a4150418`
+- Whole-file SHA-256 `crates/hyperpath/src/specctra/rule_audit.rs` `50bd92097a5fff32eafc8d210e31ecd2ccf9c639df967fe7d1432d5fc328f5db`
+- Whole-file SHA-256 `crates/hyperpath/tests/specctra_interchange.rs` `78509a00ce801d5a7942aa7f3bb7346c62fe7b38b80fd58b53006058a4b3f0dc`
+- Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/specctra.rs` `75a923fcfe63ebc7a71d0dc0c686396a3b54ed6a56215a8a98328028c67f1fe5`
+- Whole-file SHA-256 `crates/hyperpath/examples/perf_atlas.rs` `8b65dddfd51ebccaa39a966dfac19868fecc3772b5c2b3f20c18a1c3b017a08b`
+- Whole-file SHA-256 `crates/hyperpath/tests/readme.rs` `5139c7cc192044e5f4dd1ae37f857419bd86168116337356b6ba5269aaf1da31`
+- Whole-file SHA-256 `crates/hyperpath/tests/pcb_clearance_certainty.rs` `badb71f53eae4cb75e63a0c42329743958ba380a2507a6133ed2dc74ec737d4b`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_route_rule_audit.rs` `a075ecbdeead7f731c015de8e4f12eddbc6325fbd4af4cb2bb606952263ef691`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_trace_rule_clearance.rs` `de7095d5e926fc421c1802ebc5ce0cbee71d19d618aafc343960dc9ddbb57f16`

@@ -125,11 +125,20 @@ pub struct SpecctraRouteRuleItemAudit {
     pub width_status: SpecctraRouteRuleWidthStatus,
 }
 
-/// Retained audit report for route rules applied to exact route objects.
+/// Complete width audit in source order. The aggregate verdict refers to
+/// the original input, including any unruled or unresolved items. Borrow
+/// the rows with [`Self::items`]. Reaudit after changing a wire or a rule.
+///
+/// ```compile_fail,E0616
+/// use hyperpath::SpecctraRouteRuleAudit;
+/// fn remove_findings(mut audit: SpecctraRouteRuleAudit) {
+///     audit.items.clear();
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpecctraRouteRuleAudit {
     /// Per-item audit records in trace order followed by arc order.
-    pub items: Vec<SpecctraRouteRuleItemAudit>,
+    items: Vec<SpecctraRouteRuleItemAudit>,
 }
 
 /// Pairwise exact clearance audit for two straight Specctra trace records.
@@ -147,16 +156,37 @@ pub struct SpecctraRouteRuleTraceClearancePairAudit {
     pub status: SpecctraRouteRuleTraceClearanceStatus,
 }
 
-/// Exact retained rule audit for straight Specctra trace clearance.
+/// Complete straight-trace report. Inspect [`Self::widths`] separately
+/// from [`Self::pairs`]. The aggregate decisions refer to the same input
+/// snapshot, so changing the traces or rules requires a new audit.
+///
+/// ```compile_fail,E0616
+/// use hyperpath::SpecctraRouteRuleTraceClearanceAudit;
+/// fn remove_findings(mut audit: SpecctraRouteRuleTraceClearanceAudit) {
+///     audit.pairs.clear();
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpecctraRouteRuleTraceClearanceAudit {
     /// Per-trace retained width/rule-selection audits.
-    pub item_audits: Vec<SpecctraRouteRuleItemAudit>,
+    widths: SpecctraRouteRuleAudit,
     /// Pairwise trace clearance audits in lexicographic index order.
-    pub pairs: Vec<SpecctraRouteRuleTraceClearancePairAudit>,
+    pairs: Vec<SpecctraRouteRuleTraceClearancePairAudit>,
 }
 
 impl SpecctraRouteRuleTraceClearanceAudit {
+    /// Borrow the width findings and selected minima used to check spacing.
+    /// This includes a lone trace even when there are no pairs.
+    pub fn widths(&self) -> &SpecctraRouteRuleAudit {
+        &self.widths
+    }
+
+    /// Borrow every unordered trace pair in lexicographic index order,
+    /// including exempt pairs and pairs with no applicable rule.
+    pub fn pairs(&self) -> &[SpecctraRouteRuleTraceClearancePairAudit] {
+        &self.pairs
+    }
+
     /// Check only pair spacing. A missing rule on a pair yields false.
     /// With fewer than two traces this is true even for an unruled wire.
     pub fn all_clearances_certified(&self) -> bool {
@@ -189,6 +219,12 @@ impl SpecctraRouteRuleTraceClearanceAudit {
 }
 
 impl SpecctraRouteRuleAudit {
+    /// Borrow every width result, traces first and then arcs. Each index
+    /// is relative to its own source slice.
+    pub fn items(&self) -> &[SpecctraRouteRuleItemAudit] {
+        &self.items
+    }
+
     /// Check all width thresholds. An empty report passes vacuously.
     /// This does not check spacing or centerline validity.
     pub fn all_widths_certified(&self) -> bool {
@@ -217,6 +253,15 @@ impl SpecctraRouteRuleAudit {
 /// A width below a known minimum is a finding in the report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SpecctraRouteRuleAuditError {
+    /// An entry count or its array layout exceeds the host's addressable range.
+    ReportTooLarge,
+    /// An audit buffer could not reserve space for all required entries.
+    StorageUnavailable {
+        /// Minimum entry count including already stored entries.
+        elements: usize,
+        /// Bytes per entry, excluding nested allocations.
+        element_bytes: usize,
+    },
     /// The wire diameter could not be admitted, even in the absence of rules.
     RouteWidth {
         /// Selects the trace or arc slice.
@@ -277,6 +322,41 @@ pub enum SpecctraRouteRuleAuditError {
     },
 }
 
+/// Reserve the full array for a known count. Index lists start with
+/// one entry and grow geometrically when further matches or unresolved
+/// comparisons appear. Check layout separately on allocation failure.
+fn reserve_entries<T>(
+    rows: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), SpecctraRouteRuleAuditError> {
+    let result = if rows.is_empty() {
+        rows.try_reserve_exact(additional)
+    } else {
+        rows.try_reserve(additional)
+    };
+    result.map_err(|_| match rows.len().checked_add(additional) {
+        Some(elements) if std::alloc::Layout::array::<T>(elements).is_ok() => {
+            SpecctraRouteRuleAuditError::StorageUnavailable {
+                elements,
+                element_bytes: size_of::<T>(),
+            }
+        }
+        _ => SpecctraRouteRuleAuditError::ReportTooLarge,
+    })
+}
+
+/// Count unordered pairs without overflowing the doubled count. Divide
+/// the even factor first, including the empty and singleton cases.
+fn pair_count(n: usize) -> Result<usize, SpecctraRouteRuleAuditError> {
+    let previous = n.saturating_sub(1);
+    let count = if n.is_multiple_of(2) {
+        (n / 2).checked_mul(previous)
+    } else {
+        n.checked_mul(previous / 2)
+    };
+    count.ok_or(SpecctraRouteRuleAuditError::ReportTooLarge)
+}
+
 /// Audit exact route widths against retained Specctra route-rule records.
 ///
 /// Rule scope selection is deterministic and source-retaining. A rule matches
@@ -295,6 +375,13 @@ pub enum SpecctraRouteRuleAuditError {
 /// traces followed by arcs, without constructing segments or testing
 /// connectivity. Selection scans the rules per item and retains all
 /// matching indices at the winning scope.
+///
+/// If a rule sign, selected maximum or wire sign is unresolved, check the
+/// remaining diameters for a proved negative. Otherwise keep the first
+/// missing proof. A missing comparison against a known minimum remains
+/// a width finding. Report and rule-index storage can grow with the
+/// product of wire and rule counts. A refused reservation returns
+/// [`SpecctraRouteRuleAuditError::StorageUnavailable`] without a partial audit.
 pub fn audit_specctra_route_rule_widths(
     traces: &[SpecctraTraceRecord],
     arcs: &[SpecctraArcWireRecord],
@@ -302,29 +389,73 @@ pub fn audit_specctra_route_rule_widths(
     policy: PredicatePolicy,
 ) -> Result<SpecctraRouteRuleAudit, SpecctraRouteRuleAuditError> {
     let policy = policy.certified_only();
-    validate_rules(rules, policy)?;
-    let mut items = Vec::with_capacity(traces.len() + arcs.len());
-    for (index, trace) in traces.iter().enumerate() {
-        items.push(audit_item(
-            SpecctraRouteRuleItemKind::Trace,
-            index,
-            trace.net,
-            trace.layer,
-            trace.width.clone(),
-            rules,
-            policy,
-        )?);
+    let mut pending = match validate_rules(rules, policy) {
+        Ok(()) => None,
+        Err(error @ SpecctraRouteRuleAuditError::RuleSignUnresolved { .. }) => Some(error),
+        Err(error) => return Err(error),
+    };
+    let mut items = Vec::new();
+    if pending.is_none() {
+        let count = traces
+            .len()
+            .checked_add(arcs.len())
+            .ok_or(SpecctraRouteRuleAuditError::ReportTooLarge)?;
+        reserve_entries(&mut items, count)?;
     }
-    for (index, arc) in arcs.iter().enumerate() {
-        items.push(audit_item(
-            SpecctraRouteRuleItemKind::Arc,
-            index,
-            arc.net,
-            arc.layer,
-            arc.width.clone(),
+    let wires = traces
+        .iter()
+        .enumerate()
+        .map(|(index, trace)| {
+            (
+                SpecctraRouteRuleItemKind::Trace,
+                index,
+                trace.net,
+                trace.layer,
+                &trace.width,
+            )
+        })
+        .chain(arcs.iter().enumerate().map(|(index, arc)| {
+            (
+                SpecctraRouteRuleItemKind::Arc,
+                index,
+                arc.net,
+                arc.layer,
+                &arc.width,
+            )
+        }));
+    for (item_kind, item_index, net, layer, width) in wires {
+        if let Err(error) = dimension_is_zero(width, policy) {
+            let failure = SpecctraRouteRuleAuditError::RouteWidth {
+                item_kind,
+                item_index,
+                error,
+            };
+            if error == DimensionError::Negative {
+                return Err(failure);
+            }
+            pending.get_or_insert(failure);
+        }
+        if pending.is_some() {
+            continue;
+        }
+        match audit_item(
+            item_kind,
+            item_index,
+            net,
+            layer,
+            width.clone(),
             rules,
             policy,
-        )?);
+        ) {
+            Ok(item) => items.push(item),
+            Err(error @ SpecctraRouteRuleAuditError::RuleOrderUnresolved { .. }) => {
+                pending = Some(error)
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if let Some(error) = pending {
+        return Err(error);
     }
     Ok(SpecctraRouteRuleAudit { items })
 }
@@ -338,6 +469,10 @@ pub fn audit_specctra_route_rule_widths(
 /// pairs, and retain the geometric report from [`check_trace_clearance`].
 /// Width findings do not suppress spacing checks. A successful report
 /// stores one entry per unordered pair, quadratic in the trace count.
+/// After lowering, reserve the full pair array before computing any
+/// distances. An unaddressable count or layout gives `ReportTooLarge`.
+/// Refused audit buffers give `StorageUnavailable` without publishing
+/// a prefix. These checks exclude allocations within scalar arithmetic.
 pub fn audit_specctra_trace_rule_clearances(
     traces: &[SpecctraTraceRecord],
     rules: &[SpecctraRouteRuleRecord],
@@ -345,16 +480,17 @@ pub fn audit_specctra_trace_rule_clearances(
 ) -> Result<SpecctraRouteRuleTraceClearanceAudit, SpecctraRouteRuleAuditError> {
     let policy = policy.certified_only();
     let item_report = audit_specctra_route_rule_widths(traces, &[], rules, policy)?;
-    let lowered_traces = traces
-        .iter()
-        .enumerate()
-        .map(|(index, record)| {
+    let mut lowered_traces = Vec::new();
+    reserve_entries(&mut lowered_traces, traces.len())?;
+    for (index, record) in traces.iter().enumerate() {
+        lowered_traces.push(
             import_specctra_trace_record(record, policy)
-                .map_err(|error| SpecctraRouteRuleAuditError::InvalidTrace { index, error })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+                .map_err(|error| SpecctraRouteRuleAuditError::InvalidTrace { index, error })?,
+        );
+    }
 
     let mut pairs = Vec::new();
+    reserve_entries(&mut pairs, pair_count(traces.len())?)?;
     for first_index in 0..traces.len() {
         for second_index in (first_index + 1)..traces.len() {
             let first = &item_report.items[first_index];
@@ -401,7 +537,7 @@ pub fn audit_specctra_trace_rule_clearances(
     }
 
     Ok(SpecctraRouteRuleTraceClearanceAudit {
-        item_audits: item_report.items,
+        widths: item_report,
         pairs,
     })
 }
@@ -449,7 +585,8 @@ impl SpecctraRuleField {
     }
 }
 
-/// Validate the width, retain every rule index of highest specificity, then check the strongest minimum.
+/// For an admitted diameter, retain the highest-specificity rule indices
+/// and test the strongest minimum. Both maxima need certified comparisons.
 fn audit_item(
     item_kind: SpecctraRouteRuleItemKind,
     item_index: usize,
@@ -459,11 +596,6 @@ fn audit_item(
     rules: &[SpecctraRouteRuleRecord],
     policy: PredicatePolicy,
 ) -> Result<SpecctraRouteRuleItemAudit, SpecctraRouteRuleAuditError> {
-    dimension_is_zero(&width, policy).map_err(|error| SpecctraRouteRuleAuditError::RouteWidth {
-        item_kind,
-        item_index,
-        error,
-    })?;
     let Some(selected_scope) = rules
         .iter()
         .filter_map(|rule| matching_scope(rule, net, layer))
@@ -490,13 +622,16 @@ fn audit_item(
     let (index, _) = selected
         .next()
         .expect("selected scope implies at least one rule");
-    let mut selected_rule_indices = vec![index];
+    let mut selected_rule_indices = Vec::new();
+    reserve_entries(&mut selected_rule_indices, 1)?;
+    selected_rule_indices.push(index);
     let mut clearance = RuleMaximum::new(rules, SpecctraRuleField::Clearance, index);
     let mut minimum_width = RuleMaximum::new(rules, SpecctraRuleField::Width, index);
     for (rule_index, _) in selected {
+        reserve_entries(&mut selected_rule_indices, 1)?;
         selected_rule_indices.push(rule_index);
-        clearance.include(rule_index, policy);
-        minimum_width.include(rule_index, policy);
+        clearance.include(rule_index, policy)?;
+        minimum_width.include(rule_index, policy)?;
     }
     let effective_clearance = Some(clearance.finish(policy)?);
     let effective_width = minimum_width.finish(policy)?;
@@ -579,15 +714,23 @@ impl<'a> RuleMaximum<'a> {
 
     /// Preserve source order on equality. A stronger rule can settle the
     /// maximum without ordering two weaker ones.
-    fn include(&mut self, candidate: usize, policy: PredicatePolicy) {
+    fn include(
+        &mut self,
+        candidate: usize,
+        policy: PredicatePolicy,
+    ) -> Result<(), SpecctraRouteRuleAuditError> {
         match self.compare(candidate, policy) {
             PredicateOutcome::Decided {
                 value: Ordering::Less,
                 ..
             } => self.leader = candidate,
             PredicateOutcome::Decided { .. } => {}
-            PredicateOutcome::Unknown { .. } => self.deferred.push(candidate),
+            PredicateOutcome::Unknown { .. } => {
+                reserve_entries(&mut self.deferred, 1)?;
+                self.deferred.push(candidate);
+            }
         }
+        Ok(())
     }
 
     /// Publish only after covering all deferred bounds. Each candidate
@@ -628,4 +771,21 @@ fn unruled_pair(
         clearance_report: None,
         status: SpecctraRouteRuleTraceClearanceStatus::NoApplicableRule,
     }
+}
+
+/// Exercise count and layout limits without constructing a quadratic report.
+#[cfg(test)]
+#[test]
+fn audit_array_boundaries() {
+    use SpecctraRouteRuleAuditError::ReportTooLarge;
+    for (n, pairs) in [(0, 0), (1, 0), (4, 6), (5, 10)] {
+        assert_eq!(pair_count(n), Ok(pairs));
+    }
+    let n = 1usize << (usize::BITS / 2);
+    assert_eq!(pair_count(n + 1), Ok((n / 2) * (n + 1)));
+    assert_eq!(pair_count(usize::MAX), Err(ReportTooLarge));
+    assert_eq!(
+        reserve_entries::<usize>(&mut Vec::new(), usize::MAX),
+        Err(ReportTooLarge)
+    );
 }

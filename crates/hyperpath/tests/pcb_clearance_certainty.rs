@@ -466,7 +466,7 @@ fn specctra_width_distinguishes_uncertainty_from_an_invalid_rule() {
         };
         let report = audit(&rule).unwrap();
         assert_eq!(
-            report.items[0].width_status,
+            report.items()[0].width_status,
             SpecctraRouteRuleWidthStatus::Unknown {
                 needed: hyperlimit::RefinementNeed::RealRefinement,
                 stage: hyperlimit::Escalation::Undecided

@@ -2,6 +2,11 @@
 
 ## [0.3.0] - Unreleased
 
+[Specctra audits](../../docs/MIGRATIONS.md#specctra-audit-reports-2026-12-31)
+expose read-only width and spacing findings. They report a proved negative
+diameter even after an unresolved input and return typed errors for
+unaddressable or refused audit buffers.
+
 Route length and nonuniform extension sums now balance long expressions.
 This prevents stack overflow when releasing long radical walks. The
 grouping can affect bounded proofs. A later negative height can reject

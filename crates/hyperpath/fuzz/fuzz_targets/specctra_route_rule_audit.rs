@@ -51,9 +51,9 @@ fuzz_target!(|data: &[u8]| {
         PredicatePolicy::STRICT,
     )
     .unwrap();
-    assert_eq!(report.items.len(), 1);
+    assert_eq!(report.items().len(), 1);
     assert_eq!(
-        report.items[0].width_status,
+        report.items()[0].width_status,
         if trace_width >= rule_width {
             SpecctraRouteRuleWidthStatus::Certified
         } else {

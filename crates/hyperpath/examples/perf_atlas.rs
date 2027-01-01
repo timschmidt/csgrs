@@ -1769,20 +1769,21 @@ fn checked_rule_pairs(
     report: hyperpath::SpecctraRouteRuleTraceClearanceAudit,
     count: usize,
 ) -> Checked<hyperpath::SpecctraRouteRuleTraceClearanceAudit> {
-    if report.item_audits.len() != count
-        || report.pairs.len() != count * count.saturating_sub(1) / 2
+    if report.widths().items().len() != count
+        || report.pairs().len() != count * count.saturating_sub(1) / 2
     {
         return Err("incomplete rule audit".into());
     }
     if let Some(item) = report
-        .item_audits
+        .widths()
+        .items()
         .iter()
         .find(|item| item.width_status != hyperpath::SpecctraRouteRuleWidthStatus::Certified)
     {
         return Err(format!("width rule: {:?}", item.width_status));
     }
     if let Some(pair) = report
-        .pairs
+        .pairs()
         .iter()
         .find(|pair| pair.clearance_report.as_ref().is_none_or(undecided))
     {
@@ -1953,7 +1954,7 @@ fn traces(atlas: &mut Atlas) {
                     .and_then(|report| checked_rule_pairs(report, traces.len())),
                 |r| {
                     r.as_ref().ok().map(|r| Shape {
-                        nodes: r.pairs.len() as u64,
+                        nodes: r.pairs().len() as u64,
                         ..Shape::default()
                     })
                 },
@@ -2039,17 +2040,17 @@ mod tests {
             checked_rule_pairs(audit, 2)
         };
         assert_eq!(
-            run(1, &rule).unwrap().pairs[0].status,
+            run(1, &rule).unwrap().pairs()[0].status,
             Status::NotApplicable
         );
         assert_eq!(
-            run(0, &rule).unwrap().pairs[0].status,
+            run(0, &rule).unwrap().pairs()[0].status,
             Status::CertifiedClear
         );
         let mut stricter = rule;
         stricter.clearance = ratio(7, 10);
         assert_eq!(
-            run(0, &stricter).unwrap().pairs[0].status,
+            run(0, &stricter).unwrap().pairs()[0].status,
             Status::ClearanceViolation
         );
         stricter.clearance = sqrt2() - ratio(4, 5) + hidden_positive();

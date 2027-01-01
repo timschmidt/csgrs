@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Specctra audit reports (2026-12-31)
+
+Read width rows with `audit.items()`. For a straight-trace clearance audit,
+replace `report.item_audits` with `report.widths().items()` and `report.pairs`
+with `report.pairs()`. These slices borrow the complete findings. Rerun the
+audit after editing the inputs. Check both `report.widths().all_widths_certified()`
+and `report.all_clearances_certified()` when both constraints matter. A lone
+unruled wire has no pairs and still lacks a width certificate.
+
+Handle `SpecctraRouteRuleAuditError::ReportTooLarge` for unaddressable
+counts or layouts and `StorageUnavailable { elements, element_bytes }`
+for a refused reservation. Neither error returns a partial report.
+A proved negative wire diameter now takes precedence over an earlier
+unresolved rule sign, selected maximum or wire sign.
+
 ## Hyperpath area replay (2026-12-31)
 
 Match `RectangularRestMaterialError::AreaCertificationFailed { cutter_index, report }`.

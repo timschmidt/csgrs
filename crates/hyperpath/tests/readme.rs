@@ -96,7 +96,7 @@ fn route_example_separates_records_geometry_and_spacing() {
 
         let audit = audit_specctra_trace_rule_clearances(&wires, &rules, policy).unwrap();
         let pair = audit
-            .pairs
+            .pairs()
             .iter()
             .find(|pair| (pair.first_index, pair.second_index) == (0, 4))
             .unwrap();
