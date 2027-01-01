@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,962 Rust files match explicit versions and 1,799
+At this checkpoint 1,965 Rust files match explicit versions and 1,798
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66974,9 +66974,11 @@ selected image tests. The [determinant review](rustdoc-audit.part-6.md#local-det
 covers matrix cancellation, modular exclusion and bracket signs.
 The [root count review](rustdoc-audit.part-6.md#selected-fiber-count-cancellation-1-january-2027)
 covers cancelled counts, batched endpoint evidence and the local
-arithmetic and isolation tests. Review the remaining local field,
-isolation, deflation and rational reduction code. Check cancellation
-during long modular exclusion attempts.
+arithmetic and isolation tests. The [isolation review](rustdoc-audit.part-6.md#selected-fiber-isolation-and-storage-1-january-2027)
+covers local arithmetic, checked storage, refinement, diagonal deflation
+and rational reduction. Continue with algebraic square roots, tensor
+images and integer interpolation. Check cancellation during long
+modular exclusion attempts.
 Continue with the remaining sketch module, smoke tests, storage harness
 and certification driver.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)

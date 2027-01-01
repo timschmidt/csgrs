@@ -1,19 +1,22 @@
 //! Exact arithmetic and polynomial fibers over one selected algebraic root.
 //!
-//! A bivariate subresultant becomes a univariate fiber polynomial after one
-//! parameter is fixed to an algebraic root α. Write K for the exact base
-//! coefficient field. The specialized coefficients live in K(α), subject to
-//! the available certified decisions on the base scalars. This module represents those
-//! coefficients as reduced rational functions of the retained parameter and
-//! runs an ordinary Sturm sequence in the fiber parameter. The construction
-//! counts distinct roots, including roots of even multiplicity, without
-//! sampling either algebraic value.
+//! Fixing one coordinate at a selected root α turns a bivariate equation
+//! into a univariate polynomial over K(α), where K is the exact coefficient
+//! field. Arithmetic retains the selection even if the defining polynomial
+//! has other factors. Certified decisions on the base scalars are required.
+//!
+//! A proper base isolator owns (lower, upper]. Fiber isolation searches
+//! a closed interval. It returns distinct roots, including repeated ones,
+//! using Bernstein subdivision and, when necessary, a local Sturm chain.
+//! Diagonal deflation and rational reduction preserve the same selected
+//! base without projecting through every conjugate.
 
 use std::{cmp::Ordering, collections::TryReserveError};
 
 mod count;
 mod field;
 mod image;
+mod isolation;
 mod polynomial_matrix;
 mod projection;
 mod refinement;
@@ -143,12 +146,14 @@ pub enum AlgebraicFiberDiagonalDeflationStatus {
 /// Exact residual after removing a known correlated diagonal fiber root.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicFiberDiagonalDeflationReport {
-    /// Final construction status.
+    /// Whether a residual was exported or the specialization or division stopped.
     pub status: AlgebraicFiberDiagonalDeflationStatus,
-    /// Exact multiplicity removed from the selected fiber.
+    /// Factors removed. Zero for a nonroot, a vanishing fiber or an
+    /// interrupted computation.
     pub multiplicity: usize,
     /// Fiber polynomial reduced modulo the retained root's defining
-    /// polynomial after maximal diagonal deflation.
+    /// polynomial after maximal diagonal deflation. Both `Deflated` and
+    /// `NotARoot` return a residual in the original axis order.
     pub reduced_polynomial: Option<BivariatePolynomial>,
     /// Weakest predicate certainty consumed by the local-field zero tests.
     pub certainty: Certainty,
@@ -160,13 +165,15 @@ pub enum AlgebraicFiberRationalReductionStatus {
     /// The quotient is independent of the fiber parameter and was retained as
     /// one exact rational function of the algebraic base parameter.
     ReducedToRetainedField,
-    /// The selected fiber parameter remains essential after exact reduction.
+    /// The numerator residue is not a scalar multiple of the denominator
+    /// residue in the full quotient. A particular branch may still simplify.
     FiberDependent,
     /// Every coefficient of the specialized fiber equation vanishes.
     IdenticallyZeroFiber,
     /// The specialized fiber equation is a nonzero constant and has no root.
     ConstantNonzeroFiber,
-    /// The rational denominator vanishes throughout the fiber quotient ring.
+    /// The denominator residue is zero modulo the full specialized
+    /// equation, including multiplicities.
     ZeroDenominator,
     /// The retained algebraic-root representation is invalid.
     InvalidEvidence,
@@ -185,9 +192,11 @@ pub enum AlgebraicFiberRationalReductionStatus {
 /// When `status == ReducedToRetainedField`, the represented value is
 /// `numerator_coefficients(alpha) / denominator_coefficients(alpha)`. Both
 /// polynomials are reduced modulo the defining polynomial of `alpha`.
+/// Every other status leaves both rows empty. The original denominator
+/// must still be checked at the intended fiber root.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicFiberRationalReductionReport {
-    /// Final reduction status.
+    /// Whether the residues determine a constant quotient on the selected fiber.
     pub status: AlgebraicFiberRationalReductionStatus,
     /// Numerator in ascending powers of the retained algebraic parameter.
     pub numerator_coefficients: Vec<Real>,
@@ -212,7 +221,8 @@ pub enum AlgebraicFiberRootIsolationStatus {
     InvalidInterval,
     /// Exact `Real` coefficients or endpoints could not be consumed.
     UnsupportedCoefficient,
-    /// Root separation exceeded the caller's subdivision budget.
+    /// Separation, exclusion of a deflated point or requested refinement
+    /// requires another bisection beyond the configured depth.
     DepthLimit,
     /// Exact local-field arithmetic or a predicate did not complete.
     Undecided,
@@ -225,9 +235,12 @@ pub enum AlgebraicFiberRootIsolationStatus {
 /// Bounded subdivision controls for selected-fiber root isolation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AlgebraicFiberRootIsolationConfig {
-    /// Maximum dyadic subdivision depth used to separate distinct roots.
+    /// Maximum depth per partition, including refinement. A restart
+    /// after exact deflation begins new partitions at depth zero.
+    /// Use an enclosing work budget to limit total bisections.
     pub max_subdivision_depth: usize,
-    /// Additional dyadic refinements applied after an interval owns one root.
+    /// Additional bisections requested after separation. Exact points stop
+    /// early. Excluding an adjacent deflated point may require more cuts.
     pub refinement_steps: usize,
 }
 
@@ -244,15 +257,21 @@ impl Default for AlgebraicFiberRootIsolationConfig {
 /// Exact selected-fiber root isolators and construction evidence.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicFiberRootIsolationReport {
-    /// Final isolation status.
+    /// Distinguish a complete finite answer, a vanishing fiber and a failed search.
     pub status: AlgebraicFiberRootIsolationStatus,
-    /// Ordered singleton intervals, including exact rational witnesses.
+    /// Ordered isolators, each owning one distinct root. A represented
+    /// point has equal bounds and an exact witness. Only `Isolated`
+    /// supplies intervals.
     pub intervals: Vec<IsolatedRootInterval>,
     /// Length of the last local-field Sturm sequence built.
     pub sturm_sequence_length: usize,
-    /// Dyadic subdivisions performed across all restarts.
+    /// Fiber bisections reported by the Bernstein pass plus Sturm cuts
+    /// across deflation restarts in this attempt. An arithmetic error
+    /// inside Bernstein may return before its progress is available.
     pub subdivision_steps: usize,
-    /// Exact bisections used while signing retained-field coefficients.
+    /// Retained-root bisections committed to this field, cumulative for
+    /// a reusable refiner. The enclosing work receipt also counts attempts
+    /// whose updated root could not be committed.
     pub retained_refinement_steps: usize,
     /// Weakest predicate certainty consumed by visible decisions.
     pub certainty: Certainty,
@@ -260,17 +279,22 @@ pub struct AlgebraicFiberRootIsolationReport {
     pub message: Option<&'static str>,
 }
 
-/// Isolate every distinct root in one selected algebraic fiber interval.
+/// Isolate every distinct root in the closed fiber range with strictly
+/// ordered bounds. The retained coordinate must select one real root.
 ///
 /// The fiber is specialized once in `K(α)`. Exact Bernstein subdivision
-/// isolates simple roots without local-field division; rational roots
+/// isolates simple roots without local-field division. Exact roots
 /// encountered at endpoints or subdivision points are deflated exactly and
 /// retained as represented witnesses. A local-field Sturm sequence is reserved
 /// for inseparable or repeated roots that do not reach a unit Bernstein
 /// variation. After deflation, retain each exact cut between its original
 /// neighbors. Left-first traversal emits intervals in parameter order without
 /// a separate scalar sort. No primitive element or floating approximation is constructed.
-#[allow(clippy::too_many_arguments)]
+///
+/// Failure discards partial intervals. `StorageUnavailable` covers checked
+/// coefficient rows, partitions, the search stack and output slots. Scalar
+/// payloads can allocate independently. A denied enclosing work request
+/// or cancellation gives `BudgetExhausted` even during final export.
 pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -280,469 +304,18 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
     config: AlgebraicFiberRootIsolationConfig,
     policy: PredicatePolicy,
 ) -> AlgebraicFiberRootIsolationReport {
-    let error_report = |status, certainty, message| AlgebraicFiberRootIsolationReport {
-        status,
-        intervals: Vec::new(),
-        sturm_sequence_length: 0,
-        subdivision_steps: 0,
-        retained_refinement_steps: 0,
-        certainty,
-        message: Some(message),
-    };
     let mut field = match LocalAlgebraicField::new(retained_root, policy) {
         Ok(field) => field,
         Err(error) => return fiber_root_isolation_error_report(error, Certainty::Exact),
     };
-    match field.compare(fiber_lower, fiber_upper) {
-        Ok(Ordering::Less) => {}
-        Ok(Ordering::Equal | Ordering::Greater) => {
-            return error_report(
-                AlgebraicFiberRootIsolationStatus::InvalidInterval,
-                field.certainty,
-                "fiber root isolation requires lower < upper",
-            );
-        }
-        Err(error) => {
-            return fiber_root_isolation_error_report_with_progress(error, 0, 0, &field);
-        }
-    }
-    let mut fiber = match local_fiber_polynomial(polynomial, retained_parameter, &mut field) {
-        Ok(fiber) => fiber,
-        Err(error) => {
-            return fiber_root_isolation_error_report_with_progress(error, 0, 0, &field);
-        }
-    };
-    if match local_polynomial_is_zero(&fiber, &mut field) {
-        Ok(is_zero) => is_zero,
-        Err(error) => {
-            return fiber_root_isolation_error_report_with_progress(error, 0, 0, &field);
-        }
-    } {
-        return AlgebraicFiberRootIsolationReport {
-            status: AlgebraicFiberRootIsolationStatus::IdenticallyZeroFiber,
-            intervals: Vec::new(),
-            sturm_sequence_length: 0,
-            subdivision_steps: 0,
-            retained_refinement_steps: field.refinement_steps,
-            certainty: field.certainty,
-            message: Some("every specialized fiber coefficient vanishes at the retained root"),
-        };
-    }
-
-    let bernstein_subdivision_steps = match isolate_local_polynomial_roots_bernstein(
-        fiber.clone(),
+    isolation::isolate(
+        polynomial,
+        retained_parameter,
+        &mut field,
         fiber_lower,
         fiber_upper,
         config,
-        &mut field,
-    ) {
-        Ok((Some(intervals), subdivision_steps)) => {
-            return AlgebraicFiberRootIsolationReport {
-                status: if intervals.is_empty() {
-                    AlgebraicFiberRootIsolationStatus::NoRoots
-                } else {
-                    AlgebraicFiberRootIsolationStatus::Isolated
-                },
-                intervals,
-                sturm_sequence_length: 0,
-                subdivision_steps,
-                retained_refinement_steps: field.refinement_steps,
-                certainty: field.certainty,
-                message: None,
-            };
-        }
-        Ok((None, subdivision_steps)) => subdivision_steps,
-        Err(LocalFieldError::Undecided) => 0,
-        Err(error) => {
-            return fiber_root_isolation_error_report_with_progress(error, 0, 0, &field);
-        }
-    };
-
-    let mut boundaries = Vec::new();
-    for endpoint in [fiber_lower, fiber_upper] {
-        match deflate_local_polynomial_at_point(fiber, endpoint, &mut field) {
-            Ok((deflated, had_root)) => {
-                fiber = deflated;
-                boundaries.push(Boundary {
-                    value: endpoint.clone(),
-                    exact_root: had_root,
-                });
-            }
-            Err(error) => {
-                return fiber_root_isolation_error_report_with_progress(
-                    error,
-                    0,
-                    bernstein_subdivision_steps,
-                    &field,
-                );
-            }
-        }
-    }
-
-    /// One dyadic subinterval of the deflated fiber and its cached endpoint counts.
-    #[derive(Clone)]
-    struct IsolationNode {
-        /// Left boundary for subdivision.
-        lower: Real,
-        /// Right boundary for subdivision.
-        upper: Real,
-        /// Signed variations at the left boundary.
-        lower_variations: usize,
-        /// Signed variations at the right boundary.
-        upper_variations: usize,
-        /// Bisections from this partition's starting interval.
-        depth: usize,
-    }
-
-    let mut subdivision_steps = bernstein_subdivision_steps;
-    let mut sturm_sequence_length = 0_usize;
-    let mut intervals = Vec::new();
-    loop {
-        intervals.clear();
-        if fiber.len() == 1 {
-            intervals.extend(
-                boundaries
-                    .iter()
-                    .filter(|b| b.exact_root)
-                    .map(|b| exact_interval(&b.value)),
-            );
-            break;
-        }
-        // The Sturm sequence retains the unchanged source as its first row.
-        // Move the carrier into that row; only a rational-root restart needs
-        // to clone it back out for destructive synthetic deflation.
-        let sequence = match local_sturm_sequence(std::mem::take(&mut fiber), &mut field) {
-            Ok(sequence) => sequence,
-            Err(error) => {
-                return fiber_root_isolation_error_report_with_progress(
-                    error,
-                    sturm_sequence_length,
-                    subdivision_steps,
-                    &field,
-                );
-            }
-        };
-        sturm_sequence_length = sequence.len();
-        let boundary_variations = |parameter: &Real, field: &mut LocalAlgebraicField| {
-            match local_sturm_boundary_variations(&sequence, parameter, field) {
-                Ok(Some(variations)) => Ok(variations),
-                Ok(None) => Err(LocalFieldError::Undecided),
-                Err(error) => Err(error),
-            }
-        };
-        let boundary_variation_values = match boundaries
-            .iter()
-            .map(|boundary| boundary_variations(&boundary.value, &mut field))
-            .collect::<Result<Vec<_>, _>>()
-        {
-            Ok(variations) => variations,
-            Err(error) => {
-                return fiber_root_isolation_error_report_with_progress(
-                    error,
-                    sturm_sequence_length,
-                    subdivision_steps,
-                    &field,
-                );
-            }
-        };
-        let mut stack = boundaries
-            .windows(2)
-            .zip(boundary_variation_values.windows(2))
-            .rev()
-            .map(|(bounds, variations)| IsolationNode {
-                lower: bounds[0].value.clone(),
-                upper: bounds[1].value.clone(),
-                lower_variations: variations[0],
-                upper_variations: variations[1],
-                depth: 0,
-            })
-            .collect::<Vec<_>>();
-        let mut rational_root = None;
-        // Pop each depth-zero partition before its descendants. Both
-        // children finish before the next partition, even on empty ranges.
-        let mut next_boundary = 0;
-        while let Some(mut node) = stack.pop() {
-            if node.depth == 0 {
-                if boundaries[next_boundary].exact_root {
-                    intervals.push(exact_interval(&node.lower));
-                }
-                next_boundary += 1;
-            }
-            let count = match node.lower_variations.checked_sub(node.upper_variations) {
-                Some(count) => count,
-                None => {
-                    return fiber_root_isolation_error_report_with_progress(
-                        LocalFieldError::Undecided,
-                        sturm_sequence_length,
-                        subdivision_steps,
-                        &field,
-                    );
-                }
-            };
-            if count == 0 {
-                continue;
-            }
-            let target_refinements = if count == 1 {
-                config.refinement_steps
-            } else {
-                0
-            };
-            let mut retained_count = count;
-            let mut refinement_steps = 0_usize;
-            while count == 1
-                && (refinement_steps < target_refinements
-                    || (boundaries[next_boundary - 1].exact_root
-                        && node.lower == boundaries[next_boundary - 1].value)
-                    || (boundaries[next_boundary].exact_root
-                        && node.upper == boundaries[next_boundary].value))
-            {
-                // Deflation removed represented roots from this Sturm
-                // sequence, but the returned isolator belongs to the original
-                // fiber. Its boundaries must exclude those removed roots too.
-                if node.depth >= config.max_subdivision_depth {
-                    return AlgebraicFiberRootIsolationReport {
-                        status: AlgebraicFiberRootIsolationStatus::DepthLimit,
-                        intervals: Vec::new(),
-                        sturm_sequence_length,
-                        subdivision_steps,
-                        retained_refinement_steps: field.refinement_steps,
-                        certainty: field.certainty,
-                        message: Some("selected fiber root refinement exceeded its depth limit"),
-                    };
-                }
-                if crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1)
-                    .is_err()
-                {
-                    return fiber_root_isolation_error_report_with_progress(
-                        LocalFieldError::BudgetExhausted,
-                        sturm_sequence_length,
-                        subdivision_steps,
-                        &field,
-                    );
-                }
-                let midpoint = match (&node.lower + &node.upper) / Real::from(2_u8) {
-                    Ok(midpoint) => midpoint,
-                    Err(_) => {
-                        return fiber_root_isolation_error_report_with_progress(
-                            LocalFieldError::Undecided,
-                            sturm_sequence_length,
-                            subdivision_steps,
-                            &field,
-                        );
-                    }
-                };
-                subdivision_steps = subdivision_steps.saturating_add(1);
-                let midpoint_sign =
-                    match local_polynomial_sign_at(&sequence[0], &midpoint, &mut field) {
-                        Ok(sign) => sign,
-                        Err(error) => {
-                            return fiber_root_isolation_error_report_with_progress(
-                                error,
-                                sturm_sequence_length,
-                                subdivision_steps,
-                                &field,
-                            );
-                        }
-                    };
-                if midpoint_sign == Ordering::Equal {
-                    rational_root = Some(midpoint);
-                    break;
-                }
-                let midpoint_variations = match boundary_variations(&midpoint, &mut field) {
-                    Ok(variations) => variations,
-                    Err(error) => {
-                        return fiber_root_isolation_error_report_with_progress(
-                            error,
-                            sturm_sequence_length,
-                            subdivision_steps,
-                            &field,
-                        );
-                    }
-                };
-                let left_count = match node.lower_variations.checked_sub(midpoint_variations) {
-                    Some(count) => count,
-                    None => {
-                        return fiber_root_isolation_error_report_with_progress(
-                            LocalFieldError::Undecided,
-                            sturm_sequence_length,
-                            subdivision_steps,
-                            &field,
-                        );
-                    }
-                };
-                let right_count = match midpoint_variations.checked_sub(node.upper_variations) {
-                    Some(count) => count,
-                    None => {
-                        return fiber_root_isolation_error_report_with_progress(
-                            LocalFieldError::Undecided,
-                            sturm_sequence_length,
-                            subdivision_steps,
-                            &field,
-                        );
-                    }
-                };
-                if left_count == retained_count && right_count == 0 {
-                    node.upper = midpoint;
-                    node.upper_variations = midpoint_variations;
-                } else if right_count == retained_count && left_count == 0 {
-                    node.lower = midpoint;
-                    node.lower_variations = midpoint_variations;
-                } else {
-                    return fiber_root_isolation_error_report_with_progress(
-                        LocalFieldError::Undecided,
-                        sturm_sequence_length,
-                        subdivision_steps,
-                        &field,
-                    );
-                }
-                node.depth += 1;
-                refinement_steps += 1;
-                retained_count = left_count.max(right_count);
-            }
-            if rational_root.is_some() {
-                break;
-            }
-            if retained_count == 1 {
-                intervals.push(IsolatedRootInterval {
-                    lower: node.lower,
-                    upper: node.upper,
-                    exact_root: None,
-                    distinct_root_count: 1,
-                });
-                continue;
-            }
-            if node.depth >= config.max_subdivision_depth {
-                return AlgebraicFiberRootIsolationReport {
-                    status: AlgebraicFiberRootIsolationStatus::DepthLimit,
-                    intervals: Vec::new(),
-                    sturm_sequence_length,
-                    subdivision_steps,
-                    retained_refinement_steps: field.refinement_steps,
-                    certainty: field.certainty,
-                    message: Some("selected fiber root separation exceeded its depth limit"),
-                };
-            }
-            if crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1).is_err()
-            {
-                return fiber_root_isolation_error_report_with_progress(
-                    LocalFieldError::BudgetExhausted,
-                    sturm_sequence_length,
-                    subdivision_steps,
-                    &field,
-                );
-            }
-            let midpoint = match (&node.lower + &node.upper) / Real::from(2_u8) {
-                Ok(midpoint) => midpoint,
-                Err(_) => {
-                    return fiber_root_isolation_error_report_with_progress(
-                        LocalFieldError::Undecided,
-                        sturm_sequence_length,
-                        subdivision_steps,
-                        &field,
-                    );
-                }
-            };
-            subdivision_steps = subdivision_steps.saturating_add(1);
-            let midpoint_sign = match local_polynomial_sign_at(&sequence[0], &midpoint, &mut field)
-            {
-                Ok(sign) => sign,
-                Err(error) => {
-                    return fiber_root_isolation_error_report_with_progress(
-                        error,
-                        sturm_sequence_length,
-                        subdivision_steps,
-                        &field,
-                    );
-                }
-            };
-            if midpoint_sign == Ordering::Equal {
-                rational_root = Some(midpoint);
-                break;
-            }
-            let midpoint_variations = match boundary_variations(&midpoint, &mut field) {
-                Ok(variations) => variations,
-                Err(error) => {
-                    return fiber_root_isolation_error_report_with_progress(
-                        error,
-                        sturm_sequence_length,
-                        subdivision_steps,
-                        &field,
-                    );
-                }
-            };
-            let next_depth = node.depth + 1;
-            if midpoint_variations > node.upper_variations {
-                stack.push(IsolationNode {
-                    lower: midpoint.clone(),
-                    upper: node.upper,
-                    lower_variations: midpoint_variations,
-                    upper_variations: node.upper_variations,
-                    depth: next_depth,
-                });
-            }
-            if node.lower_variations > midpoint_variations {
-                stack.push(IsolationNode {
-                    lower: node.lower,
-                    upper: midpoint,
-                    lower_variations: node.lower_variations,
-                    upper_variations: midpoint_variations,
-                    depth: next_depth,
-                });
-            }
-        }
-
-        let Some(root) = rational_root else {
-            if let Some(last) = boundaries.last().filter(|b| b.exact_root) {
-                intervals.push(exact_interval(&last.value));
-            }
-            break;
-        };
-        // The sequence remains borrowed throughout subdivision, so defer this
-        // source clone until the rare restart that actually consumes it.
-        let source_fiber = sequence[0].clone();
-        match deflate_local_polynomial_at_point(source_fiber, &root, &mut field) {
-            Ok((deflated, true)) => fiber = deflated,
-            Ok((_, false)) => {
-                return fiber_root_isolation_error_report_with_progress(
-                    LocalFieldError::Undecided,
-                    sturm_sequence_length,
-                    subdivision_steps,
-                    &field,
-                );
-            }
-            Err(error) => {
-                return fiber_root_isolation_error_report_with_progress(
-                    error,
-                    sturm_sequence_length,
-                    subdivision_steps,
-                    &field,
-                );
-            }
-        }
-        // Every bisection point lies strictly inside its partition.
-        // Deflation removes all copies. Its position and uniqueness are
-        // therefore known even for symbolically represented endpoints.
-        boundaries.insert(
-            next_boundary,
-            Boundary {
-                value: root,
-                exact_root: true,
-            },
-        );
-    }
-    AlgebraicFiberRootIsolationReport {
-        status: if intervals.is_empty() {
-            AlgebraicFiberRootIsolationStatus::NoRoots
-        } else {
-            AlgebraicFiberRootIsolationStatus::Isolated
-        },
-        intervals,
-        sturm_sequence_length,
-        subdivision_steps,
-        retained_refinement_steps: field.refinement_steps,
-        certainty: field.certainty,
-        message: None,
-    }
+    )
 }
 
 /// The ordered-field operations of one selected local algebraic field.
@@ -886,9 +459,9 @@ impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> 
 ///
 /// The polynomial is read as univariate in one root with coefficients in the
 /// local field of the other, choosing the lower-degree root as that field.
-/// The division-free Sturm-Tarski chain of the other root's own equation then
-/// signs it on that root's isolating interval, including an exact zero,
-/// without building a global tensor image. `None` leaves the decision to the
+/// Given the caller's replayed selections, first try an exact point,
+/// norm proof or Bernstein separation. An inconclusive attempt leaves
+/// the other root's equation for a division-free Sturm–Tarski query. `None` leaves the decision to the
 /// caller's other proofs. A denied work scope or refused proof storage
 /// must reach the caller before it tries a global tensor image.
 pub(crate) fn dense_sign_at_two_selected_roots(
@@ -1114,8 +687,7 @@ fn predicate_vanishes_at_isolated_root(
         row.push(coefficient);
         lifted.push(LocalFieldElement::from_polynomial(row, field)?);
     }
-    let mut candidate = reserved_row(predicate.len())?;
-    candidate.extend_from_slice(predicate);
+    let candidate = copy_local_polynomial(predicate)?;
     let divisor = local_polynomial_greatest_common_divisor(lifted, candidate, field)?;
     if divisor.len() <= 1 {
         return Ok(false);
@@ -1207,45 +779,46 @@ fn predicate_sign_by_isolation(
     Err(LocalFieldError::Undecided)
 }
 
-/// Isolate a local-field polynomial by exact Bernstein subdivision.
-///
-/// `None` is a deliberate request to use the division-based Sturm fallback:
-/// it occurs only when a basis-change index cannot be represented exactly,
-/// the bounded accelerator cannot certify the range order or signed partition,
-/// or its subdivision depth is insufficient. A repeated root in the open
-/// interior of every tested segment requires Sturm counting. A represented
-/// endpoint or midpoint root can be deflated directly.
+/// Try exact Bernstein subdivision on a checked copy. A repeated
+/// interior root can prevent unit variation even in a very narrow cell.
+/// Preserve the reported bisections on success, fallback or denial.
+/// Only an unresolved arithmetic decision or an inconclusive accelerator
+/// may request Sturm via `None`. A refused row or work request stops both.
 fn isolate_local_polynomial_roots_bernstein(
-    polynomial: Vec<LocalFieldElement>,
+    polynomial: &[LocalFieldElement],
     fiber_lower: &Real,
     fiber_upper: &Real,
     config: AlgebraicFiberRootIsolationConfig,
     field: &mut LocalAlgebraicField,
-) -> Result<(Option<Vec<IsolatedRootInterval>>, usize), LocalFieldError> {
+    subdivisions: &mut usize,
+) -> Result<Option<Vec<IsolatedRootInterval>>, LocalFieldError> {
     let mut context = LocalFieldContext { field };
-    let report = isolate_ordered_field_polynomial_roots(
-        polynomial,
+    check_work()?;
+    let report = match isolate_ordered_field_polynomial_roots(
+        copy_local_polynomial(polynomial)?,
         fiber_lower,
         fiber_upper,
         OrderedFieldRootIsolationConfig {
-            // Deep subdivision cannot separate a repeated root. Keep this
-            // accelerator bounded; the complete Sturm fallback retains the
-            // caller's full isolation and refinement depth allowance.
+            // The complete Sturm pass retains the full caller allowance.
             max_subdivision_depth: config.max_subdivision_depth.min(32),
             refinement_steps: config.refinement_steps,
         },
         &mut context,
-    )?;
+    ) {
+        Ok(report) => report,
+        Err(LocalFieldError::Undecided) => {
+            check_work()?;
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    *subdivisions = subdivisions.saturating_add(report.subdivision_steps);
     match report.status {
-        OrderedFieldRootIsolationStatus::Isolated => {
-            Ok((Some(report.intervals), report.subdivision_steps))
-        }
-        OrderedFieldRootIsolationStatus::CompleteFallbackRequired => {
-            Ok((None, report.subdivision_steps))
-        }
+        OrderedFieldRootIsolationStatus::Isolated => Ok(Some(report.intervals)),
         OrderedFieldRootIsolationStatus::BudgetExhausted => Err(LocalFieldError::BudgetExhausted),
-        OrderedFieldRootIsolationStatus::IdenticallyZero
-        | OrderedFieldRootIsolationStatus::InvalidInterval => Err(LocalFieldError::Undecided),
+        OrderedFieldRootIsolationStatus::CompleteFallbackRequired
+        | OrderedFieldRootIsolationStatus::IdenticallyZero
+        | OrderedFieldRootIsolationStatus::InvalidInterval => Ok(None),
     }
 }
 
@@ -1263,6 +836,7 @@ fn isolate_local_polynomial_roots_bernstein(
 /// local-field denominator and does not construct a primitive-element tower.
 /// Checked specialization, quotient and export rows must all fit before
 /// publishing a residual. Scalar and field operations allocate separately.
+/// Cancellation discards the residual and resets the multiplicity to zero.
 pub fn deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -1279,6 +853,9 @@ pub fn deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
     };
     match local_polynomial_is_zero(&fiber, &mut field) {
         Ok(true) => {
+            if let Err(denial) = check_work() {
+                return diagonal_deflation_error_report(denial.into(), field.certainty);
+            }
             return AlgebraicFiberDiagonalDeflationReport {
                 status: AlgebraicFiberDiagonalDeflationStatus::IdenticallyZeroFiber,
                 multiplicity: 0,
@@ -1299,6 +876,9 @@ pub fn deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
     };
     let mut multiplicity = 0_usize;
     while fiber.len() > 1 {
+        if let Err(denial) = check_work() {
+            return diagonal_deflation_error_report(denial.into(), field.certainty);
+        }
         let degree = fiber.len() - 1;
         // Synthetic division produces every quotient coefficient in descending
         // order. Build that order directly so overwritten owning zeros never
@@ -1352,6 +932,9 @@ pub fn deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
             };
         }
     };
+    if let Err(denial) = check_work() {
+        return diagonal_deflation_error_report(denial.into(), field.certainty);
+    }
     AlgebraicFiberDiagonalDeflationReport {
         status: if multiplicity == 0 {
             AlgebraicFiberDiagonalDeflationStatus::NotARoot
@@ -1378,6 +961,7 @@ pub fn deflate_bivariate_fiber_diagonal_root_at_algebraic_parameter(
 /// `ZeroDenominator` only when it vanishes throughout that quotient ring.
 /// Unavailable coefficient rows, including implicit zero padding and the
 /// exported unit denominator, return `StorageUnavailable` with neither row.
+/// Cancellation gives `BudgetExhausted` and discards both rows.
 pub fn reduce_bivariate_rational_function_at_algebraic_parameter(
     fiber_equation: &BivariatePolynomial,
     numerator: &BivariatePolynomial,
@@ -1542,6 +1126,13 @@ fn algebraic_fiber_rational_reduction_report(
     value: Option<RetainedQuotient>,
     certainty: Certainty,
 ) -> AlgebraicFiberRationalReductionReport {
+    let (status, value) = if status != AlgebraicFiberRationalReductionStatus::StorageUnavailable
+        && check_work().is_err()
+    {
+        (AlgebraicFiberRationalReductionStatus::BudgetExhausted, None)
+    } else {
+        (status, value)
+    };
     let (numerator_coefficients, denominator_coefficients) = value.unwrap_or_default();
     AlgebraicFiberRationalReductionReport {
         status,
@@ -1910,7 +1501,7 @@ fn normalize_local_polynomial(
     field: &mut LocalAlgebraicField,
 ) -> Result<Vec<LocalFieldElement>, LocalFieldError> {
     let leading = polynomial.pop().ok_or(LocalFieldError::Undecided)?;
-    let normalized = LocalFieldElement::from_polynomial(vec![unit], field)?;
+    let normalized = LocalFieldElement::from_polynomial(array_row([unit])?, field)?;
     if !polynomial.is_empty() {
         let scale = normalized.divide_after_nonzero(&leading, field)?;
         for coefficient in &mut polynomial {
@@ -2383,7 +1974,8 @@ impl LocalFieldElement {
         field.is_zero_polynomial(&self.numerator)
     }
 
-    /// Combine the numerator and denominator signs, rejecting a vanishing explicit denominator.
+    /// A zero numerator suffices under the admission proof. Otherwise
+    /// combine both signs and reject a vanishing explicit denominator.
     fn sign(&self, field: &mut LocalAlgebraicField) -> Result<Ordering, LocalFieldError> {
         let numerator = field.sign_polynomial(&self.numerator)?;
         if numerator == Ordering::Equal {
@@ -2818,7 +2410,9 @@ impl LocalAlgebraicField {
         Ok(sign)
     }
 
-    /// Try enclosure separation and one speculative source refinement, retaining a certified sign for later queries.
+    /// Reuse a sign or try enclosure separation. Rational data can use
+    /// full sign determination. Other coefficients get one speculative
+    /// source refinement before an unresolved result.
     fn sign_polynomial_if_separated(
         &mut self,
         polynomial: &[Real],
@@ -3045,8 +2639,8 @@ impl LocalAlgebraicField {
         Err(LocalFieldError::Undecided)
     }
 
-    /// Refines the already-certified singleton interval by its retained sign
-    /// change. This is the compact exact path for a simple root over general
+    /// Narrow an interval already proved to own one root using a sign
+    /// change, or retain an exact upper endpoint. This is the compact exact path for a simple root over general
     /// `Real` coefficients: the representation owns uniqueness, while
     /// opposite endpoint signs select the unique child without rebuilding a
     /// square-free factorization over the coefficient field.
@@ -3179,6 +2773,10 @@ fn fiber_root_isolation_error_report(
     error: LocalFieldError,
     certainty: Certainty,
 ) -> AlgebraicFiberRootIsolationReport {
+    let error = match error {
+        LocalFieldError::Undecided if check_work().is_err() => LocalFieldError::BudgetExhausted,
+        error => error,
+    };
     let (status, message) = match error {
         LocalFieldError::StorageUnavailable => (
             AlgebraicFiberRootIsolationStatus::StorageUnavailable,
@@ -3235,8 +2833,12 @@ fn fiber_root_isolation_error_report_with_progress(
     report
 }
 
-/// Preserves a bounded selected-fiber isolator as the hot schedule without
-/// treating dyadic root separation depth as a mathematical boundary.
+/// Isolate on the same closed range as
+/// [`isolate_bivariate_fiber_roots_at_algebraic_parameter`]. Only a
+/// `DepthLimit` triggers a fresh attempt with the depth cap raised to
+/// `usize::MAX`. Both attempts charge the same enclosing work scope.
+/// Report counters describe the last attempt. Storage refusal, exhaustion
+/// and undecided predicates remain possible and never trigger this retry.
 #[inline]
 pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter_complete(
     polynomial: &BivariatePolynomial,

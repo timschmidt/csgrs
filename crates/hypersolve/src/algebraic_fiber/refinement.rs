@@ -5,7 +5,8 @@ use super::*;
 /// Reusable exact refinement authority for roots of one selected algebraic
 /// fiber. The retained field, coefficient signs, inverses, and any required
 /// Sturm sequence survive subsequent requests and can serve different roots
-/// of the same fiber. Simple roots keep the division-free Bernstein path.
+/// of the same fiber. Until a chain is built, each request first tries
+/// division-free Bernstein subdivision.
 pub struct AlgebraicFiberRootRefiner {
     /// Owns the selected base root, its refined interval and reusable coefficient proofs.
     field: LocalAlgebraicField,
@@ -32,8 +33,9 @@ impl std::fmt::Debug for AlgebraicFiberRootRefiner {
 impl AlgebraicFiberRootRefiner {
     /// Admits a selected coefficient field and specializes the fiber once.
     /// Uses only certified predicate stages. Admission can fail on invalid evidence,
-    /// unresolved arithmetic or a denied work budget. A constant fiber can be
-    /// specialized here; refinement still requires a unique selected root.
+    /// unresolved arithmetic, unavailable storage or a denied work budget.
+    /// A constant fiber can be specialized here. Refinement still requires
+    /// a unique selected root.
     pub fn try_new(
         polynomial: &BivariatePolynomial,
         retained_parameter: CurveResultantParameter,
@@ -46,6 +48,9 @@ impl AlgebraicFiberRootRefiner {
             .map_err(|error| {
                 fiber_root_isolation_error_report_with_progress(error, 0, 0, &field)
             })?;
+        check_work().map_err(|denial| {
+            fiber_root_isolation_error_report_with_progress(denial.into(), 0, 0, &field)
+        })?;
         Ok(Self {
             field,
             polynomial,
@@ -58,7 +63,11 @@ impl AlgebraicFiberRootRefiner {
     /// input bounds must not be roots of this fiber. An explicit witness must
     /// satisfy the specialized equation and equal both bounds. A caller's root-count field
     /// alone is not a proof; ownership is replayed against the retained fiber.
-    /// Failure publishes no interval. The retained field can serve a later retry.
+    /// Failure publishes no interval. Checked copies, chain construction
+    /// and the final interval reservation can return `StorageUnavailable`.
+    /// Cancellation and denied work return `BudgetExhausted`. The retained
+    /// field can serve a later retry. Fiber subdivisions count this call,
+    /// while retained-root refinement steps accumulate across calls.
     ///
     /// With a zero step request the refiner still replays ownership. For example,
     /// with the base `α = 2` the equation `u² = α` has one root in `(1, 2)`
@@ -101,16 +110,17 @@ impl AlgebraicFiberRootRefiner {
         steps: usize,
     ) -> AlgebraicFiberRootIsolationReport {
         let mut subdivisions = 0;
-        let result = if crate::work_budget::exhaustion().is_some() {
-            Err(LocalFieldError::BudgetExhausted)
-        } else {
-            self.refine_interval(root, steps, &mut subdivisions)
-        };
+        let result = check_work().map_err(LocalFieldError::from).and_then(|()| {
+            let interval = self.refine_interval(root, steps, &mut subdivisions)?;
+            let intervals = array_row([interval])?;
+            check_work()?;
+            Ok(intervals)
+        });
         let sequence_length = self.sequence.as_ref().map_or(0, Vec::len);
         match result {
-            Ok(interval) => AlgebraicFiberRootIsolationReport {
+            Ok(intervals) => AlgebraicFiberRootIsolationReport {
                 status: AlgebraicFiberRootIsolationStatus::Isolated,
-                intervals: vec![interval],
+                intervals,
                 sturm_sequence_length: sequence_length,
                 subdivision_steps: subdivisions,
                 retained_refinement_steps: self.field.refinement_steps,
@@ -162,8 +172,8 @@ impl AlgebraicFiberRootRefiner {
             }
         }
         if self.sequence.is_none() {
-            match isolate_local_polynomial_roots_bernstein(
-                self.polynomial.clone(),
+            if let Some(mut intervals) = isolate_local_polynomial_roots_bernstein(
+                &self.polynomial,
                 &root.lower,
                 &root.upper,
                 AlgebraicFiberRootIsolationConfig {
@@ -171,22 +181,18 @@ impl AlgebraicFiberRootRefiner {
                     refinement_steps: steps,
                 },
                 &mut self.field,
-            ) {
-                Ok((Some(mut intervals), count)) => {
-                    *subdivisions = subdivisions.saturating_add(count);
-                    if intervals.len() != 1 {
-                        return Err(LocalFieldError::InvalidEvidence);
-                    }
-                    return Ok(intervals.pop().expect("one certified fiber root"));
+                subdivisions,
+            )? {
+                if intervals.len() != 1 {
+                    return Err(LocalFieldError::InvalidEvidence);
                 }
-                Ok((None, count)) => *subdivisions = subdivisions.saturating_add(count),
-                Err(LocalFieldError::Undecided) => {}
-                Err(error) => return Err(error),
+                return Ok(intervals.pop().expect("one certified fiber root"));
             }
-            self.sequence = Some(local_sturm_sequence(
-                self.polynomial.clone(),
-                &mut self.field,
-            )?);
+            check_work()?;
+            let sequence =
+                local_sturm_sequence(copy_local_polynomial(&self.polynomial)?, &mut self.field)?;
+            check_work()?;
+            self.sequence = Some(sequence);
         }
         let sequence = self.sequence.as_ref().expect("a prepared Sturm sequence");
         let mut lower = root.lower.clone();

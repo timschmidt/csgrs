@@ -1073,6 +1073,45 @@ fn bernstein_output_retries_without_a_second_buffer() {
     }
 }
 
+/// Count allocations after warmup, then cancel once per ordinal without withholding
+/// memory. Inspect the inner answer before the outer budget can mask a stale result.
+/// The fresh retry must reproduce the complete answer on the same inputs.
+fn cancel_each<T: std::fmt::Debug + PartialEq>(run: impl Fn() -> T, stopped: impl Fn(T)) -> T {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let expected = run();
+    let count = with_cancellable_budget(WorkBudget::UNLIMITED, &CancellationToken::new(), || {
+        REFUSAL.set(Some((0, usize::MAX)));
+        let answer = run();
+        let (_, remaining) = REFUSAL.take().unwrap();
+        assert_eq!(answer, expected);
+        usize::MAX - remaining
+    })
+    .result
+    .unwrap();
+    assert!(count > 0);
+    for at in 0..count {
+        let token = CancellationToken::new();
+        let attempt = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            CANCEL_ON_ORDINAL.set(Some(token.clone()));
+            REFUSAL.set(Some((0, at)));
+            let answer = run();
+            let pending = REFUSAL.take();
+            let unused = CANCEL_ON_ORDINAL.take();
+            assert!(
+                pending.is_none() && unused.is_none() && token.is_cancelled(),
+                "{at}/{count}"
+            );
+            stopped(answer);
+        });
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+    }
+    let retry = run();
+    assert_eq!(retry, expected);
+    retry
+}
+
 /// Allow the first matching request and cancel the active scope during
 /// allocation. Verify both the inner classification and the outer receipt.
 fn cancel_row<E>(length: usize, check: impl FnOnce()) {
@@ -6131,6 +6170,10 @@ fn refuse_layout_from_end<R>(layout: Layout, later: usize, mut run: impl FnMut()
     assert!(count > later);
     refuse_layout(layout, count - 1 - later, run)
 }
+
+/// Cancellation, storage and work receipts for selected fiber outputs.
+#[path = "tensor_sign_storage/local_fiber.rs"]
+mod local_fiber;
 
 /// Interrupted modular and batched counts over a selected algebraic parameter.
 #[path = "tensor_sign_storage/count.rs"]

@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected fiber isolation and storage (1 January 2027)
+
+Keep the [checked isolation and export paths](rustdoc-audit.part-6.md#selected-fiber-isolation-and-storage-1-january-2027).
+The parent could abort on interval storage failure or publish results
+after cancellation. A Sturm restart now takes back the first row of
+the chain, avoiding a copy of the original polynomial. Both child
+counts use checked differences of the same three variation counts.
+
+| Query over √2 | Median ns during builds | Median ns after builds | Requested bytes | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Isolate (y−1)²(y−2)² | 139,241 → 144,210 | 81,180 → 79,807 | 29,528 → 29,400 | 4,136 → 4,008 |
+| Restart on (y−1)(y²−2)² | 231,338 → 240,292 | 136,364 → 133,116 | 50,592 → 50,104 | 4,840 → 4,440 |
+| First isolation with token | 139,673 → 146,233 | 82,155 → 80,661 | 29,528 → 29,400 | 4,136 → 4,008 |
+| Construct refiner and narrow √2 | 22,652 → 23,607 | 12,743 → 12,369 | 5,056 → 5,056 | 2,000 → 2,000 |
+| Remove (y−√2)² | 21,667 → 21,651 | 12,235 → 11,649 | 5,688 → 5,688 | 2,008 → 2,008 |
+| Reduce y² modulo y²−2 | 6,319 → 6,272 | 3,294 → 3,198 | 1,608 → 1,608 | 912 → 912 |
+
+Arrows compare the parent with the change. Six alternating samples
+per revision included output and drop on one logical CPU during builds.
+After builds, five blocks in parent, revised, revised, parent order
+gave ten samples per revision using the same release binaries. The
+first four comparisons changed direction. No speed claim follows.
+
+The restart used seven fewer allocations and one more reallocation.
+All epochs ended with zero live byte delta. The development probe
+grew from 7,825,304 to 7,829,632 bytes. Recheck long chains and growth
+of the boundary table at phase close. These measurements exclude
+shipped binaries and downstream curve workloads.
+
 ### Selected fiber count cancellation (1 January 2027)
 
 Keep the [count checks](rustdoc-audit.part-6.md#selected-fiber-count-cancellation-1-january-2027).

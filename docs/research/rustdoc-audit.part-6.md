@@ -29862,3 +29862,78 @@ digest `b8204cff4d5f66a357f6ea4c42754875614830da97aa2adc4ce7f8ca87ee5daf`).
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/count/tests.rs` `1f8ae9a56d0340ae462397ff49c2fbc7f951ff5104b142abce2783309f85cdb6`
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/count.rs` `600d8544005796c0d8ea9691efb07d57ceef9260dda8c8c7bf71d44f190ca240`
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/tests.rs` `67bb0318b5f92eb4ac49f3acb34c94e4468b015fb738a6d70b83de070e238a63`
+
+## Selected fiber isolation and storage (1 January 2027)
+
+Reviewed HyperSolve's [local arithmetic](../../crates/hypersolve/src/algebraic_fiber.rs),
+[isolation](../../crates/hypersolve/src/algebraic_fiber/isolation.rs),
+[refinement](../../crates/hypersolve/src/algebraic_fiber/refinement.rs),
+[axis factors](../../crates/hypersolve/tests/tensor_sign_storage/axis_factors.rs)
+and [storage tests](../../crates/hypersolve/tests/tensor_sign_storage/local_fiber.rs).
+Only the shared cancellation helper and registration changed in the
+larger allocator harness. Its remaining review stays open.
+
+For P6, P9, P11, P20 and P35–P37, followed retained-root replay and
+specialization through sign and inverse decisions, rational subresultants,
+local division and exact export. Keep the retained selector distinct
+from the closed fiber search range. A point witness has equal bounds.
+A singleton interval owns one distinct root even with multiplicity.
+A restart deflates represented roots and excludes them from neighboring
+isolators. A refiner must establish ownership before returning even a
+zero-step result. In rational reduction, `FiberDependent` concerns
+proportionality in the full quotient. A single branch may simplify.
+The original denominator still needs a nonzero proof at the chosen point.
+
+Reproduced eight failures on `b501c79e6`. Five tests cancelled at
+successive allocation ordinals during Sturm fallback, refiner admission,
+refinement, diagonal deflation and reduction. Each found an interrupted
+result that escaped. Bernstein reported zero cuts when the second cut
+was refused after the first succeeded. Denying singleton export and
+Sturm interval storage separately aborted two processes on requests
+for 152 and 608 bytes respectively on this host.
+
+Moved the isolation pass into its own module. Check row, stack, cache
+and interval growth, check both child counts against the parent and
+reuse the chain's first row on restart. Poll before publishing results.
+Keep reported cuts on failure and retry only depth-limited isolation
+with a larger depth. Counters describe the reported attempt. They do
+not measure total work, and checked containers cannot account for all
+allocations inside scalar arithmetic. An intermediate check in shared
+specialization erased a known projection degree on cancellation. Moving
+the poll to the consumers kept the existing degree-six test intact.
+
+All eight regressions passed on the host in both configurations and
+on 32-bit WASI. A ninth test pins exact isolators [3/4, 9/8] and
+[15/8, 9/4] for (y−1)²(y−2)² on [0, 3] and checks dispatch for four
+queries under both policies. Eight successful reports and their traces
+matched the parent, as did twelve dispatch summaries. See the
+[allocation and timing comparisons](feature-tradeoffs.md#selected-fiber-isolation-and-storage-1-january-2027).
+
+With all features and without default features respectively, passed
+786/772 solver units, 49 integration cases each, 63/62 selected storage
+tests, 44 doctests each, algebraic fiber and certification benchmark
+checks, 204/201 Hypercurve cases and five contact checks each.
+WASI passed 28 units and 18 storage cases. Formatting, affected Clippy,
+private docs, lockfile and 115 integration digests passed. The owner
+waived the full workflow sweep.
+
+Checked 2,378 solver fields, links on 1,114 public and 2,520 private
+pages and 1,360/1,695 derived methods. The expanded unit build still
+needed separate verified annotations for 100 compiler-generated
+`Eq::assert_fields_are_eq` entries. Checked test prose on 786 units,
+435 storage cases, 14 common scale cases, 15 interval cases and 3,955
+Hypercurve units. The repository scan found literal prose on all
+1,293 block-local declarations and 105,568 of 107,652 parsed items.
+The remaining 2,080 inner docs and four README inclusions are source
+inventory categories. Only the five versions below receive review credit.
+
+Local evidence branch `rustdoc-local-20270101` at
+`d44b4079c2b826037b1c0eb4588cdd42f087858f` retains
+`docs/evidence/2027-01-01-local` (81 files, 289,395 bytes,
+digest `759922f4454b7b1ed5f5a5f4aec40db7a108d978e6168e6c3f8b70874de535ab`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber.rs` `4a7b4903368ac5648d6e2ad76abee9509a9feda55c781357dc225c7822e635ee`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/isolation.rs` `17069c20a9505ffdac2402c86a99ee303c1cc0ba3e44ea0c0902e28e0b4fe5d6`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/refinement.rs` `1f65669a5a9cfa487d78d897a72c628c8dbb02040f496246c3d0247377e6f432`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/axis_factors.rs` `0b1de9999315df755cb91973356420792852927c72256a736161341cc7b6f8ee`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/local_fiber.rs` `c1951ec9ac30980c47d7ecb3119be596f7fd7d8843f3e74f92cf6a71e919245f`

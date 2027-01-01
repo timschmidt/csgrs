@@ -653,6 +653,13 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   count to distinguish an identically zero specialization from isolated
   roots. General bivariate resultants require a stored coefficient for
   each equation, including an explicit zero for the zero polynomial.
+- Selected-fiber isolation searches a closed range with distinct bounds.
+  A represented root has equal bounds and an exact witness. Other
+  isolators enclose a single distinct root, including a repeated root.
+  `AlgebraicFiberRootRefiner` checks ownership even for zero requested
+  steps. After `BudgetExhausted` retry in a fresh work scope. A refused
+  output reservation gives `StorageUnavailable`. Neither failure
+  publishes partial intervals.
 - Selected-fiber counts distinguish an endpoint hit from an interior
   count. For `(y − 1)²` on bounds 1 and 2, the open query reports
   `EndpointRoot` and the closed query counts one distinct root. Check

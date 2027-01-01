@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Return typed failures when selected-fiber isolation or refinement
+  cannot reserve a row or interval. Preserve reported Bernstein cuts on
+  exhaustion. Discard cancelled isolators, diagonal quotients and
+  retained-field reductions before publishing a result.
 - Withhold selected-fiber root counts after cancellation, including
   modular exclusions. Batched queries keep completed reports and mark
   the interrupted interval and all later intervals `BudgetExhausted`.
