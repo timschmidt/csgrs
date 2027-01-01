@@ -1,14 +1,60 @@
 #!/usr/bin/env python3
-"""Run the paired comparison commands against disposable benchmark executables."""
+"""Check native oracle isolation and paired benchmark evidence in temporary directories."""
 
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+
+
+class OracleArchive(unittest.TestCase):
+    """Exercise the real build script and archiver without a CORE checkout."""
+
+    def test_reused_output_drops_allocation_hooks(self):
+        """A shorter source list must replace the entire previous archive."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for folder in ("inc", "ext", "cpp"):
+                (root / folder).mkdir()
+            # Stand in for C++ compilation with the name of each input file.
+            compiler = root / "compiler"
+            compiler.write_text(
+                "#!/usr/bin/env python3\n"
+                "from pathlib import Path\n"
+                "import sys\n"
+                "args = sys.argv\n"
+                "Path(args[args.index('-o')+1]).write_text(Path(args[args.index('-c')+1]).name)\n"
+            )
+            compiler.chmod(0o755)
+            script = Path(__file__).resolve().parents[1] / "crates/comparisons/build.rs"
+            build = root / "build"
+            subprocess.run(["rustc", "--edition=2024", script, "-o", build], check=True)
+            env = dict(os.environ, CXX=compiler, AR="ar", CARGO_MANIFEST_DIR=root,
+                       EXACTCORE_ROOT=root, OUT_DIR=root)
+            archive = root / "libexactcore_oracle.a"
+            env["CARGO_FEATURE_MEMORY_PROFILE"] = "1"
+            subprocess.run([build], env=env, check=True, capture_output=True)
+            profiled = archive.read_bytes()
+            self.assertIn(b"exactcore_memory.cpp", profiled)
+            del env["CARGO_FEATURE_MEMORY_PROFILE"]
+            # Simulate an interrupted write. Keep the last successful result
+            # intact and retry without trusting any partially written file.
+            interrupted = root / "interrupted"
+            interrupted.write_text('#!/bin/sh\nprintf partial > "$2"\nexit 1\n')
+            interrupted.chmod(0o755)
+            failed = subprocess.run([build], env=dict(env, AR=interrupted), capture_output=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertEqual(archive.read_bytes(), profiled)
+            subprocess.run([build], env=env, check=True, capture_output=True)
+            ordinary = archive.read_bytes()
+            self.assertIn(b"exactcore_oracle.cpp", ordinary)
+            self.assertIn(b"exactcore_bench.cpp", ordinary)
+            self.assertNotIn(b"exactcore_memory.cpp", ordinary)
 
 
 class ComparisonEvidence(unittest.TestCase):

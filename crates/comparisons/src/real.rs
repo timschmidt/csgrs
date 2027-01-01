@@ -1,10 +1,16 @@
 //! Observations of CORE expressions on small rational fixtures.
 //!
 //! Supply integers or fractions using [GMP base detection](crate::rational).
-//! Invalid text, interior NULs and zero denominators give −4. Domain
-//! errors give −2. Caught allocation failures give −5, other native
-//! exceptions −4. Run serially. CORE can terminate the process and
-//! these operations have no work, time or memory limit.
+//! Rust rejects an interior NUL with −4 before calling C++. The native
+//! adapter rejects a zero root degree or an exponent magnitude outside
+//! the range of C++ `long` with −2 before parsing the operand. Thus
+//! `sign(Unary::Root(0), "1/0")` reports −2. If parsing runs, malformed
+//! text and zero denominators give −4. Real domain errors give −2.
+//!
+//! Caught allocation failures give −5. See the [crate] for decimal
+//! delivery errors from [`round`]. Other native exceptions give −4.
+//! Run serially. CORE can terminate the process and these operations
+//! have no work, time or memory limit.
 //!
 //! Projections request CORE's binary64 approximation. A nonfinite
 //! result gives −7. Finite values may underflow or lose precision and

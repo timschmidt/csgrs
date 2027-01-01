@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,659 Rust files match explicit versions and 2,062
+At this checkpoint 1,667 Rust files match explicit versions and 2,054
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66865,9 +66865,11 @@ cached facts and dispatch obligations.
 Check optional extrema for polygonal board margins, axial and rounded rectangle gaps
 and ambiguous projections in trace-to-pad spacing. Check whether the
 new capsule bounds can also settle contact without losing short precedence.
-After the [Hyperpath package guide](rustdoc-audit.part-6.md#hyperpath-package-guide-31-december-2026),
-resolve the yanked pin-project-lite 0.2.17 entry in ten tracked lockfiles
-and check the affected packages. Check repeated tangent norm queries and the
+The [Hyperpath package guide](rustdoc-audit.part-6.md#hyperpath-package-guide-31-december-2026)
+and [release lockfile checks](rustdoc-audit.part-6.md#release-lockfiles-and-oracle-archives-31-december-2026)
+cover the updated pins and packaged consumers. Continue the comparison
+audit with the retained scalar benchmarks and memory profiler.
+Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check point snapshot allocation and nested polygon copies. Continue polygon, surface
 arrangement and mesh reviews. Reconcile generated solver members separately.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),

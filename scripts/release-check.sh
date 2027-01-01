@@ -34,6 +34,8 @@ done
 cargo_command=(cargo)
 [[ -z "${toolchain}" ]] || cargo_command+=("${toolchain}")
 
+python3 -B scripts/test-release-lockfiles.py
+
 # Released crates in dependency order. hypervoxel, hyperbrep, hyperbrep-io
 # and hyperspatial are not part of this release.
 crates=(

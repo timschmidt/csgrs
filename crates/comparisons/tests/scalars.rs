@@ -89,6 +89,7 @@ fn rational_construction_reduction_parts_and_queries_match() {
 fn rational_arithmetic_and_comparison_tables_match() {
     let cases = [
         ("1/3", "2/5"),
+        ("1/2", "2/4"),
         ("-7/11", "13/17"),
         ("0", "19/23"),
         ("123456789/1000003", "-987654321/1000033"),
@@ -702,6 +703,24 @@ fn native_expression_domain_checks_precede_construction() {
         real::unary_projection(real::Unary::Root(3), "-8").unwrap(),
         -2.
     );
+}
+
+/// Rust rejects hidden suffixes before calling C++. The native degree
+/// and exponent guards then run before parsing the rational operand.
+#[test]
+fn invalid_parameter_and_literal_precedence() {
+    for (text, status) in [("1/0", -2), ("1\0/0", -4)] {
+        let root = real::Unary::Root(0);
+        assert_eq!(real::sign(root, text).unwrap_err().status, status);
+        assert_eq!(
+            real::unary_projection(root, text).unwrap_err().status,
+            status
+        );
+        assert_eq!(
+            real::power_projection(text, i64::MIN).unwrap_err().status,
+            status
+        );
+    }
 }
 
 /// Round-trip integers across the old 65,535-digit payload boundary.

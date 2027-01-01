@@ -1,6 +1,7 @@
 //! Build the external comparison oracle and local adapters for this standalone workspace.
 //! The external checkout and system libraries are supplied by the caller. This script
 //! checks the include directories but does not authenticate the checkout.
+//! Only a successful archive of the current inputs replaces the previous library.
 
 use std::env;
 use std::ffi::OsString;
@@ -112,10 +113,19 @@ fn main() {
         objects.push(object);
     }
 
-    let archive = out.join("libexactcore_oracle.a");
+    // ar replaces named members but keeps omitted ones. A reused output
+    // directory must not leak allocation hooks into an ordinary benchmark.
+    let pending = out.join("libexactcore_oracle.pending.a");
+    match fs::remove_file(&pending) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("could not remove {}: {error}", pending.display()),
+    }
     let mut archiver = Command::new(env::var_os("AR").unwrap_or_else(|| OsString::from("ar")));
-    archiver.arg("crs").arg(&archive).args(&objects);
+    archiver.arg("crs").arg(&pending).args(&objects);
     run(archiver, "archive the exactCorelib oracle");
+    fs::rename(&pending, out.join("libexactcore_oracle.a"))
+        .expect("publish the exactCorelib oracle");
 
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=exactcore_oracle");

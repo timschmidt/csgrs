@@ -43,8 +43,10 @@ pub(super) struct TextReceiver {
     >,
 }
 
-/// Copy a nonempty decimal integer or fraction within the supplied
-/// extent. CORE owns the arithmetic and rational normalization.
+/// Copy an optional minus sign and ASCII digits, optionally followed by
+/// a slash and a nonzero unsigned denominator. Preserve the spelling.
+/// CORE owns reduction and sign normalization. Reject malformed text
+/// with −2, a length beyond `isize::MAX` with −6 and a refused copy with −5.
 ///
 /// # Safety
 /// A non-null, representable range must be readable throughout the copy.
@@ -111,7 +113,9 @@ unsafe extern "C" fn receive_text(
 }
 
 /// Commit only a successful synchronous native call that delivered text.
-/// Propagate nonzero callback statuses, including a caught panic (255).
+/// The native writer must return the callback status, including 255
+/// for a caught panic. A later native error discards even a complete
+/// delivery. Success without a delivery gives −2.
 fn text_result(
     operation: &'static str,
     call: impl FnOnce(TextReceiver) -> c_int,

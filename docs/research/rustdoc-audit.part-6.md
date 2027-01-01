@@ -25611,3 +25611,144 @@ digest `25b04523b40e2c4924b03ff5ecc1f893cf3d1b4743e2955f94ec75ed0536623f`).
 - Whole-file SHA-256 `crates/hyperpath/resources.txt` `bf5986092a42021722240ac9923a39fd313553b5634ddd1f87b0568f8ac7cad1`
 - Whole-file SHA-256 `crates/hyperpath/doc/hyperpath.png` `277d95d67048d3004ec85f87650362439535546c2988f455c9884f655b17e2f0`
 - Whole-file SHA-256 `crates/hyperpath/PERFORMANCE.md` `0bb0cd9d29f5026c7cc6fc05e12b3f96d1d0579b1985ddd60c34ecdcfe59134a`
+
+## Release lockfiles and oracle archives (31 December 2026)
+
+The review began at `e0553d9f6` and continued into 1 January.
+It covers the release consumer, comparison adapters and the measurement
+caller. P9 and P19 separate local decisions from source history. P35–P37
+apply to the release and comparison evidence.
+
+### Release and standalone consumers
+
+Packaging the Hyperpath dependencies produced five warnings about
+pin-project-lite 0.2.17. The new offline regression failed on ten such
+pins and one 0.2.16 pin in Hypervoxel. It reads all 42 tracked lockfiles
+including target-specific records. We checked its 29 known yanks against
+the archived crates.io index through 0.2.19. This fixed list cannot
+detect future yanks.
+
+Moved the eleven pins to 0.2.19. Only versions and checksums changed.
+Compared all-feature Cargo resolutions under `--locked`, including
+features, after accounting for the version in package identifiers.
+Checked 3,946 package records, 11,350 dependency edges and the bytes
+of 1,580 distinct registry archives. These are generated graph checks,
+separate from the line reviews below.
+
+Checked three standalone UIs on Linux and wasm32-unknown-unknown, both
+fuzz workspaces and all Hypervoxel workspace targets. The OpenSCAD
+worker remains blocked. SynapsCAD `a63c4c95f` expects separate crates
+and Hyperlimit 0.4.1. For both metadata runs only, a temporary manifest
+pointed at the workspace crates and Hyperlimit 0.5.0 with openscad-rs
+`c0d92e6ea`. The compiler sources still lack `PartEvidence` and
+`ShapeFailure`. No worker build or corpus result is credited.
+
+The release fixture now requires a plain OBJ import to retain missing
+source history even when the local import decisions are certified.
+Its cube has two crossing square cuts. Vertex links, oppositely paired
+edges and signed volume check different properties. The reader checks
+encoded STL and OBJ coordinates, while the PLY check uses independent
+oriented face normals. The C, C++ and Python checks use a single bore
+with ten oriented patches. None of these checks proves preservation of
+arbitrary exact source geometry.
+
+With package verification enabled, `scripts/release-check.sh --allow-dirty`
+passed 22 packages and their local documentation configurations, 21
+README quick starts, six consumer tests, the modeling and curve range
+programs, seven worked examples and the C, C++, Python, Go and TypeScript
+checks. The drilled cube had 32 vertices and 72 triangles. The test
+for broken documentation deliberately rejected a missing fixture link.
+No yanked-package warning remained. Cargo still reported omitted
+development targets, unused patches and unused dependencies. The final
+expanded pin guard was rerun separately. This was a focused check under
+the owner's waiver of the full workflow matrix.
+
+### Alumina caller
+
+The pinned Interface caller still matched the removed `BallCertified`
+variant. Local branch `csgrs-ball-replay-20261231` in alumina-interface
+at `16c9921743edf7615a5c727e6ab8dfa765dfa0d0` now records the
+sign, certainty and satisfaction of `BallSign`, the certainty of
+`MixedBallSigns` and both refinement fields for `BallUnknown`.
+The regression checks 24 transcripts including every combination of
+need and escalation stage. The archive contains `interface.patch.gz`
+against `375063868491181e385666db5f253a7e134ce839` and
+`interface-full.patch.gz` against
+`ef5061183e4ccb741bb0e85fda253d1921232170`. Both reconstruct
+the same Git tree. No sibling repository was pushed.
+
+With firmware `2d68e82b7341db7b747b20e4ad1455a4c1113a00`,
+202 Interface library tests, Clippy and the enabled fuzz target checks
+passed on Rust 1.95.0. The measurement client passed five native tests
+and 4,369 cases in each of two fresh Wasm instances.
+
+### Comparison harness
+
+Reusing one output directory for a memory profile and then an ordinary
+build retained the allocation object. The system archiver replaces named
+members and keeps omitted ones. The build script now creates a fresh
+archive and publishes it only after success. The regression checks a
+failed intermediate write, preservation of the previous archive and a
+clean retry. The ordinary archive had 12 members and neither tracked
+symbol. Profiled archives had 13 including the allocator and tracking
+entry points.
+
+Checked the Rust text receiver against the synchronous C++ callback,
+one- and two-component delivery, decimal grammar and failure statuses.
+The real adapter rejects interior NULs before the native guards for a
+zero degree or an unrepresentable exponent magnitude. Those guards
+precede numeric parsing. Added the combined-error cases and included
+two spellings of one half in the rational ordering table.
+
+Nine Python checks, native allocation controls, 61 Rust library tests,
+19 scalar tests, and ten path and singleton tests passed. All features
+also passed the ten path and singleton tests, six storage tests and
+all-target Clippy. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still matches its archived 40 failures and four controls. The archive
+defect belongs to the local harness. No new upstream finding.
+
+### Documentation checks
+
+Built the comparison build script, private comparison docs, and the
+unpacked consumer's private user path with warnings denied. Checked
+388 private and 224 public comparison pages, 55 fields and 59 private
+and 48 public derived methods. Matched the expanded listings for 66
+library, six storage and 19 scalar tests. In the test build, three
+of 57 derived methods are hidden Eq field assertions without direct
+prose. Verified their supplementary notes separately.
+
+Across the repository, 105,095 of 107,146 parsed declarations have
+literal docs, 2,047 use child module introductions and four include
+READMEs. All 1,303 block locals and 115 integration digests matched.
+Only the following 25 whole-file versions received line review here.
+
+Local evidence branch `rustdoc-pins-20261231` at
+`549d74b3c978719cf562db07bcd786d0f6ac4284` retains
+`docs/evidence/2026-12-31-pins` (109 files, 601,313 bytes,
+digest `f47ad30a1dbe737b01554ef2260d293b085137d2bcd43abbd25af481df60e190`).
+
+- Whole-file SHA-256 `crates/comparisons/Cargo.toml` `9d409c668f2061967cd291e100fca82e12e0ead53ad8350509ffc580bbec9971`
+- Whole-file SHA-256 `crates/comparisons/build.rs` `de96e4393bfb6fb5f34c3839ed6b88bf11f541907552140e58dc47dc224f9d3e`
+- Whole-file SHA-256 `crates/comparisons/cpp/complex_inputs.h` `7c71497e2bf234ca6f5fcce7b74a3a3c6bd47507502c1aa4ed36ee4e95d2d287`
+- Whole-file SHA-256 `crates/comparisons/cpp/rational_inputs.h` `b53142d711b1b2030c3182e3ad2cea15bbecf61c0af41f31c3c48746707dba58`
+- Whole-file SHA-256 `crates/comparisons/cpp/real_inputs.h` `600cbf9e313d6571ea6451f8e9a8ce0737d90cc2746558a8e1f266adbf4b7b82`
+- Whole-file SHA-256 `crates/comparisons/src/complex.rs` `965feb42f1c6f888520143f42052db5245b07064888121840031e0af93481ece`
+- Whole-file SHA-256 `crates/comparisons/src/rational.rs` `011a2e2acf75735da6ac08ae6a52a7f7d4c6fd905b9a32ad593e2f8b1519ff08`
+- Whole-file SHA-256 `crates/comparisons/src/real.rs` `f04d23a3817206a4c3a11b41fb0b70be6fbdeb3110e04d8cee5f5466dd849bac`
+- Whole-file SHA-256 `crates/comparisons/src/text.rs` `6a189426d476a8d829830e37d979dba62992f52dda89ad9a78795ec4e34c584d`
+- Whole-file SHA-256 `crates/comparisons/tests/native_allocations.cpp` `4c9b2bc9f061441b354720e17e70c799cc3d34b689e3d242c4c77cf7a0bf34eb`
+- Whole-file SHA-256 `crates/comparisons/tests/oracle_storage.rs` `56b918412a73fbaac851a057978580c02459c1339723b064707315aee01dd31d`
+- Whole-file SHA-256 `crates/comparisons/tests/scalars.rs` `4a62be1ab774cb9d4dff761918a1f0045bad5f73a08c90110d4e181950034579`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/README.md` `1496cefd939199aead3fb1ecc5cc12b704e05ad44b7f05c8803f87060afbc5c3`
+- Whole-file SHA-256 `scripts/check-release-quickstarts.py` `8448f086d346db3c9559c396ca4af2207f6ec625474bc0e425cfa16b3e4cd28c`
+- Whole-file SHA-256 `scripts/release-check.sh` `23fd4a3f16a3e797017cc4d16a52ec94224d57deaa68cf89437147446db9afce`
+- Whole-file SHA-256 `scripts/release-consumer-artifacts.py` `e3007c1fb8f6e4524ad6a52c4de785150895f5631f7a1ba79b5d3cf8538aee06`
+- Whole-file SHA-256 `scripts/release-consumer/bindings_smoke.cpp` `abfb05023f0980b0119f2e04d87534261768ab2b8b6f7e85c889e5d9dffce951`
+- Whole-file SHA-256 `scripts/release-consumer/bindings_smoke.py` `e467ff684a5dcf619f1de0572aca2d4c442ee0913d38e22b7317ed68a67a0d48`
+- Whole-file SHA-256 `scripts/release-consumer/ffi_smoke.c` `1d81049005635a459b74dbb0397ff3bf2290701b9f9276fcf5737a5e7c7a7c73`
+- Whole-file SHA-256 `scripts/release-consumer/indexed_edges.h` `318b6d74136bb6a50864b3edcdb735e817a828ba32f65a811ad33c8cac6d8d89`
+- Whole-file SHA-256 `scripts/release-consumer/user_path.rs` `133f2246b4b2ccfac3a06a20cb8ff9331d21d5d4e5e914cde17e323aea367fcc`
+- Whole-file SHA-256 `scripts/release-docs.py` `da2714c8e09c4aabf78cb772dd183ad703f1c1d0e6719cbaeb1b066592994a30`
+- Whole-file SHA-256 `scripts/release-package-cache.sh` `a9623aaa041eb1ed7ca3b595e45225ab20cdbe08c82b3606b8b232fe15d39a80`
+- Whole-file SHA-256 `scripts/test-comparison-probes.py` `07c4f116b3bd1d2e7c0676440a6c4c936346ae15559e03a4d08c4da5044770d1`
+- Whole-file SHA-256 `scripts/test-release-lockfiles.py` `c41fe8db2b16b7d522acad0eb464bf916735448702efb477cdfb50ac790e2de3`

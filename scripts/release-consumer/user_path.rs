@@ -184,8 +184,9 @@ fn check_stl(mesh: &TriangleMesh, bytes: &[u8], context: GeometryContext) -> Res
     check_surface(&imported, context)
 }
 
-/// Reimport the OBJ under the chosen policy. Compare every projected position
-/// and triangle index and require a stable second export and a closed combinatorial surface.
+/// Require certified local OBJ decisions while retaining the missing source
+/// history of the plain text. Check every projected position and index,
+/// a stable second export and a closed combinatorial surface.
 fn check_obj(mesh: &TriangleMesh, text: &str, context: GeometryContext) -> Result<()> {
     check(
         text.lines().filter(|line| line.starts_with("v ")).count() == mesh.positions.len()
@@ -199,6 +200,10 @@ fn check_obj(mesh: &TriangleMesh, text: &str, context: GeometryContext) -> Resul
         "OBJ import consumed an approximation",
     )?;
     let imported = outcome.value;
+    check(
+        imported.construction_evidence().source_history_missing(),
+        "plain OBJ import claimed source history",
+    )?;
     check(
         imported.triangles == mesh.triangles
             && imported.positions.len() == mesh.positions.len(),
