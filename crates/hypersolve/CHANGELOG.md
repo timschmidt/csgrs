@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Withhold selected-fiber root counts after cancellation, including
+  modular exclusions. Batched queries keep completed reports and mark
+  the interrupted interval and all later intervals `BudgetExhausted`.
 - Stop local image norms and subresultants at matrix construction and
   determinant row boundaries after cancellation. Preserve the original
   work receipt and discard partial coefficients.

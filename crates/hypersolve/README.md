@@ -653,6 +653,12 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   count to distinguish an identically zero specialization from isolated
   roots. General bivariate resultants require a stored coefficient for
   each equation, including an explicit zero for the zero polynomial.
+- Selected-fiber counts distinguish an endpoint hit from an interior
+  count. For `(y − 1)²` on bounds 1 and 2, the open query reports
+  `EndpointRoot` and the closed query counts one distinct root. Check
+  each report from `count_bivariate_fiber_roots_at_algebraic_parameter_intervals`.
+  Cancellation leaves completed intervals intact and gives
+  `BudgetExhausted` for the interrupted interval and the rest of the batch.
 - `AlgebraicField::new` and `AlgebraicField::rational_function` check the
   selected point or require exactly one distinct root in `(lower, upper]`.
   For example, `(1, 2]` selects the positive root of `x² − 2`. Widening it

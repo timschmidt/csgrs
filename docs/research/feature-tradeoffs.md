@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected fiber count cancellation (1 January 2027)
+
+Keep the [count checks](rustdoc-audit.part-6.md#selected-fiber-count-cancellation-1-january-2027).
+A modular exclusion and an interrupted batch both published counts
+after cancellation. Poll before reporting success, before the next
+interval and after reserving a boundary slot. Stop a cancelled batch
+without evaluating its remaining endpoints.
+
+| Completed query over √2 | Median ns before → after | Requested bytes both | Peak live bytes both |
+| --- | ---: | ---: | ---: |
+| Common roots of y⁷ ± √2 | 44,960 → 45,154 | 4,328 | 3,944 |
+| Closed bounds on y(y−1)² | 4,885 → 4,725 | 2,448 | 864 |
+| 19 intervals for y²−2 | 54,901 → 54,224 | 21,168 | 3,016 |
+| Common with token | 45,090 → 45,407 | 4,328 | 3,944 |
+| Closed with token | 5,032 → 5,010 | 2,448 | 864 |
+| Batch with token | 55,210 → 55,784 | 21,168 | 3,016 |
+
+Six alternating release samples per revision on one logical CPU
+included output and drop. Other builds ran concurrently. All paired
+ranges overlapped. The largest median increase was 1.0% for a batch
+with an uncancelled token. All allocation epochs ended with zero
+live byte delta. The development probe grew from 7,664,328 to
+7,668,584 bytes. These measurements exclude shipped binaries and
+Hypercurve. Recheck polling cost and the linear endpoint cache
+search for longer batches at phase close.
+
 ### Local determinant cancellation (1 January 2027)
 
 Keep the [matrix cancellation checks](rustdoc-audit.part-6.md#local-determinant-cancellation-1-january-2027).

@@ -29796,3 +29796,69 @@ digest `23da205a5d0c4290d4c5a643ead44dba77853e18240f43b1b0bcea1ab47a742b`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/integer_polynomial.rs` `f203d7868ac0ba402d9561ed861ab71665fdca7487f8e8f747fb3b50a40783bf`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/bracket_sign.rs` `f264a273481eb4ab97379c9713e1e9e512ce32a1c6131f5ac077276a3fbc09f4`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/bracket_sign/rational_bernstein_sign_regression.rs` `e9cd4a7e16fd7e2cba4af5be122db0b57a7abdada70a9c190b32c0f40ec5e8c2`
+
+## Selected fiber count cancellation (1 January 2027)
+
+Reviewed [root counts](../../crates/hypersolve/src/algebraic_fiber/count.rs),
+their [unit tests](../../crates/hypersolve/src/algebraic_fiber/count/tests.rs),
+the [local arithmetic and isolation tests](../../crates/hypersolve/src/algebraic_fiber/tests.rs)
+and the [two allocation regressions](../../crates/hypersolve/tests/tensor_sign_storage/count.rs).
+P6, P9, P11, P20 and P35–P37 apply to distinct counts in exact
+intervals over a selected real root. The public paths are unchanged.
+The surrounding field implementation and storage harness still need
+whole-file review.
+
+At `6e1108790`, cancelling while reserving fifteen modular interpolation
+points for y⁷ ± √2 left a completed count of zero. Subtraction proves
+the equations have no common root, but the denied query cannot publish
+that conclusion. A second cancellation during growth of the boundary
+cache for y²−2 returned a count for the eleventh disjoint interval.
+The new checks guard publication and the next interval. The solver
+polls before the local GCD and before projective normalization.
+The modular calculation itself can run until it returns to its caller.
+These checks provide no bound on interruption latency inside arithmetic.
+
+Ten completed intervals survive the second cancellation. All nine
+remaining reports lack counts and carry `BudgetExhausted`. An isolated
+storage refusal still affects only the eleventh interval. Both policies
+check the outer cancellation receipt and fresh retries. For positive
+bounds (1,2), (3,4), …, (37,38), only the first interval contains √2.
+A separate singleton check requires an identically zero specialization
+to omit its count and a unit specialization to report exact zero.
+
+Followed open and closed counts into component ranking, rational chord
+contacts and point location. The [candidate filter](../../crates/hypercurve/src/bezier_offset/fiber_sign.rs)
+consumes the batch in order and forwards exhaustion. The local tests
+cover a half-open base selector, degree loss, shared factors, rational
+cuts between repeated roots, a reducible base, and both orientations
+of the degree-41 contact. A refined sign used twice need not have a
+singleton witness.
+
+Hypersolve passed 786 and 772 library tests with all features and
+without defaults respectively. Each configuration passed 49 integration
+tests, 51 storage cases, 44 doctests and the fiber benchmark checks.
+The final test edits passed 86 fiber tests and four README tests in
+each configuration. All twelve dispatch summaries matched the parent.
+WASI passed 23 unit and six storage cases. Hypercurve passed 152 and
+150 selected tests. See the [release measurements](feature-tradeoffs.md#selected-fiber-count-cancellation-1-january-2027)
+for allocation, polling time and development binary size.
+
+Formatting, affected Clippy and private docs, release lockfiles, 1,299
+local declarations and 115 integration digests passed. The source scan
+resolved 2,079 inner module descriptions and four README inclusions.
+Nightly checked 2,369 fields, 1,114 public and 2,514 private pages and
+1,360 public and 1,694 private derived methods. The hidden test build
+reported 100 compiler-generated Eq members without prose. Verified
+their annotations separately. Expanded tests had prose for 786 solver
+units, 426 storage cases, 14 common scale and 15 interval cases, and
+3,955 Hypercurve units.
+
+Local evidence branch `rustdoc-counts-20270101` at
+`4564011bebd46fdd7d2a7eca776ee851fb0e5e46` retains
+`docs/evidence/2027-01-01-counts` (63 files, 271,315 bytes,
+digest `b8204cff4d5f66a357f6ea4c42754875614830da97aa2adc4ce7f8ca87ee5daf`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/count.rs` `1ab43d8f4d7a85ef889c35ec31bac91bd3e2e00e8659d8813acf55b08da24e62`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/count/tests.rs` `1f8ae9a56d0340ae462397ff49c2fbc7f951ff5104b142abce2783309f85cdb6`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/count.rs` `600d8544005796c0d8ea9691efb07d57ceef9260dda8c8c7bf71d44f190ca240`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/tests.rs` `67bb0318b5f92eb4ac49f3acb34c94e4468b015fb738a6d70b83de070e238a63`
