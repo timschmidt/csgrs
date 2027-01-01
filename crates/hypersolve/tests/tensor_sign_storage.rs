@@ -11482,3 +11482,6 @@ mod sparse_pattern;
 
 #[path = "tensor_sign_storage/simplex_projection.rs"]
 mod simplex_projection;
+
+#[path = "tensor_sign_storage/sparse_replay.rs"]
+mod sparse_replay;

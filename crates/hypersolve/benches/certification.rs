@@ -5064,18 +5064,21 @@ fn certification(c: &mut Criterion) {
     });
     c.bench_function("replay_dense_linear_residuals", |b| {
         b.iter(|| {
-            replay_dense_linear_residuals(
+            let report = replay_dense_linear_residuals(
                 &[vec![r(2), r(1)], vec![r(1), r(-1)]],
                 &[r(5), r(1)],
                 &[r(2), r(1)],
                 -64,
                 hyperlimit::PredicatePolicy::STRICT,
             )
+            .expect("valid dense replay");
+            assert!(report.accepted);
+            report
         })
     });
     c.bench_function("replay_sparse_linear_residuals", |b| {
         b.iter(|| {
-            replay_sparse_linear_residuals(
+            let report = replay_sparse_linear_residuals(
                 2,
                 2,
                 &[
@@ -5104,6 +5107,9 @@ fn certification(c: &mut Criterion) {
                 &[r(2), r(1)],
                 -64,
             )
+            .expect("valid sparse replay");
+            assert!(report.accepted);
+            report
         })
     });
     let sparse_batch_terms = vec![
@@ -5132,7 +5138,13 @@ fn certification(c: &mut Criterion) {
         SparseLinearSystem::from_terms(2, 2, &sparse_batch_terms, &[r(5), r(1)]).unwrap();
     let sparse_batch_candidates = (0..16).map(|_| vec![r(2), r(1)]).collect::<Vec<_>>();
     c.bench_function("sparse_linear_batch_replay", |b| {
-        b.iter(|| sparse_batch_system.replay_batch(&sparse_batch_candidates, -64))
+        b.iter(|| {
+            let report = sparse_batch_system
+                .replay_batch(&sparse_batch_candidates, -64)
+                .expect("valid sparse batch");
+            assert_eq!(report.accepted_candidates, sparse_batch_candidates.len());
+            report
+        })
     });
     let elimination_problem = substitution_elimination_problem(16);
     let elimination_analysis = elimination_problem.analyze();

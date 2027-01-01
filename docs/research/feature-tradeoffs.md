@@ -14,6 +14,41 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sparse replay resources (1 January 2027)
+
+Keep the [checked sparse assembly and replay](rustdoc-audit.part-6.md#sparse-replay-resources-1-january-2027).
+Replacing the ordered map permits fallible reservations. Scanning
+the first eight distinct columns per row avoids an index allocation
+for short rows. A temporary hash table indexes the rest. Adding
+in input order and sorting the distinct columns in place preserves
+the arithmetic and replay order.
+
+Median nanoseconds per completed call on logical CPU 17 follow.
+Six batches per build alternate in pairs. The diagonal batch
+reuses the system for one accepted and one rejected candidate.
+The other rows include assembly, strict replay and drop.
+
+| Workload | Calls per batch | Parent | Revised |
+| --- | ---: | ---: | ---: |
+| Two diagonal entries | 20,000 | 738.4 | 718.4 |
+| 128 diagonal entries | 1,000 | 50,488.8 | 40,087.9 |
+| Retained 128-row batch | 1,000 | 43,649.4 | 44,175.5 |
+| 16 rows of four columns stamped 16 times | 500 | 107,403.2 | 77,952.8 |
+| One row of 512 descending columns | 300 | 136,072.1 | 145,411.1 |
+
+Indexing every entry took 840.2 ns on the tiny system and
+156,029.1 ns on the wide row in a separate trial. The retained
+version still cost about 7% more than the parent on the wide row.
+Revisit the cost of indexing and sorting wide rows while preserving
+fallible growth, duplicate order and zero entries.
+
+In both feature modes each of the 22 two-row sparse allocation
+fixtures saved one allocation and 720 requested bytes per call
+over eight calls after warm-up. Peak requested live bytes fell
+by 376–400. These figures exclude allocator overhead. The release
+development probe gained 8,752 text and 248 data bytes and lost
+800 BSS bytes. No shipped image or general memory bound was measured.
+
 ### Dense solves and simplex projection (1 January 2027)
 
 Keep the [checked workspaces](rustdoc-audit.part-6.md#dense-solves-and-simplex-projection-1-january-2027).

@@ -28909,3 +28909,73 @@ digest `6b7127a272be1227b56aded79b9bd5092bdc5b45ac06928595582c06dbf1c481`).
 - Whole-file SHA-256 `crates/hyperphysics/tests/gjk_storage.rs` `bdff3e27440a0806e20076ea4194d2bd3bee2b811933cba67e26b0a013e32c97`
 - Whole-file SHA-256 `crates/hypercircuit/tests/mna_replay_storage.rs` `031450f70384ac6031f3cb017b394d5c447a26ad17e42a0517f446e31a0cebee`
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/simplex_projection.rs` `a86bc0ad55efbd05fb666a66c3b447444f99fd2ab77223f971d5c2953350a51d`
+
+## Sparse replay resources (1 January 2027)
+
+Hypersolve owns sparse coefficient assembly and strict residual
+replay for rectangular systems. P3–P6, P8–P11, P19–P20, P30 and
+P35–P37 govern the signs, publication, work receipts and retries.
+The solver root and replay records below carry forward their prior
+whole-file reviews with the changed lines and callers checked again.
+The allocation example, shared benchmark setup, representation
+benchmark, atlas tests and new sparse fixtures were read throughout.
+Only the affected rows of the certification benchmark and parent
+storage harness are covered here.
+
+On `6ddc4a95a` refusing a seven-row table, seven sign receipts or
+one batch entry aborted separate processes at 168, 448 and 112 bytes.
+Canceling during receipt allocation still returned an inner success
+with a rejected candidate. Sparse assembly and replay now preserve
+the first denial and stop on refused table reservations. Tests refuse
+the index for wide rows, a report after the first candidate and
+the final source replay of all three sparse solves. They exercise
+zero budgets, cancellation, empty systems, rejection and retry.
+See [caller changes](../MIGRATIONS.md#sparse-replay-resources-2027-01-01).
+
+Duplicate stamps accumulate in input order. The temporary index
+holds positions only and the published rows are sorted by column,
+including entries canceled to zero. The rectangular fixture uses
+`usize::MAX` columns without allocating a dense row. A wide mixed
+batch gave identical reports and dispatch on parent and patch.
+Its independent regression checks 12 paths and rational counters.
+All 12 solver benchmark trace summaries matched the parent.
+Work polls do not meter total arithmetic. Scalar payloads, sorting
+latency and storage in symbolic pattern analysis and elimination
+remain separate concerns.
+
+The allocation profile and representation benchmark share the same
+22 recipes and diagonal system. Changing the planted (2, 3) to
+(2, 4) let both parent tools publish a sample. Both now reject that
+mutation. Correct inputs passed with all features and without
+defaults. The interval profiles and all nonsparse allocation rows
+matched the parent in separate build directories. The
+[tradeoff ledger](feature-tradeoffs.md#sparse-replay-resources-1-january-2027)
+records the wide-row cost and short-row savings.
+
+The two feature modes, registry and atlas gave 3,176 passing test
+executions including doctests. Both README suites and the isolated
+dispatch controls passed. The focused benchmark rerun passed 50
+cases across the two modes. Both final AddressSanitizer targets
+completed 1,024 runs each. Formatting, targeted Clippy, stable private
+docs and nightly public and private checks passed. All 567 root
+imports and 44 wildcard members retained their names and targets.
+Expanded test checks covered 761 unit tests, 803 integration tests
+and 17 atlas tests. Separate annotations covered 100 unit and two
+integration omissions of the compiler-generated `Eq` field check.
+The source inventory found literal docs on all 1,299 block-local
+declarations and resolved 2,059 external modules with inner docs
+and four README includes. Full checks were waived by the owner.
+
+Local evidence branch `rustdoc-sparse-20270101` at
+`b2bbc2e22e5138b0d9df54cc2bae86d65da50d97` retains
+`docs/evidence/2027-01-01-sparse` (123 files, 692,767 bytes,
+digest `219aa05b26f463e5c6301c33d6bb99c352028d1adc96f281c53b64806c514490`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/lib.rs` `8822ef63c0f4f25155a2fdc301a8a084d1d1afc72618ac36183614e6f368c7dc`
+- Whole-file SHA-256 `crates/hypersolve/src/residual_replay.rs` `72ca8766179d259e922a2ffceda2a8e4630d9c4463485ec799e26a1427f62128`
+- Whole-file SHA-256 `crates/hypersolve/examples/allocation_profile.rs` `932a6444321b918bc76a8387dea6e856af15db6c96e3c66a2edc1bdfe4734161`
+- Whole-file SHA-256 `crates/hypersolve/benches/representations.rs` `16338f5f2c9dae8946189609ecb04b67f13ba05d8acb7adbc6bf9b0c2e6230d6`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/solver_boundary.rs` `389d6d1ea3e6b52d6394a30b5fec0d83eca4333ae9dda167574a8b5340359840`
+- Whole-file SHA-256 `crates/hypersolve/examples/perf_atlas/tests.rs` `affc94bc1dc43bcbf59bbc6fb281e9676c6426869e393cd188f1e6169b11585a`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/sparse_replay.rs` `03ecf8cf3776420945eb63c11feca86c9f57abe1a527789c61dea2ee388c2413`
+- Whole-file SHA-256 `crates/hypersolve/tests/sparse_replay_dispatch.rs` `7565c59a52e9e9c140267d1e90dfc1dd4335dc4ab865d7cf382006c215ffe6bd`

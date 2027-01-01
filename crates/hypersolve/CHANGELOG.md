@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Handle [sparse replay resource failures](../../docs/MIGRATIONS.md#sparse-replay-resources-2027-01-01)
+  in exhaustive matches. Assembly and replay now report refused tables
+  and work denial, including cancellation during batch replay.
+
 - Handle [dense replay storage refusal](../../docs/MIGRATIONS.md#dense-replay-storage-2027-01-01)
   in exhaustive matches. A refused dense solve or simplex workspace
   now stops the operation before publishing any candidate.

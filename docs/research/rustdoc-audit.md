@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,918 Rust files match explicit versions and 1,816
+At this checkpoint 1,923 Rust files match explicit versions and 1,814
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66938,8 +66938,11 @@ The [rank and sparse schedule review](rustdoc-audit.part-6.md#affine-ranks-and-s
 covers allocation refusal, retry and quadratic convergence evidence.
 The [dense solve and projection review](rustdoc-audit.part-6.md#dense-solves-and-simplex-projection-1-january-2027)
 covers the solver root, residual replay and storage failures through
-circuit and physics consumers. Continue sparse replay storage and work
-checks and the larger Bareiss, certification benchmark, smoke,
+circuit and physics consumers.
+The [sparse replay review](rustdoc-audit.part-6.md#sparse-replay-resources-1-january-2027)
+covers checked assembly, work denial, batch publication and the shared
+measurement fixtures. Continue sparse factorization storage and work
+polling and the larger Bareiss, certification benchmark, smoke,
 storage harness and generated residual reviews.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
 covers the symbolic builder, variable capacity and Jacobian proposals.

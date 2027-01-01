@@ -6,11 +6,12 @@
 //! of the declared width satisfies the system. Replay establishes feasibility
 //! only. See [`crate::bareiss`] for solving square linear systems.
 //!
-//! Dense replay checks its two report reservations and polls for denied work.
-//! Sparse assembly and replay use ordinary allocation and do not poll the
-//! solver work scope. The sign refinement floor does not cap total work.
+//! Assembly and replay check table reservations and poll the active solver work
+//! scope. These checks do not bound individual scalar operations, their internal
+//! allocations or total work. The sign refinement floor is a first attempt.
 
-use std::collections::BTreeMap;
+use crate::integer_interpolation::reserved_row;
+use std::collections::{HashMap, TryReserveError};
 
 use hyperlimit::{Certainty as PredicateCertainty, PredicateOutcome, PredicatePolicy, Sign};
 use hyperreal::{CertifiedRealSign, Real, RealSign};
@@ -34,6 +35,13 @@ pub enum DenseResidualReplayError {
 /// Error returned by sparse residual replay.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SparseResidualReplayError {
+    /// Assembly or replay could not reserve its index, rows or report storage.
+    StorageUnavailable,
+    /// A work limit or cancellation stopped assembly or replay.
+    WorkDenied(
+        /// First denial recorded in the active solver scope.
+        crate::work_budget::BudgetExceeded,
+    ),
     /// Matrix shape, right-hand side, or candidate dimensions do not match.
     DimensionMismatch,
     /// A sparse term addressed a row or column outside the declared shape.
@@ -46,6 +54,18 @@ pub enum SparseResidualReplayError {
     /// A residual sign remained unknown after bounded refinement and the
     /// strict exact predicate cascade.
     UnknownResidual,
+}
+
+impl From<TryReserveError> for SparseResidualReplayError {
+    /// A refused table cannot be treated as a missing coefficient or an empty report.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
+/// Poll the active work scope without charging a refinement or promotion.
+fn check_sparse_work() -> Result<(), SparseResidualReplayError> {
+    crate::work_budget::check_work().map_err(SparseResidualReplayError::WorkDenied)
 }
 
 /// Policy-qualified sign of one exact dense residual.
@@ -113,13 +133,9 @@ pub struct SparseResidualReplayReport {
 
 /// Assembled sparse linear residual system for repeated exact replay.
 ///
-/// This object is the first sparse batch-assembly boundary for large-sketch and
-/// domain-stamp callers. It validates the declared sparse matrix shape once,
-/// accumulates duplicate `(row, column)` terms exactly, and then reuses that
-/// assembled row structure for one or more candidate vectors. Following the
-/// exact-geometric-computation model, the system is only a retained exact
-/// construction; each replay still certifies `A*x-b` before a candidate can be
-/// accepted.
+/// Reuse the same rectangular matrix and right-hand side across candidates.
+/// A successful assembly establishes the shape and coefficient sums only.
+/// Each replay still requires strict signs of all residuals.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SparseLinearSystem {
     /// Declared equation count, including rows to which no term was stamped.
@@ -135,8 +151,11 @@ pub struct SparseLinearSystem {
 impl SparseLinearSystem {
     /// Assemble a sparse linear system from exact terms.
     ///
-    /// Terms are validated against the declared shape and duplicate entries
-    /// are accumulated exactly into row-local sparse lists.
+    /// The RHS must have one entry per row. Accumulate duplicate coordinates in
+    /// input order, retaining canceled entries, then sort each row by column.
+    /// Storage scales with rows and distinct stamped coordinates, even if the
+    /// declared column count is large. Work denial or a failed table reservation
+    /// discards the entire assembly. Scalar payloads can allocate separately.
     pub fn from_terms(
         row_count: usize,
         column_count: usize,
@@ -147,30 +166,60 @@ impl SparseLinearSystem {
             return Err(SparseResidualReplayError::DimensionMismatch);
         }
 
-        let mut assembled = BTreeMap::<(usize, usize), Real>::new();
+        check_sparse_work()?;
+        let mut row_terms = reserved_row::<Vec<(usize, Real)>>(row_count)?;
+        row_terms.resize_with(row_count, Vec::new);
+        // Only indices live in the temporary map. Never iterate it to decide
+        // the order of scalar operations or of the published coefficients.
+        let mut slots = HashMap::new();
+        /// Bound the per-stamp scan while keeping narrow rows out of the index.
+        const DIRECT_COLUMNS: usize = 8;
         for term in terms {
+            check_sparse_work()?;
             if term.row >= row_count || term.column >= column_count {
                 return Err(SparseResidualReplayError::TermOutOfBounds {
                     row: term.row,
                     column: term.column,
                 });
             }
-            let entry = assembled
-                .entry((term.row, term.column))
-                .or_insert_with(Real::zero);
+            let row = &mut row_terms[term.row];
+            // Search short rows directly. For wider rows the index
+            // covers only the suffix, keeping the scan bounded.
+            let prefix = row.len().min(DIRECT_COLUMNS);
+            let slot = if let Some(index) = row[..prefix]
+                .iter()
+                .position(|&(column, _)| column == term.column)
+            {
+                index
+            } else {
+                let next = row.len();
+                let index = if next < DIRECT_COLUMNS {
+                    next
+                } else {
+                    slots.try_reserve(1)?;
+                    *slots.entry((term.row, term.column)).or_insert(next)
+                };
+                if index == next {
+                    row.try_reserve(1)?;
+                    row.push((term.column, Real::zero()));
+                }
+                index
+            };
+            let entry = &mut row[slot].1;
             *entry = entry.clone() + term.coefficient.clone();
         }
-
-        let mut row_terms = vec![Vec::new(); row_count];
-        for ((row, column), coefficient) in assembled {
-            row_terms[row].push((column, coefficient));
+        drop(slots);
+        for row in &mut row_terms {
+            check_sparse_work()?;
+            row.sort_unstable_by_key(|&(column, _)| column);
         }
-
+        let rhs = crate::root_isolation::copy_row(rhs)?;
+        check_sparse_work()?;
         Ok(Self {
             row_count,
             column_count,
             row_terms,
-            rhs: rhs.to_vec(),
+            rhs,
         })
     }
 
@@ -194,43 +243,45 @@ impl SparseLinearSystem {
         &self.row_terms
     }
 
-    /// Replay one candidate vector through the sparse system.
+    /// Require exactly one value per declared column. Replay in equation order
+    /// with strict signs, including for an empty system. An undecided sign,
+    /// denied work or refused report storage prevents publication.
     pub fn replay_candidate(
         &self,
         candidate: &[Real],
         min_precision: i32,
     ) -> Result<SparseResidualReplayReport, SparseResidualReplayError> {
-        if candidate.len() != self.column_count {
-            return Err(SparseResidualReplayError::DimensionMismatch);
-        }
-        replay_sparse_rows(self, candidate, min_precision)
+        replay_assembled_sparse_rows(
+            self.row_count,
+            self.column_count,
+            &self.row_terms,
+            &self.rhs,
+            candidate,
+            min_precision,
+        )
     }
 
     /// Replay candidates in deterministic input order.
     ///
-    /// Each result includes all decided row signs. A shape or sign failure on any
-    /// candidate returns the error for the entire call. An empty candidate list
-    /// yields zero accepted and zero rejected candidates.
+    /// A shape or sign failure, denied work or refused storage discards all
+    /// earlier reports. With work admitted, an empty list yields zero accepted
+    /// and zero rejected candidates. The batch retains all row receipts and
+    /// nonzero row indices for each candidate.
     pub fn replay_batch(
         &self,
         candidates: &[Vec<Real>],
         min_precision: i32,
     ) -> Result<SparseResidualBatchReport, SparseResidualReplayError> {
-        let mut replays = Vec::with_capacity(candidates.len());
+        check_sparse_work()?;
+        let mut replays = reserved_row(candidates.len())?;
+        let mut accepted_candidates = 0;
         for (candidate_index, candidate) in candidates.iter().enumerate() {
             let replay = self.replay_candidate(candidate, min_precision)?;
-            replays.push(sparse_batch_replay_from_report(candidate_index, replay));
+            accepted_candidates += usize::from(replay.accepted);
+            replays.push(sparse_batch_replay_from_report(candidate_index, replay)?);
         }
-
-        let accepted_candidates = replays
-            .iter()
-            .filter(|candidate| candidate.status == SparseResidualBatchStatus::Accepted)
-            .count();
-        let rejected_candidates = replays
-            .iter()
-            .filter(|candidate| candidate.status == SparseResidualBatchStatus::Rejected)
-            .count();
-
+        let rejected_candidates = replays.len() - accepted_candidates;
+        check_sparse_work()?;
         Ok(SparseResidualBatchReport {
             candidate_count: replays.len(),
             candidates: replays,
@@ -310,8 +361,8 @@ pub fn replay_dense_linear_residuals(
 
     let poll = || crate::work_budget::check_work().map_err(DenseResidualReplayError::WorkDenied);
     poll()?;
-    let mut residuals = crate::integer_interpolation::reserved_row(matrix.len())
-        .map_err(|_| DenseResidualReplayError::StorageUnavailable)?;
+    let mut residuals =
+        reserved_row(matrix.len()).map_err(|_| DenseResidualReplayError::StorageUnavailable)?;
     for (row, rhs) in matrix.iter().zip(rhs) {
         poll()?;
         let mut sum = Real::zero();
@@ -323,8 +374,8 @@ pub fn replay_dense_linear_residuals(
 
     let mut accepted = true;
     let mut certainty = PredicateCertainty::Exact;
-    let mut rows = crate::integer_interpolation::reserved_row(residuals.len())
-        .map_err(|_| DenseResidualReplayError::StorageUnavailable)?;
+    let mut rows =
+        reserved_row(residuals.len()).map_err(|_| DenseResidualReplayError::StorageUnavailable)?;
     for (row_index, residual) in residuals.iter().enumerate() {
         let decision = dense_residual_sign(residual, min_precision, policy);
         poll()?;
@@ -395,15 +446,11 @@ pub(crate) const fn weaker_certainty(
 
 /// Replays a candidate solution through sparse exact residuals.
 ///
-/// The declared shape is validated before any proof decision is made. Sparse
-/// terms are then accumulated exactly into `row_count` residual slots, the
-/// right-hand side is subtracted, and each residual sign first uses
-/// `Real::certified_sign_until`, then the strict exact predicate cascade if the
-/// caller's refinement bound is exhausted. This keeps sparse numeric solvers, fill
-/// reducers, and domain-specific stamp assemblers outside the proof boundary:
-/// they may propose `x`, but this replay report decides whether `A*x-b` is
-/// actually zero. This is the same construction/proof separation emphasized by
-/// the exact-geometric-computation model.
+/// Assemble with [`SparseLinearSystem::from_terms`] and check the candidate
+/// width before any sign decision. For each entry of `A*x-b`, first try
+/// `Real::certified_sign_until`, then the strict predicate cascade. A proved
+/// nonzero residual rejects the candidate. An unresolved sign, denied work
+/// or unavailable table returns an error without a partial report.
 pub fn replay_sparse_linear_residuals(
     row_count: usize,
     column_count: usize,
@@ -433,22 +480,6 @@ pub fn replay_sparse_linear_residual_batch(
         .replay_batch(candidates, min_precision)
 }
 
-/// Replay the declared dimensions, sorted row entries and RHS retained by sparse assembly.
-fn replay_sparse_rows(
-    system: &SparseLinearSystem,
-    candidate: &[Real],
-    min_precision: i32,
-) -> Result<SparseResidualReplayReport, SparseResidualReplayError> {
-    replay_assembled_sparse_rows(
-        system.row_count,
-        system.column_count,
-        &system.row_terms,
-        &system.rhs,
-        candidate,
-        min_precision,
-    )
-}
-
 /// Compute a rectangular matrix product from assembled row entries, subtract the RHS,
 /// then classify signs strictly in row order. Shape and column errors precede sign
 /// classification. Empty rows contribute the negative of their RHS.
@@ -464,9 +495,11 @@ pub(crate) fn replay_assembled_sparse_rows(
         return Err(SparseResidualReplayError::DimensionMismatch);
     }
 
-    let mut residuals = vec![Real::zero(); row_count];
+    check_sparse_work()?;
+    let mut residuals = crate::bivariate_arithmetic::zero_power_row(row_count)?;
     for (row_index, terms) in row_terms.iter().enumerate() {
         for (column, coefficient) in terms {
+            check_sparse_work()?;
             if *column >= column_count {
                 return Err(SparseResidualReplayError::TermOutOfBounds {
                     row: row_index,
@@ -478,13 +511,17 @@ pub(crate) fn replay_assembled_sparse_rows(
         }
     }
     for (residual, rhs) in residuals.iter_mut().zip(rhs) {
+        check_sparse_work()?;
         *residual = residual.clone() - rhs;
     }
 
     let mut accepted = true;
-    let mut rows = Vec::with_capacity(residuals.len());
+    let mut rows = reserved_row(residuals.len())?;
+    check_sparse_work()?;
     for (row_index, residual) in residuals.iter().enumerate() {
-        let sign = strict_sparse_residual_sign(residual, min_precision)?;
+        let decision = strict_sparse_residual_sign(residual, min_precision);
+        check_sparse_work()?;
+        let sign = decision?;
         match sign {
             RealSign::Zero => {}
             RealSign::Negative | RealSign::Positive => accepted = false,
@@ -496,6 +533,7 @@ pub(crate) fn replay_assembled_sparse_rows(
         });
     }
 
+    check_sparse_work()?;
     Ok(SparseResidualReplayReport {
         residuals,
         rows,
@@ -516,13 +554,16 @@ fn strict_sparse_residual_sign(
 fn sparse_batch_replay_from_report(
     candidate_index: usize,
     replay: SparseResidualReplayReport,
-) -> SparseResidualBatchReplay {
-    let nonzero_rows = replay
-        .rows
-        .iter()
-        .filter(|row| row.sign != RealSign::Zero)
-        .map(|row| row.row_index)
-        .collect::<Vec<_>>();
+) -> Result<SparseResidualBatchReplay, SparseResidualReplayError> {
+    let mut nonzero_rows = Vec::new();
+    if !replay.accepted {
+        for row in &replay.rows {
+            if row.sign != RealSign::Zero {
+                nonzero_rows.try_reserve(1)?;
+                nonzero_rows.push(row.row_index);
+            }
+        }
+    }
     let first_nonzero_row = nonzero_rows.first().copied();
     let status = if replay.accepted {
         SparseResidualBatchStatus::Accepted
@@ -530,13 +571,13 @@ fn sparse_batch_replay_from_report(
         SparseResidualBatchStatus::Rejected
     };
 
-    SparseResidualBatchReplay {
+    Ok(SparseResidualBatchReplay {
         candidate_index,
         replay,
         status,
         first_nonzero_row,
         nonzero_rows,
-    }
+    })
 }
 
 /// Exact solutions, rejected vectors, policy transitions and sparse batch ordering.

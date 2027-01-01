@@ -715,8 +715,15 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   helper for domain crates that generate small dense systems. Its residuals
   are retained once, while row evidence records sign and certainty without
   duplicating each `Real`.
-- `project_origin_onto_simplex` returns exact closest-point, squared-distance,
-  barycentric, and ordering evidence for small convex hulls.
+- `SparseLinearSystem::from_terms` adds duplicate stamps in input order
+  and retains each distinct coordinate, including sums of zero. Reuse it
+  with `replay_candidate` or `replay_batch`. A completed replay can reject
+  a candidate. Check `accepted` or the per-candidate status. A shape
+  error, undecided sign, denied work or unavailable table stops the
+  entire call. Individual scalar operations can allocate separately.
+- `project_origin_onto_simplex` searches the convex hull of up to eight
+  vertices. Only `SimplexProjectionStatus::Certified` proves the point is
+  closest. With `Unknown`, its squared distance is a feasible upper bound.
 
 Unknown certification is a result, not a request to fall through to a float
 comparison.
@@ -837,10 +844,12 @@ cargo bench --locked --bench competitive
 The representation matrix explicitly inventories Hyperreal's 22 optimized
 finite certificate classes and all eight public structural kinds. It also
 exercises variable-depth opaque computable DAGs. The coverage script generates
-an HTML report and enforces an 85% production-line floor; the allocation
-profiler reports steady-state counts and bytes for analysis/certification,
-exact dense solving, and sparse replay for every class, and fails on a nonzero
-signed live-byte delta. Competitive Criterion rows compare exact Hypersolve
+an HTML report and enforces an 85% production-line floor. The default
+allocation profile and representation benchmark use the same coefficients
+and require satisfied constraints and accepted dense and sparse replays.
+The dense solve permits the approximate terminal. Sparse replay requires
+strict signs. The profiler reports requested bytes and allocation counts
+after warm-up and fails on a nonzero signed live-byte delta. Competitive Criterion rows compare exact Hypersolve
 roots and dense solves with the proposal-only `roots` and `nalgebra` float
 APIs. The [CGAL comparison](benches/competitors/run_cgal_quadratic.sh)
 requires a C++17 compiler, CGAL, MPFR, GMP with C++ support and Python 3.

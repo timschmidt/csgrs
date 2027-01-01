@@ -1263,7 +1263,7 @@ pub use residual_replay::SparseResidualBatchReport;
 /// Separates all-zero residuals from a candidate with a certified nonzero row.
 ///
 pub use residual_replay::SparseResidualBatchStatus;
-/// Identifies invalid dimensions or sparse term references before replay.
+/// Distinguishes sparse shape and index errors, unresolved signs, denied work and refused storage.
 ///
 pub use residual_replay::SparseResidualReplayError;
 /// Collects exact row evaluations against the declared sparse system.

@@ -111,6 +111,23 @@ fn sparse_replay_requires_the_planted_solution() {
     );
 }
 
+/// The atlas must report a denied replay separately from a nonzero
+/// residual, even when the planted solution satisfies every equation.
+#[test]
+fn sparse_replay_preserves_work_denial() {
+    use hypersolve::work_budget::{WorkKind, consume};
+    let (terms, rhs, solution) = tridiagonal(4, true, &mut Rng::new(9));
+    let replay = || replay_candidate(4, &terms, &rhs, &solution);
+    let result = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        let reason = replay().unwrap_err();
+        assert!(reason.contains("WorkDenied"), "{reason}");
+        assert!(reason.contains("RootRefinement"), "{reason}");
+    });
+    assert_eq!(result.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    replay().unwrap();
+}
+
 /// The deficient sweep promises floor(n/2) independent rows, including its one-variable endpoint.
 #[test]
 fn planted_affine_ranks_match_the_axis() {

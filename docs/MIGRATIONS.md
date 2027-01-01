@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Sparse replay resources (2027-01-01)
+
+Exhaustive matches on `hypersolve::SparseResidualReplayError` now
+need two additional cases. `StorageUnavailable` means the coefficient
+index, rows or reports could not be reserved. `WorkDenied(receipt)`
+identifies the first recorded work limit or cancellation. Preserve the
+receipt when handling `SparseBareissError::SparseReplay` as well.
+
+Neither case supplies a candidate classification. Retry the original
+inputs after restoring resources in a fresh work scope. A failed
+`replay_batch` returns no prefix. A successful replay with
+`accepted == false` still means a proved nonzero residual. These
+checks cover sparse assembly and replay tables. Scalar payloads and
+the elimination algorithm have separate allocation behavior.
+
 ## Dense replay storage (2027-01-01)
 
 Exhaustive matches on `hypersolve::DenseResidualReplayError` must
