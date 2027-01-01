@@ -146,13 +146,18 @@ pub enum Problem {
     /// matching empty slices instead produce the successful zero sum. This is a
     /// definite input-shape error, not a parse failure or an unresolved predicate.
     /// The category carries no expected/actual lengths or operand data.
+    /// Rational vector normalization also uses it for a zero-length array.
     DimensionMismatch,
-    /// An operand provably violates a required pattern of entries.
+    /// An operand violates a required storage class or pattern of entries.
     ///
     /// For example, an upper-triangular solve found a nonzero entry below
     /// the diagonal. The matrix can still be invertible. This category
     /// carries no indices and makes no claim about its dimensions or rank.
     /// An unresolved required zero is [`Self::UnknownZero`].
+    ///
+    /// Rational and dyadic adapters can reject a symbolic representation
+    /// or an unsuitable denominator. This says nothing about the
+    /// mathematical rationality of a value stored in symbolic form.
     StructureMismatch,
     /// The operation observed an asserted cancellation signal and declined to publish a result.
     /// A fresh request can retry the same input with a clear signal.

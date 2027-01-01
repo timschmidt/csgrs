@@ -26628,3 +26628,98 @@ digest `4f75e8a409592336304cfe977e8ff970a80e922697a2fda1eeb6374c24f3f971`).
 - Whole-file SHA-256 `crates/hypersolve/src/real_interval.rs` `dbb97226e66239360e5fb0466b07c4130392f3e7f44b457a283b02d67c9123cc`
 - Whole-file SHA-256 `crates/hypersolve/tests/real_interval_enclosures.rs` `1e5c122beca933560eb2b3f875abe570183a9fc0d07fa3b4a9dba5d3781622df`
 - Whole-file SHA-256 `crates/hypersolve/tests/expression_interval.rs` `c52bdf09001411013002064bc28888c58adbe15fe600779c843f492fe2f95605`
+
+## Rational arithmetic input checks (1 January 2027)
+
+Reviewed the seven versions below. For the three previously credited
+files, compared the complete changes against the reviewed bytes on
+`afab31a29`. Traced the checked adapters through lattice reductions,
+affine constructions, matrix, complex and normalized vector consumers.
+The lower rational reducer review covers the affected sections of
+`crates/hyperreal/src/rational/arithmetic/aggregate_products.rs` only.
+
+### Representation and domain
+
+Six regression tests failed on the optimized parent. The specialized
+Real adapters relied on the caller to establish input classes. A π
+coordinate with multiplier one could become 1, even on the diagonal
+of an identity matrix. A dyadic product request with a live 1/3 factor
+and normalization of an empty vector could panic. These inputs were
+outside the old caller-proof domain.
+
+All 14 remaining prepared Real arithmetic paths now check storage.
+Four signed sums and complex multiplication preserve the original
+terms when a symbolic basis prevents rational reduction. In the
+dyadic sum, a declined exponent plan uses general rational arithmetic.
+Tests check positive differences, exact zero after adding back one
+and subtracting the original symbolic factor, multiplication by the
+imaginary unit, odd denominators and cancellation. The determinant
+suite also exercises empty products, reversed factors, unequal nearby
+terms, warmed signs and concurrent readers.
+
+The nine fallible adapters distinguish a missing representation from
+a zero divisor and a dimension error. The tests substitute individual
+coordinates, including inactive endpoints, and check both inverse sizes
+against the identity with one entry replaced. With 1/3 on the diagonal
+the inverse has 3 there. Off the diagonal the correction is −1/3.
+Dyadic division checks the exponents in the rational kernel and reuses
+them for the quotient. A stored class check does not decide the value
+of an arbitrary symbolic expression or bound later reduction work.
+No new CORE issue was reproduced.
+
+### Cost and benchmark coverage
+
+Two release runs used ten alternating pairs each, checking all outputs
+on 2,000 calls per operation after 100 warmups. The 14 eligible inputs
+showed median time increases of 0.58–7.65% and 0.64–8.80%.
+Checking both dyadic shifts twice had cost 15.42% in the first draft
+of division. The retained version measured +3.45% and +3.41%.
+Allocation counts and requested bytes matched in all cells. Development
+probe text grew from 1,796,220 to 1,861,196 bytes. Peak memory, shipped
+size and performance on large inputs remain unmeasured.
+
+The public numeric API catalog failed on the clean parent because
+`Real::sum_results` lacked a timed row. Its name scan also accepts
+textual mentions, so exercised both new closures. They consume four
+successful dyadic terms with exact sum 1/2. The fallible sum tests
+cover the first error, unknown length, reduction boundaries and addition
+counts. The MPFR parameterized point row previously discarded its ratio.
+Requiring the full tuple caught the missing component at compile time.
+Check the native values against (3/5, −17/20, 1/20) and the MPFR values
+within 2⁻¹²⁴ before timing. All 519 benchmark cases passed in test mode.
+The larger suite mixes construction, enclosure and point evaluation,
+including explicitly rounded references. No general speed ratio follows.
+
+### Verification
+
+Stable checks passed with 122 all-feature and 111 default library
+tests, 64 and 34 integration tests respectively, and 57 doctests.
+Both filters also selected the existing ignored two-billion-bit log
+stress test, which stayed ignored. Downstream passed 140 Hyperlattice,
+63 Hyperlimit, 10 Hypersolve, 51 Hypercurve and 65 Hypermesh tests.
+Focused Clippy, workspace formatting and release lockfile checks passed.
+Direct rustfmt on the included rational aggregate fragment reports
+90 pre-existing differences with identical changed lines on the parent
+and candidate. The owner waived full CI.
+
+Nightly private and public pages passed link and derived checks for
+Hyperreal and Hyperlattice. Their private inventories covered 3,868
+and 1,640 items. Expanded Hyperreal documentation matched 1,293 library
+test names, 53 integration tests and the benchmark inventory. The raw
+expanded library pages lacked prose for 30 compiler-generated Eq checks.
+Verified separate generated notes. The repository scan found 105,167
+literal docs in 107,219 declarations, 2,048 inner docs and four included
+READMEs. Verified all 1,305 block-local docs and 115 integration digests.
+
+Local evidence branch `rustdoc-rational-20270101` at
+`37d90ab359cafebd3dac44ec2a3f55f30523ce49` retains
+`docs/evidence/2027-01-01-rational` (82 files, 450,621 bytes,
+digest `1a537738b7e8b14b87ee25a13297697eda2fdf0cb083d5adff4117faabb9c79f`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/facts.rs` `43a8c22ebf0af23666ba5d7ae92098910a14775cb6313b843e117e6634379378`
+- Whole-file SHA-256 `crates/hyperreal/src/problem.rs` `1fc19531038b7479d98ee4c8092516a482011ee412766985b11f92a123eb1ee0`
+- Whole-file SHA-256 `crates/hyperlattice/src/kernels.rs` `d8897cb3707aab1fd43fa6dd9a15b4c2f200c06cb72de2c79040a46b604904f3`
+- Whole-file SHA-256 `crates/hyperreal/tests/rational_adapter_inputs.rs` `f6c4b7561dc35af1198096b2fffaa625b8de0b1847404a85643ebf3c91a757b9`
+- Whole-file SHA-256 `crates/hyperreal/tests/determinant_product_cancellation.rs` `e4670b4d16f17039f3ebf5de22ca12462047ea870e346071304044e4338a9c7c`
+- Whole-file SHA-256 `crates/hyperreal/benches/gmp_api.rs` `04cac4182aafb9c1352cb85be1f105292bb684d780b17a21cf53a1a6fb64c062`
+- Whole-file SHA-256 `crates/hyperreal/tests/gmp_api_coverage.rs` `5e136d192209d6385389d04e53ec60b3d84f0a67f603085e8cab080beaec912d`

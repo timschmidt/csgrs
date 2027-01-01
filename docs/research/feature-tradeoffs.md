@@ -14,6 +14,17 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational arithmetic input checks (1 January 2027)
+
+Keep the [scalar admission checks](rustdoc-audit.part-6.md#rational-arithmetic-input-checks-1-january-2027).
+They prevent loss of symbolic factors and handle failed dyadic plans.
+Across two release probes against `afab31a29`, the median cost of 14
+eligible calls rose by 0.58% to 8.80%. Reusing both dyadic exponents
+limited division overhead to 3.45% and 3.41% in those runs. Allocation
+counts and requested bytes matched. Development probe text grew by
+64,976 bytes. Recheck symbolic fallback code size in shipped artifacts
+and measure repeated matrix and vector calls with larger coefficients.
+
 ### Dyadic line inputs and principal roots (1 January 2027)
 
 Keep the [coordinate checks and nonnegative root bound](rustdoc-audit.part-6.md#dyadic-line-inputs-and-principal-roots-1-january-2027).

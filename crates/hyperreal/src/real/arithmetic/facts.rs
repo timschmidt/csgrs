@@ -1,8 +1,8 @@
 /// Scalar facts, exact prepared arithmetic and certificate-bearing queries.
 ///
-/// Named class and caller-proved representation invariants determine which
-/// shortcuts apply. Optional recognizers may decline without proving a negative;
-/// prepared unchecked adapters require their documented input classification.
+/// Stored scalar classes determine which shortcuts apply. Optional
+/// recognizers may decline without proving a negative. Specialized
+/// products retain the full operands when their rational plan declines.
 /// These APIs do not supply a single total resource or cancellation contract.
 impl Real {
     /// Check only whether the stored rational multiplier has zero sign.
@@ -519,12 +519,7 @@ impl Real {
         positive_terms: [bool; TERMS],
         terms: [[&Real; FACTORS]; TERMS],
     ) -> Option<Real> {
-        let mut rational_terms = [[rationals::ZERO.deref(); FACTORS]; TERMS];
-        for i in 0..TERMS {
-            for j in 0..FACTORS {
-                rational_terms[i][j] = terms[i][j].exact_rational_ref()?;
-            }
-        }
+        let rational_terms = rational_rows(terms).ok()?;
         crate::trace_dispatch!("real", "product_sum", "exact-rational-shared-denom");
         Some(Real::new(Rational::signed_product_sum(
             positive_terms,
@@ -532,17 +527,13 @@ impl Real {
         )))
     }
 
-    /// Return a fused sum of signed exact-rational products after the caller
-    /// has already proved every factor is an exact rational.
+    /// Fuse a signed sum of products with a prepared rational schedule.
     ///
-    /// This deliberately bypasses per-factor class checks. It is for prepared
-    /// exact matrix kernels that cache an aggregate exact-rational certificate
-    /// before entering dense cofactor algebra.
-    ///
-    /// Every Real must already have class One. This adapter reads rational scales
-    /// without checking that classification; a symbolic argument can silently give
-    /// the scale-only answer. This is a caller-proof API, not an admission test.
-    /// No policy receipt, merged abort signal or total work/memory budget is added.
+    /// True adds a product and false subtracts it. Empty products contribute
+    /// one and an empty sum gives zero. Check every stored class before
+    /// borrowing the rational factors. If a factor is symbolic, evaluate the
+    /// original terms with [`Self::signed_product_sum`]. The result may then
+    /// be symbolic. Neither schedule imposes a total work or memory limit.
     pub fn exact_rational_signed_product_sum_known_exact<
         const TERMS: usize,
         const FACTORS: usize,
@@ -550,105 +541,86 @@ impl Real {
         positive_terms: [bool; TERMS],
         terms: [[&Real; FACTORS]; TERMS],
     ) -> Real {
-        let rational_terms = terms.map(|term| term.map(|factor| &factor.rational));
+        let Ok(rational_terms) = rational_rows(terms) else {
+            return Self::signed_product_sum(positive_terms, terms);
+        };
         crate::trace_dispatch!("real", "product_sum", "exact-rational-known-shared-denom");
         Real::new(Rational::signed_product_sum(positive_terms, rational_terms))
     }
 
-    /// Return a two-term exact-rational product sum after the caller has
-    /// already proved all four factors exact.
+    /// Add or subtract two products of pairs, trying native rational arithmetic first.
     ///
-    /// This fixed-shape entry point lets complex and 2x2 determinant kernels
-    /// attempt the scalar word reducer without first entering the generic
-    /// product-shape planner.
-    ///
-    /// Every Real must already have class One. This adapter reads rational scales
-    /// without checking that classification; a symbolic argument can silently give
-    /// the scale-only answer. This is a caller-proof API, not an admission test.
-    /// No policy receipt, merged abort signal or total work/memory budget is added.
+    /// Each true sign adds its product. With rational inputs the word reducer
+    /// can fall back to arbitrary precision. Any other stored class selects
+    /// [`Self::signed_product_sum`] with the original operands. The result can
+    /// be symbolic and there is no total work or memory budget.
     pub fn exact_rational_signed_product_sum2_known_exact(
         positive_terms: [bool; 2],
         terms: [[&Real; 2]; 2],
     ) -> Real {
-        let rational_terms = terms.map(|term| term.map(|factor| &factor.rational));
+        let Ok(rational_terms) = rational_rows(terms) else {
+            return Self::signed_product_sum(positive_terms, terms);
+        };
         Real::new(Rational::signed_product_sum2(
             positive_terms,
             rational_terms,
         ))
     }
 
-    /// Return a two-factor product sum after the caller has proved every
-    /// factor is an exact dyadic rational.
+    /// Evaluate signed pair products, preferring the dyadic dot product.
     ///
-    /// Prepared matrix kernels use this to enter the shift-aligned scalar
-    /// reducer directly, without repeating denominator classification for
-    /// every minor and cofactor.
-    ///
-    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
-    /// are not checked: only their rational scales reach the lower layer. Active
-    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
-    /// fallback is not a complete classification check. There is no total work,
-    /// output-memory or cancellation budget on this adapter.
+    /// Each true sign adds a product. A symbolic factor selects
+    /// [`Self::signed_product_sum`] on the original terms. For stored rationals
+    /// an active odd denominator factor selects general rational reduction.
+    /// Zero products need no exponent alignment. The empty sum is zero.
+    /// Neither coefficient growth nor expression storage is bounded here.
     pub fn exact_rational_signed_product_sum_known_dyadic<const TERMS: usize>(
         positive_terms: [bool; TERMS],
         terms: [[&Real; 2]; TERMS],
     ) -> Real {
-        let rational_terms = terms.map(|term| term.map(|factor| &factor.rational));
+        let Ok(rational_terms) = rational_rows(terms) else {
+            return Self::signed_product_sum(positive_terms, terms);
+        };
         Real::new(Rational::signed_product_sum_known_dyadic(
             positive_terms,
             rational_terms,
         ))
     }
 
-    /// Construct an exact 2D point and its parameter from a dyadic quotient.
+    /// Return `t = numerator / denominator` and `origin + t * delta`.
     ///
-    /// Given `t = numerator / denominator`, this returns `t` and
-    /// `origin + t * delta`. The caller must have proved every input is an
-    /// exact dyadic rational. Keeping the two affine numerators in the scalar
-    /// layer avoids canonicalizing `t * delta` before adding the origin.
-    ///
-    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
-    /// are not checked: only their rational scales reach the lower layer. Active
-    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
-    /// fallback is not a complete classification check. There is no total work,
-    /// output-memory or cancellation budget on this adapter.
-    ///
-    /// A zero denominator returns DivideByZero. The parameter is not restricted to
-    /// `[0,1]` and a zero direction is allowed; output does not certify a segment hit.
-    /// Numerator/denominator dyadic exponents are required even at zero numerator.
+    /// Form each complete affine numerator before reducing the quotient.
+    /// A zero divisor scale gives [`Problem::DivideByZero`]. Otherwise all
+    /// inputs must be stored dyadic rationals, even at zero weight, or the
+    /// result is [`Problem::StructureMismatch`]. A zero direction is allowed.
+    /// No segment membership, source identity or parameter range is certified.
+    /// Lazy reduction and output arithmetic have no total resource bound.
     pub fn exact_rational_parameterized_point2_known_dyadic(
         origin: [&Real; 2],
         delta: [&Real; 2],
         numerator: &Real,
         denominator: &Real,
     ) -> Result<(Real, [Real; 2]), crate::Problem> {
-        let (parameter, coordinates) = Rational::parameterized_point2_known_dyadic(
-            origin.map(|value| &value.rational),
-            delta.map(|value| &value.rational),
-            &numerator.rational,
-            &denominator.rational,
-        )?;
+        if denominator.has_zero_scale() {
+            return Err(Problem::DivideByZero);
+        }
+        let [origin, delta, [numerator, denominator]] =
+            dyadic_rows([origin, delta, [numerator, denominator]])?;
+        let (parameter, coordinates) =
+            Rational::parameterized_point2_known_dyadic(origin, delta, numerator, denominator)?;
         crate::trace_dispatch!("real", "parameterized-point2", "exact-dyadic-quotient");
         Ok((Real::new(parameter), coordinates.map(Real::new)))
     }
 
-    /// Interpolate exact 3D dyadic endpoints from a dyadic parameter ratio.
+    /// Interpolate or extrapolate between two stored dyadic points.
     ///
-    /// This forms each complete numerator
-    /// `start * denominator + numerator * end - numerator * start` before its
-    /// one quotient reduction. The caller must have proved all inputs exact
-    /// dyadics and the denominator nonzero.
-    ///
-    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
-    /// are not checked: only their rational scales reach the lower layer. Active
-    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
-    /// fallback is not a complete classification check. There is no total work,
-    /// output-memory or cancellation budget on this adapter.
-    ///
-    /// A zero stored denominator scale is rejected with DivideByZero before coordinate
-    /// construction. The internal quotient expect relies on that guard plus the
-    /// caller's dyadic classification. Interpolation permits extrapolation; no range,
-    /// segment membership or source-identity evidence accompanies the coordinates.
+    /// Each coordinate uses one reduction of
+    /// `(start * denominator + numerator * end - numerator * start) / denominator`.
+    /// A zero divisor scale gives [`Problem::DivideByZero`]. Otherwise a
+    /// non-dyadic or symbolic input gives [`Problem::StructureMismatch`],
+    /// including endpoints with zero weight. Success supplies no segment
+    /// membership or source identity. Checking lazy ratios and constructing
+    /// the coordinates have no total work or memory budget.
     pub fn exact_rational_interpolate_point3_known_dyadic(
         start: [&Real; 3],
         end: [&Real; 3],
@@ -658,15 +630,15 @@ impl Real {
         if denominator.has_zero_scale() {
             return Err(crate::Problem::DivideByZero);
         }
-        let numerator = &numerator.rational;
-        let denominator = &denominator.rational;
+        let [start, end] = dyadic_rows([start, end])?;
+        let [[numerator, denominator]] = dyadic_rows([[numerator, denominator]])?;
         let coordinates = std::array::from_fn(|index| {
             let affine_numerator = Rational::signed_product_sum_known_dyadic(
                 [true, true, false],
                 [
-                    [&start[index].rational, denominator],
-                    [numerator, &end[index].rational],
-                    [numerator, &start[index].rational],
+                    [start[index], denominator],
+                    [numerator, end[index]],
+                    [numerator, start[index]],
                 ],
             );
             Real::new(
@@ -819,69 +791,61 @@ impl Real {
         ))
     }
 
-    /// Divide two exact dyadic rationals after the caller has classified them.
+    /// Divide stored dyadic rationals, cancelling before binary scaling.
     ///
-    /// Cross-cancellation happens before applying their power-of-two scales,
-    /// avoiding the expanded numerator and denominator built by general exact
-    /// rational division.
-    ///
-    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
-    /// are not checked: only their rational scales reach the lower layer. Active
-    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
-    /// fallback is not a complete classification check. There is no total work,
-    /// output-memory or cancellation budget on this adapter.
-    ///
-    /// The rational helper checks zero denominator before zero numerator. Zero over
-    /// a non-dyadic stored denominator can therefore return zero without checking its
-    /// dyadic shape; callers still owe the declared classification.
+    /// A zero divisor scale gives [`Problem::DivideByZero`]. Otherwise
+    /// both operands must have stored dyadic values, even for a zero
+    /// numerator, or the result is [`Problem::StructureMismatch`].
+    /// The quotient may have an odd denominator. Lazy reduction, integer
+    /// growth and output allocation have no total resource bound.
     pub fn exact_rational_quotient_known_dyadic(
         numerator: &Real,
         denominator: &Real,
     ) -> Result<Real, crate::Problem> {
-        Rational::quotient_known_dyadic(&numerator.rational, &denominator.rational).map(Real::new)
+        if denominator.has_zero_scale() {
+            return Err(Problem::DivideByZero);
+        }
+        let [[numerator, denominator]] = rational_rows([[numerator, denominator]])?;
+        Rational::quotient_known_dyadic(numerator, denominator).map(Real::new)
     }
 
-    /// Multiply exact-rational complex component pairs after the caller has
-    /// proved all four factors exact.
+    /// Multiply component pairs `(a, b)` and `(c, d)` as complex numbers.
     ///
-    /// The scalar layer converts each rational storage value once and returns
-    /// `(ac - bd, ad + bc)` without exposing numerator or denominator storage
-    /// to the complex-number layer.
-    ///
-    /// Every Real must already have class One. This adapter reads rational scales
-    /// without checking that classification; a symbolic argument can silently give
-    /// the scale-only answer. This is a caller-proof API, not an admission test.
-    /// No policy receipt, merged abort signal or total work/memory budget is added.
+    /// Return `(ac - bd, ad + bc)`. Stored rational components use the
+    /// fused rational kernel. If any component is symbolic, both signed
+    /// sums use the complete original operands. Neither schedule bounds
+    /// intermediate growth, allocation or cancellation latency.
     pub fn exact_rational_complex_product_known_exact(
         left: [&Real; 2],
         right: [&Real; 2],
     ) -> (Real, Real) {
-        let (re, im) = Rational::complex_product_components(
-            left.map(|value| &value.rational),
-            right.map(|value| &value.rational),
-        );
+        let Ok([left, right]) = rational_rows([left, right]) else {
+            let [a, b] = left;
+            let [c, d] = right;
+            return (
+                Self::signed_product_sum([true, false], [[a, c], [b, d]]),
+                Self::signed_product_sum([true, true], [[a, d], [b, c]]),
+            );
+        };
+        let (re, im) = Rational::complex_product_components(left, right);
         (Real::new(re), Real::new(im))
     }
 
-    /// Divide exact-rational complex component pairs after the caller has
-    /// proved all four factors exact.
+    /// Divide two complex numbers stored as rational real and imaginary parts.
     ///
-    /// This keeps conjugate-product formation, norm construction, and the two
-    /// final quotient reductions in the scalar layer. Division by an exact
-    /// zero norm returns [`Problem::DivideByZero`].
-    ///
-    /// Every Real must already have class One. This adapter reads rational scales
-    /// without checking that classification; a symbolic argument can silently give
-    /// the scale-only answer. This is a caller-proof API, not an admission test.
-    /// No policy receipt, merged abort signal or total work/memory budget is added.
+    /// Two zero divisor scales give [`Problem::DivideByZero`]. Otherwise
+    /// a component outside rational storage gives [`Problem::StructureMismatch`].
+    /// Form the conjugate product and squared norm in rational arithmetic
+    /// before reducing both quotients. Intermediate growth is unbudgeted.
     pub fn exact_rational_complex_quotient_known_exact(
         left: [&Real; 2],
         right: [&Real; 2],
     ) -> Result<(Real, Real), crate::Problem> {
-        let (re, im) = Rational::complex_quotient_components(
-            left.map(|value| &value.rational),
-            right.map(|value| &value.rational),
-        )?;
+        if right.iter().all(|value| value.has_zero_scale()) {
+            return Err(Problem::DivideByZero);
+        }
+        let [left, right] = rational_rows([left, right])?;
+        let (re, im) = Rational::complex_quotient_components(left, right)?;
         Ok((Real::new(re), Real::new(im)))
     }
 
@@ -928,110 +892,85 @@ impl Real {
         Some(result.map(Real::new))
     }
 
-    /// Invert a dense 3x3 matrix after the caller has proved every component
-    /// is an exact rational.
+    /// Return the exact row-major inverse of a 3×3 matrix of stored rationals.
     ///
-    /// Fixed-size matrix crates use this aggregate entry point to keep all nine
-    /// cofactors and their shared determinant reciprocal inside the scalar
-    /// representation layer. Division by a singular exact matrix returns
-    /// [`Problem::DivideByZero`].
-    ///
-    /// Every Real must already have class One. This adapter reads rational scales
-    /// without checking that classification; a symbolic argument can silently give
-    /// the scale-only answer. This is a caller-proof API, not an admission test.
-    /// No policy receipt, merged abort signal or total work/memory budget is added.
+    /// Validate every entry before forming minors, including entries that
+    /// could disappear from a cofactor. Ineligible storage gives
+    /// [`Problem::StructureMismatch`]. A singular admitted matrix gives
+    /// [`Problem::DivideByZero`]. Fixed dimensions do not bound coefficient
+    /// growth or the cost of canonicalizing lazy entries.
     pub fn exact_rational_matrix3_inverse_known_exact(
         matrix: [[&Real; 3]; 3],
     ) -> Result<[[Real; 3]; 3], crate::Problem> {
-        let rationals = matrix.map(|row| row.map(|value| &value.rational));
+        let rationals = rational_rows(matrix)?;
         let result = Rational::matrix3_inverse_components(rationals)?;
         crate::trace_dispatch!("real", "matrix3-inverse", "exact-rational-aggregate");
         Ok(result.map(|row| row.map(Real::new)))
     }
 
-    /// Invert a dense 3x3 matrix after the caller has proved every component
-    /// is an exact dyadic rational.
+    /// Return the exact row-major inverse of a 3×3 matrix of stored dyadic rationals.
     ///
-    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
-    /// are not checked: only their rational scales reach the lower layer. Active
-    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
-    /// fallback is not a complete classification check. There is no total work,
-    /// output-memory or cancellation budget on this adapter.
-    ///
-    /// A singular exact matrix returns DivideByZero. Fixed dimensions do not bound
-    /// coefficient growth or output allocations; success is the exact row-major inverse.
+    /// Validate every entry before forming minors, including entries that
+    /// could disappear from a cofactor. Ineligible storage gives
+    /// [`Problem::StructureMismatch`]. A singular admitted matrix gives
+    /// [`Problem::DivideByZero`]. Fixed dimensions do not bound coefficient
+    /// growth or the cost of canonicalizing lazy entries.
     pub fn exact_rational_matrix3_inverse_known_dyadic(
         matrix: [[&Real; 3]; 3],
     ) -> Result<[[Real; 3]; 3], crate::Problem> {
-        let rationals = matrix.map(|row| row.map(|value| &value.rational));
+        let rationals = dyadic_rows(matrix)?;
         let result = Rational::matrix3_inverse_components_known_dyadic(rationals)?;
         crate::trace_dispatch!("real", "matrix3-inverse", "exact-dyadic-aggregate");
         Ok(result.map(|row| row.map(Real::new)))
     }
 
-    /// Invert a dense 4x4 matrix after the caller has proved every component
-    /// is an exact rational.
+    /// Return the exact row-major inverse of a 4×4 matrix of stored rationals.
     ///
-    /// The scalar aggregate keeps minors and cofactors in the rational layer
-    /// and wraps only the final result. Division by a singular exact matrix returns
-    /// [`Problem::DivideByZero`].
-    ///
-    /// Every Real must already have class One. This adapter reads rational scales
-    /// without checking that classification; a symbolic argument can silently give
-    /// the scale-only answer. This is a caller-proof API, not an admission test.
-    /// No policy receipt, merged abort signal or total work/memory budget is added.
+    /// Validate every entry before forming minors, including entries that
+    /// could disappear from a cofactor. Ineligible storage gives
+    /// [`Problem::StructureMismatch`]. A singular admitted matrix gives
+    /// [`Problem::DivideByZero`]. Fixed dimensions do not bound coefficient
+    /// growth or the cost of canonicalizing lazy entries.
     pub fn exact_rational_matrix4_inverse_known_exact(
         matrix: [[&Real; 4]; 4],
     ) -> Result<[[Real; 4]; 4], crate::Problem> {
-        let rationals = matrix.map(|row| row.map(|value| &value.rational));
+        let rationals = rational_rows(matrix)?;
         let result = Rational::matrix4_inverse_components(rationals)?;
         crate::trace_dispatch!("real", "matrix4-inverse", "exact-rational-aggregate");
         Ok(result.map(|row| row.map(Real::new)))
     }
 
-    /// Invert a dense 4x4 matrix after the caller has proved every component
-    /// is an exact dyadic rational.
+    /// Return the exact row-major inverse of a 4×4 matrix of stored dyadic rationals.
     ///
-    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
-    /// are not checked: only their rational scales reach the lower layer. Active
-    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
-    /// fallback is not a complete classification check. There is no total work,
-    /// output-memory or cancellation budget on this adapter.
-    ///
-    /// A singular exact matrix returns DivideByZero. Fixed dimensions do not bound
-    /// coefficient growth or output allocations; success is the exact row-major inverse.
+    /// Validate every entry before forming minors, including entries that
+    /// could disappear from a cofactor. Ineligible storage gives
+    /// [`Problem::StructureMismatch`]. A singular admitted matrix gives
+    /// [`Problem::DivideByZero`]. Fixed dimensions do not bound coefficient
+    /// growth or the cost of canonicalizing lazy entries.
     pub fn exact_rational_matrix4_inverse_known_dyadic(
         matrix: [[&Real; 4]; 4],
     ) -> Result<[[Real; 4]; 4], crate::Problem> {
-        let rationals = matrix.map(|row| row.map(|value| &value.rational));
+        let rationals = dyadic_rows(matrix)?;
         let result = Rational::matrix4_inverse_components_known_dyadic(rationals)?;
         crate::trace_dispatch!("real", "matrix4-inverse", "exact-dyadic-aggregate");
         Ok(result.map(|row| row.map(Real::new)))
     }
 
-    /// Normalize a fixed nonempty exact-rational coordinate set after the
-    /// caller has proved every component exact.
+    /// Normalize a nonempty vector of stored rational coordinates.
     ///
-    /// A shared positive denominator is irrelevant to direction, so this
-    /// aggregate clears it before forming the norm. The returned coordinates
-    /// are exactly equivalent to dividing each original value by its Euclidean
-    /// magnitude; a zero vector returns [`Problem::DivideByZero`].
-    ///
-    /// Every Real must already have class One. This adapter reads rational scales
-    /// without checking that classification; a symbolic argument can silently give
-    /// the scale-only answer. This is a caller-proof API, not an admission test.
-    /// No policy receipt, merged abort signal or total work/memory budget is added.
-    ///
-    /// N=0 panics at the explicit assertion. For N>0, a zero norm returns
-    /// DivideByZero through reciprocal admission; other scalar errors propagate.
-    /// The nonzero result can have a radical basis despite rational inputs. Clearing
-    /// a common positive denominator preserves direction but supplies no source-
-    /// identity receipt. Retained scalar/cache behavior follows sqrt and inverse.
+    /// Empty input gives [`Problem::DimensionMismatch`]. Check all classes
+    /// before clearing the common positive denominator. Ineligible storage
+    /// gives [`Problem::StructureMismatch`] and a zero vector gives
+    /// [`Problem::DivideByZero`]. Other root and reciprocal errors propagate.
+    /// Scaling by the reciprocal Euclidean norm can produce radical coordinates.
+    /// No source identity or total work and memory bound is supplied.
     pub fn exact_rational_normalize_known_exact<const N: usize>(
         values: [&Real; N],
     ) -> Result<[Real; N], crate::Problem> {
-        assert!(N > 0, "normalization requires at least one coordinate");
-        let rationals = values.map(|value| &value.rational);
+        if N == 0 {
+            return Err(Problem::DimensionMismatch);
+        }
+        let [rationals] = rational_rows([values])?;
         let integers = Rational::clear_common_denominator(rationals);
         let terms = core::array::from_fn(|index| [&integers[index], &integers[index]]);
         let norm_squared = Rational::signed_product_sum([true; N], terms);
@@ -1040,23 +979,14 @@ impl Real {
         Ok(integers.map(|value| inverse_norm.scaled_by_rational(&value)))
     }
 
-    /// Return a fused exact-rational product sum using a carried shared-scale
-    /// certificate.
+    /// Try a common denominator for a prepared signed sum of products.
     ///
-    /// This is the denominator-specialized counterpart to
-    /// [`Self::exact_rational_signed_product_sum_known_exact`]. It is intended
-    /// for geometric objects that already retained a common reduced
-    /// denominator fact across all factors. `Rational` still validates the
-    /// certificate before using the faster schedule, so stale or over-broad
-    /// object facts fall back to the generic exact reducer instead of becoming
-    /// arithmetic assumptions. Object structure is preserved until a certified
-    /// arithmetic package can consume it, with fraction normalization delayed.
-    ///
-    /// Only the denominator opportunity is rechecked: Real class One remains a
-    /// caller obligation. A symbolic factor's scale can pass that check and silently
-    /// produce a scale-only result. Shared-denominator decline uses the ordinary
-    /// exact rational reducer; it is not a failure of the mathematical product sum.
-    /// There is no total-work/memory or cancellation receipt.
+    /// Each true sign adds a product. Validate the stored classes and the
+    /// shared denominator before relying on them. A declined denominator
+    /// plan uses general rational arithmetic. A symbolic factor selects
+    /// [`Self::signed_product_sum`] on the original terms, so the result may
+    /// be symbolic. Empty products contribute one and an empty sum gives zero.
+    /// There is no total work, memory or cancellation budget.
     pub fn exact_rational_signed_product_sum_known_shared_denominator<
         const TERMS: usize,
         const FACTORS: usize,
@@ -1064,7 +994,9 @@ impl Real {
         positive_terms: [bool; TERMS],
         terms: [[&Real; FACTORS]; TERMS],
     ) -> Real {
-        let rational_terms = terms.map(|term| term.map(|factor| &factor.rational));
+        let Ok(rational_terms) = rational_rows(terms) else {
+            return Self::signed_product_sum(positive_terms, terms);
+        };
         if let Some(value) =
             Rational::signed_product_sum_shared_denominator(positive_terms, rational_terms)
         {
@@ -2041,6 +1973,39 @@ impl Real {
             upper.enclosing_dyadic_interval(precision)[1].clone(),
         ])
     }
+}
+
+/// Borrow every stored rational in row order without reducing lazy ratios.
+/// Reject a symbolic basis even when its rational multiplier is zero or one.
+#[inline]
+fn rational_rows<const ROWS: usize, const COLS: usize>(
+    values: [[&Real; COLS]; ROWS],
+) -> Result<[[&Rational; COLS]; ROWS], Problem> {
+    let mut rows = [[rationals::ZERO.deref(); COLS]; ROWS];
+    for (row, inputs) in rows.iter_mut().zip(values) {
+        for (slot, input) in row.iter_mut().zip(inputs) {
+            *slot = input
+                .exact_rational_ref()
+                .ok_or(Problem::StructureMismatch)?;
+        }
+    }
+    Ok(rows)
+}
+
+/// Require a power-of-two denominator for each stored rational, including
+/// zero-weight inputs. Exponent recognition may reduce a lazy ratio and
+/// cache its exact classification. No approximation is involved.
+#[inline]
+fn dyadic_rows<const ROWS: usize, const COLS: usize>(
+    values: [[&Real; COLS]; ROWS],
+) -> Result<[[&Rational; COLS]; ROWS], Problem> {
+    let rows = rational_rows(values)?;
+    for value in rows.iter().flatten() {
+        value
+            .dyadic_denominator_shift()
+            .ok_or(Problem::StructureMismatch)?;
+    }
+    Ok(rows)
 }
 
 /// Borrow both coordinates without normalization or refinement. A symbolic

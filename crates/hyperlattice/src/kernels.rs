@@ -8,7 +8,7 @@
 //! The cached method names describe a borrowed reusable operand, not a lattice cache
 //! lookup or a guaranteed cache hit. Active means the caller retained a term for
 //! arithmetic; it does not prove that term nonzero. Known-exact/known-dyadic methods
-//! require valid current scalar representation evidence and bypass local validation.
+//! ask Hyperreal to check the corresponding schedule against the current operands.
 //! No method supplies a policy receipt, typed resource budget, or geometric decision.
 
 use hyperreal::{Real, RealExactSetFacts};
@@ -54,7 +54,7 @@ where
 ///
 /// Methods expose borrowed reuse and fixed-shape product schedules to lattice
 /// consumers. They construct exact scalar results rather than certifying topology;
-/// unchecked known-representation routes require caller-established evidence.
+/// Hyperreal verifies the representation before using a specialized reduction.
 pub(crate) trait RealKernelExt: Sized {
     /// Consume the left Real and multiply through borrowed references, leaving the reusable factor unconsumed.
     ///
@@ -134,27 +134,18 @@ pub(crate) trait RealKernelExt: Sized {
         terms: [[&Self; 2]; TERMS],
     ) -> Self;
 
-    /// Delegate to Real::exact_rational_signed_product_sum_known_exact with no factor-class checks.
-    ///
-    /// Every factor must currently be represented as an exact rational. The scalar route
-    /// reads stored rational components directly; a stale/incorrect proof can change the
-    /// represented value rather than produce a typed error. The caller must re-establish
-    /// or validly retain representation evidence after mutation. Zeros remain admissible.
+    /// Prefer the rational reduction for a signed sum of pair products.
+    /// Hyperreal checks the classes, including inactive terms, and uses
+    /// the full symbolic sum if the representation has changed.
     fn active_signed_product_sum2_known_exact_rational<const TERMS: usize>(
         positive_terms: [bool; TERMS],
         terms: [[&Self; 2]; TERMS],
     ) -> Self;
 
-    /// Delegate to Real::exact_rational_signed_product_sum_known_dyadic without local guards.
-    ///
-    /// Every factor must expose a rational value with power-of-two denominator.
-    /// A symbolic input can silently contribute only its rational scale. Recheck
-    /// the representation proof after replacing any input. Zero factors are valid.
-    ///
-    /// # Panics
-    ///
-    /// The scalar reducer can panic on an active non-dyadic factor even when the
-    /// final sum would cancel. This route has no typed admission failure.
+    /// Prefer the dyadic scalar schedule for signed pair products.
+    /// Hyperreal retains symbolic factors and falls back to general
+    /// rational arithmetic for active non-dyadic denominators. Zero
+    /// products require no alignment. An empty sum is zero.
     fn active_signed_product_sum2_known_dyadic<const TERMS: usize>(
         positive_terms: [bool; TERMS],
         terms: [[&Self; 2]; TERMS],
@@ -353,12 +344,9 @@ impl RealKernelExt for Real {
         total.unwrap_or_else(Real::zero)
     }
 
-    /// Delegate to Real::exact_rational_signed_product_sum_known_exact with no factor-class checks.
-    ///
-    /// Every factor must currently be represented as an exact rational. The scalar route
-    /// reads stored rational components directly; a stale/incorrect proof can change the
-    /// represented value rather than produce a typed error. The caller must re-establish
-    /// or validly retain representation evidence after mutation. Zeros remain admissible.
+    /// Prefer the rational reduction for a signed sum of pair products.
+    /// Hyperreal checks the classes, including inactive terms, and uses
+    /// the full symbolic sum if the representation has changed.
     #[inline]
     fn active_signed_product_sum2_known_exact_rational<const TERMS: usize>(
         positive_terms: [bool; TERMS],
@@ -367,16 +355,10 @@ impl RealKernelExt for Real {
         Real::exact_rational_signed_product_sum_known_exact(positive_terms, terms)
     }
 
-    /// Delegate to Real::exact_rational_signed_product_sum_known_dyadic without local guards.
-    ///
-    /// Every factor must expose a rational value with power-of-two denominator.
-    /// A symbolic input can silently contribute only its rational scale. Recheck
-    /// the representation proof after replacing any input. Zero factors are valid.
-    ///
-    /// # Panics
-    ///
-    /// The scalar reducer can panic on an active non-dyadic factor even when the
-    /// final sum would cancel. This route has no typed admission failure.
+    /// Prefer the dyadic scalar schedule for signed pair products.
+    /// Hyperreal retains symbolic factors and falls back to general
+    /// rational arithmetic for active non-dyadic denominators. Zero
+    /// products require no alignment. An empty sum is zero.
     #[inline]
     fn active_signed_product_sum2_known_dyadic<const TERMS: usize>(
         positive_terms: [bool; TERMS],

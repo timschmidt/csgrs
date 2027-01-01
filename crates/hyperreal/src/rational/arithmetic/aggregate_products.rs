@@ -5149,17 +5149,15 @@ impl Rational {
         Self::signed_product_sum(positive_terms, terms)
     }
 
-    /// Evaluate a signed sum of two-factor products under a dyadic-input proof.
+    /// Evaluate signed pair products with a preferred dyadic schedule.
     ///
-    /// Canonicalizes every factor, computes full term signs and uses the dyadic
-    /// dot-product schedules, including arbitrary-precision fallback when compact
-    /// widths fail. True polarity adds and false subtracts. Empty or all-zero
-    /// terms return exact zero; no denominator check is needed for inactive terms.
-    ///
-    /// The caller must establish dyadic factors. An active non-dyadic factor panics
-    /// when admission declines, even if cancellation would make the final sum zero;
-    /// this is not a checked general-rational entry point. Canonicalization and wide
-    /// arithmetic can allocate and have no local work or cancellation budget.
+    /// Canonicalize each factor and align the active terms on a binary grid.
+    /// If a required exponent is unavailable, use [`Self::signed_product_sum`]
+    /// with all original signs and values. Compact overflow on the dyadic
+    /// path continues to arbitrary precision. True adds and false subtracts.
+    /// Empty and all-zero sums give zero. Inactive terms need no exponent.
+    /// Reduction and wide arithmetic can allocate without a local work or
+    /// cancellation budget.
     pub fn signed_product_sum_known_dyadic<const TERMS: usize>(
         positive_terms: [bool; TERMS],
         terms: [[&Self; 2]; TERMS],
@@ -5174,15 +5172,15 @@ impl Rational {
             core::array::from_fn(|index| terms[index][1]),
             signs,
         )
-        .expect("known-dyadic product sum received a non-dyadic factor")
+        .unwrap_or_else(|| Self::signed_product_sum(positive_terms, terms))
     }
 
-    /// Divide two exact rationals whose dyadic classification is already established.
+    /// Divide dyadic rationals after canonicalizing both operands.
     ///
-    /// Canonicalizes both inputs, rejects a zero divisor with DivideByZero, then
-    /// returns zero for a zero numerator. Only afterward queries dyadic exponents;
-    /// an active non-dyadic operand violates the caller's proof and panics. Thus
-    /// zero-over-non-dyadic can return zero without validating that classification.
+    /// Reject a zero divisor with [`Problem::DivideByZero`], then check
+    /// both dyadic exponents before handling a zero numerator. A missing
+    /// exponent gives [`Problem::StructureMismatch`]. Reuse the checked
+    /// shifts in both quotient schedules.
     ///
     /// First tries native magnitude cancellation and a signed binary-scale
     /// difference fitting i32. On decline, cancels the arbitrary-precision
@@ -5202,15 +5200,15 @@ impl Rational {
         if denominator.sign == NoSign {
             return Err(crate::Problem::DivideByZero);
         }
+        let numerator_shift = numerator
+            .dyadic_denominator_shift()
+            .ok_or(Problem::StructureMismatch)?;
+        let denominator_shift = denominator
+            .dyadic_denominator_shift()
+            .ok_or(Problem::StructureMismatch)?;
         if numerator.sign == NoSign {
             return Ok(Self::zero());
         }
-        let numerator_shift = numerator
-            .dyadic_denominator_shift()
-            .expect("known-dyadic numerator has a power-of-two denominator");
-        let denominator_shift = denominator
-            .dyadic_denominator_shift()
-            .expect("known-dyadic denominator has a power-of-two denominator");
         if let (Some(numerator_word), Some(denominator_word), Ok(scale_shift)) = (
             numerator.numerator.to_u128(),
             denominator.numerator.to_u128(),

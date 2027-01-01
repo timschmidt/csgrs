@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Rational arithmetic input checks (2027-01-01)
+
+The [specialized scalar operations](../crates/hyperreal/src/real/arithmetic/facts.rs)
+now check the stored representation before using rational components.
+
+- Dyadic division, parameterized points and interpolation require stored
+  dyadic rationals, even for zero weights. Complex division and vector
+  normalization require stored rationals. Matrix inversion checks every
+  entry against the requested rational or dyadic representation.
+- Handle `Problem::StructureMismatch` by keeping the original operands
+  for general arithmetic. It makes no claim about mathematical
+  irrationality or singularity. A zero divisor scale still takes
+  precedence in division and point construction. Normalizing an empty
+  array now returns `Problem::DimensionMismatch`.
+- Prepared signed sums and complex multiplication retain symbolic
+  factors through general exact arithmetic. The dyadic product sum also
+  handles odd denominators. Call `exact_rational_ref()` on the result
+  if the next operation requires rational storage.
+
+The [regressions](../crates/hyperreal/tests/rational_adapter_inputs.rs)
+exercise the error categories and consume the symbolic results.
+
 ## Dyadic line coordinates and principal square roots (2027-01-01)
 
 The [dyadic line routines](../crates/hyperreal/src/real/arithmetic/facts.rs)

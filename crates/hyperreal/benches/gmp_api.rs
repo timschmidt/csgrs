@@ -1857,13 +1857,19 @@ fn bench_real_linear_algebra_api(c: &mut Criterion) {
 /// Register collections, statistics, exact constructions and conversion partners.
 ///
 /// Rows include constants, sums/means/sample deviation, affine/interpolated points,
-/// line intersections and conversions of 3/4. The rounded binary64 row
+/// line intersections and conversions of 3/4. The `sum_results` pair
+/// clones four owned, successful terms and folds from zero. The inputs,
+/// partial sums and total 1/2 are exactly representable in both backends.
+/// This exercises the short success path only. The rounded binary64 row
 /// constructs the midpoint above one exactly in both backends before
 /// timing the nearest-even conversion. The binary32 input sits 2⁻⁹⁰ above
 /// its midpoint. Both backends retain this displacement exactly. A binary64
 /// intermediate would discard it and select the lower neighbor.
-/// The non-dyadic line-intersection
-/// partner rounds its rational coordinates to MPFR before arithmetic, changing
+/// The 2D parameterized point rows retain both the ratio and the point.
+/// Before timing, compare the native result to exact fractions and
+/// require each MPFR component to have absolute error at most 2⁻¹²⁴.
+/// The non-dyadic line-intersection partner rounds its rational
+/// coordinates to MPFR before arithmetic, changing
 /// input fidelity. Even dyadic-input quotients/intersections need not have dyadic
 /// outputs; an exact rational result and a rounded point have different contracts.
 ///
@@ -1922,6 +1928,17 @@ fn bench_real_collection_and_conversion_api(c: &mut Criterion) {
     group.bench_function(BenchmarkId::new("gmp_mpfr128", "sum_owned"), |b| {
         b.iter(|| black_box(gmp_sum(&gmp_values)))
     });
+    let sum_results = || Real::sum_results(hyperreal_values.iter().cloned().map(Ok::<_, ()>));
+    let mpfr_sum_results = || {
+        gmp_values
+            .iter()
+            .cloned()
+            .map(Ok::<_, ()>)
+            .try_fold(gmp(0.0), |sum, term| Ok::<_, ()>(sum + term?))
+    };
+    assert_eq!(sum_results(), Ok(real(0.5)));
+    assert_eq!(mpfr_sum_results(), Ok(gmp(0.5)));
+    pair!("sum_results", sum_results(), mpfr_sum_results());
     group.bench_function(BenchmarkId::new("hyperreal", "sum_refs"), |b| {
         b.iter(|| black_box(Real::sum_refs(hyperreal_values.iter())))
     });
@@ -1987,39 +2004,43 @@ fn bench_real_collection_and_conversion_api(c: &mut Criterion) {
         BenchmarkId::new("gmp_mpfr128", "exact_rational_quotient_known_dyadic"),
         |b| b.iter(|| black_box(g_parameter_numerator.clone() / &g_parameter_denominator)),
     );
-    group.bench_function(
-        BenchmarkId::new(
-            "hyperreal",
-            "exact_rational_parameterized_point2_known_dyadic",
-        ),
-        |b| {
-            b.iter(|| {
-                black_box(
-                    Real::exact_rational_parameterized_point2_known_dyadic(
-                        [&point_origin[0], &point_origin[1]],
-                        [&point_delta[0], &point_delta[1]],
-                        &parameter_numerator,
-                        &parameter_denominator,
-                    )
-                    .unwrap(),
-                )
-            })
-        },
+    let native_point = || {
+        Real::exact_rational_parameterized_point2_known_dyadic(
+            point_origin.each_ref(),
+            point_delta.each_ref(),
+            &parameter_numerator,
+            &parameter_denominator,
+        )
+        .unwrap()
+    };
+    let mpfr_point = || {
+        let parameter = g_parameter_numerator.clone() / &g_parameter_denominator;
+        let point = [
+            g_point_origin[0].clone() + &parameter * &g_point_delta[0],
+            g_point_origin[1].clone() + &parameter * &g_point_delta[1],
+        ];
+        (parameter, point)
+    };
+    // Both rows must materialize the parameter as well as the coordinates.
+    // The small dyadic inputs give (3/5, -17/20, 1/20) before MPFR rounding.
+    let (t, [x, y]) = native_point();
+    assert_eq!(
+        [t, x, y],
+        [rational(3, 5), rational(-17, 20), rational(1, 20)].map(Real::new)
     );
-    group.bench_function(
-        BenchmarkId::new(
-            "gmp_mpfr128",
-            "exact_rational_parameterized_point2_known_dyadic",
-        ),
-        |b| {
-            b.iter(|| {
-                let parameter = g_parameter_numerator.clone() / &g_parameter_denominator;
-                black_box([
-                    g_point_origin[0].clone() + &parameter * &g_point_delta[0],
-                    g_point_origin[1].clone() + parameter * &g_point_delta[1],
-                ])
-            })
-        },
+    let (t, [x, y]) = mpfr_point();
+    for (actual, expected) in [t, x, y].into_iter().zip([
+        gmp_rational(3, 5),
+        gmp_rational(-17, 20),
+        gmp_rational(1, 20),
+    ]) {
+        let error = actual.to_rational().unwrap() - expected;
+        assert!(error.abs() <= (GmpRational::from(1) >> 124_u32));
+    }
+    pair!(
+        "exact_rational_parameterized_point2_known_dyadic",
+        native_point(),
+        mpfr_point()
     );
 
     let point3_start = [real(1.25), real(-2.5), real(0.375)];
