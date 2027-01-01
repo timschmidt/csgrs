@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Retain the entire specialized source factor when both rows of a
+  rational map vanish at the selected base. Preserve repeated roots
+  and input axis order, without authorizing any finite image.
 - Project absent and empty rows of a zero bivariate grid to the same
   zero norm on either axis. Keep strict selection and degree checks
   before allocating the constant result.

@@ -29637,3 +29637,75 @@ digest `b2eb22dcde39629d8faff07c76697056085a0528fc1ed54afbf1c5cd78fe0466`).
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/projection.rs` `6dab5f38762739ffe9ab91c7382ea6dbf20774f0888cca1f67cb599bfdaceecf`
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/projection/tests.rs` `1b989f714fac5ff129e40b4b8376c0f33f82fa89896930a756987e82e4f8a43b`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/fiber_sign/tests.rs` `40213adc4f518ead6e8931c228fd7f15d5e1183a41fcde17e273b855e27b5b0e`
+
+## Undefined rational fiber images (1 January 2027)
+
+Reviewed the [image projection](../../crates/hypersolve/src/algebraic_fiber/image.rs),
+its [unit tests](../../crates/hypersolve/src/algebraic_fiber/image/tests.rs),
+[retained rational images](../../crates/hypersolve/tests/retained_rational_images.rs),
+[projection storage tests](../../crates/hypersolve/tests/tensor_sign_storage/projection.rs),
+[quotient matrices](../../crates/hypersolve/src/quotient_ring.rs) and
+[Hypercurve image tests](../../crates/hypercurve/src/bezier_offset/selected_fiber/image_tests.rs).
+P6, P9, P11, P19 and P35–P37 govern evidence, certainty, interruption
+and [resource measurements](feature-tradeoffs.md#undefined-rational-fiber-images-1-january-2027).
+Moved the image operations and their dedicated tests together. The shared
+field and determinant remain in the partially reviewed parent. Public
+paths and signatures are unchanged.
+
+At x = √2 take F = (u−x)² + (x²−2)u³, N = x²−2 and D = u(x²−2).
+On `a6ca71058`, Hypersolve reported `IdenticallyZeroImageRelation`
+but omitted the common source factor. Both map rows vanish after
+specialization. Every source is excluded. The shortcut now exports
+2−2xu+u² in authored axis order. Both policies and both axis orders
+recover the double root under a zero work budget. An unrestricted
+polynomial image equation has different semantics. A vanishing
+denominator with nonzero numerator contributes no finite image.
+
+For a partial common zero, saturation removes the full primary factor
+before computing the residual norm. Its source axes stay independent
+of the retained relation's fixed base and image axes. Tests cover
+fourfold multiplicity, a reducible base, strict zero admission, content
+division and the degree-135 tower. A refusal or cancellation during
+export of u⁶−x clears all outputs. Retry recovers both rows with
+15 zero constructors, no one constructors, no primitive common scales
+and no approximations.
+
+The separate quotient matrix API builds multiplication by N and D in
+ascending powers for source degrees 1 through 12. The interval determinant
+uses a subset table, then converts power coefficients to Bernstein
+controls. A zero leading term declines the sign certificate. A zero
+interior control can still be certified. Hypercurve checks the selected
+denominator before rational fiber projection. Tests exercise both
+conjugates, a shared image, original pole errors, refinement near a pole,
+ordering at offsets of 2⁻⁸⁰ and the lifetime of an affine source.
+
+All features and no default features passed 785 and 771 Hypersolve
+unit tests respectively. Each passed 110 integration tests, 44 doctests,
+nine benchmark rows and private documentation. Twelve dispatch summaries
+matched the parent. Hypercurve passed 36 and 35 focused tests respectively
+including three quotient image tests per configuration. All-feature
+private Hypercurve documentation and Clippy passed. Hypersolve Clippy
+passed in both configurations. Expanded inventories covered 785 solver
+tests, 426 storage tests, five retained image tests, 14 algebra support
+tests and 3,955 Hypercurve tests.
+
+Checked 2,369 Hypersolve fields and links on 1,108 public and 2,506
+private pages. All 1,360 public and 1,688 private derived methods passed.
+The hidden harness had 2,373 fields and 2,604 linked pages. It retains
+100 generated `Eq::assert_fields_are_eq` methods without raw prose.
+Verified the annotations in a separate copy. Formatting, release lockfiles,
+1,299 block-local declarations and 115 integration digests passed.
+The source inventory resolved 2,075 inner module descriptions and
+four README inclusions separately.
+
+Local evidence branch `rustdoc-images-20270101` at
+`634618b82edb7741981eaf8ddb8b21521c868da0` retains
+`docs/evidence/2027-01-01-images` (61 files, 256,000 bytes,
+digest `f20181320fe3c8289f2387fd77218bbef48c32031619f4494f1f77c31a55cf5e`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/image.rs` `4c17b698bfe10d15a3e833846ccb4f19d39ae9d03cad31c7fc9f1f60fd43812d`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/image/tests.rs` `183d8408c379a5d9414146ffd920c761536776eec8409ca6af6abf883e0a2173`
+- Whole-file SHA-256 `crates/hypersolve/tests/retained_rational_images.rs` `edade8ea3c0f2e043652bc68444703f1d5b8ce3c8b1870397cedf98454f6de78`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/projection.rs` `da7eb659d6c81bb6e19da99966b3b6e61516e84fad3addabc9470c8aaff41ce3`
+- Whole-file SHA-256 `crates/hypersolve/src/quotient_ring.rs` `82f9797e9e2926b801cc3b2c6c3839673c6698ef8621d56654746bee7a0f6eb0`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/selected_fiber/image_tests.rs` `401033f77e81cac5b25f54b516e50d8f07a159c8cdc39a8d585660e9fffff625`

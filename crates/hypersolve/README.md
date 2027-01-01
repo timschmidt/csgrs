@@ -636,6 +636,13 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   determinant output, and projective output storage. An unsupported trailing
   coefficient remains retained and participates in the configured degree
   rather than being discarded as an approximate zero.
+- `project_algebraic_fiber_rational_image_relation` returns candidate
+  images over a selected base. Check the original denominator at the
+  selected source before using a candidate. For example, on
+  `u² − 1 = 0`, the map `(u² − 1)/(u − 1)` gives zero at `u = −1`
+  and excludes `u = 1`. The report retains `u − 1` as a separate
+  source factor. When both map polynomials specialize to zero, the
+  entire nonconstant fiber is excluded and there is no image equation.
 - Tensor elimination normalizes the constraint to monic and keeps the exact
   norm coefficients, including sign, multiplicity and rational scale.
   `project_bivariate_fiber_at_algebraic_parameter` returns the complete

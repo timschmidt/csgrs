@@ -335,3 +335,58 @@ fn rational_image_limits_and_budget_recovery() {
     assert_eq!(retry.result.unwrap(), expected);
     assert_eq!(retry.usage.promotions, 1);
 }
+
+/// Both map rows can vanish after base specialization even when neither
+/// authored polynomial is zero. Preserve the whole repeated source, in
+/// its original axis order, without constructing a multiplication matrix.
+#[test]
+fn everywhere_undefined_map_keeps_the_specialized_source_without_promotion() {
+    let root = represented_roots::sqrt2();
+    // F=(u-x)²+(x²-2)u³, N=x²-2 and D=u(x²-2).
+    let fiber = p(&[&[0, 0, 1, -2], &[0, -2], &[1, 0, 0, 1]]);
+    let numerator = p(&[&[-2], &[], &[1]]);
+    let denominator = p(&[&[0, -2], &[], &[0, 1]]);
+    let expected = p(&[&[2, 0, 1], &[0, -2]]);
+    for axis in [
+        CurveResultantParameter::First,
+        CurveResultantParameter::Second,
+    ] {
+        let orient = |p: &BivariatePolynomial| match axis {
+            CurveResultantParameter::First => p.clone(),
+            CurveResultantParameter::Second => bivariate_swap_parameters(p).unwrap(),
+        };
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let scope = work_budget::with_budget(work_budget::WorkBudget::ZERO, || {
+                project_algebraic_fiber_rational_image_relation(
+                    &orient(&fiber),
+                    axis,
+                    &orient(&numerator),
+                    &orient(&denominator),
+                    &root,
+                    AlgebraicFiberPolynomialImageProjectionConfig {
+                        max_image_degree_bound: 0,
+                        ..config()
+                    },
+                    policy,
+                )
+            });
+            assert_eq!(scope.usage, Default::default());
+            let report = scope.result.unwrap();
+            assert_eq!(
+                report.status,
+                AlgebraicFiberPolynomialImageProjectionStatus::IdenticallyZeroImageRelation
+            );
+            assert_eq!((report.fiber_degree, report.image_degree_bound), (2, 0));
+            assert_eq!(report.certainty, Certainty::Exact);
+            assert!(report.retained_relation.is_none());
+            assert!(report.coefficients.is_empty());
+            proportional(
+                report
+                    .identically_zero_fiber_factor
+                    .as_ref()
+                    .expect("missing whole undefined source"),
+                &orient(&expected),
+            );
+        }
+    }
+}

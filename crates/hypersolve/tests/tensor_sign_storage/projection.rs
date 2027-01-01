@@ -223,3 +223,60 @@ fn cancelled_implicit_residual() {
         assert_eq!(quotient.coefficients, [ints(&[-1])]);
     }
 }
+
+/// On u⁶=x the map 0/0 excludes every source. Refuse the final
+/// seven-coefficient export row or cancel during the transpose.
+/// Neither failure may publish a partial factor or a candidate.
+#[test]
+fn undefined_rational_map_export() {
+    use hypersolve::{
+        AlgebraicFiberPolynomialImageProjectionConfig as Limits,
+        AlgebraicFiberPolynomialImageProjectionStatus as Status,
+        project_algebraic_fiber_rational_image_relation,
+    };
+    let root = sqrt2();
+    let fiber = B::new(vec![ints(&[0, 0, 0, 0, 0, 0, 1]), ints(&[-1])]);
+    let zero = B::new(vec![ints(&[0])]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            project_algebraic_fiber_rational_image_relation(
+                &fiber,
+                First,
+                &zero,
+                &zero,
+                &root,
+                Limits {
+                    max_fiber_degree: 6,
+                    max_retained_degree: 2,
+                    max_image_degree_bound: 0,
+                },
+                policy,
+            )
+        };
+        let refused = refuse_final_row::<Real, _>(7, run);
+        assert_eq!(refused.status, Status::StorageUnavailable);
+        assert_eq!((refused.fiber_degree, refused.image_degree_bound), (6, 0));
+        assert!(refused.coefficients.is_empty());
+        assert!(refused.retained_relation.is_none());
+        assert!(refused.identically_zero_fiber_factor.is_none());
+        cancel_row::<Real>(7, || {
+            let stopped = run();
+            assert_eq!(stopped.status, Status::BudgetExhausted);
+            assert_eq!((stopped.fiber_degree, stopped.image_degree_bound), (6, 0));
+            assert!(stopped.coefficients.is_empty());
+            assert!(stopped.retained_relation.is_none());
+            assert!(stopped.identically_zero_fiber_factor.is_none());
+        });
+        let retry = run();
+        assert_eq!(retry.status, Status::IdenticallyZeroImageRelation);
+        assert_eq!(retry.certainty, hyperlimit::Certainty::Exact);
+        assert!(retry.coefficients.is_empty());
+        assert!(retry.retained_relation.is_none());
+        assert_eq!(
+            retry.identically_zero_fiber_factor.unwrap().coefficients,
+            [ints(&[0, 0, 0, 0, 0, 0, 1]), ints(&[-1, 0, 0, 0, 0, 0, 0])]
+        );
+        #[cfg(feature = "dispatch-trace")]
+        check_quotient_dispatch(run, 0, 15, 0);
+    }
+}

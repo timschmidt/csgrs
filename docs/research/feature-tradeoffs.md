@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Undefined rational fiber images (1 January 2027)
+
+Keep the [whole source factor](rustdoc-audit.part-6.md#undefined-rational-fiber-images-1-january-2027)
+when both map polynomials specialize to zero. The prior shortcut returned
+the correct status but omitted the excluded source. Export the specialized
+rows directly. No multiplication matrix is needed.
+
+| Image over √2 | Median ns before → after | Requested bytes before → after | Peak live bytes both |
+| --- | ---: | ---: | ---: |
+| Retained identity | 11,913 → 11,927 | 3,624 → 3,624 | 1,968 |
+| Pure pole | 2,926 → 3,003 | 1,416 → 1,416 | 984 |
+| Undefined, retain first | incomplete → 1,362 | 840 → 1,080 | 744 |
+| Undefined, retain second | incomplete → 1,261 | 792 → 840 | 696 |
+| Saturate the whole quadratic | 22,711 → 22,461 | 16,208 → 16,208 | 4,440 |
+| Global identity | 15,436 → 15,316 | 5,528 → 5,528 | 2,176 |
+
+Six alternating samples per revision on one logical CPU included
+materialization and drop. The four comparable timing ranges overlap.
+The new factor needs three additional allocations for the first axis
+and one for the second on this linear source. Each counting epoch ended
+with zero live byte delta. The development probe grew from 7,714,352 to
+7,718,840 bytes. This measures the solver under concurrent load, excluding
+consumers and shipped binaries. Recheck transpose costs for wider sources
+at phase close.
+
 ### Zero bivariate fibers (1 January 2027)
 
 Keep the [quotient projection correction](rustdoc-audit.part-6.md#zero-bivariate-fibers-1-january-2027).
