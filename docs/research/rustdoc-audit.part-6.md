@@ -29567,3 +29567,73 @@ digest `d4d1a3bacb973f6523fa2344cb53d86c925ce41a20ca6aa6acd3261075d41cd2`).
 
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/field.rs` `32ea4eff9a5d0b08761c46365b165724522513042ec60ed081eb5ba09165fedb`
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/field/tests.rs` `9d7daa8ab0db7761595bfb43042623c6fc9d375bffccbdbc3edc4db2a7b98802`
+
+## Zero bivariate fibers (1 January 2027)
+
+Reviewed the complete [quotient projection](../../crates/hypersolve/src/algebraic_fiber/projection.rs),
+its [tests](../../crates/hypersolve/src/algebraic_fiber/projection/tests.rs)
+and the [Hypercurve fiber sign tests](../../crates/hypercurve/src/bezier_offset/fiber_sign/tests.rs).
+Followed source admission, the determinant paths, tagged tensor projection,
+general resultants and selected incidence replay. The parent modules,
+storage harness and remaining curve code still have partial reviews.
+P6, P9, P11, P19 and P35–P37 govern candidate evidence, qualification,
+failure and the [measured costs](feature-tradeoffs.md#zero-bivariate-fibers-1-january-2027).
+
+On `54c8419c2`, the quadratic and symbolic probes each found three
+undecided projections of a known zero. With no rows both axes declined.
+With two empty rows only the first axis declined. Both axes constructed
+the explicit zero. Counting gave an identically zero fiber throughout.
+The projection now checks for grids with no scalar entries after the
+promotion, strict selection replay and dimension check. It reserves
+one zero coefficient, then checks work before publication. Both axes
+give `[0]`. A withheld row or cancellation leaves no coefficients.
+The new storage test pins zero common-scale conversions, four zero
+constructors, no one constructors and no approximations for this path.
+
+A complete norm includes every factor of the defining polynomial.
+For `P(x) = x² − 1` and `F(x,y) = (x + 1)(2y − 1)`, the norm is zero
+because of the factor at −1. At the selected root +1 there is exactly
+one solution in the open unit interval. Tests distinguish these outcomes
+in both axis orders. The tagged tensor caller can remove repeated factors
+before forming the final norm. Public paths and signatures are unchanged.
+
+On the parent, Hypercurve direct scalar specialization recognized zero
+but the quotient adapter returned predicate uncertainty. The two algebraic
+projection schedules and incident continuation returned unsupported.
+The [selected incidence callers](../../crates/hypercurve/src/bezier_offset/fiber_sign.rs)
+now supply an explicit zero to general elimination for a grid with no
+entries. That API still rejects a missing equation. The new tests cover
+finite intervals, an open ray, direct and reduced projection, exact
+and algebraic bases, both policies and both sides of the quotient degree
+limit. They require a certified ray result and one general fallback only
+when the bound excludes the quadratic. Grid refusal and cancellation
+must stop the attempt before retry. The retained nonzero tests include
+a repeated vertical factor, distinct branches, policy transitions,
+reversed sign scales, pole exclusion and perturbations of size 2⁻¹²⁰.
+
+All features and no default features passed 785 and 771 Hypersolve
+unit tests, respectively. Each configuration passed 89 integration
+tests, 44 doctests, private documentation and nine fiber benchmark rows.
+All 12 dispatch summaries matched the parent. Hypercurve passed 39 and
+37 focused tests respectively and its all-feature private documentation
+built. Clippy passed for both Hypersolve configurations and all-feature
+Hypercurve libraries and tests. Expanded inventories found prose on
+785 Hypersolve tests, 425 storage tests and 3,955 Hypercurve tests.
+
+Checked 2,369 Hypersolve fields and links on 1,102 public and 2,499
+private pages. All 1,360 public and 1,679 private derived methods passed.
+The hidden-item harness had 2,373 fields and 2,602 linked pages. Its
+100 generated `Eq::assert_fields_are_eq` methods still lack raw prose.
+Verified the generated annotations in a separate copy. Formatting,
+release lockfiles, 1,299 block-local declarations and 115 integration
+digests passed. The source inventory resolved 2,073 inner module
+descriptions and four README inclusions separately.
+
+Local evidence branch `rustdoc-projection-20270101` at
+`c654750ed0b12bca0c5c22bc8077b04dc29d8aa4` retains
+`docs/evidence/2027-01-01-projection` (71 files, 238,605 bytes,
+digest `b2eb22dcde39629d8faff07c76697056085a0528fc1ed54afbf1c5cd78fe0466`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/projection.rs` `6dab5f38762739ffe9ab91c7382ea6dbf20774f0888cca1f67cb599bfdaceecf`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/projection/tests.rs` `1b989f714fac5ff129e40b4b8376c0f33f82fa89896930a756987e82e4f8a43b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/fiber_sign/tests.rs` `40213adc4f518ead6e8931c228fd7f15d5e1183a41fcde17e273b855e27b5b0e`

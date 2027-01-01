@@ -465,6 +465,37 @@ fn selected_fiber_without_vertical_content(
     Ok(incidence.exact_quotient(&divisor).map(Some))
 }
 
+/// Eliminate the cusp parameter for either a finite range or a ray.
+/// A selected incidence with no stored coefficients is the zero equation.
+/// The general resultant requires a stored coefficient for each input,
+/// so supply an explicit zero in that case. Keep the defining equation
+/// and any nonempty incidence unchanged. A refused grid stops the attempt.
+fn selected_incidence_resultant(
+    incidence: &BivariatePolynomial,
+    cusp: &BezierAlgebraicParameter2,
+    max_resultant_degree: usize,
+) -> Classification<hypersolve::CurveIntersectionResultantReport> {
+    let defining = decided!(crate::storage::first_variable(
+        cusp.polynomial().coefficients()
+    ));
+    let zero;
+    let equation = if incidence.coefficients.iter().all(Vec::is_empty) {
+        zero = decided!(crate::storage::first_variable(&[Real::zero()]));
+        &zero
+    } else {
+        incidence
+    };
+    Classification::Decided(resultant_bivariate_polynomial_system(
+        &defining,
+        equation,
+        CurveResultantParameter::Second,
+        CurveIntersectionResultantConfig {
+            min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
+            max_resultant_degree,
+        },
+    ))
+}
+
 /// Project the cusp incidence into the supplied parameter domain and replay each isolated
 /// candidate against the selected cusp. A declined quotient specialization permits the
 /// bounded general resultant. Work exhaustion or refused reduction or selection storage ends the attempt.
@@ -507,18 +538,9 @@ pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
                 "algebraic-selected-incident-fiber-projection",
                 "general-resultant-fallback",
             );
-            let defining = decided!(
-                crate::storage::first_variable(cusp.polynomial().coefficients()),
+            let report = decided!(
+                selected_incidence_resultant(incidence, cusp, max_resultant_degree),
                 Ok
-            );
-            let report = resultant_bivariate_polynomial_system(
-                &defining,
-                incidence,
-                CurveResultantParameter::Second,
-                CurveIntersectionResultantConfig {
-                    min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
-                    max_resultant_degree,
-                },
             );
             match report.status {
                 CurveIntersectionResultantStatus::Constructed => report.resultant_coefficients,
@@ -973,18 +995,9 @@ pub(super) fn algebraic_selected_fiber_parameters_with_resultant_limit(
         Ok
     );
     let cusp_root = parameter_representation(cusp, policy)?;
-    let defining = decided!(
-        crate::storage::first_variable(cusp.polynomial().coefficients()),
+    let report = decided!(
+        selected_incidence_resultant(incidence, cusp, max_resultant_degree),
         Ok
-    );
-    let report = resultant_bivariate_polynomial_system(
-        &defining,
-        incidence,
-        CurveResultantParameter::Second,
-        CurveIntersectionResultantConfig {
-            min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
-            max_resultant_degree,
-        },
     );
     let projection = if report.status == CurveIntersectionResultantStatus::DegreeBoundExceeded {
         decided!(

@@ -4885,7 +4885,7 @@ fn exact_real_is_zero(value: &Real) -> bool {
 }
 
 /// Detect an input grid without any scalar entry, including a list of empty rows.
-fn bivariate_polynomial_is_empty(polynomial: &BivariatePolynomial) -> bool {
+pub(crate) fn bivariate_polynomial_is_empty(polynomial: &BivariatePolynomial) -> bool {
     polynomial.coefficients.is_empty() || polynomial.coefficients.iter().all(Vec::is_empty)
 }
 

@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Zero bivariate fibers (1 January 2027)
+
+Keep the [quotient projection correction](rustdoc-audit.part-6.md#zero-bivariate-fibers-1-january-2027).
+A coefficient grid with no scalar entries represents zero on both axes
+of a selected fiber. Once the root and degree pass admission, Hypersolve
+reserves a single zero coefficient. Hypercurve supplies an explicit zero
+to the general resultant when using that separate route.
+
+| Projection over √2 | Median ns before → after | Requested bytes before → after | Peak live bytes before → after |
+| --- | ---: | ---: | ---: |
+| Diagonal, retain first | 3,816 → 3,914 | 2,496 → 2,496 | 1,264 → 1,264 |
+| Diagonal, retain second | 3,442 → 3,512 | 2,120 → 2,120 | 992 → 992 |
+| Explicit zero, retain first | 1,385 → 1,489 | 784 → 784 | 552 → 552 |
+| 64 empty rows, retain second | 6,941 → 431 | 16,800 → 48 | 8,512 → 48 |
+| 64 empty rows, retain first | undecided → 432 | 0 → 48 | 0 → 48 |
+| No rows, retain second | undecided → 377 | 0 → 48 | 0 → 48 |
+
+The first four rows completed on both revisions. The last two previously
+returned no polynomial. Six alternating release samples per revision on
+one logical CPU included output materialization and drop. The first three
+medians rose by 2–7% with overlapping ranges under concurrent load.
+The 64-row second-axis case avoided the determinant and fell from 77
+allocations to one. Each allocation epoch ended at zero live byte delta.
+The development probe grew from 7,489,456 to 7,490,224 bytes. These local
+measurements exclude the Hypercurve caller and shipped binaries. Recheck
+ordinary inputs at phase close, especially small nonempty grids.
+
 ### Selected field imports (1 January 2027)
 
 Keep the [selection check](rustdoc-audit.part-6.md#selected-field-imports-1-january-2027).

@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Project absent and empty rows of a zero bivariate grid to the same
+  zero norm on either axis. Keep strict selection and degree checks
+  before allocating the constant result.
 - Check foreign root selections before substituting them in
   `AlgebraicField::rational_function`. An interval containing zero or
   multiple distinct roots cannot stand in for an isolated root on the

@@ -4077,6 +4077,42 @@ fn quadratic_norm_refused_shape_and_degree_rows() {
     }
 }
 
+/// Even an absent grid needs a real constant slot. Losing it must
+/// suppress the whole report payload and leave both axes retryable.
+#[test]
+fn bivariate_projection_zero_row_refusal() {
+    use hypersolve::{
+        AlgebraicFiberProjectionStatus as Status, BivariatePolynomial, CurveResultantParameter,
+        project_bivariate_fiber_at_algebraic_parameter,
+    };
+    let root = support::cbrt2();
+    for equation in [
+        BivariatePolynomial::new(vec![]),
+        BivariatePolynomial::new(vec![vec![], vec![]]),
+    ] {
+        for axis in [
+            CurveResultantParameter::First,
+            CurveResultantParameter::Second,
+        ] {
+            let project =
+                || project_bivariate_fiber_at_algebraic_parameter(&equation, axis, &root, 3);
+            let refused = refuse_final_row::<Real, _>(1, project);
+            assert_eq!(refused.status, Status::StorageUnavailable);
+            assert!(refused.coefficients.is_empty());
+            cancel_row::<Real>(1, || {
+                let cancelled = project();
+                assert_eq!(cancelled.status, Status::BudgetExhausted);
+                assert!(cancelled.coefficients.is_empty());
+            });
+            let retry = project();
+            assert_eq!(retry.status, Status::Constructed);
+            assert_eq!(retry.coefficients, ints(&[0]));
+            #[cfg(feature = "dispatch-trace")]
+            check_quotient_dispatch(project, 0, 4, 0);
+        }
+    }
+}
+
 /// The diagonal y = x at (x³ − 2)² = 0 needs a uniqueness proof even
 /// after structural validation. Refuse Bernstein and square-free rows and verify
 /// the full degree-six norm, including the repeated factor, on retry.

@@ -332,6 +332,142 @@ fn nonrational_coefficient_field_preserves_exact_zero() {
     }
 }
 
+/// A zero norm cannot isolate parameters. Both missing and explicit
+/// coefficients must trigger the same component handling as a vertical fiber.
+#[test]
+fn empty_incidence_has_a_degenerate_quotient_projection() {
+    let alpha = retained(base());
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = parameter_representation(&alpha, &policy).unwrap();
+        for rows in [vec![], vec![vec![], vec![]], vec![vec![Real::zero()]]] {
+            let equation = BivariatePolynomial::new(rows);
+            let projection = algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
+                &equation, &root, 2, &range, &policy,
+            )
+            .unwrap();
+            assert!(
+                matches!(
+                    projection,
+                    Classification::Decided(ResultantParameterProjection::Degenerate)
+                ),
+                "{projection:?}"
+            );
+        }
+    }
+}
+
+/// An incidence with no entries and an explicit zero both leave the whole fiber.
+/// Exercise direct specialization, both orders of elimination and a ray
+/// with and without enough quotient degree for the quadratic base.
+#[test]
+fn empty_incidence_keeps_the_whole_selected_fiber() {
+    let alpha = retained(base());
+    let range = CurveParameterRange2::unit();
+    let algebraic = BezierParameter2::Algebraic(alpha.clone());
+    let exact = BezierParameter2::Exact(fraction(1, 2));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for rows in [vec![], vec![vec![], vec![]], vec![vec![Real::zero()]]] {
+            let equation = BivariatePolynomial::new(rows);
+            let check = |projection| {
+                assert!(
+                    matches!(
+                        projection,
+                        Classification::Decided(BezierAlgebraicFiberProjection2::IdenticallyZero)
+                    ),
+                    "{projection:?}"
+                )
+            };
+            for parameter in [&exact, &algebraic] {
+                check(selected_fiber_parameters(&equation, parameter, &range, &policy).unwrap());
+                check(
+                    selected_parameter_fiber_parameters(
+                        &equation, parameter, 8, 2, &range, &policy,
+                    )
+                    .unwrap(),
+                );
+            }
+            let anchor = Real::one();
+            let ray = BezierParameterRay2 {
+                anchor: &anchor,
+                direction: BezierParameterRayDirection2::Increasing,
+                barrier: None,
+            };
+            for extension in [None, Some(ray)] {
+                let domain = CurveParameterDomain2::new(&range, extension);
+                for limit in [0, 2] {
+                    let project = || {
+                        crate::evaluate_under(policy.predicate_policy(), || {
+                            algebraic_selected_fiber_parameters_with_incident_ray(
+                                &equation, &alpha, domain, 8, limit, &policy,
+                            )
+                        })
+                    };
+                    #[cfg(feature = "dispatch-trace")]
+                    let outcome = {
+                        use hyperreal::dispatch_trace;
+                        dispatch_trace::reset();
+                        let outcome = dispatch_trace::with_recording(project);
+                        assert_eq!(
+                            dispatch_trace::take_trace().path_count(
+                                "hypercurve",
+                                "algebraic-selected-incident-fiber-projection",
+                                "general-resultant-fallback",
+                            ),
+                            u64::from(limit == 0)
+                        );
+                        outcome
+                    };
+                    #[cfg(not(feature = "dispatch-trace"))]
+                    let outcome = project();
+                    check(outcome.certified().unwrap().unwrap());
+                }
+            }
+        }
+    }
+}
+
+/// The explicit zero sent to general elimination needs one row.
+/// Refuse or cancel that row after the three-row defining grid and retry.
+#[test]
+fn empty_incidence_resultant_refusal_preserves_the_source() {
+    let alpha = retained(base());
+    let equation = BivariatePolynomial::new(Vec::new());
+    let run = || selected_incidence_resultant(&equation, &alpha, 8);
+    assert!(matches!(
+        crate::storage::refuse_workspace_for::<Vec<Real>, _>(1, run),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
+    let token = crate::CancellationToken::new();
+    let cancelled = crate::evaluate_with_cancellable_budget(
+        CurveContext::STRICT.predicate_policy(),
+        crate::WorkBudget::UNLIMITED,
+        &token,
+        || {
+            let interrupted = crate::storage::interrupt_workspace_for::<Vec<Real>, _>(
+                1,
+                0,
+                Some(token.clone()),
+                run,
+            );
+            let report = crate::test_support::decided(interrupted);
+            assert_eq!(
+                report.status,
+                CurveIntersectionResultantStatus::BudgetExhausted
+            );
+            assert!(report.resultant_coefficients.is_empty());
+        },
+    );
+    assert_eq!(
+        cancelled.result.unwrap_err().kind(),
+        crate::WorkKind::Cancellation
+    );
+    let report = crate::test_support::decided(run());
+    assert_eq!(report.status, CurveIntersectionResultantStatus::Constructed);
+    assert_eq!(report.resultant_coefficients, [Real::zero()]);
+    assert!(equation.coefficients.is_empty());
+}
+
 /// At α²=1/2 the incidence t−α² has one parameter. Force the quotient path
 /// below its matrix dimension, then consume the independent resultant fallback.
 #[test]

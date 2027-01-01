@@ -638,8 +638,14 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   rather than being discarded as an approximate zero.
 - Tensor elimination normalizes the constraint to monic and keeps the exact
   norm coefficients, including sign, multiplicity and rational scale.
-  Selected-fiber projection can return a root polynomial up to nonzero scale.
-  Its degree-limit status gives the required and admitted matrix dimensions.
+  `project_bivariate_fiber_at_algebraic_parameter` returns the complete
+  norm up to nonzero scale. Its degree-limit status gives the required
+  and admitted matrix dimensions. A grid without coefficients projects
+  to `[0]` after source and degree checks. Another root of the defining
+  polynomial can also make the norm zero. Use the selected-fiber root
+  count to distinguish an identically zero specialization from isolated
+  roots. General bivariate resultants require a stored coefficient for
+  each equation, including an explicit zero for the zero polynomial.
 - `AlgebraicField::new` and `AlgebraicField::rational_function` check the
   selected point or require exactly one distinct root in `(lower, upper]`.
   For example, `(1, 2]` selects the positive root of `x² − 2`. Widening it
