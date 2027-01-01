@@ -24600,3 +24600,88 @@ digest `4f6fdf576e95d5ff97f312ecbf89e0f28b690b959368b6a1b5b9faa93e8472e6`).
 - Whole-file SHA-256 `crates/hyperpath/src/curve_cell.rs` `cfef612f01c5307c42396ab97b1050e06c79d04e0a159e60c6e501abd1e9b5c5`
 - Whole-file SHA-256 `crates/hyperpath/tests/contact_storage.rs` `1a7da9afdda412aa898069a5531e426b2b9bd0db8987d32e0752d0f5d8d681ff`
 - Whole-file SHA-256 `crates/hyperpath/tests/bezier_cells.rs` `1cdfcc386d7048718d98461af534742ab7208cc9c62d5b4b99b2b2bb24655ae3`
+
+## Path arrangement tests and root selection (31 December 2026)
+
+Reviewed the deterministic arrangement cases at lines 213–4805 of
+`crates/hyperpath/tests/path_primitives.rs` on `5fdcb570f`, the shared
+fixtures above them and all seven resulting modules. Hyperpath owns
+source order, restriction, cell walks and loop roles. Hyperlimit
+supplies policy and comparison outcomes. Hypersolve supplies isolated
+roots and their polynomial images (P3, P6, P8–P11, P15–P16, P18–P19,
+P35–P37). Traced the tests through the line, arc, Bézier and mixed
+schedulers, the cell graph and the represented-root checks.
+
+Moved 117 tests into modules within the same Cargo target. Exact
+libtest filters for those cases now include the module prefix.
+The intermediate split retained all 449 names after accounting for
+prefixes and all 340 ordinary function bodies byte for byte. Compared
+the constructor macros, entire generated block, 128-case configuration
+and saved regression seed against the parent. Generated cases stay at
+their original source path for replay. Reviewed 20 subsequent function
+body changes and one additional test. No production code changed.
+
+- Segments check approximate certainty on the symbolic touch before
+  a strict retry and both owners on each side of an overlap crossing.
+  Arcs check the closing fragment, opposite orders on the diameter
+  and full turn, and the witness whose ray grazes a disjoint disk.
+  The mixed sweep checks the semicircle box and the direction of its
+  strict gap. The triple-root ray now requires two distinct material
+  witnesses with no containers or blockers.
+- For the quadratic secant, both cuts and all adjoining endpoints
+  must equal (8t, 1) at t = (2 ± √2)/4. An initial structural equality
+  assertion rejected a symbolic ordinate. Strict numerical comparison
+  proved equality. The collinear overlap checks both positive inverses
+  of x = 4t + 4t². The conic retrace checks all four selections, the
+  two ties on the line and all five curve boxes.
+- For (t, t³) against y = x − 3/8, t = 1/2 and (√13 − 1)/4 survive
+  clipping. Reversing the line reverses only its parameter order.
+  Checked the two Cartesian images, both source parameters and the
+  single native split under both policies. Reused Hypersolve’s test
+  oracle for incidence, ownership and an independent Sturm count.
+  The three-cut cubic checks that adjacent spans share the same
+  boundary and enclose the expected parameter. Envelope comparisons
+  must prove the lower bound does not exceed the upper one.
+
+In disposable copies, inverted a cubic box, removed the second material
+role, duplicated a segment owner and extended a semicircle box to the
+south pole. All four corrupted reports passed before strengthening.
+All four failed at the intended assertions afterwards. These injected
+errors establish test sensitivity. No such implementation failure
+was observed.
+
+Passed 450 path tests with default and all features, and 450 each
+on Rust 1.95 and WASI with all features. The 842 all-feature Hyperpath
+tests include these cases and doctests. Passed formatting, all-target
+Clippy, private docs and 15 test inventory checks. The development
+test binary grew from 31,425,344 to 31,705,760 bytes, its text section
+from 14,094,951 to 14,192,567. No shipped size or speed claim. Full
+workflows were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched the archived observations. No new upstream run or finding.
+
+Nightly checked 1,392 private and 602 public pages, 1,325 fields,
+1,268 private and 1,095 public derived methods and 796 expanded unit
+and integration tests. Both nightly listings matched the 450 path
+descriptors. Verified separate notes for 69 hidden Eq methods in the
+unit build and two in the shared solver fixture without direct prose.
+The repository scan found 105,028 literal docs among 107,045 parsed
+declarations, 2,014 inner module docs and three included READMEs.
+All 1,303 block-local declarations and 115 integration digests passed.
+
+Whole-file records cover 126 of 127 Hyperpath Rust files. The split
+added seven files. The remaining 12,154-line path test root still
+needs full review, starting at the tangent cases and including all
+generated properties. Its registration checks alone earn no credit.
+
+Local evidence branch `rustdoc-primitives-20261231` at
+`0d35a71879ddc38593ef73dbc87976270f447443` retains
+`docs/evidence/2026-12-31-primitives` (102 files, 918,092 bytes,
+digest `4eaa04967ff0c64fe9b0be4ed144953507b4b68f0138578caa86b6ad52d4ed6a`).
+
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/segments.rs` `dab4696a5163671641f317e9b0c59fc55547ae99c4b0b96663c1532dad1243ca`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/arcs.rs` `b738277c0ca94e615a7ef5a943e9022dcafa7b529b951f0f9ad47faf57a88045`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/loops.rs` `f1ae40ce74a311c75a7db3dc30cdb518f1424c0a52677430f7a4de5f068c88bf`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/quadratic.rs` `8c1eb4f7026bab6e5cb999e8156ef82bf2ac4f63a5ebc0a50b164b6d8b7247cc`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/cubic.rs` `ce7fde203981c69ad72efb3cf535d0f9e503a464c84d74861e6d7261804f1acd`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/conic.rs` `8c60b08bb30853c3274d5884f003e81456561d365858266ca8e8a2b18ec0e5b0`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/mixed.rs` `3176e518ceaa090b19b196ba18f9fbcf80bfa6080312e4eb68d3b803d275c00c`
