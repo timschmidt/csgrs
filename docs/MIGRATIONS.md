@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath area replay (2026-12-31)
+
+Match `RectangularRestMaterialError::AreaCertificationFailed { cutter_index, report }`.
+An index identifies the first failed stage in input order, starting at
+zero. `None` identifies the final stock balance. Inspect the row status
+to distinguish a certified violation, an undecided sign and an evaluation
+failure. Borrow the error when inspecting it repeatedly. It owns the
+report and no longer implements `Copy` or `Eq`.
+
+For `rectangular_difference_area_equation`, use the signed residual
+to check the area balance. Beyond four remainder pieces the expression
+may include sums of adjacent areas. Code inspecting the expression tree
+must account for these additions. Grouping can affect bounded sign proofs.
+
 ## Hyperpath contact root evidence (2026-12-31)
 
 Read `LineCubicBezierIntersectionReport::algebraic_support_status` for

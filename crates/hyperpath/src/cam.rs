@@ -335,9 +335,22 @@ pub struct RectangularRegionDifference {
 pub enum RegionBooleanError {
     /// Exact comparison could not decide a required ordering.
     UnknownComparison,
-    /// A generated rectangle failed bound validation.
+    /// A generated rectangle failed bound validation or a claimed area
+    /// overlap lacked its intersection rectangle.
     InvalidRegion,
 }
+
+impl std::fmt::Display for RegionBooleanError {
+    /// Distinguish an unresolved order from a rejected rectangle.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::UnknownComparison => "could not certify rectangle ordering",
+            Self::InvalidRegion => "invalid rectangle in a region operation",
+        })
+    }
+}
+
+impl std::error::Error for RegionBooleanError {}
 
 impl From<RectangularPocketError> for RegionBooleanError {
     /// Preserve the distinction between reversed coordinates and an unavailable order proof.

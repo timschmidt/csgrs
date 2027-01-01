@@ -2,6 +2,11 @@
 
 ## [0.3.0] - Unreleased
 
+Large rectangular difference equations retain a logarithmic-depth
+solver expression. Failed rest-material area checks preserve their
+solver report and identify the affected cutter or final balance.
+See the [caller changes](../../docs/MIGRATIONS.md#hyperpath-area-replay-2026-12-31).
+
 Rectangular rest-material graphs release their area sums iteratively.
 Long sequences of cuts could previously overflow the stack while
 releasing the total area constraint.

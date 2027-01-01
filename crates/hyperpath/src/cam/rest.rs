@@ -187,17 +187,63 @@ impl RectangularRestMaterialGraph {
 }
 
 /// Errors while constructing retained rectangular rest-material graphs.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RectangularRestMaterialError {
     /// At least one cutter must be supplied so a rest-material schedule exists.
     EmptyCutterSet,
-    /// A rectangular subtraction predicate could not be certified.
+    /// The stock area classification or a rectangular subtraction failed.
     RegionBoolean(
         /// Rectangle order or region-construction failure for the active material.
         RegionBooleanError,
     ),
-    /// A stage or total area replay row failed exact certification.
-    AreaCertificationFailed,
+    /// Inspect the retained row to distinguish a proved imbalance,
+    /// an undecided sign and a failure to evaluate the residual.
+    AreaCertificationFailed {
+        /// Zero-based input cutter index, or `None` for the final stock balance.
+        cutter_index: Option<usize>,
+        /// Original solver evidence for the first balance that did not certify.
+        report: CandidateCertificationReport,
+    },
+}
+
+impl std::fmt::Display for RectangularRestMaterialError {
+    /// Identify the failing balance without treating an undecided sign as a violation.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyCutterSet => f.write_str("rest machining requires a cutter"),
+            Self::RegionBoolean(error) => error.fmt(f),
+            Self::AreaCertificationFailed {
+                cutter_index,
+                report,
+            } => {
+                match cutter_index {
+                    Some(index) => write!(f, "area balance for cutter {index}")?,
+                    None => f.write_str("total stock area balance")?,
+                }
+                if report.has_certified_violation() {
+                    f.write_str(" was violated")
+                } else if report.has_only_uncertainty() {
+                    f.write_str(" was undecided")
+                } else {
+                    f.write_str(" could not be certified")
+                }
+            }
+        }
+    }
+}
+
+impl std::error::Error for RectangularRestMaterialError {
+    /// Forward the rectangle error or the solver's evaluation error when present.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::EmptyCutterSet => None,
+            Self::RegionBoolean(error) => Some(error),
+            Self::AreaCertificationFailed { report, .. } => match &report.rows.first()?.status {
+                hypersolve::CertifiedCandidateStatus::ReplayFailure { error } => Some(error),
+                _ => None,
+            },
+        }
+    }
 }
 
 /// Create an exact retained rest-material graph for rectangular stock.
@@ -261,7 +307,10 @@ pub fn rectangular_rest_material_graph(
             after.iter(),
         );
         if !area_certification.all_satisfied() {
-            return Err(RectangularRestMaterialError::AreaCertificationFailed);
+            return Err(RectangularRestMaterialError::AreaCertificationFailed {
+                cutter_index: Some(cutter_index),
+                report: area_certification,
+            });
         }
         stages.push(RectangularRestMaterialStage {
             cutter_index,
@@ -284,7 +333,10 @@ pub fn rectangular_rest_material_graph(
         active.iter(),
     );
     if !total_area_certification.all_satisfied() {
-        return Err(RectangularRestMaterialError::AreaCertificationFailed);
+        return Err(RectangularRestMaterialError::AreaCertificationFailed {
+            cutter_index: None,
+            report: total_area_certification,
+        });
     }
 
     Ok(RectangularRestMaterialGraph {

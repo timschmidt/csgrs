@@ -311,3 +311,224 @@ fn long_strip_removal_returns_every_certified_stage() {
         assert_eq!(graph.remaining_area(), Real::zero());
     }
 }
+
+/// The optional removal takes the first strip. Each remaining rectangle
+/// contributes one square unit. The original ordered subtraction replayed
+/// correctly and then overflowed the stack when the caller dropped the row.
+#[test]
+fn caller_can_release_a_long_rectangle_equation_after_replay() {
+    use hyperpath::{RectangularRegion, rectangular_difference_area_equation};
+    use hypersolve::{Problem, certify_candidate, context_from_problem};
+
+    let strip = |lo: i32, hi: i32| {
+        RectangularRegion::new(
+            Point2::new(lo.into(), 0.into()),
+            Point2::new(hi.into(), 1.into()),
+        )
+    };
+    let count = 32_768;
+    let mut problem = Problem::default();
+    problem.add_constraint(rectangular_difference_area_equation(
+        "strip balance",
+        strip(-1, count),
+        Some(strip(-1, 0)),
+        (0..count).map(|x| strip(x, x + 1)),
+    ));
+    let report = certify_candidate(&problem.analyze(), &context_from_problem(&problem));
+    assert!(report.all_satisfied());
+    assert_eq!(report.certified_satisfied_rows, 1);
+    assert_eq!(report.rows[0].signed_residual, Some(Real::zero()));
+    drop(problem);
+}
+
+/// Distinct square-root endpoints defeat rational folding. Evaluate and
+/// release both the scalar result and the caller-owned expression for a
+/// partition whose iterator supplies no positive lower size bound.
+#[test]
+fn long_algebraic_strip_balance_bounds_both_expression_depths() {
+    use hyperpath::{RectangularRegion, rectangular_difference_area_equation};
+
+    let span = |lo: i32, hi: i32| {
+        RectangularRegion::new(
+            Point2::new(Real::from(lo).sqrt().unwrap(), Real::zero()),
+            Point2::new(Real::from(hi).sqrt().unwrap(), Real::one()),
+        )
+    };
+    let count = 32_768;
+    let mut indices = 0..count;
+    let pieces = std::iter::from_fn(|| indices.next().map(|x| span(x, x + 1)));
+    let row = rectangular_difference_area_equation("radical strips", span(0, count), None, pieces);
+    let value = row.residual.eval_real(&Default::default()).unwrap();
+    drop(value);
+    drop(row);
+}
+
+/// Check complete and partial blocks around each doubling boundary.
+/// Unequal strip widths make omissions and duplicate terms observable.
+/// The stock has one extra square unit after accounting for the strips.
+#[test]
+fn area_balance_counts_every_piece_in_a_partial_block() {
+    use hyperpath::{RectangularRegion, rectangular_difference_area_equation};
+    use hypersolve::{Problem, certify_candidate, context_from_problem};
+
+    let strip = |a: i32, b: i32| {
+        RectangularRegion::new(
+            Point2::new(a.into(), 0.into()),
+            Point2::new(b.into(), 1.into()),
+        )
+    };
+    for n in 0..=70 {
+        #[cfg(feature = "dispatch-trace")]
+        let recording = {
+            hyperreal::dispatch_trace::reset();
+            hyperreal::dispatch_trace::recording_scope()
+        };
+        let mut problem = Problem::default();
+        problem.add_constraint(rectangular_difference_area_equation(
+            "missing unit",
+            strip(-1, n * n + 1),
+            Some(strip(-1, 0)),
+            (0..n).map(|i| strip(i * i, (i + 1) * (i + 1))),
+        ));
+        let report = certify_candidate(&problem.analyze(), &context_from_problem(&problem));
+        #[cfg(feature = "dispatch-trace")]
+        {
+            drop(recording);
+            let trace = hyperreal::dispatch_trace::take_trace();
+            assert_eq!(trace.operation_count("real", "certified_sign_until"), 1);
+            assert_eq!(
+                trace.operation_count("hyperlimit", "approximate_real_sign"),
+                0
+            );
+        }
+        assert!(report.has_certified_violation());
+        assert_eq!(
+            report.rows[0].signed_residual,
+            Some(Real::one()),
+            "count {n}"
+        );
+    }
+}
+
+/// An exact interior cut conserves area, but the symbolic balance can
+/// exceed the sign prover's reach. Preserve the failed stage, its row
+/// and its precision floor through the standard error interface.
+#[test]
+fn unresolved_area_retains_its_solver_report() {
+    use hypersolve::CertifiedCandidateStatus;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let stock = RectangularPocket::new(
+            Point2::new(Real::one().sin(), Real::from(2).sin()),
+            Point2::new(10.into(), 10.into()),
+            policy,
+        )
+        .unwrap();
+        let error = rectangular_rest_material_graph(
+            stock,
+            [rect(20, 20, 21, 21), rect(1, 1, 6, 5)],
+            policy,
+        )
+        .unwrap_err();
+        let boxed: Box<dyn std::error::Error + Send + Sync> = Box::new(error);
+        assert_eq!(boxed.to_string(), "area balance for cutter 1 was undecided");
+        assert!(boxed.source().is_none());
+        let RectangularRestMaterialError::AreaCertificationFailed {
+            cutter_index,
+            report,
+        } = boxed
+            .downcast_ref::<RectangularRestMaterialError>()
+            .unwrap()
+        else {
+            panic!("missing area evidence")
+        };
+        assert_eq!(*cutter_index, Some(1));
+        assert_eq!(report.rows.len(), 1);
+        assert!(report.has_only_uncertainty());
+        assert!(!report.has_certified_violation());
+        assert_eq!(report.bounded_unknown_rows, 1);
+        assert_eq!(
+            report.rows[0].name.as_ref(),
+            "rectangular rest stage 1 area"
+        );
+        assert!(report.rows[0].signed_residual.is_some());
+        assert!(matches!(
+            report.rows[0].status,
+            CertifiedCandidateStatus::BoundedUnknown {
+                min_precision: -512
+            }
+        ));
+    }
+}
+
+/// A cut inside stock with two transcendental extents has a known
+/// geometric balance. Preserve the original difficult replay alongside
+/// the smaller two-sine example, including its first cutter index.
+#[test]
+fn first_cut_retains_the_unresolved_transcendental_balance() {
+    let policy = PredicatePolicy::STRICT;
+    let stock = RectangularPocket::new(
+        Point2::new(Real::e().cos(), Real::pi().cos()),
+        Point2::new(Real::pi() * Real::pi(), Real::e() * Real::e()),
+        policy,
+    )
+    .unwrap();
+    let cutter = RectangularPocket::new(
+        Point2::new(Real::one(), Real::one()),
+        Point2::new(Real::pi() + Real::e(), Real::from(5) + Real::one().cos()),
+        policy,
+    )
+    .unwrap();
+    let RectangularRestMaterialError::AreaCertificationFailed {
+        cutter_index,
+        report,
+    } = rectangular_rest_material_graph(stock, [cutter], policy).unwrap_err()
+    else {
+        panic!("missing first stage evidence")
+    };
+    assert_eq!(cutter_index, Some(0));
+    assert!(report.has_only_uncertainty());
+    assert_eq!(report.rows.len(), 1);
+    assert_eq!(
+        report.rows[0].name.as_ref(),
+        "rectangular rest stage 0 area"
+    );
+}
+
+/// Hand the graph error an unbound solver row to isolate the evaluation
+/// failure path from geometric classification and an undecided balance.
+#[test]
+fn replay_and_rectangle_causes_survive_standard_error_propagation() {
+    use hypersolve::{
+        Constraint, EvalError, Expr, Problem, SymbolId, certify_candidate, context_from_problem,
+    };
+    use std::error::Error;
+
+    let rectangle =
+        RectangularRestMaterialError::RegionBoolean(RegionBooleanError::UnknownComparison);
+    assert_eq!(
+        rectangle
+            .source()
+            .unwrap()
+            .downcast_ref::<RegionBooleanError>(),
+        Some(&RegionBooleanError::UnknownComparison)
+    );
+    let mut problem = Problem::default();
+    problem.add_constraint(Constraint::equality(
+        "balance",
+        Expr::symbol(SymbolId(0), "absent"),
+    ));
+    let report = certify_candidate(&problem.analyze(), &context_from_problem(&problem));
+    assert_eq!(report.replay_failure_rows, 1);
+    let error = RectangularRestMaterialError::AreaCertificationFailed {
+        cutter_index: None,
+        report,
+    };
+    assert_eq!(
+        error.to_string(),
+        "total stock area balance could not be certified"
+    );
+    assert!(matches!(
+        error.source().unwrap().downcast_ref::<EvalError>(),
+        Some(EvalError::Expr(_))
+    ));
+}

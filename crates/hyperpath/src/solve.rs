@@ -132,8 +132,10 @@ impl ToolpathConstraintSet {
     }
 }
 
-/// Bind the named extra-length variable in `current_length + extra_length = target_length`.
-/// Supply a separate inequality when added length must be nonnegative.
+/// Require `current_length + extra_length = target_length` at the given
+/// variable ID. The caller supplies the binding. This single row allows
+/// negative extensions. [`crate::length_match_problem`] also constrains
+/// the extension to be nonnegative.
 pub fn length_match_equation(
     name: impl Into<String>,
     current_length: Real,
@@ -148,7 +150,9 @@ pub fn length_match_equation(
 }
 
 /// Build the constant-feed equality `path_length - feed_rate * time = 0`.
-/// The caller supplies consistent units and validates traversal time and feed signs.
+/// The caller supplies consistent units, a positive feed and a binding for
+/// nonnegative traversal time. A negative residual means the proposed
+/// duration would carry the tool beyond the specified distance.
 pub fn constant_feed_time_equation(
     name: impl Into<String>,
     path_length: Real,
@@ -233,6 +237,8 @@ pub fn rectangular_region_area_equation(
 
 /// Require the inner minimum to lie above the outer minimum and its maximum
 /// below the outer maximum, componentwise, allowing boundary contact.
+/// Rows are lower X, lower Y, upper X and upper Y, in that order.
+/// Hypersolve reports a positive signed residual for each protruding side.
 pub fn rectangular_region_containment_constraints(
     name_prefix: impl AsRef<str>,
     inner: RectangularRegion,
@@ -262,6 +268,14 @@ pub fn rectangular_region_containment_constraints(
 /// Subtract the optional removed area and each retained piece area from the
 /// subject area and require zero. Callers establish containment, disjoint
 /// interiors and coverage separately before interpreting this as a partition.
+///
+/// A positive residual means the reported areas fall short of the subject.
+/// An empty remainder contributes nothing. A single rectangular cut can
+/// produce up to four strips. Each is subtracted directly in input order.
+/// For larger partitions the remaining areas are added in successively
+/// larger balanced blocks before subtraction. This keeps solver tree depth
+/// logarithmic even for an iterator of unknown length. Exact grouping
+/// can affect which symbolic cancellations a bounded replay can prove.
 pub fn rectangular_difference_area_equation(
     name: impl Into<String>,
     subject: RectangularRegion,
@@ -272,10 +286,30 @@ pub fn rectangular_difference_area_equation(
     if let Some(removed) = removed {
         residual = residual - removed.area_expr();
     }
-    for piece in remainder {
+    let mut pieces = remainder.into_iter().fuse();
+    for piece in pieces.by_ref().take(4) {
         residual = residual - piece.area_expr();
     }
+    let mut depth = 1;
+    while let Some(block) = area_block(&mut pieces, depth) {
+        residual = residual - block;
+        depth += 1;
+    }
     Constraint::equality(name, residual)
+}
+
+/// Consume up to 2^depth consecutive areas, pairing equal-size subtrees.
+/// A final short block stops at the first exhausted leaf. No padding,
+/// size hint or temporary list of pieces is needed.
+fn area_block(pieces: &mut impl Iterator<Item = RectangularRegion>, depth: usize) -> Option<Expr> {
+    if depth == 0 {
+        return pieces.next().map(|piece| piece.area_expr());
+    }
+    let left = area_block(pieces, depth - 1)?;
+    Some(match area_block(pieces, depth - 1) {
+        Some(right) => left + right,
+        None => left,
+    })
 }
 
 /// Form the signed extent product directly from the two stored corners.

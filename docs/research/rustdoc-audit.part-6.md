@@ -24943,3 +24943,116 @@ digest `46783d04cc112a6eaef119eecc4210ba84dce3b962ac36f6f6cfb64302095957`).
 - Whole-file SHA-256 `crates/hyperpath/src/cam/rest.rs` `47175ad750164560acbadd27002229e622751792383b8c504734f71f57c34656`
 - Whole-file SHA-256 `crates/hyperpath/src/cam/pocket_link.rs` `8530cb4ad991e6d4be83ec71d2e6bfc74652223153d0db4f52acd8d4f0990c4e`
 - Whole-file SHA-256 `crates/hyperpath/tests/cam_rectangles.rs` `39cf03b4699432738a9f1791adea9639c501bf092f8de46903acefdde2300b3a`
+
+## Length constraints and area evidence (31 December 2026)
+
+Reviewed lines 221–706 of `crates/hyperpath/tests/path_primitives.rs`
+on `ace636365` and the four resulting modules. Reviewed the solver
+builders, rectangular CAM operations, rest material and rectangle tests.
+Checked changes to the Hyperpath changelog and `docs/MIGRATIONS.md`
+against the prior reviewed bytes. Hyperpath owns the equations,
+retained geometry and graph errors. Hypersolve owns the sign convention,
+candidate statuses and replay. The affected contracts are P6, P8–P11
+and P35–P37.
+
+### Lifetime of a caller-owned equation
+
+The original `rectangular_difference_area_equation` certified the
+32,768-piece unit-strip balance and then overflowed the stack during
+release. This is separate from internal rest-graph cleanup. With edges
+at square roots of consecutive integers the evaluated scalar itself
+overflowed the stack on release. A trial that folded the differences
+into one scalar still failed that case. Retained both regressions.
+
+The final expression subtracts up to four remainders directly, enough
+for the four strips of one rectangular cut. Later terms form ordered
+blocks with capacities 2, 4, 8 and so on. A block at depth d uses
+at most d levels of additions. Each full block doubles the next
+capacity. Only the last block can be short. Thus both the outer
+subtraction chain and the maximum block depth grow logarithmically.
+Each supplied product occurs exactly once, including for an iterator
+without a positive length hint. Expression storage remains linear.
+This argument covers the added operators, excluding operand graphs,
+scalar simplification and general Hypersolve expression lifetimes.
+
+- Tested 0 through 70 nonuniform pieces with a one-unit deficit,
+  asserting one bounded sign call and no terminal. Matched six unit-strip
+  reports from zero through 32,768 pieces. Full traces matched at zero,
+  one and four. At 32 all dispatch rows matched and temporary rationals
+  fell from 309 to 285.
+- Across 108 four-piece checks the signed residual displays, sign traces,
+  statuses and certificates matched. Results included 21 certified
+  balances, 72 certified violations with the expected sign and 15
+  undecided balances. On 70 longer strip partitions with integer,
+  radical, π-scaled or sine coordinates, 64 certified and six remained
+  undecided on both builds. Reassociation can affect other bounded
+  proofs. The long radical test covers evaluation and destruction only.
+- All 18 rectangle tests passed on 512 KiB test threads. Four native
+  debug measurements including construction, certification and release
+  of 2,048 unit strips took 47.57–53.12 ms before and 48.39–53.31 ms
+  after. These are local samples without a throughput claim.
+
+### Area failure evidence
+
+Twenty cuts in stock with transcendental extents returned the same
+unit error on the parent. Each now retains a first-stage bounded unknown
+at the default precision floor of −512. The smaller regression starts
+at (sin 1, sin 2). A disjoint cut followed by an interior cut checks
+index one under both policies. No partial graph escapes. An independent
+unbound row exercises error chaining for evaluation failure. A search
+of 625 two-cut cases did not reproduce a failure confined to the total
+balance. Its error formatting was tested with a supplied report.
+The [migration](../MIGRATIONS.md#hyperpath-area-replay-2026-12-31)
+covers the new fields, loss of Copy and Eq and grouping beyond four
+pieces. The initial digest mismatch for this addition was resolved by
+checking the previous guide bytes, new section and local link and
+refreshing the integration record.
+
+### Length and feed witnesses
+
+Moved 13 tests inside one Cargo target. Exact libtest filters now need
+module prefixes. Verified all 460 original names after prefix removal,
+351 unchanged ordinary function bodies at the split, the fixture macros,
+generated block and regression seeds. Strengthened six bodies and added
+two cases. Check a negative extension independently of the proposal
+bound, the sign of swapped skew and the time residuals −5, −50 and
+−169. Tightening each jerk peak constraint alone establishes the two
+different normalized excesses.
+
+Passed 462 path tests at default and all features and 462 path plus
+18 rectangle tests on both Rust 1.95 and WASI. All 862 Hyperpath
+all-feature tests including doctests passed, as did all-target Clippy,
+formatting, private documentation and 15 test inventory checks.
+The development path executable grew from 31,927,856 to 31,959,952
+bytes and its text section from 14,287,671 to 14,302,871. No shipped
+size claim. Full workflows were waived. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) matched
+archived observations. No new upstream run or finding.
+
+Verified 1,394 private and 602 public pages, 1,327 fields, 1,268
+private and 1,095 public derived methods, 826 expanded tests on 26
+targets, both nightly listings and 15 child test descriptions. Verified
+supplementary notes for 68 hidden Eq methods in the test library and
+two in the path test. Of 107,090 parsed declarations, 105,055 had
+literal docs, 2,032 used module inner docs and three included READMEs.
+Checked 1,303 block-local declarations and 115 integration digests.
+
+Whole-file records cover 144 of 145 Hyperpath Rust files. Resume the
+7,592-line integration root at line 229 with corner lookahead. The
+generated block begins at line 3471. Investigate deep nonrational
+scalar sums in route length and rest material separately.
+
+Local evidence branch `rustdoc-residuals-20261231` at
+`1ee2e49d3ec123f1197bd32ef0379f7f6e8e3e31` retains
+`docs/evidence/2026-12-31-residuals` (151 files, 1,155,484 bytes,
+digest `5e8ea2562bf3aadf5b8d488b2f97bbcc4f8709879d6e61662e61a5eb4ffbd949`).
+
+- Whole-file SHA-256 `crates/hyperpath/CHANGELOG.md` `7c081107a5b498025a108fa18acfaf686768d5f194b399190141e28b4233e0c3`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/lengths.rs` `102df13d19e1e77b7d915dc595fd09f708c20a3245b0eddaddae3a3d4a45df14`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/constant_feed.rs` `06f81de5441febe2b4184bf06206f6269bc9c62f35ae192efa77d85e9b2cf6f2`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/acceleration.rs` `a053cb290133c6caef3a12f2050f2472b544a575834cf95a4ac7d258781dd16e`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/symmetric_jerk.rs` `2fbe786efdd243f41686b55fbd631f14bd16b6ee420e1bb342550752cade20a1`
+- Whole-file SHA-256 `crates/hyperpath/src/solve.rs` `077431a01aaa908070392d8a758f579fcedf7382040a2a673033f3beb9e6c1f8`
+- Whole-file SHA-256 `crates/hyperpath/src/cam.rs` `b82f9ca3acdc2ccd4a1cf6deef2819b900af122ff450f9b9869b64505ac7e426`
+- Whole-file SHA-256 `crates/hyperpath/src/cam/rest.rs` `156841194b7a1764b797ecd88e81cb479507669e3861894c3150b61408c481b4`
+- Whole-file SHA-256 `crates/hyperpath/tests/cam_rectangles.rs` `de107b228348486055d3756d7933c833db3ce5a98f80a48ffcc24112cbeb840c`
