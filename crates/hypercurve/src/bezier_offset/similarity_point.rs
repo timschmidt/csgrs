@@ -30,7 +30,9 @@ pub(super) struct BezierSimilarityPointData2 {
 impl BezierSimilarityPoint2 {
     /// Check this layer before using its transform in a query. An admissible
     /// qualified layer contributes its receipt even if the arithmetic is exact.
+    /// Denied work blocks replay even when the policies match.
     pub(crate) fn consume_policy(&self, policy: &CurveContext) -> Classification<()> {
+        decided!(crate::policy::poll_work());
         policy.consume_retained_policy(self.data.policy)
     }
 
@@ -64,27 +66,31 @@ impl BezierSimilarityPoint2 {
 
     /// Transport a policy already established by the caller. Compose compatible
     /// matrices in application order and keep an incompatible ancestor intact.
-    /// Reserve the composite image after resolving these policy boundaries.
+    /// Refusal or cancellation while composing or sharing the image
+    /// leaves the original definitions available for retry.
     pub(crate) fn from_retained_policy(
         mut source: CurvePoint2,
         mut transform: Similarity2,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
-        while let CurvePoint2(CurvePointData2::Similarity(image)) = &source {
-            // Keep incompatible construction evidence visible to predicates;
-            // composing its matrix must not erase a retained policy barrier.
-            if !policy.accepts_retained_policy(image.data.policy) {
-                break;
+        crate::policy::curve_result_with_work(|| {
+            while let CurvePoint2(CurvePointData2::Similarity(image)) = &source {
+                // Keep incompatible construction evidence visible to predicates;
+                // composing its matrix must not erase a retained policy barrier.
+                if !policy.accepts_retained_policy(image.data.policy) {
+                    break;
+                }
+                crate::policy::check_curve_work()?;
+                transform = image.data.transform.then(&transform);
+                source = image.data.source.clone();
             }
-            transform = image.data.transform.then(&transform);
-            source = image.data.source.clone();
-        }
-        Ok(Self {
-            data: crate::storage::share(BezierSimilarityPointData2 {
-                source,
-                transform,
-                policy: *policy,
-            })?,
+            Ok(Self {
+                data: crate::storage::share(BezierSimilarityPointData2 {
+                    source,
+                    transform,
+                    policy: *policy,
+                })?,
+            })
         })
     }
 
@@ -229,7 +235,10 @@ impl BezierSimilarityPoint2 {
         Aabb2::from_points(corners.iter())
     }
 
-    /// Compare equal-transform sources directly when admissible, then try coordinate evidence or bounded refinement.
+    /// Equal similarities are injective. Compare their sources only
+    /// after consuming both image policies, even on a storage hit.
+    /// For a mapped polynomial try the coordinate proof before bounded
+    /// refinement. Only a geometric decline permits that fallback.
     pub(crate) fn same_point_evidence(
         &self,
         other: &CurvePoint2,
@@ -239,9 +248,9 @@ impl BezierSimilarityPoint2 {
             return Classification::Uncertain(reason);
         }
         if let CurvePoint2(CurvePointData2::Similarity(other)) = other
-            && policy.accepts_retained_policy(other.data.policy)
             && self.data.transform == other.data.transform
         {
+            decided!(other.consume_policy(policy));
             if self.shares_storage(other) {
                 return Classification::Decided(true);
             }
@@ -250,11 +259,8 @@ impl BezierSimilarityPoint2 {
         if matches!(self.data.source.0, CurvePointData2::Polynomial(_)) {
             let equality =
                 CurvePoint2::from(self.clone()).same_point_by_coordinate_evidence(other, policy);
-            if hypersolve::work_budget::exhaustion().is_some() {
-                return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-            }
-            if matches!(equality, Classification::Decided(_)) {
-                return equality;
+            if let Some(equal) = decided!(crate::policy::optional_predicate(equality)) {
+                return Classification::Decided(equal);
             }
         }
         retained_point_evidence_equality_by_refinement(
@@ -362,5 +368,94 @@ mod tests {
                 assert_same_point(&original.end(), &curve.end(), &policy);
             }
         }
+    }
+    /// Translate the source by (1,−1), retaining the supplied replay requirement.
+    fn moved(source: CurvePoint2, policy: &CurveContext) -> BezierSimilarityPoint2 {
+        BezierSimilarityPoint2::from_retained_policy(source, translation(), policy).unwrap()
+    }
+
+    /// Send the start of the selected diagonal (−1,−1) to (0,−2).
+    fn translation() -> Similarity2 {
+        Similarity2::try_from_real_affine(
+            1.into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            1.into(),
+            (-1).into(),
+        )
+        .unwrap()
+    }
+
+    /// The same matrix allows comparison on the original points.
+    /// Both image qualifications still contribute, even if the first
+    /// point was built under strict policy and the second is qualified.
+    #[test]
+    fn equal_maps_consume_both_policies() {
+        use crate::test_support::qualified_replay;
+        let policy = CurveContext::APPROXIMATE_512;
+        let a = moved(pt!(2, 3).into(), &CurveContext::STRICT);
+        let b = moved(pt!(2, 3).into(), &policy);
+        let first = CurvePoint2::from(a.clone());
+        let second = CurvePoint2::from(b.clone());
+        for (p, q) in [(&first, &second), (&second, &first)] {
+            assert!(qualified_replay(|| Ok(p.same_point(q, &policy))));
+        }
+        assert!(qualified_replay(|| Ok(
+            a.same_point_evidence(&second, &policy)
+        )));
+        assert!(qualified_replay(|| Ok(
+            b.same_point_evidence(&first, &policy)
+        )));
+    }
+
+    /// The coordinate pullback needs the rows for ax+by+c. A storage
+    /// refusal is final even when enclosures would prove equality.
+    #[test]
+    fn polynomial_comparison_refusal() {
+        use crate::test_support::polynomial_diagonal;
+        let src = polynomial_diagonal().start();
+        assert!(matches!(src.0, CurvePointData2::Polynomial(_)));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let image = moved(src.clone(), &policy.strict_counterpart());
+            let point = CurvePoint2::from(pt!(0, -2));
+            let query = || image.same_point_evidence(&point, &policy);
+            assert_eq!(
+                crate::storage::refuse_workspace_for::<Vec<Real>, _>(2, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(
+                crate::test_support::check_rational_dispatch((0, 24), query),
+                Classification::Decided(true)
+            );
+        }
+    }
+
+    /// A cancelled composite image must leave its input available on retry.
+    #[test]
+    fn cancel_composite_image() {
+        use hypersolve::work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+        };
+        let policy = CurveContext::STRICT;
+        let first = moved(pt!(2, 3).into(), &policy);
+        let make = || BezierSimilarityPoint2::new(first.clone().into(), translation(), &policy);
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            assert!(matches!(
+                crate::storage::interrupt_owner::<BezierSimilarityPointData2, _>(
+                    0,
+                    Some(token.clone()),
+                    make
+                ),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ));
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = make().unwrap();
+        assert_eq!(retry.source().coordinates(), Some(&pt!(2, 3)));
+        assert_eq!(retry.data.transform.transform_point(&pt!(2, 3)), pt!(4, 1));
     }
 }

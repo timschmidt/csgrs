@@ -412,3 +412,78 @@ fn native_contour_rechecks_a_qualified_loop_junction() {
     assert!(!recovered.is_certified());
     assert_eq!(recovered.as_unverified().curves().len(), 3);
 }
+
+/// Offset the quarter chart ((1−t²),2t)/(1+t²) by half its
+/// radius. Reverse traversal and distance together. A failed
+/// recognition must stop the general solver, and neither refused
+/// output row can publish a partial set of spans.
+#[test]
+fn circular_offset_span_storage() {
+    use crate::storage::{interrupt_workspace_for, with_refused_workspace};
+    use crate::test_support::{assert_same_point, decided_ok};
+    let source = BezierSubcurve2::RationalQuadratic(
+        RationalQuadraticBezier2::try_new(
+            pt!(1, 0),
+            pt!(1, 1),
+            pt!(0, 1),
+            Real::one(),
+            Real::one(),
+            Real::from(2),
+        )
+        .unwrap(),
+    );
+    let start = BezierParameter2::Exact(Real::zero());
+    let end = selected([-1, 0, 3]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for reversed in [false, true] {
+            for magnitude in [rational(1, 2), Real::one()] {
+                let distance = if reversed {
+                    -&magnitude
+                } else {
+                    magnitude.clone()
+                };
+                let run = || {
+                    exact_offset_spans_from_algebraic_endpoint_images(
+                        reversed, &start, &end, &source, &distance, &policy,
+                    )
+                };
+                let blocked = |result| {
+                    assert!(matches!(
+                        result,
+                        Ok(Classification::Uncertain(
+                            UncertaintyReason::StorageUnavailable
+                        ))
+                    ))
+                };
+                blocked(with_refused_workspace(3, 0, run));
+                if magnitude != Real::one() {
+                    blocked(interrupt_workspace_for::<BezierSplitFragment2, _>(
+                        1, 0, None, run,
+                    ));
+                }
+                blocked(interrupt_workspace_for::<ExactOffsetSpan2, _>(
+                    1, 0, None, run,
+                ));
+                let spans = decided_ok(run());
+                let [span] = spans.as_slice() else {
+                    panic!("one selected span")
+                };
+                if magnitude == Real::one() {
+                    assert!(span.fragments.is_empty());
+                    assert!(span.start_tangent.is_none() && span.end_tangent.is_none());
+                    for point in [&span.offset_start, &span.offset_end] {
+                        assert_same_point(point, &pt!(0, 0).into(), &policy);
+                    }
+                } else {
+                    assert_eq!(span.fragments.len(), 1);
+                    let a = Point2::new(rational(1, 2), Real::zero()).into();
+                    let b = Point2::new(rational(1, 4), rational(3, 16).sqrt().unwrap()).into();
+                    let (first, last) = if reversed { (&b, &a) } else { (&a, &b) };
+                    assert_same_point(&span.offset_start, first, &policy);
+                    assert_same_point(&span.offset_end, last, &policy);
+                    assert!(span.start_tangent.is_some() && span.end_tangent.is_some());
+                }
+            }
+        }
+    }
+}

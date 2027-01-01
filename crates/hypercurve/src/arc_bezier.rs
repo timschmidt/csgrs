@@ -24,7 +24,11 @@ pub struct CircularArcBezierSpan2 {
     parameter_end: Real,
 }
 
-/// Exact piecewise-rational representation of one circular arc.
+/// Exact piecewise-rational representation of one directed circular arc.
+///
+/// Each of the `n` charts occupies `1/n` of the global parameter interval,
+/// even when their angular sweeps differ. Equal parameter increments need
+/// not trace equal angles or arc lengths.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircularArcBezierDecomposition2 {
     /// Ordered charts with adjacent closed parameter intervals covering the unit interval.
@@ -101,12 +105,23 @@ impl CircularArc2 {
 }
 
 impl CircularArcBezierDecomposition2 {
-    /// Returns exact rational quadratic spans in traversal order.
+    /// Borrows the charts in traversal order. Consecutive charts share
+    /// the point at their common parameter bound.
     pub fn spans(&self) -> &[CircularArcBezierSpan2] {
         &self.spans
     }
 
     /// Evaluates the piecewise-rational arc parameterization on `[0, 1]`.
+    ///
+    /// Within a chart covering `[a, b]`, the local parameter is
+    /// `(parameter - a) / (b - a)`. At a bound the stored endpoint is reused.
+    ///
+    /// # Errors
+    ///
+    /// A parameter proved outside the unit interval gives
+    /// [`CurveError::InvalidCurveParameter`]. An unresolved comparison or
+    /// local evaluation blocks the query. Work exhaustion or cancellation
+    /// also blocks evaluation, including at an already stored endpoint.
     #[inline(always)]
     pub fn point_at(&self, parameter: &Real) -> crate::ExactCurveResult<Point2> {
         self.point_at_with_policy(parameter, &crate::policy::principal_context())
@@ -136,12 +151,13 @@ impl CircularArcBezierDecomposition2 {
 }
 
 impl CircularArcBezierSpan2 {
-    /// Returns the exact rational quadratic circular-arc span.
+    /// Borrows the rational chart with its supporting circle retained.
+    /// Its local unit interval runs from this span’s start to its end.
     pub const fn curve(&self) -> &RationalQuadraticBezier2 {
         &self.curve
     }
 
-    /// Returns this span's exact global arc parameter interval.
+    /// Returns the included global bounds corresponding to local zero and one.
     pub fn parameter_range(&self) -> (&Real, &Real) {
         (&self.parameter_start, &self.parameter_end)
     }
@@ -153,7 +169,7 @@ pub(crate) fn display_charts(
     arc: &CircularArc2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Classification<CircularArcBezierDecomposition2>> {
-    build_arc_charts(arc, policy, true)
+    crate::policy::classify_result_with_work(|| build_arc_charts(arc, policy, true))
 }
 
 /// Use the native chart partition unless display subdivision needs to split its
@@ -210,6 +226,7 @@ fn build_arc_charts(
         circular_conic_provenance(arc).map_err(chart_error)?;
     let mut spans = decided!(crate::storage::workspace(span_count), Ok);
     for (span_index, endpoints) in points.windows(2).enumerate() {
+        decided!(crate::policy::poll_work(), Ok);
         let parameter_start = (Real::from(span_index as u8) / &denominator)
             .map_err(|cause| arc_error(CurveOperation2::BezierDecomposition, cause.into()))?;
         let parameter_end = (Real::from((span_index + 1) as u8) / &denominator)
@@ -252,9 +269,15 @@ pub(crate) fn evaluate_decomposition(
     parameter: &Real,
     policy: &CurveContext,
 ) -> ExactCurveResult<Point2> {
+    let check_work = || {
+        crate::policy::check_curve_work()
+            .map_err(|cause| arc_error(CurveOperation2::Evaluation, cause))
+    };
+    check_work()?;
     for span in &decomposition.spans {
         let lower = crate::classify::compare_reals(&span.parameter_start, parameter, policy);
         let upper = crate::classify::compare_reals(parameter, &span.parameter_end, policy);
+        check_work()?;
         match (lower, upper) {
             (Some(Ordering::Less | Ordering::Equal), Some(Ordering::Less | Ordering::Equal)) => {
                 if lower == Some(Ordering::Equal) {
@@ -266,7 +289,8 @@ pub(crate) fn evaluate_decomposition(
                 let width = &span.parameter_end - &span.parameter_start;
                 let local = ((parameter - &span.parameter_start) / width)
                     .map_err(|cause| arc_error(CurveOperation2::Evaluation, cause.into()))?;
-                return match span.curve.point_at_with_policy(local, policy) {
+                let point = span.curve.point_at_with_policy(local, policy);
+                return match crate::policy::classification_after_work(point) {
                     Classification::Decided(point) => Ok(point),
                     Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
                         CurveOperation2::Evaluation,
@@ -440,13 +464,21 @@ pub(crate) fn circular_conic_provenance(
 }
 
 /// Scale the supported radius about its center. The caller proves a
-/// nonzero scale. Retain any tangent witnesses through the source circle.
+/// nonzero scale. Transport any tangent witnesses through the source
+/// circle. A bare arc needs only the scaled support. Neither case needs
+/// the implicit coefficients of the original circle.
 pub(crate) fn concentric_image(
     arc: &CircularArc2,
     scale: &Real,
 ) -> CurveResult<Shared<RationalQuadraticCircle2>> {
-    let (_, circle) = circular_conic_provenance(arc)?;
-    RationalQuadraticCircle2::concentric_image(&circle, scale)
+    if let Some(circle) = arc.retained_circular_conic() {
+        RationalQuadraticCircle2::concentric_image(circle, scale)
+    } else {
+        RationalQuadraticCircle2::without_contacts(
+            arc.center().clone(),
+            arc.radius_squared_ref() * scale * scale,
+        )
+    }
 }
 
 /// Recover a directed arc from an admissible rational chart. A retained circle needs a
@@ -1188,5 +1220,70 @@ mod tests {
                 ));
             }
         }
+    }
+
+    /// The upper semicircle has a shared seam at 1/2. Neither a stored
+    /// endpoint nor an interior chart value can bypass a denied query.
+    /// At 1/4 the first chart has local parameter 1/2 and point (3/5,4/5).
+    #[test]
+    fn chart_query_denial() {
+        let arc =
+            CircularArc2::try_from_center(point(1, 0), point(-1, 0), point(0, 0), false).unwrap();
+        let charts = arc.rational_bezier_decomposition().unwrap();
+        for (parameter, expected) in [
+            (Real::zero(), point(1, 0)),
+            (fraction(1, 4), Point2::new(fraction(3, 5), fraction(4, 5))),
+            (fraction(1, 2), point(0, 1)),
+            (Real::one(), point(-1, 0)),
+        ] {
+            crate::test_support::after_denial(|| {
+                assert!(
+                    matches!(charts.point_at(&parameter),Err(crate::ExactCurveError::Blocked(reason))
+                    if reason.operation()==crate::CurveOperation2::Evaluation && reason.reason()==crate::UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(charts.point_at(&parameter), Ok(expected));
+        }
+        assert!(matches!(
+            charts.point_at(&Real::from(2)),
+            Err(crate::ExactCurveError::Invalid {
+                cause: crate::CurveError::InvalidCurveParameter,
+                ..
+            })
+        ));
+    }
+
+    /// A cancelled display partition cannot become a completed subdivision
+    /// or affect the independent native charts of the same semicircle.
+    #[test]
+    fn chart_display_cancel() {
+        use hypersolve::work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+        };
+        let arc =
+            CircularArc2::try_from_center(point(1, 0), point(-1, 0), point(0, 0), false).unwrap();
+        let query = || super::display_charts(&arc, &CurveContext::STRICT);
+        let token = CancellationToken::new();
+        let stopped =
+            with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                let attempt = crate::storage::interrupt_workspace_for::<
+                    super::CircularArcBezierSpan2,
+                    _,
+                >(2, 0, Some(token.clone()), query);
+                assert!(
+                    matches!(
+                        attempt,
+                        Ok(Classification::Uncertain(
+                            crate::UncertaintyReason::BudgetExhausted
+                        ))
+                    ),
+                    "{attempt:?}"
+                );
+            });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert!(arc.retained_facts.bezier_decomposition.is_empty());
+        let display = crate::test_support::decided(query().unwrap());
+        assert_eq!(display.spans().len(), 2);
+        assert_eq!(&display, arc.rational_bezier_decomposition().unwrap());
     }
 }

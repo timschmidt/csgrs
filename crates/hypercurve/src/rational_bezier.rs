@@ -227,14 +227,24 @@ impl RationalQuadraticCircleTangentContact2 {
 pub(crate) type CircularConic = (Shared<[Real; 6]>, Shared<RationalQuadraticCircle2>);
 
 impl RationalQuadraticCircle2 {
-    /// Package a circle and its equation together. The caller is responsible
-    /// for verifying incidence before publishing them as curve evidence.
-    pub(crate) fn support(center: Point2, radius_squared: Real) -> CurveResult<CircularConic> {
-        let circle = crate::storage::share(Self {
+    /// Share an already established center and squared radius without
+    /// asserting contact with another curve. This allocates only the
+    /// support. A caller that needs an equation can request it separately.
+    pub(crate) fn without_contacts(
+        center: Point2,
+        radius_squared: Real,
+    ) -> CurveResult<Shared<Self>> {
+        crate::storage::share(Self {
             center,
             radius_squared,
             tangent_contacts: None,
-        })?;
+        })
+    }
+
+    /// Package a circle and its equation together. The caller is responsible
+    /// for verifying incidence before publishing them as curve evidence.
+    pub(crate) fn support(center: Point2, radius_squared: Real) -> CurveResult<CircularConic> {
+        let circle = Self::without_contacts(center, radius_squared)?;
         Ok((circle.implicit_coefficients()?, circle))
     }
 
@@ -652,32 +662,36 @@ impl RationalQuadraticBezier2 {
         )
     }
 
-    /// Returns the start point.
+    /// Borrows the Cartesian control at `t = 0`. Use [`Self::point_at`]
+    /// to check finite projection when the endpoint weight is unresolved.
     pub const fn start(&self) -> &Point2 {
         &self.start
     }
 
-    /// Returns the interior control point.
+    /// Borrows the Cartesian control for the middle Bernstein term.
+    /// The curve need not pass through this point at any parameter.
     pub const fn control(&self) -> &Point2 {
         &self.control
     }
 
-    /// Returns the end point.
+    /// Borrows the Cartesian control at `t = 1`. As at the start, this
+    /// access alone does not certify the endpoint weight is nonzero.
     pub const fn end(&self) -> &Point2 {
         &self.end
     }
 
-    /// Returns the start weight.
+    /// Borrows the denominator coefficient of `(1 − t)²`, also its value at zero.
     pub const fn start_weight(&self) -> &Real {
         &self.start_weight
     }
 
-    /// Returns the interior control weight.
+    /// Borrows the coefficient of `2t(1 − t)`. Opposite signs here and
+    /// at both endpoints require a separate check for denominator zeros.
     pub const fn control_weight(&self) -> &Real {
         &self.control_weight
     }
 
-    /// Returns the end weight.
+    /// Borrows the denominator coefficient of `t²`, also its value at one.
     pub const fn end_weight(&self) -> &Real {
         &self.end_weight
     }
@@ -864,7 +878,8 @@ impl RationalQuadraticBezier2 {
     ///
     /// A denominator zero at a candidate or an unresolved constant
     /// residual without a separate exclusion can block this query.
-    /// Use [`Self::parameters_for_point`] to retain the complete witness list.
+    /// See [`Self::parameters_for_point`] for isolated visits and the
+    /// representative returned for a constant image.
     pub fn contains_point(&self, point: &Point2) -> crate::ExactCurveResult<bool> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -1024,6 +1039,8 @@ impl RationalQuadraticBezier2 {
     /// Equal nonzero weights use polynomial extrema. Other common-sign weights
     /// use the affine control hull; mixed weights share the general homogeneous
     /// subdivision bound after certifying that the denominator never vanishes.
+    /// A pole, an undecided proof or a resource refusal can leave the box
+    /// uncertain. The bound covers the unit interval only.
     pub fn certified_bounds(&self) -> Classification<Aabb2> {
         crate::policy::classify_with_work(|| {
             if self.weights_known_same_nonzero_sign(&CurveContext::STRICT) == Some(true) {

@@ -796,3 +796,196 @@ fn derivative_storage_regularized_field() {
     assert_eq!(diff.tangent_derivative_y, [0, -4].map(Real::from));
     assert_eq!(diff.turn_numerator().unwrap(), [8, 0, 8, 0].map(Real::from));
 }
+
+/// The inward half-radius offset has two endpoint crossings with
+/// the circle centered at (1/2,1/2) and one tangency at (1/2,0)
+/// with the circle centered at (1,0). Refuse the output buffer before
+/// either solve can supply contacts or start a different solver.
+#[test]
+fn circular_contact_storage() {
+    use crate::test_support::decided_ok;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parallel = circular_source(&pt!(0, 0), 1)
+            .parallel_left(q(1, 2))
+            .unwrap();
+        let secant = Point2::new(q(1, 2), q(1, 2));
+        let tangent = pt!(1, 0);
+        let range = CurveParameterRange2::unit();
+        let r2 = q(1, 4);
+        for (center, n) in [(&secant, 2), (&tangent, 1)] {
+            let solve =
+                || parallel.circle_incidence_with_point_evidence(center, &r2, &range, &[], &policy);
+            let interrupt = |token| {
+                crate::storage::interrupt_growth::<BezierParallelCircleIncidence2, _>(
+                    0, token, solve,
+                )
+            };
+            assert!(matches!(
+                interrupt(None),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            let cancel = CancellationToken::new();
+            let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
+                assert!(matches!(
+                    interrupt(Some(cancel.clone())),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            });
+            assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let hits = decided_ok(crate::test_support::check_rational_dispatch(
+                (0, if n == 1 { 63 } else { 69 }),
+                solve,
+            ));
+            assert_eq!(hits.len(), n);
+            assert_eq!(hits[0].parameter.scalar(), Some(&Real::zero()));
+            assert_eq!(hits[0].point, Some(Point2::new(q(1, 2), Real::zero())));
+            assert_eq!(
+                hits[0].radial_crossing_sign,
+                Some(if n == 1 {
+                    RealSign::Zero
+                } else {
+                    RealSign::Negative
+                })
+            );
+            if n == 2 {
+                assert_eq!(hits[1].parameter.scalar(), Some(&Real::one()));
+                assert_eq!(hits[1].point, Some(Point2::new(Real::zero(), q(1, 2))));
+                assert_eq!(hits[1].radial_crossing_sign, Some(RealSign::Positive));
+            }
+        }
+    }
+}
+
+/// Prior denial blocks even a decline for an ordinary polynomial
+/// line with no rational circular chart.
+#[test]
+fn circular_contact_decline_after_denial() {
+    let line = crate::QuadraticBezier2::new(pt!(-1, 0), pt!(0, 0), pt!(1, 0))
+        .parallel_left(Real::one())
+        .unwrap();
+    let policy = CurveContext::STRICT;
+    let query = || {
+        line.retained_circular_source_incidence(
+            &pt!(0, 0),
+            &Real::one(),
+            &CurveParameterRange2::unit(),
+            &policy,
+        )
+    };
+    crate::test_support::after_denial(|| {
+        assert!(matches!(
+            query(),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted
+            ))
+        ));
+        assert!(matches!(
+            line.exact_circular_parallel_component(&policy),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted
+            ))
+        ));
+    });
+    assert!(crate::test_support::decided_ok(query()).is_none());
+}
+
+/// Cancellation while installing a nonzero concentric image must
+/// prevent publication of an otherwise exact rational chart.
+#[test]
+fn circular_contact_cancel_owner() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let parallel = circular_source(&pt!(0, 0), 1)
+        .parallel_left(q(1, 2))
+        .unwrap();
+    let policy = CurveContext::STRICT;
+    let query = || parallel.exact_circular_parallel_component(&policy);
+    let token = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        assert!(matches!(
+            crate::storage::interrupt_owner::<crate::rational_bezier::RationalQuadraticCircle2, _>(
+                0,
+                Some(token.clone()),
+                query
+            ),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted
+            ))
+        ));
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let curve = crate::test_support::decided_ok(query()).unwrap();
+    assert_eq!(
+        curve.point_at(&Real::zero()).unwrap(),
+        Point2::new(q(1, 2), Real::zero())
+    );
+}
+
+/// Scaling a circle's provenance needs the signed radius relation,
+/// never the source's implicit coefficients. Leave the first equation
+/// reservation for the caller that actually asks for the image equation.
+#[test]
+fn circular_contact_equation_owner() {
+    use crate::storage::interrupt_owner;
+    let arc =
+        || crate::CircularArc2::try_from_center(pt!(1, 0), pt!(0, 1), pt!(0, 0), false).unwrap();
+    let (_, circle) = crate::arc_bezier::circular_conic_provenance(&arc()).unwrap();
+    for source in [arc(), arc().with_retained_circular_conic(Some(circle))] {
+        let scale = q(-1, 2);
+        let image = interrupt_owner::<[Real; 6], _>(0, None, || {
+            let image = crate::arc_bezier::concentric_image(&source, &scale).unwrap();
+            assert!(matches!(
+                image.implicit_coefficients(),
+                Err(CurveError::StorageUnavailable)
+            ));
+            image
+        });
+        assert_eq!(image.center, pt!(0, 0));
+        assert_eq!(image.radius_squared, q(1, 4));
+        assert_eq!(
+            &*image.implicit_coefficients().unwrap(),
+            &[
+                Real::one(),
+                Real::zero(),
+                Real::one(),
+                Real::zero(),
+                Real::zero(),
+                q(-1, 4)
+            ]
+        );
+    }
+}
+
+/// The closed suffix admits only the second crossing. A refused
+/// insertion at the included endpoint must not look like an empty trim.
+#[test]
+fn circular_contact_clipped_retry() {
+    let parallel = circular_source(&pt!(0, 0), -3)
+        .parallel_left(q(1, 2))
+        .unwrap();
+    let center = Point2::new(q(1, 2), q(1, 2));
+    let trim = CurveParameterRange2::new_validated(q(1, 4).into(), Real::one().into());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let solve =
+            || parallel.retained_circular_source_incidence(&center, &q(1, 4), &trim, &policy);
+        assert!(matches!(
+            crate::storage::interrupt_growth::<BezierParallelCircleIncidence2, _>(0, None, solve),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let hits = crate::test_support::decided_ok(solve()).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].parameter.scalar(), Some(&Real::one()));
+        assert_eq!(hits[0].radial_crossing_sign, Some(RealSign::Positive));
+        assert_eq!(hits[0].point, Some(Point2::new(Real::zero(), q(1, 2))));
+    }
+}

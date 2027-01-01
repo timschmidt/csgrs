@@ -10,10 +10,13 @@ impl BezierParallel2 {
     /// and traversal certificate used by rational intersection and decomposition.
     /// Scaling the original homogeneous controls about that center preserves
     /// its parameter exactly, including negative-radius continuation.
+    /// Only a proved nonzero scale carries a new circle certificate.
+    /// A work or storage refusal blocks publication of the chart.
     pub(crate) fn exact_circular_parallel_component(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<RationalBezier2>>> {
+        decided!(crate::policy::poll_work(), Ok);
         let Some(source) = self.rational_source() else {
             return Ok(Classification::Decided(None));
         };
@@ -44,24 +47,13 @@ impl BezierParallel2 {
             ),
             Some(RealSign::Positive | RealSign::Negative)
         ) {
-            let radius_squared = arc.radius_squared_ref() * &radius_scale * &radius_scale;
-            let two = Real::from(2_i8);
-            curve.with_implicit_quadratic_conic(
-                crate::storage::share([
-                    Real::one(),
-                    Real::zero(),
-                    Real::one(),
-                    -(&two * arc.center().x()),
-                    -(&two * arc.center().y()),
-                    arc.center().x() * arc.center().x() + arc.center().y() * arc.center().y()
-                        - &radius_squared,
-                ])?,
-                Some(crate::arc_bezier::concentric_image(&arc, &radius_scale)?),
-            )
+            let circle = crate::arc_bezier::concentric_image(&arc, &radius_scale)?;
+            decided!(crate::policy::poll_work(), Ok);
+            curve.with_implicit_quadratic_conic(circle.implicit_coefficients()?, Some(circle))
         } else {
             curve
         };
-        Ok(Classification::Decided(Some(curve)))
+        Ok(crate::policy::decided_after_work(Some(curve)))
     }
 
     /// Recover a concentric rational chart and its directed arc under strict
@@ -74,6 +66,7 @@ impl BezierParallel2 {
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<(RationalBezier2, crate::CircularArc2)>>> {
+        decided!(crate::policy::poll_work(), Ok);
         let Some(source) = self.rational_source() else {
             return Ok(Classification::Decided(None));
         };
@@ -93,10 +86,10 @@ impl BezierParallel2 {
         let Some(component) = decided!(self.exact_circular_parallel_component(&strict)?, Ok) else {
             return Ok(Classification::Decided(None));
         };
-        Ok(
+        Ok(crate::policy::classification_after_work(
             crate::arc_bezier::rational_bezier_circular_arc(&component, &strict)?
                 .map(|arc| arc.map(|arc| (component, arc))),
-        )
+        ))
     }
 
     /// An exactly quadratic circle chart has no stationary parameter on its
@@ -104,7 +97,10 @@ impl BezierParallel2 {
     /// preserves that parameter, so the shared circle relation and inverse
     /// can decide incidence without squaring the homogeneous speed expression.
     /// Declined recognition, extension domains, and coincident supports retain
-    /// the general incidence authority.
+    /// the general incidence authority. Visit one tangent point or both
+    /// secant points in support order. Insert admitted visits in source
+    /// parameter order. A repeated parameter declines the shortcut.
+    /// Refused growth or cancellation discards all accumulated contacts.
     pub(super) fn retained_circular_source_incidence(
         &self,
         center: &Point2,
@@ -119,7 +115,7 @@ impl BezierParallel2 {
         ) else {
             return Ok(Classification::Decided(None));
         };
-        let points = match crate::intersect::circle_relation_from_supports(
+        let (first, second) = match crate::intersect::circle_relation_from_supports(
             arc.center(),
             arc.radius_squared_ref(),
             center,
@@ -129,13 +125,11 @@ impl BezierParallel2 {
             crate::CircleCircleRelation::Disjoint => {
                 return Ok(Classification::Decided(Some(Vec::new())));
             }
-            crate::CircleCircleRelation::Tangent { point } => vec![(point, true)],
+            crate::CircleCircleRelation::Tangent { point } => (point, None),
             crate::CircleCircleRelation::Secant {
                 first_point,
                 second_point,
-            } => {
-                vec![(first_point, false), (second_point, false)]
-            }
+            } => (first_point, Some(second_point)),
             crate::CircleCircleRelation::Coincident => return Ok(Classification::Decided(None)),
             crate::CircleCircleRelation::Uncertain { reason } => {
                 return Ok(Classification::Uncertain(reason));
@@ -143,7 +137,8 @@ impl BezierParallel2 {
         };
         let domain = CurveParameterDomain2::new(range, None);
         let mut contacts: Vec<BezierParallelCircleIncidence2> = Vec::new();
-        for (point, tangent) in points {
+        let tangent = second.is_none();
+        for point in std::iter::once(first).chain(second) {
             let parameters = decided!(
                 component.retained_circle_point_parameters(&point, &strict)?,
                 Ok
@@ -184,16 +179,21 @@ impl BezierParallel2 {
                         std::cmp::Ordering::Equal => return Ok(Classification::Decided(None)),
                     }
                 }
-                contacts.insert(
-                    insert_at,
-                    BezierParallelCircleIncidence2 {
-                        parameter,
-                        radial_crossing_sign: Some(crossing),
-                        point: Some(point.clone()),
-                    },
+                decided!(
+                    crate::storage::insert(
+                        &mut contacts,
+                        insert_at,
+                        BezierParallelCircleIncidence2 {
+                            parameter,
+                            radial_crossing_sign: Some(crossing),
+                            point: Some(point.clone()),
+                        },
+                    ),
+                    Ok
                 );
+                decided!(crate::policy::poll_work(), Ok);
             }
         }
-        Ok(Classification::Decided(Some(contacts)))
+        Ok(crate::policy::decided_after_work(Some(contacts)))
     }
 }

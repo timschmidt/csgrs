@@ -511,7 +511,9 @@ pub(super) fn exact_circular_algebraic_endpoint_tangent(
 
 /// Offset an interval with retained Bézier parameters. A recognized rational quadratic
 /// circle transports the endpoints to its concentric image, including collapse to its
-/// center. Other sources use the signed parallel on the same interval and traversal.
+/// center. Other sources use the signed parallel on the same interval
+/// and traversal. A work or storage refusal during recognition stops
+/// both paths. Only publish a complete fragment and span list.
 pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
     reversed: bool,
     start: &BezierParameter2,
@@ -520,6 +522,7 @@ pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
     distance: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<ExactOffsetSpan2>>> {
+    decided!(crate::policy::poll_work(), Ok);
     let general_offset = || {
         let parallel = retained_subcurve_parallel(source, Real::zero())?;
         let fragment = crate::BezierParallelFragment2::from_certified_range(
@@ -539,12 +542,14 @@ pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
     // Circular recognition selects a smaller native carrier, so it must be a
     // STRICT certificate.  An unresolved or noncircular conic simply rejoins
     // the complete analytic-parallel path below.
-    let source_arc = match crate::arc_bezier::rational_quadratic_circular_arc(
-        source_curve,
-        &CurveContext::STRICT,
-    )? {
-        Classification::Decided(Some(arc)) => arc,
-        Classification::Decided(None) | Classification::Uncertain(_) => return general_offset(),
+    let Some(source_arc) = decided!(
+        crate::policy::optional_specialization(crate::arc_bezier::rational_quadratic_circular_arc(
+            source_curve,
+            &CurveContext::STRICT
+        )?),
+        Ok
+    ) else {
+        return general_offset();
     };
     let source_subcurve = BezierSubcurve2::RationalQuadratic(source_curve.clone());
     let source_rational = RationalBezier2::try_from_subcurve(&source_subcurve)?;
@@ -563,17 +568,18 @@ pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
         distance.clone()
     };
     let radial_scale = source_arc.left_offset_radius_scale(&carrier_distance)?;
+    let publish = |span| crate::policy::classify_with_work(|| crate::storage::singleton(span));
     match real_sign(&radial_scale, policy) {
         Some(RealSign::Zero) => {
             let center = CurvePoint2::from(source_arc.center().clone());
-            return Ok(Classification::Decided(vec![ExactOffsetSpan2 {
+            return Ok(publish(ExactOffsetSpan2 {
                 fragments: Vec::new(),
                 source_end,
                 offset_start: center.clone(),
                 offset_end: center,
                 start_tangent: None,
                 end_tangent: None,
-            }]));
+            }));
         }
         Some(RealSign::Positive | RealSign::Negative) => {}
         None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
@@ -584,19 +590,8 @@ pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
             .center()
             .translated(&x * &radial_scale, &y * &radial_scale)
     };
-    let radius_squared = source_arc.radius_squared_ref() * &radial_scale * &radial_scale;
-    let two = Real::from(2_i8);
-    let implicit = crate::storage::share([
-        Real::one(),
-        Real::zero(),
-        Real::one(),
-        -(&two * source_arc.center().x()),
-        -(&two * source_arc.center().y()),
-        source_arc.center().x() * source_arc.center().x()
-            + source_arc.center().y() * source_arc.center().y()
-            - &radius_squared,
-    ])?;
     let offset_circle = crate::arc_bezier::concentric_image(&source_arc, &radial_scale)?;
+    let implicit = offset_circle.implicit_coefficients()?;
     let offset_curve =
         crate::RationalQuadraticBezier2::try_new_with_common_weight_sign_and_implicit_conic(
             scale_point(source_curve.start()),
@@ -666,21 +661,24 @@ pub(super) fn exact_offset_spans_from_algebraic_endpoint_images(
         ),
         Ok
     );
-    Ok(Classification::Decided(vec![ExactOffsetSpan2 {
-        fragments: vec![BezierSplitFragment2::RetainedBezier {
-            reversed,
-            start: start.clone(),
-            end: end.clone(),
-            source_curve: offset_subcurve,
-            start_image,
-            end_image,
-        }],
+    Ok(publish(ExactOffsetSpan2 {
+        fragments: decided!(
+            crate::storage::singleton(BezierSplitFragment2::RetainedBezier {
+                reversed,
+                start: start.clone(),
+                end: end.clone(),
+                source_curve: offset_subcurve,
+                start_image,
+                end_image,
+            }),
+            Ok
+        ),
         source_end,
         offset_start,
         offset_end,
         start_tangent,
         end_tangent,
-    }]))
+    }))
 }
 
 /// Prove a common offset point and codirected traversal before joining

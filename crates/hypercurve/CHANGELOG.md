@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Report storage refusal when collecting circular parallel contacts,
+  offsetting algebraically trimmed circles or comparing mapped
+  polynomial points. Preserve both construction policies when
+  comparing points under equal similarities. Cancellation blocks
+  chart construction and evaluation, including at stored seams.
+  A concentric image now builds only the equation its caller needs.
 - Report refused storage for shared speed polynomials, norm caches
   and recursive circle equations. Cancellation during target key
   creation leaves the previous equations usable. Signed replay

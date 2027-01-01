@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Circular offsets and similarity replay (1 January 2027)
+
+Keep the [contact and replay checks](rustdoc-audit.part-6.md#circular-offsets-and-similarity-replay-1-january-2027).
+The circle path no longer allocates a temporary list for one or
+two candidates or expands a discarded source equation. A mapped
+point now checks work before composition and publication.
+
+| Completed query | Allocation requests | Requested bytes | Strict µs | Approximate terminal permitted µs |
+| --- | ---: | ---: | ---: | ---: |
+| Two crossings on the half-radius chart | 21 → 19 | 3,552 → 3,224 | 14.410 → 14.199 | 14.492 → 14.279 |
+| One tangency on the same chart | 18 → 16 | 3,280 → 2,968 | 11.484 → 11.147 | 11.480 → 11.197 |
+| Translate the selected diagonal endpoint | 1 → 1 | 376 → 376 | 0.174 → 0.205 | 0.175 → 0.206 |
+| Compare the image with (0, −2) | 164 → 164 | 9,360 → 9,360 | 23.517 → 23.222 | 23.566 → 23.171 |
+
+Arrows compare `4ef9cfd52` with the changed code. The release test
+probe warmed each input and dropped every result. The initial 36
+samples per cell showed substantial variation during other builds.
+For example, tangent time under the second policy rose from 11.59
+to 16.72 µs. The table gives per-call medians from a longer repeat
+of 288 samples of 32 calls per cell on CPU 17, alternating builds
+in groups of four processes. Both runs are archived. Neither policy
+consumed approximation on these cases.
+
+The middle half of strict translation samples moved from 174–191
+to 204–221 ns. Both policies paid about 31 ns per new image in
+the repeat. Keep the work checks and reassess longer compositions.
+The full ranges overlapped in all cases. These small inputs establish
+allocation traffic and observed costs only. Peak and retained memory
+were not measured. The development test executable with the probe
+grew from 73,557,272 to 73,693,832 bytes including the regressions.
+Shipped size and throughput on large arrangements remain unmeasured.
+
 ### Recursive parallel expression storage (1 January 2027)
 
 Keep the [checked equation storage](rustdoc-audit.part-6.md#recursive-parallel-expression-storage-1-january-2027).

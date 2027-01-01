@@ -31051,3 +31051,186 @@ digest `fd1777264be05e4900b0bdd0b4a6b562f8f97bee9ba2cd9be0c6fddd034e50e6`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/identity_replay.rs` `23efaaf722a7d2d3239146ba42643b3c50283d1acf4b4c896679d39c225897a7`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/circular_incidence_tests.rs` `576d5a0e4332b869a232f1715ef27578d38c942ba4ada10b5a5699c4a1305b03`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/projective_gauge_tests.rs` `984eb910db605b5677d82e70a9a9dac15263b8f6e6e46723b5a59fa0a5ee2984`
+
+## Circular offsets and similarity replay (1 January 2027)
+
+### Scope and witnesses
+
+Hypercurve owns the contact lists, selected span assembly, rational
+circle evidence, arc queries and mapped point comparisons reviewed
+here. The parent was `4ef9cfd52`. P4, P6, P8–P11, P15, P18–P20 and
+P35–P37 apply to shared proofs, explicit failure, retained geometry
+and replay. The [admission protocol](../admission.md) governs the
+affected paths. The owner waived full checks for this session.
+
+The parent passed 25 focused tests. Three successive test patches
+exposed six, two and two failures respectively. The last pair tested
+the arc queries after the contact and image changes, before adding
+the arc work checks. A separate closed-suffix case exercises clipping.
+
+- A tangent or secant result could bypass checked growth. Denied
+  work still permitted a noncircular decline, and cancellation while
+  sharing a scaled support could leave a completed chart. Visit the
+  first point and optional second in support order. Check storage
+  for the actual insertion in source order and poll before returning
+  contacts. A repeated parameter still declines this shortcut.
+- For C(t) = (1−t², 2t)/(1+t²), the inward half-unit offset is C/2.
+  A circle of radius 1/2 about (1/2, 1/2) intersects it at t = 0 and
+  1 with radial crossing signs − and +. The closed suffix from 1/4
+  retains only the latter, also with weights scaled by −3. Moving
+  the target center to (1, 0) gives tangency at (1/2, 0). Refusal
+  and cancellation tests retry against those exact results.
+- A support-only concentric image used to fail on refusal of an
+  unused six-coefficient equation. Retained witnesses now travel
+  with the signed scale. A bare arc supplies its center and scaled
+  squared radius directly. The equation is expanded from the new
+  circle when requested. The negative half-scale case checks the
+  squared radius 1/4 and all six coefficients independently.
+- Circle recognition for an algebraic trim could treat refused
+  promotion as a reason to try the general offset. Preserve the
+  resource failure and check both the retained fragment and span
+  rows. At the positive root of 3t² − 1, the offset endpoint is
+  (1/4, √3/4). Reversing traversal and distance swaps endpoints.
+  Unit inward distance gives two center endpoints, no fragments
+  and no tangent evidence.
+- Equal similarity maps allowed a direct comparison to miss the
+  second qualification. The general point path already validates
+  both images. The specialized comparison now consumes both policies
+  before comparing sources. In a separate case the translated
+  polynomial endpoint (0, −2) compared equal after refusal of the
+  affine coefficient grid. A refused proof now stops refinement.
+  Cancellation while storing a composite image blocks construction.
+  Retry checks that translating (2, 3) twice yields (4, 1).
+- A denied query could reuse a stored arc endpoint. Cancellation
+  at the display span reservation could still return both charts.
+  Check work through chart selection, projection and display
+  construction. The upper unit semicircle has its seam at 1/2
+  and its first chart reaches (3/5, 4/5) at global 1/4. An exterior
+  parameter remains invalid. Display retry leaves the native cache
+  independent. Rustdoc now explains the local parameter, shared
+  bounds and the distinction between control access and projection.
+
+### Review and consumers
+
+Read the arc charts and rational quadratic implementation, retained
+circle inverse, contact solver, similarity point and general point
+dispatch. Rechecked the changes to the previously reviewed contact
+tests. In the region code, traced tangent evidence, singular splits,
+signed distance composition, coalescing, joins and corner promotion.
+Read the retained circular and chord join tests. The circular cap
+fixture checks signed area π/6 − √3/4 after elevation and reversal.
+The pad fixture also checks empty symmetric difference after native
+reconstruction.
+
+Read the SVG circle writer and reader, the circle certificate,
+parallel frame and retained Bézier tests and the public similarity
+policy integration tests. Inspected the outer module documentation
+and dispatch in the graph parent. Circle cuts reference a specific
+support, with an independent reversal bit on the range. The tests
+distinguish malformed references from false geometric claims, verify
+degree-elevated and infinite-control charts and compare graph bytes
+separately from exact point or region checks. The selected quintic
+under (x,y) ↦ (3−y,4+x) must satisfy (3−X)⁵ + 5(3−X) + 5 = 0 with
+3 < X < 4. It is consumed by a chord intersection and split replay.
+
+Read the point graph writer, reader and tests and the selected
+rational range codec. Postorder emission shares earlier point
+definitions. Checked the depth accounting, coefficient references,
+unit tangents, chord directions, original query denominators and
+endpoint selectors. A selected range stores its two point images in
+ascending parameter order. Strict replay checks the finite source
+interval and both points before applying the traversal bit.
+
+Read the fidelity codec and its tests. Exact images require a fresh
+single-span construction with zero error and matching geometry.
+Pointwise fits use the reader’s verification limit on the selected
+source interval. Graph depth and verifier depth are separate. A
+weaker historical qualification survives a successful strict recheck.
+
+Review leaves open the unchecked single-fragment vectors for selected
+chords and selected semicircles. The bevel-axis and corner line-fit
+fallbacks also need refusal tests. No inference about full operation
+closure, nested scalar allocation or total work follows from these
+cases.
+
+### Cost and validation
+
+The [release comparison](feature-tradeoffs.md#circular-offsets-and-similarity-replay-1-january-2027)
+uses the same isolated harness before and after the change. The
+later quadratic accessor and bounds edits changed only Rustdoc.
+Both policies retain 9 predicate events for the secant, 6 for the
+tangent and 8 for mapped point equality. Avoiding duplicate circle
+arithmetic reduces exact rational multiplications from 75 to 69
+and 69 to 63 respectively. Total dispatch events change from 412
+to 391 and 336 to 315. Equality still uses 24 multiplications.
+The probe reports no approximation events. Measured image creation
+cost rose under both policies.
+
+The repository inventory found literal documentation on all 1,296
+block-local declarations and 105,740 of 107,835 parsed declarations.
+The other 2,095 are 2,091 modules with inner documentation and four
+README inclusions. All 115 integration digests matched. The 20
+whole-file reviews below cover 13,547 lines, including updates and
+rechecks of earlier reviews. Current digests now match 2,040 of 3,787
+tracked Rust files. The other 1,747 remain open. These counts keep
+manual review separate from source and generated inventories.
+
+Nightly Hypercurve field, rendered-link and derived-method checks
+passed for both selections. Expanded test checks covered all the
+unit tests below and 125 all-feature integration tests.
+
+| Configuration | Fields | Public pages | Private pages | Public derived methods | Private derived methods | Documented expanded unit tests |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| All features | 3,447 | 603 | 4,212 | 671 | 2,319 | 3,996 |
+| No default features | 3,313 | 494 | 3,858 | 638 | 2,269 | 3,874 |
+
+The focused retry passed 14 tests on native stable Rust 1.100.0
+with all features and 14 under Node on wasm32-wasip1 without
+defaults. The release probe executable passed sets of 101 geometry,
+27 join and replay and seven point-graph tests. Selections overlap.
+WASI private documentation built with warnings denied.
+
+The native debug runs passed 40 focused tests per configuration,
+including the ten previously failing cases and the clipped retry.
+Supplemental arc and conic checks passed 54 with all features
+and 53 without defaults. The SVG certificate test requires SVG.
+Both rational quadratic doctests passed in each build. The release
+probe executable also passed 15 fidelity tests. Formatting, stable
+private documentation, Hypercurve library and test Clippy with
+warnings denied, and release lockfile checks passed.
+
+Release integration runs passed 123 Hypercurve tests with all features
+and 93 without defaults across analytic regions, curve intersections,
+parallel fidelity, selected chords and both SVG replay targets.
+The SVG targets contain no tests without defaults. A separate
+similarity integration run passed two tests per configuration.
+HyperBrep passed 16 face chart and nine reflected chart tests
+with all features. The archive distinguishes the initial integration
+run started before the final arc guards from the repeat on the
+revised implementation. No CORE behavior was exercised.
+
+Local evidence branch `rustdoc-contacts-20270101` at
+`b7cff2dc720e464ff0417615cd797dab711b95a3` retains
+`docs/evidence/2027-01-01-contacts` (102 files, 294,085 bytes,
+digest `04221ae7362aa2136afb251a250297c2c18e340ba0fbbe5934923edcbf7cfdf7`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/circular_incidence.rs` `2290df0dc1cc816e09c5a056b24e1c9ea2abede22ad0e2d8b2213772d4250e84`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/circular_incidence_tests.rs` `638d01958618b0022a9560d08f5ac8f351d0940d3897ed4de433753c9e896b5e`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/similarity_point.rs` `f9bc7ba7fb1ab755d44dd4be9a6f100a5a6dad81873a7ad87bf2788907231193`
+- Whole-file SHA-256 `crates/hypercurve/src/arc_bezier.rs` `af067cffa7d07a2676f4492e885c23d86a79846770a1ac53e92d9a04c67ad1ef`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/retained_circular_tests.rs` `8755e8f18d60509553754051457323afb199892845fbe3ae093420d62248bca8`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/circle_incidence.rs` `8341c675874fe8b1cba806e326298892f1e77989fdecdb1baac44661aa8db7c2`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier.rs` `cdcefe031485d2e4615c2ec0963e3ff36a65fe35c870227a431c7a6281fca463`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point.rs` `16350660b5f750f1967ef4d7914fc8bc8a1483edd6d3e9a9fa631710a545aaff`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/offset_spans.rs` `28d410f1ad65e17312b4f81629a83b31be567b463e4a2046d484f268aac889e0`
+- Whole-file SHA-256 `crates/hypercurve/tests/similarity_policy_closure.rs` `beef884905accfbb226d2906fb2466340035d65fb01bb91e4fb26120f518614c`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/chord_joins.rs` `0ec1b1622d12e37cfa14d3943b8d78f8a2a492fbae85ec56c0715e5638cb68ef`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/circle_certificate_tests.rs` `05ead596d1d9cc7c36645fc981d8a7412fcdaef66ef28b3e691fa026c71e685a`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/circles.rs` `c354a2566f875cf99d417a70798f009668e69668bffebdfb9232b11d5e4fad5f`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/parallel_circle_tests.rs` `299074f742b65a609110f75ae0260135e731118659501ade75653fa36b7949fb`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/retained_bezier_tests.rs` `08aa166fbddf241a50133ae19fd93780eb6fdc4d7c90dd437ac1b90139b901c9`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/selected_rational.rs` `64a7bf09f4fa7fcf4d6a7d47d5aaba50306d59e01957f6ffbde35e2e0e89abd5`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/points.rs` `c27e41b5f3bb51c7e8c7582f99180df266790d9ff010af0301b844111b1dc7c0`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/points/tests.rs` `d3fcaf462d12ca0d7101d622715fa08f5b13f268ad846e1af9b71a457fcd6f07`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/fidelity.rs` `0ff7aa761c03abb7f7f60541e8a8fdf9c35255d5e9d1d441ed8460da63ddbe20`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/fidelity/tests.rs` `4825ae75b84173272481a51910a2a55c1d2a9c7496954db34447e76238d0a9af`
