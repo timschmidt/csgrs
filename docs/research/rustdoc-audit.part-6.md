@@ -26122,3 +26122,77 @@ digest `d3c59fc1dd18db3a230474efc1ed6652ccf80cfd4bc7a7cb161493fe6f1e4ea2`).
 - Whole-file SHA-256 `crates/comparisons/src/triangle_benchmark.rs` `3ccf074adbbe641b3d5126df10c417a9f8aabbbb1e88b04e17311ba3f31b1f77`
 - Whole-file SHA-256 `crates/comparisons/src/triangles.rs` `1dfa91e92abb00e3b32abf69dc6023ff91c26c97de5e4a57bf3222d7a444590e`
 - Whole-file SHA-256 `crates/comparisons/tests/geometry_3d.rs` `cabe84e20f13c8c16e2bf68ed48b8f50ad8d6c20753837942f6ceb03b3d4754d`
+
+## Bivariate storage and inverse projections (1 January 2027)
+
+Parent `fbadb5ddfeb5dd45daf4dfad602625e1f95ed268`. The comparison
+adapter owns integer grid conversion, the distinction between a raw
+projection and an exact identity check, and cleanup at the C boundary
+(P6, P9, P19, P35–P37). Reviewed both Rust adapters, their two test
+targets and the retained polynomial workloads throughout. Rechecked
+the native allocation changes against the previously reviewed
+`4c9b2bc9f061441b354720e17e70c799cc3d34b689e3d242c4c77cf7a0bf34eb`.
+Traced the affected native constructors, projection and elimination
+routines, C declarations, benchmark consumers and integration notes.
+
+The allocation witness failed on the parent with y−x and a zero grid.
+The [upstream probes](../../crates/comparisons/CORE_BUG_REPORT.md#bivariate-storage)
+isolate two leaks. For the default zero, transposing p cost eight
+unreleased bytes. For the padded zero, reducing the two coefficient
+rows to degree −1 cost another 112 bytes. The adapter now constructs
+the rows in elimination order and trims only the high coefficients
+within each row. Empty rows keep their exponent. Both axes use CORE
+resY with fresh operands and the existing degree guard. The isolated
+native test checks the emitted zero and array balance on each axis.
+
+For f = v + 2 + a uᵐ⁻¹ − uᵐ and g = u − k, the resultant in the
+order (g,f) is f(k,v). Reversal contributes (−1)ᵐ. Checked m from
+one through three, three choices each of a, k and v, both axes, both
+orders and padded and unpadded grids. All 648 observations and 648
+zero-operand controls matched the formulas and the parent. Each
+pair of orders also exercised ordinary evaluation. On the zero
+controls, LeakSanitizer reported 236,304 bytes in 9,288 allocations
+before the change and none after it. The nonzero run compared values
+only. R4 remains open. Independently checked 36 binomial eliminations
+by expanding Sylvester determinants. Recorded [worker costs](feature-tradeoffs.md#bivariate-coefficient-storage-1-january-2027)
+separately from the one-shot probes.
+
+The inverse test distinguishes a unit determinant from overflow in
+the unscaled block. Removing the final off-diagonal edge allowed a
+successful retry and all 324 entries matched the finite nilpotent
+series. On the scalar 2⁵³+3 both rational products passed while the
+projected divisor lost one. The report now explains the order of the
+finite checks and the scope of verification.
+
+Stable serial comparison runs passed 249 tests with 18 ignored on all
+features and 203 with 13 ignored on defaults. Criterion smoke runs
+completed 417 and 480 cases. All 380 paired worker rows matched on
+allocator counters and checksums. Checked the default and archived
+392-row sweeps, 123 fixed integer entries, nine Python probes, 21 Node
+tests, release lockfiles, formatting, all-target all-feature comparison
+Clippy and strict private docs.
+
+Nightly checked 393 private and 225 public library pages, 67 fields
+and 62 private and 49 public derived methods. Matched 72 library, 14
+worker, one memory report, 11 manifest, 18 linear, 34 polynomial and
+six storage tests against expanded docs. Checked links on 415, 79,
+two, 13, 12, 12 and six pages respectively and 17 benchmark pages.
+The expanded library still needs the verified supplemental notes for
+three compiler-generated Eq checks. Rebuilt the linear target in fresh
+directories after documenting the missed local constant. All 1,304
+locals passed. The source inventory counted 105,137 direct docs in
+107,189 declarations, 2,048 inner module docs and four included READMEs.
+Verified 115 integration hashes. The owner waived full CI. Repository
+semantic review remains open.
+
+Local evidence branch `rustdoc-linear-20270101` at
+`d042c4eb8aa8e80b4ccdb40374081e2295abd0aa` retains
+`docs/evidence/2027-01-01-linear` (138 files, 552,269 bytes,
+digest `1bdce41b806a0549a7012192a7a45d160531e1be765e4d4980426a60e06bccf4`).
+
+- Whole-file SHA-256 `crates/comparisons/src/linear.rs` `acc7c179b88812b58a1f21bacd4a181b9f74d75e07c839de0bbfd91a4477b668`
+- Whole-file SHA-256 `crates/comparisons/src/polynomial.rs` `51626d0420f39537ae91a206e037bd04985517a14d8c13c2b04d489a0f499a74`
+- Whole-file SHA-256 `crates/comparisons/src/polynomial_benchmark.rs` `f8257718d53ed1a8e49d1a3b08c08facfe2e7519fbd21dc0b3d51cdc5711d82c`
+- Whole-file SHA-256 `crates/comparisons/tests/linear_algebra.rs` `1987137f6291ad7f6dda8139f3c78a79b2062f64961a18b2e416f028ffeafa10`
+- Whole-file SHA-256 `crates/comparisons/tests/native_allocations.cpp` `c99b8f7d179e4060ee81f3302a260938e733f5bdaa6bdec32fa45967896dc617`
+- Whole-file SHA-256 `crates/comparisons/tests/polynomial.rs` `53c37681062e0bc82ffe7e39bc91d190f3db64a52b4bad1eb45302afc26e0229`

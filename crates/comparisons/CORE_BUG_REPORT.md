@@ -22,7 +22,8 @@ comparison](#circle-distance-conventions) (C3), the [singleton segment
 probe](#singleton-segments-off-the-line) (S3), [spatial reversal and
 plane intersections](#spatial-reversal-and-plane-intersections) (S4,
 P5 and P6), [parallel and coplanar triangle cuts](#parallel-and-coplanar-triangle-cuts)
-(T9 and T10) and the student example findings (X1–X2).
+(T9 and T10), [bivariate storage](#bivariate-storage) (R10 and R11)
+and the student example findings (X1–X2).
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
 the serial reproducer found 40 failed checks and passed four
@@ -703,6 +704,75 @@ int main() {
     return failures != 0;
 }
 ```
+
+## Bivariate storage
+
+Eliminate one variable from p = y−x and q = 0. Both resultants
+evaluate to zero, so no pseudo-division is needed. Encode q either
+as a default zero or as two rows of two zeros. Each row below is
+one process on x86-64 Linux with GCC 14.2.0 and LeakSanitizer.
+
+| Call | Encoding of q | Value at 3 | Leaked bytes | Allocations |
+| --- | --- | --- | --- | --- |
+| resY | Default | 0 | 0 | 0 |
+| resX | Default | 0 | 8 | 1 |
+| resY | Padded | 0 | 112 | 6 |
+| resX | Padded | 0 | 120 | 7 |
+
+**R10. Transposing a nonzero operand.** In
+`inc/CORE/poly/Curves.tcc:1266`, `BiPoly::convertXpoly` allocates
+`xdegs` with one int per y row through the true degree. Only the
+separate coefficient array is released. Here p has two rows.
+Calling `convertXpoly` on p alone also leaks eight bytes. A local
+`std::vector<int>` would release the degree table on scope exit.
+
+**R11. Contracting a padded zero.** Even with resY alone, discovering
+the true degree of q contracts both zero rows. The two coefficient
+arrays account for 48 direct bytes and their contents for 64 indirect
+bytes. In `inc/CORE/poly/Poly.h:425`, `contract()` calls the pointer
+overload of `PolyBase::set` with degree −1. At `PolyBase.h:115–133`
+the deletion is still inside the nonnegative-degree branch despite
+the adjacent comment. The destructor skips the old storage. This is
+a separate entry point from assignment in R8. Release the old array
+also when setting degree −1 and leave the pointer null.
+
+Save as `grids.cpp` and use the [build variables](#reproduction).
+
+```cpp
+#include <iostream>
+#include <vector>
+#include <CORE/CORE.h>
+#include <CORE/poly/Curves.h>
+#undef double
+#undef long
+
+int main(int argc, char** argv) {
+  using Z = CORE::BigInt;
+  using P = CORE::Polynomial<Z>;
+  Z xs[] = {0,-1}, one[] = {1};
+  std::vector<P> rows{P(1,xs), P(0,one)};
+  CORE::BiPoly<Z> p(rows);
+  Z zeros[] = {0,0};
+  std::vector<P> blank{P(1,zeros), P(1,zeros)};
+  CORE::BiPoly<Z> q = argc > 2 ? CORE::BiPoly<Z>(blank) : CORE::BiPoly<Z>();
+  auto result = argc > 1 && argv[1][0] == 'x'
+      ? CORE::resX(p,q) : CORE::resY(p,q);
+  std::cout << result.eval(Z(3)) << std::endl;
+}
+```
+
+```bash
+g++ "${flags[@]}" -O1 -g -fno-omit-frame-pointer -fsanitize=leak -no-pie grids.cpp "${sources[@]}" -lmpfr -lgmp -o grids
+export LSAN_OPTIONS=exitcode=23
+for args in y x "y padded" "x padded"; do
+  status=0
+  ./grids $args || status=$?
+  echo "$args $status"
+done
+```
+
+The first process exits successfully. The other three print zero
+before LeakSanitizer exits with status 23.
 
 ## Off-plane containment
 

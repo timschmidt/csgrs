@@ -14,6 +14,17 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bivariate coefficient storage (1 January 2027)
+
+Keep the [direct row construction](rustdoc-audit.part-6.md#bivariate-storage-and-inverse-projections-1-january-2027).
+Across 648 one-shot eliminations against zero with companion evaluations,
+LeakSanitizer went from 236,304 bytes in 9,288 allocations to no leaks
+reported. The separate retained benchmark still leaks during reduction.
+All 380 paired worker rows matched on allocator counters and checksums.
+The development worker shrank by 880 bytes on disk and 896 bytes of
+text. Recheck both paths when updating CORE. No latency or shipped
+binary claim.
+
 ### Spatial triangle operands (1 January 2027)
 
 Keep the [exact query lengths](rustdoc-audit.part-6.md#spatial-triangle-operands-and-determinant-observations-1-january-2027).

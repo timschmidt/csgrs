@@ -445,6 +445,10 @@ fn large_integer_components_cancel_before_projection() {
     let projected = bareiss_determinant_projection(&[odd]).unwrap();
     assert_ne!(projected as i64, odd);
     assert_eq!(projected, 9_007_199_254_740_994.0);
+    let report = bareiss_inverse_projection(&[odd]).unwrap();
+    assert_eq!(report.inverse_check, InverseCheck::Verified);
+    assert_eq!(report.output_block, [1.0]);
+    assert_eq!(report.reported_determinant, projected);
 }
 
 /// Column pivoting can return a nonzero scale unrelated to the block.
@@ -564,4 +568,39 @@ fn oversized_determinant_has_no_finite_projection() {
     }
     assert_eq!(bareiss_determinant_projection(&a).unwrap_err().status, -7);
     assert_eq!(bareiss_inverse_projection(&a).unwrap_err().status, -7);
+}
+
+/// A unit upper bidiagonal matrix has determinant one. The inverse
+/// reaches (−2⁶¹)¹⁷ in the top right corner. Removing the last edge
+/// bounds every entry by 2⁹⁷⁶ and isolates the last diagonal entry.
+#[test]
+fn finite_divisor_does_not_guarantee_a_finite_block() {
+    /// The smallest order with a path of 17 steps of magnitude 2⁶¹.
+    const N: usize = 18;
+    let mut a = [0; N * N];
+    for i in 0..N {
+        a[i * N + i] = 1;
+        if i + 1 < N {
+            a[i * N + i + 1] = 1_i64 << 61;
+        }
+    }
+    assert_eq!(bareiss_determinant_projection(&a), Ok(1.0));
+    assert_eq!(bareiss_inverse_projection(&a).unwrap_err().status, -7);
+
+    a[(N - 2) * N + N - 1] = 0;
+    let report = bareiss_inverse_projection(&a).unwrap();
+    assert_eq!(report.inverse_check, InverseCheck::Verified);
+    assert_eq!(report.reported_determinant, 1.0);
+    assert_eq!(report.output_block.len(), N * N);
+    for (k, entry) in report.output_block.into_iter().enumerate() {
+        let (i, j) = (k / N, k % N);
+        let expected = if i == j {
+            1.0
+        } else if i < j && j < N - 1 {
+            (-2.0_f64).powi(61 * (j - i) as i32)
+        } else {
+            0.0
+        };
+        assert_eq!(entry, expected, "row {i}, column {j}");
+    }
 }

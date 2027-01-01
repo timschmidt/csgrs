@@ -65,8 +65,9 @@ pub struct BareissInverseProjection {
     /// adjugate on nonsingular inputs requiring no swaps. A singular
     /// matrix can have a nonzero adjugate even when this block is zero.
     pub output_block: Vec<f64>,
-    /// Verification uses the exact native entries before their loss of
-    /// precision. The projected block above remains unscaled.
+    /// Result for the original rational block and divisor. Even a
+    /// verified pair may round on projection. Dividing the two public
+    /// outputs can therefore give a different matrix.
     pub inverse_check: InverseCheck,
 }
 
@@ -283,10 +284,11 @@ pub fn bareiss_determinant_projection(values: &[i64]) -> Result<f64, OracleError
 /// Observe CORE's augmented Bareiss elimination, including the raw
 /// output for singular and pivoted matrices. Four times the entry count
 /// must fit a signed C++ int. See [`BareissInverseProjection`] for the
-/// meaning of the raw outputs. A nonzero native divisor triggers rational
-/// normalization and two full matrix products. Neither check consumes
-/// the projections. Even a verified inverse can lose information in
-/// binary64. A nonfinite projection still fails the whole call.
+/// meaning of the raw outputs. If the divisor or any unscaled block
+/// entry projects to a nonfinite value, the call fails with status −7
+/// before verification. Otherwise, for a nonempty matrix and nonzero
+/// divisor, CORE's rational entries supply both inverse products. The
+/// projections play no role in those identities.
 pub fn bareiss_inverse_projection(values: &[i64]) -> Result<BareissInverseProjection, OracleError> {
     let op = "bareiss_inverse_projection";
     let order = matrix_order(values.len(), true, op)?;

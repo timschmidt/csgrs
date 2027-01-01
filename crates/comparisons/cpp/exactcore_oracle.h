@@ -85,7 +85,9 @@ int ec_bareiss_determinant_projection(size_t order, const int64_t *values, doubl
 /* Also write one exact check, including for the empty identity. Zero
  * means no divisor, 1 a failed inverse product, 2 both products equal
  * identity after rational normalization. Neither projected output is
- * normalized. A verified inverse does not certify the determinant. */
+ * normalized. A verified inverse does not certify the determinant.
+ * A nonfinite projection returns -7 before verification. Discard the
+ * entire block on failure, even if a prefix was already written. */
 int ec_bareiss_inverse_projection(size_t order, const int64_t *values,
                                   double *reported_determinant, double *block,
                                   int *inverse_check);
@@ -223,7 +225,8 @@ int ec_polynomial_root_interval_projections(
     int (*reserve)(void *context, size_t count, double (**out)[2]), void *context);
 
 /* Each grid supplies x_count * y_count integers, y varying fastest.
- * For the resultant eliminate x (0) or y (1). Other selectors give -1. */
+ * For the resultant eliminate x (0) or y (1). Other selectors give -1.
+ * Both choices build rows in the eliminated power and call CORE resY. */
 int ec_bivariate_eval(const int64_t *coefficients, size_t x_count, size_t y_count,
                       int64_t x, int64_t y, OracleTextReceiver out);
 int ec_bivariate_resultant(int eliminate_y, const int64_t *left, const int64_t *right,

@@ -602,6 +602,46 @@ fn bivariate_elimination_preserves_the_retained_parameter() {
     );
 }
 
+/// For f = v − u² and g = u − 1, eliminating u gives f(1,v) = v − 1
+/// in either argument order. Keep the missing linear term and pad both
+/// axes with high zeros to distinguish a stride error from a sign error.
+#[test]
+fn rectangular_elimination_preserves_zero_rows_and_axis_order() {
+    for (axis, nx, ny, f, g) in [
+        (
+            Eliminate::X,
+            4,
+            3,
+            [0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0],
+            [-1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            Eliminate::Y,
+            3,
+            4,
+            [0, 0, -1, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+            [-1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ),
+    ] {
+        for v in [-3, 1, 7] {
+            let (x, y) = match axis {
+                Eliminate::X => (2, v),
+                Eliminate::Y => (v, 2),
+            };
+            assert_eq!(
+                polynomial::bivariate_eval(&f, nx, ny, x, y).unwrap(),
+                (v - 4).to_string()
+            );
+            for (left, right) in [(&f, &g), (&g, &f)] {
+                assert_eq!(
+                    polynomial::bivariate_resultant_eval(axis, left, right, nx, ny, v).unwrap(),
+                    (v - 1).to_string()
+                );
+            }
+        }
+    }
+}
+
 /// CORE's sparse pseudo-quotient loses missing powers (upstream R7).
 /// Elimination only needs its leading coefficient here. For a monic
 /// cubic f with f(0) = 1, Res(f, y) = −f(0) = −1. Reversing the operands

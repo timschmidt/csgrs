@@ -365,8 +365,12 @@ separate rational check in `inverse_check`.
   gives a verified inverse even though CORE reports +1 for determinant −1.
 
 Only the last outcome establishes invertibility. Neither failure
-proves singularity. An error such as projection overflow prevents
-publication of the entire report.
+proves singularity. The adapter projects d and the unscaled B before
+checking the rational products. If either projection overflows, the
+call returns −7 without a report. A unit upper bidiagonal matrix of
+order 18 with superdiagonal 2⁶¹ has d = 1 but its top right inverse
+entry is −2¹⁰³⁷. Even a successful check applies only to the original
+rationals. On the scalar input 2⁵³+3 the projected divisor loses one.
 
 `matrix3.inverse_products` and `matrix4.inverse_products` use
 [fixed inputs](src/matrix_benchmark.rs) with determinants 28 and
@@ -692,11 +696,21 @@ the requested parameter before evaluating the coefficients. The
 [regressions](tests/polynomial.rs) exercise repeated calls across batches,
 padded divisors, the original divisible pair and nonzero remainders.
 
+The [one-shot adapter](src/polynomial.rs) reads the coefficient of
+xⁱyʲ at `i * y_count + j`. For elimination it builds CORE rows indexed
+by the eliminated power, with a polynomial in the retained variable
+in each row. Both axes call `resY`. For x this constructs the transposed
+grid directly, avoiding the degree array leaked by `resX`. Removing
+high zero coefficients within a row keeps every power in place and
+avoids contracting a padded zero. See [R10 and R11](CORE_BUG_REPORT.md#bivariate-storage).
+The native allocation regression covers elimination against zero.
+Nontrivial reductions can still leak as reported in R4.
+
 In R7, CORE loses missing powers in a bivariate pseudo-quotient.
 The comparison exposes the resultant only. For the tested monic
 cubics f with f(0) = 1 and divisor y, the leading quotient
 coefficient survives and Res(f,y) = −1. The regression checks
-both argument orders and native elimination axes, along with the
+both argument orders and both elimination axes, along with the
 complete constant coefficient row from Hypersolve. It makes no
 claim about general agreement on sparse inputs.
 

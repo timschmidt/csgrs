@@ -434,8 +434,11 @@ pub fn bivariate_eval(
 /// Eliminate one variable, then evaluate CORE's resultant in the
 /// retained variable. Both grids must satisfy [`bivariate_eval`]'s
 /// shape requirements with the same dimensions. Each call constructs
-/// fresh inputs for CORE's destructive elimination. The native sign
-/// convention can differ from a Sylvester determinant.
+/// fresh rows indexed by the eliminated power for CORE's destructive
+/// `resY`. Eliminating x reads contiguous rows, eliminating y reads
+/// strided rows. Zero rows retain their power. If the product of the
+/// true eliminated degrees exceeds the signed native bound, the query
+/// fails with −6. CORE's sign can differ from a Sylvester determinant.
 pub fn bivariate_resultant_eval(
     eliminate: Eliminate,
     left: &[i64],

@@ -105,17 +105,19 @@ int coefficient_status(const std::int64_t *data, std::size_t count) {
 
 // CORE pseudo-division compares the original storage degree with the
 // reduced dividend. With padding, gcd and res can recurse without progress.
-std::size_t significant_count(const std::int64_t *data, std::size_t count) {
-    while (count && data[count - 1] == 0) --count;
+std::size_t significant_count(
+    const std::int64_t *data, std::size_t count, std::size_t stride = 1) {
+    while (count && data[(count - 1) * stride] == 0) --count;
     return count;
 }
 
 // Only use after validating the span and removing high zero coefficients.
-CORE::Polynomial<CORE::BigInt> polynomial(const std::int64_t *data, std::size_t count) {
+CORE::Polynomial<CORE::BigInt> polynomial(
+    const std::int64_t *data, std::size_t count, std::size_t stride = 1) {
     if (!count) return {};
     std::vector<CORE::BigInt> converted(count);
     for (std::size_t i = 0; i < count; ++i) {
-        converted[i] = CORE::BigInt(std::to_string(data[i]));
+        converted[i] = CORE::BigInt(std::to_string(data[i * stride]));
     }
     return CORE::Polynomial<CORE::BigInt>(static_cast<int>(count - 1), converted.data());
 }
@@ -127,23 +129,29 @@ bool degree_product_fits(std::size_t left, std::size_t right) {
            left - 1 <= (std::numeric_limits<int>::max() - 1u) / (right - 1);
 }
 
+enum class RowAxis { X, Y };
+
 CORE::BiPoly<CORE::BigInt> bivariate(
     const std::int64_t *coefficients,
     std::size_t x_count,
-    std::size_t y_count) {
+    std::size_t y_count,
+    RowAxis axis) {
     const std::size_t limit = std::numeric_limits<int>::max();
     if (x_count > limit || y_count > limit ||
         x_count > std::numeric_limits<std::ptrdiff_t>::max() / sizeof(*coefficients) / y_count)
         throw std::length_error("coefficient grid");
+    // CORE indexes rows by the eliminated power. Build that order directly
+    // to avoid convertXpoly's leaked degree array (R10). A zero row must
+    // keep its position but own no coefficients before contract() (R11).
+    const bool by_y = axis == RowAxis::Y;
+    const std::size_t height = by_y ? y_count : x_count;
+    const std::size_t width = by_y ? x_count : y_count;
+    const std::size_t stride = by_y ? y_count : 1;
     std::vector<CORE::Polynomial<CORE::BigInt> > rows;
-    rows.reserve(y_count);
-    for (std::size_t y = 0; y < y_count; ++y) {
-        std::vector<CORE::BigInt> x_coefficients(x_count);
-        for (std::size_t x = 0; x < x_count; ++x) {
-            x_coefficients[x] = CORE::BigInt(std::to_string(coefficients[x * y_count + y]));
-        }
-        rows.push_back(CORE::Polynomial<CORE::BigInt>(
-            static_cast<int>(x_count - 1), &x_coefficients[0]));
+    rows.reserve(height);
+    for (std::size_t i = 0; i < height; ++i) {
+        const auto *row = coefficients + (by_y ? i : i * y_count);
+        rows.push_back(polynomial(row, significant_count(row, width, stride), stride));
     }
     return CORE::BiPoly<CORE::BigInt>(rows);
 }
@@ -1094,7 +1102,8 @@ extern "C" int ec_bivariate_eval(
     OracleTextReceiver out) {
     return text_query(out, [&]() -> int {
         if (!coefficients || !x_count || !y_count) return -1;
-        const CORE::BiPoly<CORE::BigInt> value = bivariate(coefficients, x_count, y_count);
+        const CORE::BiPoly<CORE::BigInt> value =
+            bivariate(coefficients, x_count, y_count, RowAxis::Y);
         const CORE::BigInt result = value.eval(
             CORE::BigInt(std::to_string(x)), CORE::BigInt(std::to_string(y)));
         return publish(out, render(result));
@@ -1112,18 +1121,15 @@ extern "C" int ec_bivariate_resultant(
     return text_query(out, [&]() -> int {
         if (eliminate_y != 0 && eliminate_y != 1) return -1;
         if (!left || !right || !x_count || !y_count) return -1;
-        CORE::BiPoly<CORE::BigInt> a = bivariate(left, x_count, y_count);
-        CORE::BiPoly<CORE::BigInt> b = bivariate(right, x_count, y_count);
-        // resX transposes the inputs and calls resY. Both use a signed
-        // product of the eliminated degrees, including for the parity test.
-        const std::size_t axis = eliminate_y ? y_count : x_count;
-        if (!degree_product_fits(axis, axis)) {
-            const int m = eliminate_y ? a.getTrueYdegree() : a.getXdegree();
-            const int n = eliminate_y ? b.getTrueYdegree() : b.getXdegree();
-            if (!degree_product_fits(m + 1, n + 1)) return -6;
-        }
-        const CORE::Polynomial<CORE::BigInt> resultant =
-            eliminate_y ? CORE::resY(a, b) : CORE::resX(a, b);
+        const auto axis = eliminate_y ? RowAxis::Y : RowAxis::X;
+        auto a = bivariate(left, x_count, y_count, axis);
+        auto b = bivariate(right, x_count, y_count, axis);
+        // resY uses a signed product of the eliminated degrees for parity.
+        const std::size_t count = eliminate_y ? y_count : x_count;
+        if (!degree_product_fits(count, count) &&
+            !degree_product_fits(a.getTrueYdegree() + 1, b.getTrueYdegree() + 1))
+            return -6;
+        const auto resultant = CORE::resY(a, b);
         return publish(out, render(resultant.eval(CORE::BigInt(std::to_string(retained_value)))));
     });
 }

@@ -9,6 +9,7 @@
 #include <new>
 #include <limits>
 
+static std::ptrdiff_t live_arrays = 0;
 static int remaining = -1;
 
 void *operator new(std::size_t size) {
@@ -20,8 +21,15 @@ void *operator new(std::size_t size) {
 void operator delete(void *p) noexcept { std::free(p); }
 // Cover the temporary GMP character arrays as well. Providing both pairs
 // keeps the separate memory profiler object out of this executable.
-void *operator new[](std::size_t size) { return ::operator new(size); }
-void operator delete[](void *p) noexcept { ::operator delete(p); }
+void *operator new[](std::size_t size) {
+    void *p = ::operator new(size);
+    ++live_arrays;
+    return p;
+}
+void operator delete[](void *p) noexcept {
+    if (p) --live_arrays;
+    ::operator delete(p);
+}
 
 struct Expected {
     const char *first;
@@ -218,6 +226,17 @@ int main() {
     assert(ec_polynomial_square_free_degree(p, 3, &degree) == 0 && degree == 2);
     assert(ec_polynomial_gcd_degree(zero, 2, zero, 2, &degree) == 0 && degree == -1);
     assert(ec_polynomial_square_free_degree(zero, 2, &degree) == 0 && degree == -1);
+
+    // With a zero second operand, no polynomial reduction is needed.
+    // Both axes must release the temporary arrays for y - x (CORE R10).
+    const int64_t line[] = {0, 1, -1, 0}, empty[] = {0, 0, 0, 0};
+    for (int axis = 1; axis >= 0; --axis) {
+        Expected value = {"0", nullptr, 0, 0};
+        const auto before = live_arrays;
+        assert(ec_bivariate_resultant(axis, line, empty, 2, 2, 3, {&value, check}) == 0);
+        assert(value.calls == 1);
+        assert(live_arrays == before);
+    }
 
     // Reject the first native vector or matrix allocation, then retry.
     const int64_t a[] = {1, 2, 3, 4};
