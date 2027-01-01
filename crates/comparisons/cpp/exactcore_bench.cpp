@@ -98,11 +98,7 @@ bool begins_with(const std::string &id, const char *prefix) {
   return id.size() >= length && id.compare(0, length, prefix) == 0;
 }
 
-CORE::BigInt integer(std::int64_t value) {
-  if (std::numeric_limits<long>::digits >= std::numeric_limits<std::int64_t>::digits)
-    return CORE::BigInt(static_cast<long>(value));
-  return CORE::BigInt(std::to_string(value));
-}
+using comparison_input::integer;
 
 CORE::BigRat rational(std::int64_t numerator, std::int64_t denominator) {
   CORE::BigRat value(integer(numerator), integer(denominator));

@@ -50,7 +50,8 @@ void ec_memory_release_caches(void);
 /* Copy case_count records from the generated scaling corpus. The caller
  * supplies 6, 12 or 18 consecutive int64_t coordinates per case for the
  * selectors above, respectively. Null input is valid only for zero cases.
- * Require proper triangles. Points must lie in the triangle plane and
+ * Require distinct line endpoints and proper triangles. Triangle queries
+ * must lie in the triangle plane and
  * triangle pairs must have distinct planes to avoid unsafe clipping.
  * Unknown selector, invalid input or construction failure returns null. */
 ec_memory_fixture *ec_memory_fixture_new(int workload,

@@ -20,6 +20,8 @@
 #include <mpfr.h>
 
 #include "exactcore_memory.h"
+#include "line2_inputs.h"
+#include "rational_inputs.h"
 
 /*
  * This translation unit is linked only for the `memory-profile` Cargo feature.
@@ -190,9 +192,7 @@ __attribute__((constructor(101))) void install_gmp_hooks_before_static_objects()
 }
 #endif
 
-CORE::BigInt integer(std::int64_t value) {
-  return CORE::BigInt(static_cast<long>(value));
-}
+using comparison_input::integer;
 
 CORE::Expr expression(std::int64_t value) {
   return CORE::Expr(CORE::BigRat(integer(value)));
@@ -285,8 +285,12 @@ class LinePointFixture : public ec_memory_fixture {
 public:
   LinePointFixture(const std::int64_t *coordinates, std::size_t count) {
     cases_.reserve(count);
-    for (std::size_t index = 0; index < count; ++index)
-      cases_.emplace_back(coordinates + index * 6);
+    for (std::size_t index = 0; index < count; ++index) {
+      const auto *record = coordinates + index * 6;
+      if (!comparison_lines::proper(record))
+        throw std::invalid_argument("expected a nonzero line direction");
+      cases_.emplace_back(record);
+    }
   }
 
   std::uint64_t run(std::uint64_t repetitions,

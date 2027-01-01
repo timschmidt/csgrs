@@ -14,6 +14,16 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Memory worker validation (1 January 2027)
+
+Keep the [fixture and row checks](rustdoc-audit.part-6.md#memory-worker-inputs-and-publication-1-january-2027).
+Both factories reject collapsed lines. The parent now rejects malformed
+numbers and incorrect checksums before replacing a report. All 380 worker
+rows matched the previous revision on allocator counts, bytes and
+checksums. The development worker grew by 11,416 bytes on disk and 7,924
+bytes of text. Recheck the conversion on a target with 32-bit `long`.
+No latency or shipped binary claim.
+
 ### Bivariate coefficient storage (1 January 2027)
 
 Keep the [direct row construction](rustdoc-audit.part-6.md#bivariate-storage-and-inverse-projections-1-january-2027).

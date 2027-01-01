@@ -26271,3 +26271,88 @@ digest `04fb5e68ae33657c65214a92eed8230854f4bb2571716d2c145d6c4213c878c5`).
 - Whole-file SHA-256 `crates/comparisons/tests/geometry_3d.rs` `8a60bf80d37c498e168949f02b4d4c2fd320b4162874b79268f23189f23bc748`
 - Whole-file SHA-256 `crates/comparisons/tests/meshes.rs` `4a2431bb35505bc2b2cfa11429b8635e0cd4b66798247d3f52a1a19808bfe744`
 - Whole-file SHA-256 `crates/comparisons/tests/triangulation.rs` `7a752020e99eb4db1d8518341628a44bd9568a5980a7266f47f0a97692598bfe`
+
+## Memory worker inputs and publication (1 January 2027)
+
+Reviewed the memory worker changes against the previous whole-file
+digest `5cf412e1d651e447362c4210b05ec533069c724c0ab0a5ec287ce0ec2d5ee3bc`
+at `7f3cdb5a7c43f021eb375792f783e1c9fd63552d`. All 50 comparison
+Rust files had reviewed versions at that revision. Read the native
+memory hooks, C boundary, packed fixture constructors, query and teardown
+paths, shared integer and rational helpers and empty-circle enumeration.
+The retained benchmark review here covers the integer helper use only.
+
+For P6, P9 and P35–P37, a zero direction cannot certify point incidence.
+Both original factories accepted equal endpoints on an expected on-line
+case. Both now reject them before predicate evaluation. Tests include
+the first record and the first record after a full cycle. The old native
+worker cast signed 64-bit coordinates directly to long. Use the retained
+benchmark's full-width lift in both adapters. Vertical supports at ±2³²
+exercise opposite sides in both output modes. Nine values including both
+signed limits round-tripped through the host constructor and the decimal
+branch forced in a scratch header. The host has 64-bit long. This does
+not establish a build on an actual narrow-long target. These are local
+adapter findings. No new upstream CORE defect was demonstrated.
+
+The parent accepted a well-shaped six-query row with checksum zero.
+The regression changes each key field, checksum and representative
+numeric fields in fixed and generated rows, including a partial native
+cycle. Require decimal magnitudes within u64, allowing negative live
+deltas. Check fixed repetitions and scaling totals before publication.
+The worker checks the generated checksum after the measured run. Per-case
+checks remain necessary because opposite errors can cancel. Cross-row
+pairing and counter identities still need the analyzer.
+
+Reviewed the two saved property seeds against the explicit mesh and
+polynomial replays, local ignore rules, external dependency boundary
+and the two comparison inventories. The 65 API rows include 38 matched,
+eight adapted, 18 divergent and one blocked. The 23 crate dispositions
+list eight compared, three pending and 12 without a direct counterpart.
+Checked suite paths and named witnesses alongside the manifest tests.
+Those dispositions refer to the specified samples and interfaces.
+They do not establish mathematical equivalence or complete API coverage.
+The empty-circle scan retains different site indices, skips collinear
+triples and permits cocircular cells to overlap.
+
+Stable serial runs passed 253 tests with 18 ignored under all features
+and 203 with 13 ignored on defaults. Criterion smoke runs completed
+417 and 480 cases. The original and updated workers agreed on all keys,
+allocation counts, payload bytes and checksums for 380 rows at two
+repetitions, including sizes 1, 2, 3, 7 and 8. Independently summed each
+cycle for those runs and the historical and current 392-row sweeps.
+Process memory readings were excluded from equality. In this build the
+development worker grew from 15,460,400 to 15,471,816 bytes on disk
+and from 9,628,417 to 9,636,341 bytes of text. No latency claim.
+
+Passed both formatting checks, comparison Clippy for all features and
+targets with warnings denied, strict private docs, nine Python probes,
+21 Node tests and release lockfiles. Nightly checked 393 private and
+227 public library pages, 67 fields and 62 private and 49 public
+derived methods. Expanded library, worker, report and manifest tests
+matched 72, 16, one and 11 documented tests respectively. Checked links
+on 415, 79, two and 13 expanded pages and 17 benchmark pages. Checked
+49 worker fields and 19 derived methods. Verified supplemental notes
+for the three compiler-generated Eq checks missing from the raw expanded
+library pages. All 1,304 block-local declarations passed. The inventory
+found 105,142 direct docs in 107,194 declarations, 2,048 inner module
+docs and four included READMEs. Verified 115 integration digests.
+The owner waived full CI for this session.
+
+Local evidence branch `rustdoc-profiler-20270101` at
+`bf0b6f20294e25c92940681da19fdf49f402c013` retains
+`docs/evidence/2027-01-01-profiler` (70 files, 433,194 bytes,
+digest `32d2f05b045417a90d9337c6a32063f608f9b06a4a207103e107121236548d5c`).
+
+- Whole-file SHA-256 `crates/comparisons/src/bin/memory_sweep.rs` `61799d2f12472f829f47662b7f1353675a17f51f6d3cdb4f1100456c7f11cced`
+- Whole-file SHA-256 `crates/comparisons/cpp/exactcore_memory.cpp` `e50f1c905165eac7f63c193d2dc3337707ae7658c56d2938f5e0b016b6c1e7bf`
+- Whole-file SHA-256 `crates/comparisons/cpp/exactcore_memory.h` `cb16343d4d760b7967e94630b24693b8636b4a5b480d4a5c6b376cad8384f512`
+- Whole-file SHA-256 `crates/comparisons/cpp/rational_inputs.h` `b34b0169a873e8811d70189fb664e4ea92b3b4b6a78a477add40bcd39e05b53b`
+- Whole-file SHA-256 `crates/comparisons/cpp/empty_circle_complex.h` `e588bfabf9499034ed113ddd6c1269cd473df6a6c963b6d6c8694a1eb081f623`
+- Whole-file SHA-256 `crates/comparisons/.gitattributes` `702e4b7b2efa20229fd65485dd9b25d0f0b00cf1a429a2dce79b72110030cbc4`
+- Whole-file SHA-256 `crates/comparisons/.gitignore` `0e62966719dcfce80ecd855c7af0a4541f9e425739a7f95fe95d8d985d2a6ff2`
+- Whole-file SHA-256 `crates/comparisons/.ignore` `fbc6fafb05d2ece9dcec502b777a7a3492062e8dffe88182609805136dc8f072`
+- Whole-file SHA-256 `crates/comparisons/THIRD_PARTY.md` `bb297964423513b223618b5767e0097ce53b2a4ebf717c188bfb46a70af8079c`
+- Whole-file SHA-256 `crates/comparisons/tests/meshes.proptest-regressions` `aa3bf615f3d930a48ec29e673a508c351204632f4e3ca758886acef51041fd99`
+- Whole-file SHA-256 `crates/comparisons/tests/polynomial.proptest-regressions` `6d30933c0b77a11e77db81ba56d33bda2cf6f3d40be63a2bd79b715060e13fa4`
+- Whole-file SHA-256 `crates/comparisons/coverage/comparable-api.tsv` `7838388e76a76f9e3d73a941f00c98d4324aa886b3c13aae982928f2c2583abb`
+- Whole-file SHA-256 `crates/comparisons/coverage/hyper-crates.tsv` `8a10bff1cba01967df8191e8bdb142addaa351ad23e546e630af3e54980f5701`

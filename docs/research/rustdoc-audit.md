@@ -66878,8 +66878,10 @@ covers spatial inputs, linear projections and the fixed cubic. The
 [linear and polynomial review](rustdoc-audit.part-6.md#bivariate-storage-and-inverse-projections-1-january-2027)
 covers one-shot elimination, inverse reports and retained polynomial
 workloads. The [geometry comparison review](rustdoc-audit.part-6.md#geometry-comparison-receipts-and-winding-1-january-2027)
-covers the remaining four comparison Rust targets. Continue with
-unreviewed native adapter files and comparison coverage records.
+covers the remaining four comparison Rust targets. The
+[memory worker review](rustdoc-audit.part-6.md#memory-worker-inputs-and-publication-1-january-2027)
+covers scaling inputs, row validation and the comparison inventories.
+Continue with the retained benchmark and one-shot native adapters.
 Revisit CORE reduction storage separately from grid construction.
 Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check point snapshot allocation and nested polygon copies. Continue polygon, surface

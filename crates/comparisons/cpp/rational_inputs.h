@@ -2,9 +2,20 @@
 #define EXACTCORE_COMPARISON_RATIONAL_INPUTS_H
 
 // Include after CORE's scalar macros have been removed.
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace comparison_input {
+// Use the machine constructor only when long covers every signed input.
+// On narrower targets the decimal spelling preserves the full coordinate.
+inline CORE::BigInt integer(std::int64_t value) {
+    if (std::numeric_limits<long>::digits >= std::numeric_limits<std::int64_t>::digits)
+        return CORE::BigInt(static_cast<long>(value));
+    return CORE::BigInt(std::to_string(value));
+}
+
 inline CORE::BigRat rational(const char *text) {
     // The pinned string constructor discards the parse status and calls
     // canonicalize even on a zero denominator. Keep its GMP base detection.

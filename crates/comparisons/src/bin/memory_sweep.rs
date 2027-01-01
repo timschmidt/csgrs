@@ -355,9 +355,10 @@ unsafe extern "C" {
     /// Release the MPFR cache after native fixtures have been destroyed.
     fn ec_memory_release_caches();
     /// Copy packed records with 6, 12 or 18 coordinates per case for selectors 0, 1 or 2. The
-    /// caller guarantees the readable extent. Triangle point records must
-    /// be coplanar and triangle pairs must have distinct support planes.
-    /// A missing normal or other construction failure returns null.
+    /// caller guarantees the readable extent. Require distinct line endpoints
+    /// and nonzero triangle normals. Triangle point records must be coplanar
+    /// and triangle pairs must have distinct support planes. Invalid geometry
+    /// or a construction failure returns null.
     fn ec_memory_fixture_new(
         workload: c_int,
         coordinates: *const i64,
@@ -426,6 +427,29 @@ impl Workload {
             "triangle-pair" => Ok(Self::TrianglePair),
             _ => Err(format!("unknown workload {value}")),
         }
+    }
+
+    /// Bound both traversal and checksum by allowing three per query.
+    /// Native contributions cycle through (2, 1, 3), (1, 1, 0) or (3, 1).
+    /// Each pass restarts at index zero, including after a partial cycle.
+    /// Hyper counts one certified answer per query.
+    fn expected_checksum(
+        self,
+        library: Library,
+        cases: usize,
+        repetitions: u64,
+    ) -> Result<u64, String> {
+        let n = cases as u64;
+        let work = n
+            .checked_mul(repetitions)
+            .filter(|&items| items <= u64::MAX / 3)
+            .ok_or("work or checksum overflow")?;
+        Ok(match (library, self) {
+            (Library::Hyper, _) => work,
+            (Library::ExactCore, Self::LinePoint) => 2 * work - u64::from(n % 3 == 2) * repetitions,
+            (Library::ExactCore, Self::TrianglePoint) => (n - n / 3) * repetitions,
+            (Library::ExactCore, Self::TrianglePair) => 2 * work + (n % 2) * repetitions,
+        })
     }
 
     /// Return the CLI selector. Checked scaling reports append a version suffix.
@@ -754,7 +778,8 @@ fn output_capacity(cases: usize, repetitions: u64) -> Result<usize, String> {
 
 impl HyperFixture {
     /// Reject partial or surplus coordinate records before reserving the selected case vector. The
-    /// worker generates all records internally.
+    /// worker generates all records internally. A collapsed direction would
+    /// make any query appear to lie on the support, so reject it at setup.
     fn new(workload: Workload, coordinates: &[i64], count: usize) -> Result<Self, String> {
         if coordinates.len() != coordinate_count(workload, count)? {
             return Err("wrong coordinate count".into());
@@ -763,6 +788,9 @@ impl HyperFixture {
             Workload::LinePoint => {
                 let mut cases = batch(count)?;
                 for values in coordinates.as_chunks::<6>().0 {
+                    if values[..2] == values[2..4] {
+                        return Err("expected a nonzero line direction".into());
+                    }
                     cases.push(LinePointCase {
                         from: point2(values),
                         to: point2(&values[2..]),
@@ -1273,16 +1301,18 @@ fn run_worker(arguments: &[String]) -> Result<(), String> {
     if cases == 0 || repetitions == 0 {
         return Err("case and repetition counts must be positive".to_owned());
     }
-    // The largest native checksum contribution is three per query.
-    (cases as u64)
-        .checked_mul(repetitions)
-        .and_then(|n| n.checked_mul(3))
-        .ok_or("work or checksum overflow")?;
+    let expected = workload.expected_checksum(library, cases, repetitions)?;
     let coordinates = generate_coordinates(workload, cases)?;
     let row = match library {
         Library::ExactCore => measure_exact(workload, mode, cases, repetitions, &coordinates)?,
         Library::Hyper => measure_hyper(workload, mode, cases, repetitions, &coordinates)?,
     };
+    if row.checksum != expected {
+        return Err(format!(
+            "expected checksum {expected}, got {}",
+            row.checksum
+        ));
+    }
     println!("{}", row.tsv());
     Ok(())
 }
@@ -1545,6 +1575,7 @@ fn child_row(
         mode,
         cases,
         repetitions,
+        workload.expected_checksum(library, cases, repetitions)?,
     )
 }
 
@@ -1567,12 +1598,14 @@ fn child_operation_row(
         OutputMode::Streaming,
         1,
         repetitions,
+        repetitions,
     )
 }
 
 /// Run one isolated worker and bind its single UTF-8 row to this request.
-/// Check the key, traversal count and width before publication. The analyzer
-/// checks the counters and pairs independently.
+/// Check the key, traversal count, field types and checksum before
+/// publication. The analyzer independently checks peak and delta identities
+/// and pairs the two libraries.
 fn worker_row(
     worker: &mut Command,
     library: Library,
@@ -1580,6 +1613,7 @@ fn worker_row(
     mode: OutputMode,
     cases: usize,
     repetitions: u64,
+    expected_checksum: u64,
 ) -> Result<String, String> {
     let work = (cases as u64)
         .checked_mul(repetitions)
@@ -1605,9 +1639,26 @@ fn worker_row(
     if !row.starts_with(&prefix)
         || row.contains(['\r', '\n'])
         || row.split('\t').count() != TSV_HEADER.split('\t').count()
-        || row.split('\t').any(str::is_empty)
     {
         return Err(format!("malformed worker row for {prefix:?}: {row:?}"));
+    }
+    for (name, field) in TSV_HEADER.split('\t').zip(row.split('\t')).skip(6) {
+        // The delta is the signed difference of two u64 live totals.
+        let magnitude = if name == "operation_live_delta_bytes" {
+            field.strip_prefix('-').unwrap_or(field)
+        } else {
+            field
+        };
+        let value = magnitude
+            .parse::<u64>()
+            .ok()
+            .filter(|_| !magnitude.starts_with('+'))
+            .ok_or_else(|| format!("invalid {name} for {prefix:?}: {field:?}"))?;
+        if name == "checksum" && value != expected_checksum {
+            return Err(format!(
+                "expected checksum {expected_checksum} for {prefix:?}, got {value}"
+            ));
+        }
     }
     Ok(row.to_owned())
 }
@@ -1820,7 +1871,8 @@ mod tests {
     }
 
     /// A successful child can still return a complete row from the wrong
-    /// run. Check every identifying column for both worker protocols.
+    /// run. Check the key, numeric fields and checksum for fixed operations
+    /// and both forms of scaling checksum, including a partial native cycle.
     #[cfg(target_os = "linux")]
     #[test]
     fn worker_rows_must_match_the_request() {
@@ -1839,18 +1891,43 @@ mod tests {
             )
         };
         let fixed = || child_operation_row(&worker, Library::Hyper, "real.sqrt.checked", 2);
-        for (key, request) in [
+        let native = || {
+            child_row(
+                &worker,
+                Library::ExactCore,
+                Workload::TrianglePair,
+                OutputMode::Streaming,
+                3,
+                2,
+            )
+        };
+        for (key, checksum, request) in [
             (
                 ["Hyper", "line-point.checked", "materialized", "3", "2", "6"],
+                "6",
                 &scaling as &dyn Fn() -> _,
             ),
             (
+                [
+                    "exactCorelib",
+                    "triangle-pair.checked",
+                    "streaming",
+                    "3",
+                    "2",
+                    "6",
+                ],
+                "14",
+                &native,
+            ),
+            (
                 ["Hyper", "real.sqrt.checked", "streaming", "1", "2", "2"],
+                "2",
                 &fixed,
             ),
         ] {
             let mut fields = vec!["0"; TSV_HEADER.split('\t').count()];
             fields[..6].copy_from_slice(&key);
+            *fields.last_mut().unwrap() = checksum;
             let respond = |fields: &[&str]| {
                 let row = fields.join("\t");
                 fs::write(&worker, format!("#!/bin/sh\nprintf '%s\\n' '{row}'\n")).unwrap();
@@ -1861,6 +1938,7 @@ mod tests {
             assert_eq!(request().unwrap(), valid);
             for i in 0..key.len() {
                 fields[i] = match i {
+                    0 if key[0] == "exactCorelib" => "Hyper",
                     0 => "exactCorelib",
                     1 => "real.ln.checked",
                     2 if key[2] == "streaming" => "materialized",
@@ -1870,6 +1948,23 @@ mod tests {
                 respond(&fields);
                 assert!(request().is_err(), "accepted changed column {i}");
                 fields[i] = key[i];
+            }
+            for (name, value) in [
+                ("checksum", "0"),
+                ("operation_live_bytes", "-1"),
+                ("fixture_peak_live_bytes", "1.5"),
+                ("operation_live_delta_bytes", "wrong"),
+                ("final_rss_bytes", "18446744073709551616"),
+            ] {
+                let i = TSV_HEADER
+                    .split('\t')
+                    .position(|field| field == name)
+                    .unwrap();
+                let valid = fields[i];
+                fields[i] = value;
+                respond(&fields);
+                assert!(request().is_err(), "accepted {name}={value}");
+                fields[i] = valid;
             }
         }
     }
@@ -1951,6 +2046,41 @@ mod tests {
                 })
                 .is_err()
             );
+        }
+    }
+
+    /// A repeated endpoint gives a zero determinant for every query.
+    /// It must not count as the on-line record, even after a full cycle.
+    #[test]
+    fn scaling_lines_require_a_direction() {
+        let _guard = NATIVE.lock().unwrap();
+        // SAFETY: serialized initialization precedes native calls.
+        assert_eq!(unsafe { ec_memory_tracking_init() }, 0);
+        let workload = Workload::LinePoint;
+        for i in [0, 3] {
+            let mut data = generate_coordinates(workload, i + 1).unwrap();
+            let base = 6 * i;
+            data.copy_within(base..base + 2, base + 2);
+            let native = NativeFixture::new(workload, &data, i + 1);
+            let hyper = HyperFixture::new(workload, &data, i + 1);
+            assert_eq!((native.is_err(), hyper.is_err()), (true, true));
+        }
+    }
+
+    /// The vertical line at x = 2³² is distinct from the origin.
+    /// Its two side tests reverse if native conversion truncates to 32 bits.
+    #[test]
+    fn scaling_lines_keep_wide_coordinates() {
+        let _guard = NATIVE.lock().unwrap();
+        // SAFETY: serialized initialization precedes native calls.
+        assert_eq!(unsafe { ec_memory_tracking_init() }, 0);
+        let x = 1_i64 << 32;
+        let data = [x, 0, x, 1, x, 2, x, 0, x, 1, 1, 2, -x, 0, -x, 1, -1, 2];
+        let mut native = NativeFixture::new(Workload::LinePoint, &data, 3).unwrap();
+        let hyper = HyperFixture::new(Workload::LinePoint, &data, 3).unwrap();
+        for mode in OutputMode::ALL {
+            assert_eq!(native.run(2, mode).unwrap(), 12);
+            assert_eq!(hyper.run(2, mode).unwrap(), 6);
         }
     }
 

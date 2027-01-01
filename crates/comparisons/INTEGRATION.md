@@ -479,9 +479,12 @@ and carries the preceding live bytes into its starting peak. A resize
 contributes its entire destination size to traffic.
 
 The parent checks that each worker returned one row for the requested
-library, workload, mode, case count, repetitions and total work. It stages
-the TSV beside the destination only after every worker succeeds. A failed
-write preserves the previous report. Publication uses the shared
+library, workload, mode, case count, repetitions and total work. It checks
+the checksum against that request and requires decimal integers with
+magnitudes that fit in `u64`. Only `operation_live_delta_bytes` may be
+negative. It stages the TSV beside the destination only after every
+worker succeeds. A failed write preserves the previous report.
+Publication uses the shared
 [`write_snapshot`](../perf-atlas/src/benchmark_report.rs) helper, which
 follows existing file symlinks and preserves target permissions. The
 parent mirrors the completed file to stdout after publication.
@@ -489,6 +492,9 @@ parent mirrors the completed file to stdout after publication.
 Pass the original names to `--workloads`. The TSV adds `.checked` to each
 scaling workload so archived and checked rows stay separate. Both runners
 validate each case at every repetition. Rust requires certified decisions.
+Both factories reject a line with identical endpoints, even in a position
+that expects an on-line query. The native adapter lifts the full signed
+64-bit coordinates through decimal strings when `long` is too narrow.
 
 | Selector | Repeating Rust classes | Native observations |
 | --- | --- | --- |
@@ -500,10 +506,11 @@ The scaling checksum counts completed Rust queries. CORE sums containment
 flags or adds two to each side or dimension before summing. The archived
 Rust checksum gave one to every decision and two to every unknown, so
 it could miss a wrong or approximate answer. Fixed catalog rows store
-repetitions as their checksum. The analyzer checks this single streaming
-case for each fixed operation. For generated rows it checks the traversal
-count or the native sum, restarting the cycle at every repetition and
-including the last partial cycle. No checksum proves geometric equivalence.
+repetitions as their checksum. The analyzer independently checks the
+single streaming case for each fixed operation. For generated rows the
+worker, parent and analyzer check the traversal count or the native sum,
+restarting the cycle at every repetition and including the last partial
+cycle. No checksum proves geometric equivalence.
 
 Streaming consumes each answer immediately. Materialization retains every
 Rust outcome or native integer through the last query. Both release the
