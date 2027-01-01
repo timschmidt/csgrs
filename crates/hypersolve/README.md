@@ -872,6 +872,15 @@ Sparse fixtures with planted rational solutions also check the returned
 coordinates in source order. The minimum-degree solve must pass replay
 in both orders. Compare timings only across runs with the same checks.
 
+Sketch timings include checks on each measured report. Lowering checks
+the mapping from source constraints to solver rows. Form extraction
+counts proof and proposal expressions separately. Neither step establishes
+candidate satisfaction. The six built-in sketches must pass replay, with
+no rows expected for the entity-only case. The construction benchmark
+expects the horizontal constraints on 3–4–5 triangles to fail. The separate
+diagnostic benchmark expects sixteen violations of a target distance of
+four at a separation of five.
+
 The benchmark protocol and retained/rejected optimization record are in
 [PERFORMANCE.md](PERFORMANCE.md). The automatically refreshed
 [benchmarks.md](benchmarks.md) catalogues every timing and diagnostic suite,

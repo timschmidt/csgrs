@@ -2,10 +2,10 @@
 //!
 //! SolveSpace-style workplanes are retained objects: an origin point plus a
 //! quaternion-like normal carrier. This module keeps that object structure
-//! visible and emits report-bearing frame facts instead of silently normalizing
-//! with primitive floats. That follows the exact-geometric-computation
-//! boundary: geometric decisions consume certified facts or return explicit
-//! uncertainty.
+//! visible. It uses the retained scalar-first quaternion without normalization.
+//! A unit normal alone cannot establish that the origin resolves to a spatial point.
+//! For example, a planar normal can pass the sketch degeneracy check while failing
+//! the spatial frame check here.
 //!
 //! Once the origin and quaternion references resolve, the frame report includes
 //! the three polynomial columns for that quaternion. They form an orthonormal
@@ -38,8 +38,8 @@ use crate::sketch::{
 /// Certification status for a retained sketch workplane frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchWorkplaneFrameStatus {
-    /// The workplane origin, quaternion carrier, and unit-quaternion obligation
-    /// were certified exactly.
+    /// Both spatial carriers resolved and the squared norm was proved equal to one.
+    /// This says nothing about incidence of a separate point with the plane.
     Certified,
     /// A referenced entity handle was missing.
     MissingEntity {
@@ -87,7 +87,7 @@ pub struct SketchWorkplaneFrameReport {
     pub origin: Option<SketchEntityHandle>,
     /// Normal/quaternion entity referenced by the workplane, when available.
     pub normal: Option<SketchEntityHandle>,
-    /// Exact origin coordinates.
+    /// Origin coordinates when both the origin and the quaternion resolve.
     pub origin_coordinates: Option<[Real; 3]>,
     /// Exact retained quaternion components `[w, x, y, z]`.
     pub quaternion: Option<[Real; 4]>,
@@ -133,8 +133,8 @@ pub struct SketchWorkplanePointProjectionReport {
     pub status: SketchWorkplaneFrameStatus,
 }
 
-/// Returns exact frame facts for a retained workplane using the default
-/// predicate policy.
+/// Resolve the origin and quaternion and check unit norm with the certified
+/// decisions of [`PredicatePolicy::APPROXIMATE_512`]. See [`sketch_workplane_frame_with_policy`].
 pub fn sketch_workplane_frame(
     sketch: &SketchSolveProblem,
     workplane: SketchEntityHandle,
@@ -145,7 +145,10 @@ pub fn sketch_workplane_frame(
 /// Returns exact frame facts for a retained workplane using an explicit
 /// predicate policy.
 ///
-/// Resolved references provide the polynomial axes even when the quaternion unit check is undecided. Only certified equality of its squared norm to one admits the frame for lift and projection.
+/// Resolve the plane, spatial origin and spatial normal in that order. A reference
+/// failure leaves every numeric field absent. Otherwise the report includes the
+/// polynomial axes even when unit norm fails or remains undecided. Approximate
+/// terminal decisions are disabled. Only certified equality admits the frame.
 pub fn sketch_workplane_frame_with_policy(
     sketch: &SketchSolveProblem,
     workplane: SketchEntityHandle,
@@ -203,7 +206,7 @@ pub fn sketch_workplane_frame_with_policy(
 }
 
 /// Lift a retained 2D point through a certified retained workplane frame using
-/// the default predicate policy.
+/// the certified decisions of [`PredicatePolicy::APPROXIMATE_512`].
 pub fn lift_sketch_point2_to_workplane3(
     sketch: &SketchSolveProblem,
     workplane: SketchEntityHandle,
@@ -219,6 +222,10 @@ pub fn lift_sketch_point2_to_workplane3(
 
 /// Lift a retained 2D point through a certified retained workplane frame using
 /// an explicit predicate policy.
+///
+/// Return `O + u U + v V` for local coordinates `(u, v)`.
+/// Resolve the point first. A frame error retains the input coordinates and
+/// leaves the output absent. The unit check excludes approximate decisions.
 pub fn lift_sketch_point2_to_workplane3_with_policy(
     sketch: &SketchSolveProblem,
     workplane: SketchEntityHandle,
@@ -275,7 +282,7 @@ pub fn lift_sketch_point2_to_workplane3_with_policy(
 }
 
 /// Project a retained 3D point into a certified retained workplane frame using
-/// the default predicate policy.
+/// the certified decisions of [`PredicatePolicy::APPROXIMATE_512`].
 pub fn project_sketch_point3_to_workplane2(
     sketch: &SketchSolveProblem,
     workplane: SketchEntityHandle,
@@ -291,6 +298,12 @@ pub fn project_sketch_point3_to_workplane2(
 
 /// Project a retained 3D point into a certified retained workplane frame using
 /// an explicit predicate policy.
+///
+/// Return the dot products of `P − O` with the U and V axes. This discards
+/// the normal component. Lifting the result recovers the orthogonal projection
+/// of P, which equals P only for an incident point.
+/// Resolve the point first. A frame error retains the input coordinates and
+/// leaves the output absent. The unit check excludes approximate decisions.
 pub fn project_sketch_point3_to_workplane2_with_policy(
     sketch: &SketchSolveProblem,
     workplane: SketchEntityHandle,

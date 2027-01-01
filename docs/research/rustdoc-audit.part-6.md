@@ -29137,3 +29137,66 @@ digest `7c459f1d37f2a3d934bd534c737388341f97c563ef38673ec847370371aa71ad`).
 - Whole-file SHA-256 `crates/hypersolve/benches/support/solve_checks.rs` `b7bd9e736dd8af144d38a723770593d71ea81c6ac154660d009def92bcf50700`
 - Whole-file SHA-256 `crates/hypersolve/examples/perf_atlas/tests.rs` `880d05f211ce20fe16f547fe797dd1984b8376c8d1e9691a977e1beedb77b95a`
 - Whole-file SHA-256 `crates/hypersolve/examples/perf_atlas.rs` `2377f9901f8f498b6359e3f87d261d34a271bef1f13041a8890f2a2f3fdaabdc`
+
+## Sketch benchmark results and workplane projection (1 January 2027)
+
+Under P6, P8–P11, P19, P30 and P35–P37, the Hypersolve benchmark
+owns acceptance of measured results. The workplane module owns frame
+validation and coordinate semantics. On `7eeae2715`, changing the
+second spatial point's Z coordinate from three to four failed the
+compatibility smoke test. The timed replay still succeeded. An empty
+lowering, a lift through a missing point and a stale handle supplied
+only during timed extraction also passed Criterion test mode.
+
+The [benchmark checks](../../crates/hypersolve/benches/support/sketch_checks.rs)
+require complete source and solver row mappings, distinct proof and
+proposal counts, certified lifts to the expected translated coordinates
+and a full active replay of each built-in sketch. The entity-only
+fixture has zero obligations. The [driver](../../crates/hypersolve/benches/certification.rs)
+also checks the domain, degeneracy and tolerance reports. The triangle
+fixture deliberately violates horizontality. The failure diagnosis
+expects sixteen candidate violations, one per distance of five with
+target four. A lowering success alone establishes neither satisfaction
+nor validity of the underlying geometry.
+
+All four injected faults now fail in Criterion. The
+[regressions](../../crates/hypersolve/tests/sketch_benchmarks.rs)
+also remove a proposal while retaining its polynomial and exercise
+projection seven units off the plane. The
+[workplane documentation](../../crates/hypersolve/src/sketch_workplanes.rs)
+covers the scalar-first frame, point-first error order, missing input
+and output fields, and the normal component discarded in projection.
+The off-plane and stale-frame witnesses passed under both policies.
+
+All 70 lowering and 58 extraction registrations retained their inputs,
+selection and order. A separate comparison covered sixteen groups per
+lowering. Of 82 source positions per combined group, 65 generated
+forms whose proof expressions and strategies matched the corresponding
+solver rows structurally. The other 17 returned `UnsupportedConstraint`
+for extraction, including horizontal constraints and stay objectives.
+These positions include repeated families. Keep that gap separate from
+lowering support. The comparison establishes internal agreement only.
+
+With all features and with defaults disabled, 761 and 749 library
+tests passed respectively, along with 220 and 219 smoke tests. Both
+configurations passed the same 98 sketch integration tests, four README
+tests, two benchmark writer tests and 43 doctests.
+All 137 filtered Criterion cases passed in each configuration. The
+twelve dispatch summaries matched the parent in the all-feature trace
+suite. Timings now include validation. No speed or size claim follows.
+Formatting, targeted Clippy, release lockfiles and private Rustdoc
+passed. Nightly checks covered 1,095 public and 2,485 private library
+pages, 149 benchmark pages, eight regression pages and all six expanded
+tests. Source checks resolved 2,065 inner module introductions and
+four included guides. The surrounding driver and smoke suite received
+targeted review only. Continue with sketch builders, generated forms
+and the rest of the certification driver.
+
+Local evidence branch `rustdoc-sketch-20270101` at
+`50ff387e59a4000a8a33b39b6c7ef76c162e2699` retains
+`docs/evidence/2027-01-01-sketch` (55 files, 240,355 bytes,
+digest `57db2ccdbb14f371fb6291a1b7a5c103201b5055abd0f5cd40c406a3b990e99d`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_workplanes.rs` `68fe5b5b1ca878e88caf8167064e8032c2f56affd1ef43d8a00326314ce9c8a1`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/sketch_checks.rs` `a2364048122b6b34a9bd2676bd11409a2af744f058666cbba2fdda6248bc5db7`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_benchmarks.rs` `27b96f23a76778e710910f7cde7f67fb87bbcf42f9b1909260351671faeb5595`

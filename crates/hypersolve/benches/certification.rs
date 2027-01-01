@@ -21,6 +21,9 @@ mod parameter_lifts;
 /// Check and time quadratic residual recognition on authored expressions.
 #[path = "support/quadratic_extraction.rs"]
 mod quadratic_extraction;
+#[path = "support/sketch_checks.rs"]
+mod sketch_checks;
+use sketch_checks::SketchCase;
 #[path = "support/solve_checks.rs"]
 mod solve_checks;
 use hypersolve::SketchConstraintKind;
@@ -3119,43 +3122,50 @@ fn unary_endpoint_expression(row_count: usize) -> Expr {
     expression
 }
 
-/// Select the indexed constraints for each residual workload in source order. Check the
-/// handle and generated forms before timing extraction, and consume each complete report.
-/// Generation alone makes no claim about satisfaction at the fixture coordinates.
+/// Time complete lowering with source mapping checks. Return the same input
+/// and proof multiplicities for the corresponding form extraction workloads.
+fn bench_lowering(
+    c: &mut Criterion,
+    name: &str,
+    sketch: hypersolve::SketchSolveProblem,
+    arities: &'static [usize],
+) -> SketchCase {
+    let case = SketchCase { sketch, arities };
+    c.bench_function(name, |b| {
+        b.iter(|| {
+            let report = case.sketch.lower_to_problem();
+            case.check_lowering(name, &report);
+            report
+        })
+    });
+    case
+}
+
+/// Select each family in source order. Check extraction before timing and
+/// on every repetition, including proposal forms that generate no solver row.
 fn bench_residual_forms(
     c: &mut Criterion,
     name: &str,
-    sketch: &hypersolve::SketchSolveProblem,
+    case: &SketchCase,
     expected_count: usize,
     includes: fn(&SketchConstraintKind) -> bool,
 ) {
-    let handles: Vec<_> = sketch
+    let sources: Vec<_> = case
+        .sketch
         .constraints()
         .iter()
-        .filter(|constraint| includes(&constraint.kind))
-        .map(|constraint| constraint.handle)
+        .filter(|source| includes(&source.kind))
         .collect();
-    assert_eq!(handles.len(), expected_count, "{name}: fixture count");
-    for handle in &handles {
-        let report = sketch.residual_forms_for_constraint(*handle);
-        assert_eq!(report.constraint, *handle, "{name}");
-        assert_eq!(
-            report.status,
-            hypersolve::SketchResidualFormsStatus::Generated,
-            "{name}"
-        );
-        assert!(
-            !report.forms.is_empty(),
-            "{name}: missing residual expressions"
-        );
-    }
-    c.bench_function(name, |b| {
-        b.iter(|| {
-            for handle in &handles {
-                std::hint::black_box(sketch.residual_forms_for_constraint(*handle));
-            }
-        })
-    });
+    assert_eq!(sources.len(), expected_count, "{name}: fixture count");
+    let extract = || {
+        for source in &sources {
+            let report = case.sketch.residual_forms_for_constraint(source.handle);
+            case.check_forms(name, source, &report);
+            std::hint::black_box(report);
+        }
+    };
+    extract();
+    c.bench_function(name, |b| b.iter(extract));
 }
 
 /// Register the prepared sketch, scalar, linear system, root, fiber, curve and tensor workloads.
@@ -3171,347 +3181,528 @@ fn certification(c: &mut Criterion) {
     c.bench_function("solver_block_affine_rows", |b| {
         b.iter(|| SolverBlock::new(&analysis))
     });
-    let sketch = sketch_problem(16);
-    c.bench_function("sketch_lower_to_problem", |b| {
-        b.iter(|| sketch.lower_to_problem())
-    });
-    let metadata_sketch = sketch_problem_with_metadata(16);
-    c.bench_function("sketch_round_trip_metadata_lowering", |b| {
-        b.iter(|| metadata_sketch.lower_to_problem())
-    });
+    let triangle = bench_lowering(c, "sketch_lower_to_problem", sketch_problem(16), &[1, 2, 1]);
+    let metadata_sketch = bench_lowering(
+        c,
+        "sketch_round_trip_metadata_lowering",
+        sketch_problem_with_metadata(16),
+        &[1, 2, 1],
+    );
     c.bench_function("sketch_unit_tolerance_audit", |b| {
-        b.iter(|| audit_sketch_unit_tolerances(&metadata_sketch))
+        b.iter(|| {
+            let report = audit_sketch_unit_tolerances(&metadata_sketch.sketch);
+            use hypersolve::SketchUnitToleranceStatus::*;
+            assert_eq!(report.rows.len(), 208);
+            assert_eq!(report.certified_declared_tolerances, 80);
+            for (index, row) in report.rows.iter().enumerate() {
+                assert_eq!(
+                    row.status,
+                    if index < 80 {
+                        CertifiedDeclaredTolerance
+                    } else {
+                        NoDeclaration
+                    }
+                );
+            }
+            report
+        })
     });
-    let range_sketch = sketch_problem_with_ranges(16);
-    c.bench_function("sketch_range_and_objective_lowering", |b| {
-        b.iter(|| range_sketch.lower_to_problem())
-    });
-    let distance_range_sketch = sketch_problem_with_distance_ranges(16);
-    c.bench_function("sketch_distance_range_lowering", |b| {
-        b.iter(|| distance_range_sketch.lower_to_problem())
-    });
-    let equal_length_radius_sketch = sketch_problem_with_equal_length_and_radius(16);
-    c.bench_function("sketch_equal_length_radius_lowering", |b| {
-        b.iter(|| equal_length_radius_sketch.lower_to_problem())
-    });
-    let concentric_sketch = sketch_problem_with_concentric_relations(16);
-    c.bench_function("sketch_concentric_lowering", |b| {
-        b.iter(|| concentric_sketch.lower_to_problem())
-    });
-    let projected_point_concentric_sketch =
-        sketch_problem_with_projected_point_concentric_relations(16);
-    c.bench_function("sketch_projected_point_concentric_lowering", |b| {
-        b.iter(|| projected_point_concentric_sketch.lower_to_problem())
-    });
-    let projected_line_radius_sketch = sketch_problem_with_projected_line_radius_relations(16);
-    c.bench_function("sketch_projected_line_radius_lowering", |b| {
-        b.iter(|| projected_line_radius_sketch.lower_to_problem())
-    });
-    let projected_point_radius_sketch = sketch_problem_with_projected_point_radius_relations(16);
-    c.bench_function("sketch_projected_point_radius_lowering", |b| {
-        b.iter(|| projected_point_radius_sketch.lower_to_problem())
-    });
-    let projected_point_line_radius_sketch =
-        sketch_problem_with_projected_point_line_radius_relations(16);
-    c.bench_function("sketch_projected_point_line_radius_lowering", |b| {
-        b.iter(|| projected_point_line_radius_sketch.lower_to_problem())
-    });
-    let length_ratio_point_line_sketch = sketch_problem_with_length_ratio_and_point_line(16);
-    c.bench_function("sketch_length_ratio_point_line_lowering", |b| {
-        b.iter(|| length_ratio_point_line_sketch.lower_to_problem())
-    });
-    let length_difference_sketch = sketch_problem_with_length_differences(16);
-    c.bench_function("sketch_length_difference_lowering", |b| {
-        b.iter(|| length_difference_sketch.lower_to_problem())
-    });
-    let line_arc_length_sketch = sketch_problem_with_line_arc_lengths(16);
-    c.bench_function("sketch_line_arc_length_lowering", |b| {
-        b.iter(|| line_arc_length_sketch.lower_to_problem())
-    });
-    let line_arc_sweep_length_sketch = sketch_problem_with_line_arc_sweep_lengths(16);
-    c.bench_function("sketch_line_arc_sweep_length_lowering", |b| {
-        b.iter(|| line_arc_sweep_length_sketch.lower_to_problem())
-    });
-    let point_on_arc_sketch = sketch_problem_with_point_on_arcs(16);
-    c.bench_function("sketch_point_on_arc_lowering", |b| {
-        b.iter(|| point_on_arc_sketch.lower_to_problem())
-    });
-    let point_on_line_sketch = sketch_problem_with_point_on_lines(16);
-    c.bench_function("sketch_point_on_line_lowering", |b| {
-        b.iter(|| point_on_line_sketch.lower_to_problem())
-    });
-    let projected_line_arc_sweep_length_sketch =
-        sketch_problem_with_projected_line_arc_sweep_lengths(16);
-    c.bench_function("sketch_projected_line_arc_sweep_length_lowering", |b| {
-        b.iter(|| projected_line_arc_sweep_length_sketch.lower_to_problem())
-    });
-    let equal_point_line_sketch = sketch_problem_with_equal_point_line_distances(16);
-    c.bench_function("sketch_equal_point_line_distance_lowering", |b| {
-        b.iter(|| equal_point_line_sketch.lower_to_problem())
-    });
-    let line_orientation_sketch = sketch_problem_with_line_orientation_relations(16);
-    c.bench_function("sketch_line_orientation_lowering", |b| {
-        b.iter(|| line_orientation_sketch.lower_to_problem())
-    });
-    let equal_angle_sketch = sketch_problem_with_equal_angle_relations(16);
-    c.bench_function("sketch_equal_angle_lowering", |b| {
-        b.iter(|| equal_angle_sketch.lower_to_problem())
-    });
-    let oriented_angle_sketch = sketch_problem_with_oriented_angle_relations(16);
-    c.bench_function("sketch_oriented_angle_lowering", |b| {
-        b.iter(|| oriented_angle_sketch.lower_to_problem())
-    });
-    let projected_oriented_angle_sketch =
-        sketch_problem_with_projected_oriented_angle_relations(16);
-    c.bench_function("sketch_projected_oriented_angle_lowering", |b| {
-        b.iter(|| projected_oriented_angle_sketch.lower_to_problem())
-    });
-    let projected_line_orientation_sketch =
-        sketch_problem_with_projected_line_orientation_relations(16);
-    c.bench_function("sketch_projected_line_orientation_lowering", |b| {
-        b.iter(|| projected_line_orientation_sketch.lower_to_problem())
-    });
-    let midpoint_sketch = sketch_problem_with_midpoint_relations(16);
-    c.bench_function("sketch_midpoint_lowering", |b| {
-        b.iter(|| midpoint_sketch.lower_to_problem())
-    });
-    let axis_symmetry_sketch = sketch_problem_with_axis_symmetry_relations(16);
-    c.bench_function("sketch_axis_symmetry_lowering", |b| {
-        b.iter(|| axis_symmetry_sketch.lower_to_problem())
-    });
-    let line_symmetry_sketch = sketch_problem_with_line_symmetry_relations(16);
-    c.bench_function("sketch_line_symmetry_lowering", |b| {
-        b.iter(|| line_symmetry_sketch.lower_to_problem())
-    });
-    let projected_line_symmetry_sketch = sketch_problem_with_projected_line_symmetry_relations(16);
-    c.bench_function("sketch_projected_line_symmetry_lowering", |b| {
-        b.iter(|| projected_line_symmetry_sketch.lower_to_problem())
-    });
-    let same_direction_sketch = sketch_problem_with_same_direction_relations(16);
-    c.bench_function("sketch_same_direction_lowering", |b| {
-        b.iter(|| same_direction_sketch.lower_to_problem())
-    });
-    let tangent_same_direction_sketch = sketch_problem_with_tangent_same_direction_relations(16);
-    c.bench_function("sketch_tangent_same_direction_lowering", |b| {
-        b.iter(|| tangent_same_direction_sketch.lower_to_problem())
-    });
-    let arc_line_tangent_sketch = sketch_problem_with_arc_line_tangent_relations(16);
-    c.bench_function("sketch_arc_line_tangent_lowering", |b| {
-        b.iter(|| arc_line_tangent_sketch.lower_to_problem())
-    });
-    let projected_arc_line_tangent_sketch =
-        sketch_problem_with_projected_arc_line_tangent_relations(16);
-    c.bench_function("sketch_projected_arc_line_tangent_lowering", |b| {
-        b.iter(|| projected_arc_line_tangent_sketch.lower_to_problem())
-    });
-    let projected_arc_cubic_curve_tangent_sketch =
-        sketch_problem_with_projected_arc_cubic_curve_tangent_relations(16);
-    c.bench_function("sketch_projected_arc_cubic_curve_tangent_lowering", |b| {
-        b.iter(|| projected_arc_cubic_curve_tangent_sketch.lower_to_problem())
-    });
-    let projected_arc_cubic_curve_second_order_sketch =
-        sketch_problem_with_projected_arc_cubic_curve_second_order_relations(16);
-    c.bench_function(
+    bench_lowering(
+        c,
+        "sketch_range_and_objective_lowering",
+        sketch_problem_with_ranges(16),
+        &[2, 1],
+    );
+    bench_lowering(
+        c,
+        "sketch_distance_range_lowering",
+        sketch_problem_with_distance_ranges(16),
+        &[2],
+    );
+    bench_lowering(
+        c,
+        "sketch_equal_length_radius_lowering",
+        sketch_problem_with_equal_length_and_radius(16),
+        &[1, 1],
+    );
+    let concentric_sketch = bench_lowering(
+        c,
+        "sketch_concentric_lowering",
+        sketch_problem_with_concentric_relations(16),
+        &[2],
+    );
+    let projected_point_concentric_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_concentric_lowering",
+        sketch_problem_with_projected_point_concentric_relations(16),
+        &[3],
+    );
+    let projected_line_radius_sketch = bench_lowering(
+        c,
+        "sketch_projected_line_radius_lowering",
+        sketch_problem_with_projected_line_radius_relations(16),
+        &[2],
+    );
+    let projected_point_radius_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_radius_lowering",
+        sketch_problem_with_projected_point_radius_relations(16),
+        &[2],
+    );
+    let projected_point_line_radius_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_line_radius_lowering",
+        sketch_problem_with_projected_point_line_radius_relations(16),
+        &[3],
+    );
+    let length_ratio_point_line_sketch = bench_lowering(
+        c,
+        "sketch_length_ratio_point_line_lowering",
+        sketch_problem_with_length_ratio_and_point_line(16),
+        &[2, 3],
+    );
+    bench_lowering(
+        c,
+        "sketch_length_difference_lowering",
+        sketch_problem_with_length_differences(16),
+        &[3],
+    );
+    let line_arc_length_sketch = bench_lowering(
+        c,
+        "sketch_line_arc_length_lowering",
+        sketch_problem_with_line_arc_lengths(16),
+        &[4],
+    );
+    let line_arc_sweep_length_sketch = bench_lowering(
+        c,
+        "sketch_line_arc_sweep_length_lowering",
+        sketch_problem_with_line_arc_sweep_lengths(16),
+        &[5],
+    );
+    let point_on_arc_sketch = bench_lowering(
+        c,
+        "sketch_point_on_arc_lowering",
+        sketch_problem_with_point_on_arcs(16),
+        &[8],
+    );
+    let point_on_line_sketch = bench_lowering(
+        c,
+        "sketch_point_on_line_lowering",
+        sketch_problem_with_point_on_lines(16),
+        &[2],
+    );
+    let projected_line_arc_sweep_length_sketch = bench_lowering(
+        c,
+        "sketch_projected_line_arc_sweep_length_lowering",
+        sketch_problem_with_projected_line_arc_sweep_lengths(16),
+        &[6],
+    );
+    bench_lowering(
+        c,
+        "sketch_equal_point_line_distance_lowering",
+        sketch_problem_with_equal_point_line_distances(16),
+        &[2, 3],
+    );
+    bench_lowering(
+        c,
+        "sketch_line_orientation_lowering",
+        sketch_problem_with_line_orientation_relations(16),
+        &[3, 3],
+    );
+    let equal_angle_sketch = bench_lowering(
+        c,
+        "sketch_equal_angle_lowering",
+        sketch_problem_with_equal_angle_relations(16),
+        &[6],
+    );
+    let oriented_angle_sketch = bench_lowering(
+        c,
+        "sketch_oriented_angle_lowering",
+        sketch_problem_with_oriented_angle_relations(16),
+        &[2],
+    );
+    let projected_oriented_angle_sketch = bench_lowering(
+        c,
+        "sketch_projected_oriented_angle_lowering",
+        sketch_problem_with_projected_oriented_angle_relations(16),
+        &[3],
+    );
+    let projected_line_orientation_sketch = bench_lowering(
+        c,
+        "sketch_projected_line_orientation_lowering",
+        sketch_problem_with_projected_line_orientation_relations(16),
+        &[4, 4, 3],
+    );
+    bench_lowering(
+        c,
+        "sketch_midpoint_lowering",
+        sketch_problem_with_midpoint_relations(16),
+        &[2],
+    );
+    bench_lowering(
+        c,
+        "sketch_axis_symmetry_lowering",
+        sketch_problem_with_axis_symmetry_relations(16),
+        &[2, 2],
+    );
+    bench_lowering(
+        c,
+        "sketch_line_symmetry_lowering",
+        sketch_problem_with_line_symmetry_relations(16),
+        &[3],
+    );
+    let projected_line_symmetry_sketch = bench_lowering(
+        c,
+        "sketch_projected_line_symmetry_lowering",
+        sketch_problem_with_projected_line_symmetry_relations(16),
+        &[4],
+    );
+    bench_lowering(
+        c,
+        "sketch_same_direction_lowering",
+        sketch_problem_with_same_direction_relations(16),
+        &[2],
+    );
+    let tangent_same_direction_sketch = bench_lowering(
+        c,
+        "sketch_tangent_same_direction_lowering",
+        sketch_problem_with_tangent_same_direction_relations(16),
+        &[2],
+    );
+    let arc_line_tangent_sketch = bench_lowering(
+        c,
+        "sketch_arc_line_tangent_lowering",
+        sketch_problem_with_arc_line_tangent_relations(16),
+        &[6],
+    );
+    let projected_arc_line_tangent_sketch = bench_lowering(
+        c,
+        "sketch_projected_arc_line_tangent_lowering",
+        sketch_problem_with_projected_arc_line_tangent_relations(16),
+        &[7],
+    );
+    let projected_arc_cubic_curve_tangent_sketch = bench_lowering(
+        c,
+        "sketch_projected_arc_cubic_curve_tangent_lowering",
+        sketch_problem_with_projected_arc_cubic_curve_tangent_relations(16),
+        &[7],
+    );
+    let projected_arc_cubic_curve_second_order_sketch = bench_lowering(
+        c,
         "sketch_projected_arc_cubic_curve_second_order_lowering",
-        |b| b.iter(|| projected_arc_cubic_curve_second_order_sketch.lower_to_problem()),
+        sketch_problem_with_projected_arc_cubic_curve_second_order_relations(16),
+        &[8],
     );
-    let arc_arc_tangent_sketch = sketch_problem_with_arc_arc_tangent_relations(16);
-    c.bench_function("sketch_arc_arc_tangent_lowering", |b| {
-        b.iter(|| arc_arc_tangent_sketch.lower_to_problem())
-    });
-    let circle_circle_tangent_sketch = sketch_problem_with_circle_circle_tangent_relations(16);
-    c.bench_function("sketch_circle_circle_tangent_lowering", |b| {
-        b.iter(|| circle_circle_tangent_sketch.lower_to_problem())
-    });
-    let arc_cubic_tangent_sketch = sketch_problem_with_arc_cubic_tangent_relations(16);
-    c.bench_function("sketch_arc_cubic_tangent_lowering", |b| {
-        b.iter(|| arc_cubic_tangent_sketch.lower_to_problem())
-    });
-    let arc_cubic_second_order_sketch = sketch_problem_with_arc_cubic_second_order_relations(16);
-    c.bench_function("sketch_arc_cubic_second_order_lowering", |b| {
-        b.iter(|| arc_cubic_second_order_sketch.lower_to_problem())
-    });
-    let point_on_cubic_sketch = sketch_problem_with_point_on_cubic_relations(16);
-    c.bench_function("sketch_point_on_cubic_lowering", |b| {
-        b.iter(|| point_on_cubic_sketch.lower_to_problem())
-    });
-    let projected_point_on_cubic_sketch =
-        sketch_problem_with_projected_point_on_cubic_relations(16);
-    c.bench_function("sketch_projected_point_on_cubic_lowering", |b| {
-        b.iter(|| projected_point_on_cubic_sketch.lower_to_problem())
-    });
-    let projected_point_on_cubic_curve_sketch =
-        sketch_problem_with_projected_point_on_cubic_curve_relations(16);
-    c.bench_function("sketch_projected_point_on_cubic_curve_lowering", |b| {
-        b.iter(|| projected_point_on_cubic_curve_sketch.lower_to_problem())
-    });
-    let cubic_line_tangent_sketch = sketch_problem_with_cubic_line_tangent_relations(16);
-    c.bench_function("sketch_cubic_line_tangent_lowering", |b| {
-        b.iter(|| cubic_line_tangent_sketch.lower_to_problem())
-    });
-    let projected_cubic_line_tangent_sketch =
-        sketch_problem_with_projected_cubic_line_tangent_relations(16);
-    c.bench_function("sketch_projected_cubic_line_tangent_lowering", |b| {
-        b.iter(|| projected_cubic_line_tangent_sketch.lower_to_problem())
-    });
-    let projected_cubic_curve_line_tangent_sketch =
-        sketch_problem_with_projected_cubic_curve_line_tangent_relations(16);
-    c.bench_function("sketch_projected_cubic_curve_line_tangent_lowering", |b| {
-        b.iter(|| projected_cubic_curve_line_tangent_sketch.lower_to_problem())
-    });
-    let projected_cubic_curve_cubic_curve_tangent_sketch =
-        sketch_problem_with_projected_cubic_curve_cubic_curve_tangent_relations(16);
-    c.bench_function(
+    let arc_arc_tangent_sketch = bench_lowering(
+        c,
+        "sketch_arc_arc_tangent_lowering",
+        sketch_problem_with_arc_arc_tangent_relations(16),
+        &[8],
+    );
+    let circle_circle_tangent_sketch = bench_lowering(
+        c,
+        "sketch_circle_circle_tangent_lowering",
+        sketch_problem_with_circle_circle_tangent_relations(16),
+        &[3],
+    );
+    let arc_cubic_tangent_sketch = bench_lowering(
+        c,
+        "sketch_arc_cubic_tangent_lowering",
+        sketch_problem_with_arc_cubic_tangent_relations(16),
+        &[6],
+    );
+    let arc_cubic_second_order_sketch = bench_lowering(
+        c,
+        "sketch_arc_cubic_second_order_lowering",
+        sketch_problem_with_arc_cubic_second_order_relations(16),
+        &[7],
+    );
+    let point_on_cubic_sketch = bench_lowering(
+        c,
+        "sketch_point_on_cubic_lowering",
+        sketch_problem_with_point_on_cubic_relations(16),
+        &[2],
+    );
+    let projected_point_on_cubic_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_on_cubic_lowering",
+        sketch_problem_with_projected_point_on_cubic_relations(16),
+        &[3],
+    );
+    let projected_point_on_cubic_curve_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_on_cubic_curve_lowering",
+        sketch_problem_with_projected_point_on_cubic_curve_relations(16),
+        &[3],
+    );
+    let cubic_line_tangent_sketch = bench_lowering(
+        c,
+        "sketch_cubic_line_tangent_lowering",
+        sketch_problem_with_cubic_line_tangent_relations(16),
+        &[4],
+    );
+    let projected_cubic_line_tangent_sketch = bench_lowering(
+        c,
+        "sketch_projected_cubic_line_tangent_lowering",
+        sketch_problem_with_projected_cubic_line_tangent_relations(16),
+        &[5],
+    );
+    let projected_cubic_curve_line_tangent_sketch = bench_lowering(
+        c,
+        "sketch_projected_cubic_curve_line_tangent_lowering",
+        sketch_problem_with_projected_cubic_curve_line_tangent_relations(16),
+        &[5],
+    );
+    let projected_cubic_curve_cubic_curve_tangent_sketch = bench_lowering(
+        c,
         "sketch_projected_cubic_curve_cubic_curve_tangent_lowering",
-        |b| b.iter(|| projected_cubic_curve_cubic_curve_tangent_sketch.lower_to_problem()),
+        sketch_problem_with_projected_cubic_curve_cubic_curve_tangent_relations(16),
+        &[5],
     );
-    let projected_cubic_curve_cubic_curve_c2_sketch =
-        sketch_problem_with_projected_cubic_curve_cubic_curve_c2_relations(16);
-    c.bench_function(
+    let projected_cubic_curve_cubic_curve_c2_sketch = bench_lowering(
+        c,
         "sketch_projected_cubic_curve_cubic_curve_c2_lowering",
-        |b| b.iter(|| projected_cubic_curve_cubic_curve_c2_sketch.lower_to_problem()),
+        sketch_problem_with_projected_cubic_curve_cubic_curve_c2_relations(16),
+        &[7],
     );
-    let projected_cubic_curve_cubic_curve_g2_sketch =
-        sketch_problem_with_projected_cubic_curve_cubic_curve_g2_relations(16);
-    c.bench_function(
+    let projected_cubic_curve_cubic_curve_g2_sketch = bench_lowering(
+        c,
         "sketch_projected_cubic_curve_cubic_curve_g2_lowering",
-        |b| b.iter(|| projected_cubic_curve_cubic_curve_g2_sketch.lower_to_problem()),
+        sketch_problem_with_projected_cubic_curve_cubic_curve_g2_relations(16),
+        &[7],
     );
-    let cubic_cubic_tangent_sketch = sketch_problem_with_cubic_cubic_tangent_relations(16);
-    c.bench_function("sketch_cubic_cubic_tangent_lowering", |b| {
-        b.iter(|| cubic_cubic_tangent_sketch.lower_to_problem())
-    });
-    let cubic_cubic_g2_sketch = sketch_problem_with_cubic_cubic_g2_relations(16);
-    c.bench_function("sketch_cubic_cubic_g2_lowering", |b| {
-        b.iter(|| cubic_cubic_g2_sketch.lower_to_problem())
-    });
-    let cubic_cubic_c2_sketch = sketch_problem_with_cubic_cubic_c2_relations(16);
-    c.bench_function("sketch_cubic_cubic_c2_lowering", |b| {
-        b.iter(|| cubic_cubic_c2_sketch.lower_to_problem())
-    });
-    let ordering_sketch = sketch_problem_with_parameter_orderings(16);
-    c.bench_function("sketch_parameter_ordering_lowering", |b| {
-        b.iter(|| ordering_sketch.lower_to_problem())
-    });
-    let margin_sketch = sketch_problem_with_parameter_margins(16);
-    c.bench_function("sketch_parameter_margin_lowering", |b| {
-        b.iter(|| margin_sketch.lower_to_problem())
-    });
+    let cubic_cubic_tangent_sketch = bench_lowering(
+        c,
+        "sketch_cubic_cubic_tangent_lowering",
+        sketch_problem_with_cubic_cubic_tangent_relations(16),
+        &[4],
+    );
+    let cubic_cubic_g2_sketch = bench_lowering(
+        c,
+        "sketch_cubic_cubic_g2_lowering",
+        sketch_problem_with_cubic_cubic_g2_relations(16),
+        &[6],
+    );
+    let cubic_cubic_c2_sketch = bench_lowering(
+        c,
+        "sketch_cubic_cubic_c2_lowering",
+        sketch_problem_with_cubic_cubic_c2_relations(16),
+        &[6],
+    );
+    bench_lowering(
+        c,
+        "sketch_parameter_ordering_lowering",
+        sketch_problem_with_parameter_orderings(16),
+        &[1],
+    );
+    bench_lowering(
+        c,
+        "sketch_parameter_margin_lowering",
+        sketch_problem_with_parameter_margins(16),
+        &[1],
+    );
     let domain_sketch = sketch_problem_with_parameter_domains(16);
     c.bench_function("sketch_parameter_domain_preflight", |b| {
-        b.iter(|| preflight_sketch_parameter_domains(&domain_sketch))
+        b.iter(|| {
+            let report = preflight_sketch_parameter_domains(&domain_sketch);
+            assert_eq!(report.checks.len(), 32);
+            assert_eq!(report.certified_valid_checks, 32);
+            for check in &report.checks {
+                assert_eq!(
+                    check.status,
+                    hypersolve::SketchParameterDomainStatus::CertifiedValid
+                );
+            }
+            report
+        })
     });
     let degeneracy_sketch = sketch_problem_with_degeneracy_checks(16);
     c.bench_function("sketch_degeneracy_preflight", |b| {
-        b.iter(|| preflight_sketch_degeneracies(&degeneracy_sketch))
+        b.iter(|| {
+            let report = preflight_sketch_degeneracies(&degeneracy_sketch);
+            assert_eq!(report.checks.len(), 80);
+            assert_eq!(report.certified_nondegenerate_checks, 80);
+            for check in &report.checks {
+                assert_eq!(
+                    check.status,
+                    hypersolve::SketchDegeneracyStatus::CertifiedNondegenerate
+                );
+            }
+            report
+        })
     });
     let (workplane_sketch, workplane, workplane_points) = sketch_problem_with_workplane_lifts(16);
+    assert_eq!(workplane_points.len(), 16);
+    let expected_lifts: Vec<_> = (0..16).map(|i| [r(10 + i), r(36 - i), r(30)]).collect();
     c.bench_function("sketch_workplane_frame", |b| {
-        b.iter(|| sketch_workplane_frame(&workplane_sketch, workplane))
+        b.iter(|| {
+            let report = sketch_workplane_frame(&workplane_sketch, workplane);
+            assert_eq!(report.workplane, workplane);
+            assert!(report.status.is_certified(), "{:?}", report.status);
+            assert!(report.u_axis.is_some() && report.v_axis.is_some() && report.n_axis.is_some());
+            report
+        })
     });
     c.bench_function("sketch_workplane_point_lifts", |b| {
         b.iter(|| {
-            for point in &workplane_points {
-                let _ = lift_sketch_point2_to_workplane3(&workplane_sketch, workplane, *point);
+            for (&point, expected) in workplane_points.iter().zip(&expected_lifts) {
+                let report = lift_sketch_point2_to_workplane3(&workplane_sketch, workplane, point);
+                sketch_checks::check_lift(workplane, point, expected, &report);
+                std::hint::black_box(report);
             }
         })
     });
-    let projected_distance_sketch = sketch_problem_with_projected_distances(16);
-    c.bench_function("sketch_projected_distance_lowering", |b| {
-        b.iter(|| projected_distance_sketch.lower_to_problem())
-    });
-    let projected_distance_range_sketch = sketch_problem_with_projected_distance_ranges(16);
-    c.bench_function("sketch_projected_distance_range_lowering", |b| {
-        b.iter(|| projected_distance_range_sketch.lower_to_problem())
-    });
-    let projected_equal_point_distance_sketch =
-        sketch_problem_with_projected_equal_point_distances(16);
-    c.bench_function("sketch_projected_equal_point_distances_lowering", |b| {
-        b.iter(|| projected_equal_point_distance_sketch.lower_to_problem())
-    });
-    let projected_point_line_distance_sketch =
-        sketch_problem_with_projected_point_line_distances(16);
-    c.bench_function("sketch_projected_point_line_distance_lowering", |b| {
-        b.iter(|| projected_point_line_distance_sketch.lower_to_problem())
-    });
-    let projected_point_on_circle_sketch = sketch_problem_with_projected_point_on_circles(16);
-    c.bench_function("sketch_projected_point_on_circle_lowering", |b| {
-        b.iter(|| projected_point_on_circle_sketch.lower_to_problem())
-    });
-    let projected_line_circle_tangent_sketch =
-        sketch_problem_with_projected_line_circle_tangencies(16);
-    c.bench_function("sketch_projected_line_circle_tangent_lowering", |b| {
-        b.iter(|| projected_line_circle_tangent_sketch.lower_to_problem())
-    });
-    let projected_point_on_arc_sketch = sketch_problem_with_projected_point_on_arcs(16);
-    c.bench_function("sketch_projected_point_on_arc_lowering", |b| {
-        b.iter(|| projected_point_on_arc_sketch.lower_to_problem())
-    });
-    let projected_point_on_line_sketch = sketch_problem_with_projected_point_on_lines(16);
-    c.bench_function("sketch_projected_point_on_line_lowering", |b| {
-        b.iter(|| projected_point_on_line_sketch.lower_to_problem())
-    });
-    let projected_point_line_distance_range_sketch =
-        sketch_problem_with_projected_point_line_distance_ranges(16);
-    c.bench_function("sketch_projected_point_line_distance_range_lowering", |b| {
-        b.iter(|| projected_point_line_distance_range_sketch.lower_to_problem())
-    });
-    let projected_equal_length_sketch = sketch_problem_with_projected_equal_lengths(16);
-    c.bench_function("sketch_projected_equal_length_lowering", |b| {
-        b.iter(|| projected_equal_length_sketch.lower_to_problem())
-    });
-    let projected_line_length_range_sketch = sketch_problem_with_projected_line_length_ranges(16);
-    c.bench_function("sketch_projected_line_length_range_lowering", |b| {
-        b.iter(|| projected_line_length_range_sketch.lower_to_problem())
-    });
-    let projected_length_ratio_sketch = sketch_problem_with_projected_length_ratios(16);
-    c.bench_function("sketch_projected_length_ratio_lowering", |b| {
-        b.iter(|| projected_length_ratio_sketch.lower_to_problem())
-    });
-    let projected_point_distance_ratio_sketch =
-        sketch_problem_with_projected_point_distance_ratios(16);
-    c.bench_function("sketch_projected_point_distance_ratio_lowering", |b| {
-        b.iter(|| projected_point_distance_ratio_sketch.lower_to_problem())
-    });
-    let projected_length_difference_sketch = sketch_problem_with_projected_length_differences(16);
-    c.bench_function("sketch_projected_length_difference_lowering", |b| {
-        b.iter(|| projected_length_difference_sketch.lower_to_problem())
-    });
-    let projected_point_distance_difference_sketch =
-        sketch_problem_with_projected_point_distance_differences(16);
-    c.bench_function("sketch_projected_point_distance_difference_lowering", |b| {
-        b.iter(|| projected_point_distance_difference_sketch.lower_to_problem())
-    });
-    let projected_length_point_line_distance_sketch =
-        sketch_problem_with_projected_length_point_line_distances(16);
-    c.bench_function(
+    let projected_distance_sketch = bench_lowering(
+        c,
+        "sketch_projected_distance_lowering",
+        sketch_problem_with_projected_distances(16),
+        &[2],
+    );
+    let projected_distance_range_sketch = bench_lowering(
+        c,
+        "sketch_projected_distance_range_lowering",
+        sketch_problem_with_projected_distance_ranges(16),
+        &[3],
+    );
+    let projected_equal_point_distance_sketch = bench_lowering(
+        c,
+        "sketch_projected_equal_point_distances_lowering",
+        sketch_problem_with_projected_equal_point_distances(16),
+        &[2],
+    );
+    let projected_point_line_distance_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_line_distance_lowering",
+        sketch_problem_with_projected_point_line_distances(16),
+        &[4],
+    );
+    let projected_point_on_circle_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_on_circle_lowering",
+        sketch_problem_with_projected_point_on_circles(16),
+        &[3],
+    );
+    let projected_line_circle_tangent_sketch = bench_lowering(
+        c,
+        "sketch_projected_line_circle_tangent_lowering",
+        sketch_problem_with_projected_line_circle_tangencies(16),
+        &[4],
+    );
+    let projected_point_on_arc_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_on_arc_lowering",
+        sketch_problem_with_projected_point_on_arcs(16),
+        &[9],
+    );
+    let projected_point_on_line_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_on_line_lowering",
+        sketch_problem_with_projected_point_on_lines(16),
+        &[3],
+    );
+    let projected_point_line_distance_range_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_line_distance_range_lowering",
+        sketch_problem_with_projected_point_line_distance_ranges(16),
+        &[4],
+    );
+    let projected_equal_length_sketch = bench_lowering(
+        c,
+        "sketch_projected_equal_length_lowering",
+        sketch_problem_with_projected_equal_lengths(16),
+        &[2],
+    );
+    let projected_line_length_range_sketch = bench_lowering(
+        c,
+        "sketch_projected_line_length_range_lowering",
+        sketch_problem_with_projected_line_length_ranges(16),
+        &[3],
+    );
+    let projected_length_ratio_sketch = bench_lowering(
+        c,
+        "sketch_projected_length_ratio_lowering",
+        sketch_problem_with_projected_length_ratios(16),
+        &[3],
+    );
+    let projected_point_distance_ratio_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_distance_ratio_lowering",
+        sketch_problem_with_projected_point_distance_ratios(16),
+        &[3],
+    );
+    let projected_length_difference_sketch = bench_lowering(
+        c,
+        "sketch_projected_length_difference_lowering",
+        sketch_problem_with_projected_length_differences(16),
+        &[4],
+    );
+    let projected_point_distance_difference_sketch = bench_lowering(
+        c,
+        "sketch_projected_point_distance_difference_lowering",
+        sketch_problem_with_projected_point_distance_differences(16),
+        &[4],
+    );
+    let projected_length_point_line_distance_sketch = bench_lowering(
+        c,
         "sketch_projected_length_point_line_distance_lowering",
-        |b| b.iter(|| projected_length_point_line_distance_sketch.lower_to_problem()),
+        sketch_problem_with_projected_length_point_line_distances(16),
+        &[3],
     );
-    let projected_point_distance_point_line_distance_sketch =
-        sketch_problem_with_projected_point_distance_point_line_distances(16);
-    c.bench_function(
+    let projected_point_distance_point_line_distance_sketch = bench_lowering(
+        c,
         "sketch_projected_point_distance_point_line_distance_lowering",
-        |b| b.iter(|| projected_point_distance_point_line_distance_sketch.lower_to_problem()),
+        sketch_problem_with_projected_point_distance_point_line_distances(16),
+        &[3],
     );
-    let projected_equal_point_line_distance_sketch =
-        sketch_problem_with_projected_equal_point_line_distances(16);
-    c.bench_function(
+    let projected_equal_point_line_distance_sketch = bench_lowering(
+        c,
         "sketch_projected_equal_point_line_distances_lowering",
-        |b| b.iter(|| projected_equal_point_line_distance_sketch.lower_to_problem()),
+        sketch_problem_with_projected_equal_point_line_distances(16),
+        &[4],
     );
-    let workplane_symmetry_sketch = sketch_problem_with_workplane_symmetry(16);
-    c.bench_function("sketch_workplane_symmetry_lowering", |b| {
-        b.iter(|| workplane_symmetry_sketch.lower_to_problem())
-    });
+    let workplane_symmetry_sketch = bench_lowering(
+        c,
+        "sketch_workplane_symmetry_lowering",
+        sketch_problem_with_workplane_symmetry(16),
+        &[5],
+    );
     let entity_domain_sketch = sketch_problem_with_entity_domains(16);
     c.bench_function("sketch_entity_domain_preflight", |b| {
-        b.iter(|| preflight_sketch_entity_domains(&entity_domain_sketch))
+        b.iter(|| {
+            let report = preflight_sketch_entity_domains(&entity_domain_sketch);
+            assert_eq!(report.checks.len(), 80);
+            assert_eq!(report.certified_valid_checks, 80);
+            for check in &report.checks {
+                assert_eq!(
+                    check.status,
+                    hypersolve::SketchEntityDomainStatus::CertifiedValid
+                );
+            }
+            report
+        })
     });
     c.bench_function("sketch_construction_certificate", |b| {
-        b.iter(|| certify_sketch_construction(&sketch))
+        b.iter(|| {
+            let report = certify_sketch_construction(&triangle.sketch);
+            use hypersolve::CertifiedCandidateStatus::*;
+            triangle.check_lowering("sketch_construction_certificate", report.lowering());
+            assert_eq!(
+                report.status(),
+                hypersolve::SketchConstructionCertificateStatus::ReplayRejected
+            );
+            let replay = report.residual_replay();
+            assert_eq!(replay.rows.len(), 64);
+            assert_eq!(replay.certified_violation_rows, 16);
+            for [distance, incidence, radius, horizontal] in replay.rows.as_chunks::<4>().0 {
+                assert!(matches!(distance.status, CertifiedZero { .. }));
+                assert!(matches!(incidence.status, CertifiedZero { .. }));
+                assert!(matches!(radius.status, CertifiedSatisfiedInequality { .. }));
+                assert!(matches!(horizontal.status, CertifiedViolation { .. }));
+            }
+            report
+        })
     });
-    bench_residual_forms(c, "sketch_distance_residual_forms", &sketch, 16, |kind| {
+    bench_residual_forms(c, "sketch_distance_residual_forms", &triangle, 16, |kind| {
         matches!(kind, SketchConstraintKind::PointPointDistance { .. })
     });
     bench_residual_forms(
@@ -3593,7 +3784,7 @@ fn certification(c: &mut Criterion) {
     bench_residual_forms(
         c,
         "sketch_circle_incidence_residual_forms",
-        &sketch,
+        &triangle,
         16,
         |kind| matches!(kind, SketchConstraintKind::PointOnCircle { .. }),
     );
@@ -4066,10 +4257,13 @@ fn certification(c: &mut Criterion) {
         |kind| matches!(kind, SketchConstraintKind::SymmetricWorkplane3 { .. }),
     );
     let compatibility_fixtures = sketch_compatibility_fixtures();
+    sketch_checks::check_catalog(&compatibility_fixtures);
     c.bench_function("sketch_compatibility_fixture_replay", |b| {
         b.iter(|| {
             for fixture in &compatibility_fixtures {
-                let _ = replay_sketch_compatibility_fixture(fixture);
+                let report = replay_sketch_compatibility_fixture(fixture);
+                sketch_checks::check_replay(fixture, &report);
+                std::hint::black_box(report);
             }
         })
     });
@@ -7582,7 +7776,21 @@ fn certification(c: &mut Criterion) {
         sketch
     };
     c.bench_function("diagnose_sketch_failed_constraints", |b| {
-        b.iter(|| diagnose_sketch_failed_constraints(&sketch_failed_problem))
+        b.iter(|| {
+            let report = diagnose_sketch_failed_constraints(&sketch_failed_problem);
+            assert_eq!(report.rows.len(), 16);
+            assert_eq!(report.blocking_rows, 16);
+            for (row, source) in report.rows.iter().zip(sketch_failed_problem.constraints()) {
+                assert_eq!(row.constraint, source.handle);
+                assert_eq!(
+                    row.status,
+                    hypersolve::SketchFailedConstraintStatus::ExactFailure(
+                        hypersolve::FailedConstraintStatus::CertifiedCandidateViolation
+                    )
+                );
+            }
+            report
+        })
     });
     let failed_search_problem = {
         let x = Expr::symbol(SymbolId(0), "x");
