@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve reversals on straight Bézier boundaries. Directed contour
+  reconstruction declines a fitted segment that would erase retracing.
+  Linear profile queries report storage refusal and cancellation while
+  preparing the material and hole contours and can be retried.
+
 - Report storage failure or cancellation while converting region
   loops and building bounds for membership and nesting. Retry reuses
   complete evidence and rebuilds any unfinished table.

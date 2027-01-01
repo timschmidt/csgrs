@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Directed line reconstruction and profile storage (1 January 2027)
+
+Keep the [directed traversal proof](rustdoc-audit.part-6.md#directed-line-reconstruction-and-profile-storage-1-january-2027)
+and checked reservations. An image fit alone can erase reversals of a
+weighted cubic. Reserving exactly one hole for the frame reduces the
+requested bytes. The completed frame takes slightly longer.
+
+| Completed query | Allocation requests | Requested bytes | Strict ns | Approximate terminal permitted ns |
+| --- | ---: | ---: | ---: | ---: |
+| Square through line reconstruction | 12 | 1,208 | 5,160 → 4,949 | 5,186 → 4,956.5 |
+| Square through line and arc reconstruction | 12 | 1,208 | 4,124 → 4,101 | 4,156 → 4,137.5 |
+| Monotone unit-weight quartic as one line | 4 | 416 | 2,214 → 2,043.5 | 2,222 → 2,065.5 |
+| Linear profile with one hole | 17 | 1,168 → 1,000 | 3,375 → 3,487 | 3,394 → 3,496 |
+
+Arrows compare `d732f285f` with the revised release test build on
+CPU 17. Each median uses 288 samples of eight calls with warm inputs,
+result checks and drops. The 24 groups ran in original, revised,
+revised, original order. Neither policy consumed approximation.
+The probe measures cumulative requested bytes and excludes first-use
+traversal proof costs. The development executable grew 44,088 bytes
+including the new tests. These measurements establish neither peak
+memory nor shipped size.
+
 ### Region query bounds and native loop storage (1 January 2027)
 
 Keep the [fallible region query caches](rustdoc-audit.part-6.md#region-query-bounds-and-native-loop-storage-1-january-2027).

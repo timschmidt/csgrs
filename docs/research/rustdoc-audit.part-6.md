@@ -31476,3 +31476,108 @@ digest `d50fa04bc466bb12240a8eee94277629f3fba90e9c0193c74e41382b42791f3e`).
 - Whole-file SHA-256 `crates/hyperbrep/tests/support/selected_profiles.rs` `b289ae66c3039e4b6a5cebe463dafef6ef4f7a4522664b632fbe7aa6c298d2e2`
 - Whole-file SHA-256 `crates/hyperbrep/tests/support/selected_planar_images.rs` `e7726ab861aaf370033df7f236ae57f75e4ee15fe21fb68dba327851a128f1cc`
 - Whole-file SHA-256 `crates/hyperbrep/tests/support/parallel_profile_extrusion.rs` `aa7894678f399c144d00e03e468d6f94c876ec5ec800d3763a03716d5bbe0fb9`
+
+## Directed line reconstruction and profile storage (1 January 2027)
+
+Hypercurve owns the proof that a single directed segment can replace a
+whole boundary fragment. P6 and P15–P20 require the selected traversal
+and the reason for any refusal to survive reconstruction. P35–P37
+require regression cases and separate evidence for completed work.
+
+On `d732f285f`, both contour builders already declined the unit-weight
+quartic with x controls 0, 2, 1, 0, 2. Exact degree reduction exposes
+cubic controls outside the endpoint segment. That case remains a
+regression. A rational cubic with x controls 0, 2, 0, 2 and weights
+1, 2, 2, 1 exposed the missing check. Its denominator is positive.
+At 0, 1/3, 2/3 and 1 its x values are 0, 10/9, 8/9 and 2.
+The curve visits x = 1 three times. Both line and mixed primitive
+reconstruction returned a single bottom edge on a closed square.
+
+The fit still proves the full segment as an image. Directed
+reconstruction now requires a consistent traversal as well. Fitted
+quadratics have ordered controls with weights of one sign. For a
+polynomial cubic the four corner cases of the normalized control
+square have nonnegative derivative. Affine dependence on the controls
+extends this result to the square. A general rational span of degree
+three or higher uses the existing strict axis proof. A reversal
+declines the specialization. An interrupted proof blocks the caller.
+The original chart remains available for branch splitting.
+
+Both policies and both directions exercise the weighted cubic. The
+trim from 0 to 1/6 recovers the directed chord ending at x = 151/153,
+while the trim from 1/6 to 5/6 spans both reversals. The public native
+segment view and retained line path agree with these exact endpoints
+and exclusions. With unit weights the same controls have derivative
+`6(1−2t)²`. Both polynomial and rational storage preserve the direction
+through that stationary point.
+
+The separate profile failures missed the intended segment and hole
+reservations. `linear_contours` now reserves each destination before
+filling it and checks work before returning. Refusal of the material
+row, hole table or hole row reports unavailable storage. Cancellation
+reports exhausted work with a cancellation receipt. Retry checks the
+boundaries of the two squares and signed areas 64 and −16.
+
+The nine reviewed file versions cover 4,828 lines. They include
+native fragment recovery, linear profiles, injectivity and its NURBS
+tests, native storage, qualified closure and triangulation, marching
+squares, the new traversal cases and the fit and offset suite. The
+last suite tests regular and stationary parallel charts, rational
+Pythagorean-hodograph offsets, certified polynomial approximations
+and region reconstruction. Only the relevant sections of
+`bezier_region.rs` and its main test module were reviewed here.
+
+The [reconstruction measurements](feature-tradeoffs.md#directed-line-reconstruction-and-profile-storage-1-january-2027)
+compare four successful warm queries. A square with quadratic edges
+used 100 dispatch events in line reconstruction and 56 in mixed
+primitive reconstruction, each with eight predicate events. The
+monotone quartic used 43 and 11. The frame used 24 and zero.
+Correlation summaries matched the parent across both policies in
+the 12-process and 96-process series. The frame requested 168 fewer
+bytes per call and took about 0.1 µs longer. No measured call used
+an approximate terminal. These checks do not measure the cold cost
+of isolating roots of a high-degree derivative.
+
+The owner waived the full workflow matrix. Workspace formatting,
+the release lockfile test and the following focused checks passed.
+
+- Nightly all-feature public and private link scans covered 603
+  and 4,213 pages, and 494 and 3,859 without defaults. Field checks
+  covered 3,447 and 3,313 local fields. Derived-method checks passed
+  in all four views. Expanded library test documentation covered
+  4,017 and 3,894 cases. Eleven all-feature integration targets
+  accounted for 357 documented tests.
+- Of 107,866 parsed declarations, 105,769 had literal docs. The
+  remaining 2,097 resolved to 2,093 inner module docs and four
+  README inclusions. The scan found docs on all 1,296 local items
+  and matched 115 integration digests. This leaves 1,710 of 3,789
+  Rust file versions open for review.
+- The release test executable passed 116 focused tests. Node ran
+  114 WASI cases without defaults and the private WASI docs built
+  with warnings denied.
+- Native runs passed 116 tests with all features and 114 without
+  defaults. The final 24-case rerun included all seven new tests.
+  Private docs and library and test Clippy checks passed with
+  warnings denied in both configurations.
+- Release integration runs passed 179 cases with all features and
+  154 without defaults. Eight targets ran unfiltered, including
+  23 SVG replay tests enabled only in the all-feature run. The
+  intersection, promotion and stroke targets ran selected cases.
+
+No new CORE issue surfaced. Filled-area simplicity checks and the
+failure paths for repeated units still need review.
+
+Local evidence branch `rustdoc-traversal-20270101` at
+`192a67e2ff8afc26cef119a698448fbae166a128` retains
+`docs/evidence/2027-01-01-traversal` (75 files, 223,004 bytes,
+digest `b96f0016c179bf963b676fe49e5b51c5b79cd703da509b8e012d4f70a9c7c803`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/native_fragments.rs` `c50accbfa1e83fb8431e6188a92b57e7a4d1d48bd65af20088d1506a00741aa4`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/line_traversal.rs` `af359151eb41d63e8f3d5e0985f5037f92eccc970553c02626acdee4acaed3fb`
+- Whole-file SHA-256 `crates/hypercurve/src/linear_profile.rs` `16dfa5bd45006f509b38c0251d4d2efae97d7386fe813dc7abaa1dddb9116840`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_injectivity.rs` `b5648a998f4c24a1d2b1adaa0e031ca9566f5ee69550e8da69cb01aa72399ec9`
+- Whole-file SHA-256 `crates/hypercurve/tests/curve_injectivity.rs` `739f4db614995d5e41d883c9a390fdf244c82fc769f3a72e2484d3557c65d940`
+- Whole-file SHA-256 `crates/hypercurve/tests/qualified_closure.rs` `8d7d094baab12d7588a38ba5546a2c764fb36fdef59e0d2f76cea775e86b61c6`
+- Whole-file SHA-256 `crates/hypercurve/tests/marching_squares.rs` `233411a6c0fa60b870437a6b97e30c7782b0c289e2a63d1352aaf4b5cf21d120`
+- Whole-file SHA-256 `crates/hypercurve/src/native_storage_tests.rs` `58e2f58e36276871d3f1149ef145d9fcde70c9ef6c75cbd0873f07b004daba9a`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs` `5fd125b6ab626552c80183a67926156d2b76ac12f297f6955313cf1894bd0711`

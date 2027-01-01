@@ -7359,16 +7359,12 @@ fn retained_line_loop_to_contour(
 
 /// Returns exact line-segment endpoints for a retained line-image fragment.
 ///
-/// Materialized fragments must carry a certified exact endpoint line-image
-/// fit. Algebraic endpoint-image fragments are accepted only when the endpoint
-/// point evidence has exact point witnesses, or when an exact boundary
-/// parameter can be replayed against the retained source curve. This follows
-/// the exactness model's retained-object discipline: algebraic endpoints become
-/// line-contour topology only through exact construction evidence, not by
-/// sampling isolating intervals. The native fit certificate proves every
-/// control point lies on the endpoint segment, preserving the exact
-/// object/predicate split. A retained trim and a parallel additionally prove
-/// consistent traversal over their consumed range before using its endpoints.
+/// A whole-chart line fit proves coverage. Require consistent traversal
+/// as well before exporting the directed chord. A retained trim or
+/// parallel must justify the range actually used. Algebraic endpoints
+/// require exact witnesses or replay against the original source.
+/// A declined traversal proof leaves the source intact. Resource failure
+/// blocks the query even when another representation could be tried.
 fn retained_line_fragment_endpoints(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
@@ -7387,6 +7383,10 @@ fn retained_line_fragment_endpoints(
                     return Ok(Classification::Uncertain(reason));
                 }
             };
+            decided!(
+                native_fragments::certify_materialized_line_traversal(curve, policy)?,
+                Ok
+            );
             Ok(Classification::Decided((
                 fit.line().start().clone(),
                 fit.line().end().clone(),
@@ -7642,7 +7642,7 @@ pub(crate) fn retained_line_fragment_segment(
 }
 
 /// Dispatch to the source family’s exact line-image recognizer on its whole unit chart. A
-/// fit bounds the image; a trim or signed offset needs its own traversal proof.
+/// fit bounds the image. Directed reconstruction also needs a traversal proof.
 fn subcurve_fit_exact_line_image(
     curve: &BezierSubcurve2,
     policy: &CurveContext,

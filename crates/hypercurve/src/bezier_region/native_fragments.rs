@@ -94,6 +94,28 @@ pub(super) fn line_chart_has_consistent_traversal(
     Ok(crate::policy::classification_after_work(proof))
 }
 
+/// Require one traversal after a successful whole-chart endpoint fit.
+/// Same-sign weights and ordered controls suffice through degree two.
+/// For a polynomial cubic, normalize the endpoint coordinates to 0 and 1.
+/// Its derivative is affine in the two interior coordinates in the unit
+/// square. At the four corners it is 3 times one of t², (1−t)²,
+/// 2t(1−t) or (1−2t)². Thus it cannot reverse and distinct endpoints
+/// exclude a constant interval. A weighted cubic can reverse even with
+/// all controls in the segment, so use the strict axis proof there and
+/// for higher degrees. Never apply the hull argument to an arbitrary trim.
+pub(super) fn certify_materialized_line_traversal(
+    curve: &BezierSubcurve2,
+    policy: &CurveContext,
+) -> CurveResult<Classification<()>> {
+    if let BezierSubcurve2::Rational(source) = curve
+        && source.degree() >= 3
+        && !decided!(line_chart_has_consistent_traversal(curve, policy)?, Ok)
+    {
+        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+    }
+    Ok(crate::policy::decided_after_work(()))
+}
+
 /// For a fitted line, certify consistent traversal on the consumed parameter
 /// range. Reuse a unit-chart proof only inside its domain. Otherwise test
 /// a pole-free affine restriction enclosing both selected parameters. Its
@@ -142,14 +164,19 @@ pub(super) fn certify_retained_line_traversal(
 }
 
 /// Recover a native primitive from retained endpoints, supporting geometry and traversal.
-/// Consumers requiring a simple directed segment must also certify injectivity.
+/// A fitted materialized line must cover its segment without backtracking.
+/// The set-only recognizer remains available for bounds and offset splitting.
 pub(crate) fn retained_native_fragment_segment(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Segment2>> {
     match fragment {
         BezierSplitFragment2::Materialized { curve, .. } => {
-            materialized_native_subcurve_segment(curve, policy)
+            let segment = decided!(materialized_native_subcurve_segment(curve, policy)?, Ok);
+            if matches!(segment, Segment2::Line(_)) {
+                decided!(certify_materialized_line_traversal(curve, policy)?, Ok);
+            }
+            Ok(Classification::Decided(segment))
         }
         BezierSplitFragment2::RetainedBezier {
             reversed,

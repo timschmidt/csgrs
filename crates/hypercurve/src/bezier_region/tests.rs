@@ -6,6 +6,7 @@
 use super::*;
 
 mod filled_sides;
+mod line_traversal;
 mod loop_roles;
 mod query_bounds;
 mod rational_winding;
