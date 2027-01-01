@@ -471,6 +471,14 @@ The allocator counters track requested payloads. Each phase resets traffic
 and carries the preceding live bytes into its starting peak. A resize
 contributes its entire destination size to traffic.
 
+The parent checks that each worker returned one row for the requested
+library, workload, mode, case count, repetitions and total work. It stages
+the TSV beside the destination only after every worker succeeds. A failed
+write preserves the previous report. Publication uses the shared
+[`write_snapshot`](../perf-atlas/src/benchmark_report.rs) helper, which
+follows existing file symlinks and preserves target permissions. The
+parent mirrors the completed file to stdout after publication.
+
 Pass the original names to `--workloads`. The TSV adds `.checked` to each
 scaling workload so archived and checked rows stay separate. Both runners
 validate each case at every repetition. Rust requires certified decisions.
@@ -485,7 +493,10 @@ The scaling checksum counts completed Rust queries. CORE sums containment
 flags or adds two to each side or dimension before summing. The archived
 Rust checksum gave one to every decision and two to every unknown, so
 it could miss a wrong or approximate answer. Fixed catalog rows store
-repetitions as their checksum. No checksum proves geometric equivalence.
+repetitions as their checksum. The analyzer checks this single streaming
+case for each fixed operation. For generated rows it checks the traversal
+count or the native sum, restarting the cycle at every repetition and
+including the last partial cycle. No checksum proves geometric equivalence.
 
 Streaming consumes each answer immediately. Materialization retains every
 Rust outcome or native integer through the last query. Both release the
@@ -499,7 +510,8 @@ table. Peak differences also reflect temporary storage and cache behavior.
 Keep every column from the worker TSV header exactly once. Column order can
 change. Counts, byte totals and checksums must be decimal integers within
 JavaScript’s safe integer range. Only `operation_live_delta_bytes` can be
-negative. The analyzer rejects unrepresentable operation traffic and
+negative. Each phase peak must cover both the carried and final live
+payloads. The analyzer rejects unrepresentable operation traffic and
 recomputes peak growth, ephemeral peak, live change and residual storage
 from the phase counters before reporting a pair. These checks establish
 internal consistency only. A worker can still measure the wrong operation.

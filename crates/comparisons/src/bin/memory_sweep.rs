@@ -1517,8 +1517,7 @@ fn sizes_for(workload: Workload, options: &SweepOptions) -> Vec<usize> {
     workload.default_sizes().to_vec()
 }
 
-/// Start one scaling subprocess and require success with one UTF-8 row of the expected width.
-/// Propagate launch and worker errors.
+/// Start one scaling worker and require the corresponding checked workload label.
 fn child_row(
     executable: &Path,
     library: Library,
@@ -1533,33 +1532,23 @@ fn child_row(
         workload.name(),
         mode.name()
     );
-    let output = Command::new(executable)
-        .arg("--worker")
-        .arg(library.name())
-        .arg(workload.name())
-        .arg(mode.name())
-        .arg(cases.to_string())
-        .arg(repetitions.to_string())
-        .output()
-        .map_err(|error| format!("start worker: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "worker failed ({})\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    let stdout = String::from_utf8(output.stdout)
-        .map_err(|error| format!("worker output was not UTF-8: {error}"))?;
-    let row = stdout.trim();
-    if row.lines().count() != 1 || row.split('\t').count() != TSV_HEADER.split('\t').count() {
-        return Err(format!("malformed worker row: {row:?}"));
-    }
-    Ok(row.to_owned())
+    worker_row(
+        Command::new(executable)
+            .arg("--worker")
+            .arg(library.name())
+            .arg(workload.name())
+            .arg(mode.name())
+            .arg(cases.to_string())
+            .arg(repetitions.to_string()),
+        library,
+        &format!("{}.checked", workload.name()),
+        mode,
+        cases,
+        repetitions,
+    )
 }
 
-/// Execute a fixed operation in a fresh process. Reject nonzero status, malformed UTF-8 or an
-/// unexpected number of rows or fields.
+/// Request a fixed operation. Each repetition consumes one streaming case.
 fn child_operation_row(
     executable: &Path,
     library: Library,
@@ -1567,11 +1556,35 @@ fn child_operation_row(
     repetitions: u64,
 ) -> Result<String, String> {
     eprintln!("measuring {} / {operation_id}", library.name());
-    let output = Command::new(executable)
-        .arg("--operation-worker")
-        .arg(library.name())
-        .arg(operation_id)
-        .arg(repetitions.to_string())
+    worker_row(
+        Command::new(executable)
+            .arg("--operation-worker")
+            .arg(library.name())
+            .arg(operation_id)
+            .arg(repetitions.to_string()),
+        library,
+        operation_id,
+        OutputMode::Streaming,
+        1,
+        repetitions,
+    )
+}
+
+/// Run one isolated worker and bind its single UTF-8 row to this request.
+/// Check the key, traversal count and width before publication. The analyzer
+/// checks the counters and pairs independently.
+fn worker_row(
+    worker: &mut Command,
+    library: Library,
+    workload: &str,
+    mode: OutputMode,
+    cases: usize,
+    repetitions: u64,
+) -> Result<String, String> {
+    let work = (cases as u64)
+        .checked_mul(repetitions)
+        .ok_or("work count overflow")?;
+    let output = worker
         .output()
         .map_err(|error| format!("start worker: {error}"))?;
     if !output.status.success() {
@@ -1583,15 +1596,25 @@ fn child_operation_row(
     }
     let stdout = String::from_utf8(output.stdout)
         .map_err(|error| format!("worker output was not UTF-8: {error}"))?;
-    let row = stdout.trim();
-    if row.lines().count() != 1 || row.split('\t').count() != TSV_HEADER.split('\t').count() {
-        return Err(format!("malformed worker row: {row:?}"));
+    let row = stdout.strip_suffix('\n').unwrap_or(&stdout);
+    let prefix = format!(
+        "{}\t{workload}\t{}\t{cases}\t{repetitions}\t{work}\t",
+        library.name(),
+        mode.name(),
+    );
+    if !row.starts_with(&prefix)
+        || row.contains(['\r', '\n'])
+        || row.split('\t').count() != TSV_HEADER.split('\t').count()
+        || row.split('\t').any(str::is_empty)
+    {
+        return Err(format!("malformed worker row for {prefix:?}: {row:?}"));
     }
     Ok(row.to_owned())
 }
 
-/// Accumulate native and Rust rows in selection order. Write the destination only after all
-/// workers succeed, then mirror it to stdout. A file write error may leave a partial file.
+/// Accumulate rows in selection order. After all workers succeed, stage
+/// the complete report beside the destination and replace it before
+/// mirroring to stdout. An ordinary write failure keeps the prior file.
 fn run_parent(arguments: &[String]) -> Result<(), String> {
     let options = parse_options(arguments)?;
     let executable =
@@ -1630,7 +1653,7 @@ fn run_parent(arguments: &[String]) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|error| format!("create {}: {error}", parent.display()))?;
     }
-    fs::write(&options.output, &report)
+    perf_atlas::benchmark_report::write_snapshot(&options.output, &report)
         .map_err(|error| format!("write {}: {error}", options.output.display()))?;
     print!("{report}");
     eprintln!("wrote {}", options.output.display());
@@ -1794,6 +1817,61 @@ mod tests {
                 parse_options(&[flag.into(), list.into()]).is_err(),
                 "{flag}"
             );
+        }
+    }
+
+    /// A successful child can still return a complete row from the wrong
+    /// run. Check every identifying column for both worker protocols.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn worker_rows_must_match_the_request() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let worker = directory.path().join("worker");
+        let scaling = || {
+            child_row(
+                &worker,
+                Library::Hyper,
+                Workload::LinePoint,
+                OutputMode::Materialized,
+                3,
+                2,
+            )
+        };
+        let fixed = || child_operation_row(&worker, Library::Hyper, "real.sqrt.checked", 2);
+        for (key, request) in [
+            (
+                ["Hyper", "line-point.checked", "materialized", "3", "2", "6"],
+                &scaling as &dyn Fn() -> _,
+            ),
+            (
+                ["Hyper", "real.sqrt.checked", "streaming", "1", "2", "2"],
+                &fixed,
+            ),
+        ] {
+            let mut fields = vec!["0"; TSV_HEADER.split('\t').count()];
+            fields[..6].copy_from_slice(&key);
+            let respond = |fields: &[&str]| {
+                let row = fields.join("\t");
+                fs::write(&worker, format!("#!/bin/sh\nprintf '%s\\n' '{row}'\n")).unwrap();
+                fs::set_permissions(&worker, fs::Permissions::from_mode(0o700)).unwrap();
+                row
+            };
+            let valid = respond(&fields);
+            assert_eq!(request().unwrap(), valid);
+            for i in 0..key.len() {
+                fields[i] = match i {
+                    0 => "exactCorelib",
+                    1 => "real.ln.checked",
+                    2 if key[2] == "streaming" => "materialized",
+                    2 => "streaming",
+                    _ => "9",
+                };
+                respond(&fields);
+                assert!(request().is_err(), "accepted changed column {i}");
+                fields[i] = key[i];
+            }
         }
     }
 

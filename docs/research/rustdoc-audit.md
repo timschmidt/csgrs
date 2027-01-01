@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,667 Rust files match explicit versions and 2,054
+At this checkpoint 1,676 Rust files match explicit versions and 2,046
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66867,8 +66867,10 @@ and ambiguous projections in trace-to-pad spacing. Check whether the
 new capsule bounds can also settle contact without losing short precedence.
 The [Hyperpath package guide](rustdoc-audit.part-6.md#hyperpath-package-guide-31-december-2026)
 and [release lockfile checks](rustdoc-audit.part-6.md#release-lockfiles-and-oracle-archives-31-december-2026)
-cover the updated pins and packaged consumers. Continue the comparison
-audit with the retained scalar benchmarks and memory profiler.
+cover the updated pins and packaged consumers. The
+[scalar and memory review](rustdoc-audit.part-6.md#retained-scalar-benchmarks-and-memory-reports-1-january-2027)
+identified six distance benchmarks that can discard unevaluated results.
+Check their answers and align preparation and observation across callers.
 Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check point snapshot allocation and nested polygon copies. Continue polygon, surface
 arrangement and mesh reviews. Reconcile generated solver members separately.

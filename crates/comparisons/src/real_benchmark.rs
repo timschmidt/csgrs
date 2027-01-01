@@ -77,7 +77,7 @@ const fn case(id: &'static str, query: Query, expected: f64) -> RealBenchmark {
 }
 
 /// Projection targets from 256-bit round-to-nearest MPFR evaluation,
-/// followed by the positive sign and integer bounds on seven thirds.
+/// followed by the positive sign of sin(1/3) and integer bounds on seven thirds.
 pub const REAL_BENCHMARKS: &[RealBenchmark] = &[
     case(
         "real.negate.checked",

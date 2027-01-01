@@ -64,6 +64,14 @@ const rows = lines.slice(1).map((line, rowIndex) => {
   const start = row.fixture_live_bytes;
   const end = row.operation_live_bytes;
   const peak = row.operation_peak_live_bytes;
+  // Reset carries the previous live payload into the next phase's peak.
+  // Clamping derived growth to zero would hide an impossible low peak.
+  for (const [phase, baseline] of [["fixture", 0], ["operation", start], ["drop", end]]) {
+    const field = phase + "_peak_live_bytes";
+    if (row[field] < Math.max(baseline, row[phase + "_live_bytes"])) {
+      throw new Error(`inconsistent ${field} on row ${rowIndex + 2}`);
+    }
+  }
   const derived = {
     operation_peak_growth_bytes: Math.max(0, peak - start),
     operation_ephemeral_peak_bytes: Math.max(0, peak - Math.max(start, end)),
@@ -170,8 +178,27 @@ function largestRows(workload, mode, library) {
     .sort((left, right) => left.cases - right.cases);
 }
 
-const scalingWorkloadNames = ["line-point", "triangle-point", "triangle-pair"]
+// Native contributions repeat from case zero on every pass. Count the
+// final partial cycle as well. Hyper counts one completed query per case.
+const nativeTotals = new Map([
+  ["line-point", n => 2 * n - (n % 3 === 2 ? 1 : 0)], // 2, 1, 3
+  ["triangle-point", n => n - Math.floor(n / 3)],    // 1, 1, 0
+  ["triangle-pair", n => 2 * n + n % 2],             // 3, 1
+]);
+const scalingWorkloadNames = [...nativeTotals.keys()]
   .flatMap((name) => [name, name + ".checked"]);
+for (const row of rows) {
+  const total = nativeTotals.get(row.workload.replace(/\.checked$/, ""));
+  if (!total && (row.cases !== 1 || row.mode !== "streaming")) {
+    throw new Error("invalid fixed operation configuration for " + row.workload);
+  }
+  const expected = total && row.library === "exactCorelib"
+    ? total(row.cases) * row.repetitions
+    : row.work_items;
+  if (row.checksum !== expected) {
+    throw new Error(`inconsistent checksum for ${row.library} ${row.workload}`);
+  }
+}
 const workloads = scalingWorkloadNames.filter((workload) =>
   rows.some((row) => row.workload === workload),
 );

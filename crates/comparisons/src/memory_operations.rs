@@ -63,9 +63,10 @@ impl HyperMemoryOperation {
     }
 
     /// Invoke the closure repeatedly, dropping each output in the worker.
-    /// Zero iterations do nothing. Some operations unwrap errors and others
-    /// discard the outcome after observation. A finished loop therefore does
-    /// not establish that every geometric computation succeeded.
+    /// Zero iterations do nothing. A failed assertion or an unwrapped
+    /// error panics. Scalar fixtures check their reference answers, but
+    /// several distance fixtures only consume a constructed expression.
+    /// Finishing the loop alone cannot certify a distance or its projection.
     pub fn run_iterations(&mut self, iterations: u64) {
         for _ in 0..iterations {
             (self.runner)();

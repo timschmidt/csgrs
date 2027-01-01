@@ -25752,3 +25752,108 @@ digest `f47ad30a1dbe737b01554ef2260d293b085137d2bcd43abbd25af481df60e190`).
 - Whole-file SHA-256 `scripts/release-package-cache.sh` `a9623aaa041eb1ed7ca3b595e45225ab20cdbe08c82b3606b8b232fe15d39a80`
 - Whole-file SHA-256 `scripts/test-comparison-probes.py` `07c4f116b3bd1d2e7c0676440a6c4c936346ae15559e03a4d08c4da5044770d1`
 - Whole-file SHA-256 `scripts/test-release-lockfiles.py` `c41fe8db2b16b7d522acad0eb464bf916735448702efb477cdfb50ac790e2de3`
+
+## Retained scalar benchmarks and memory reports (1 January 2027)
+
+The comparison harness owns the observation, the worker protocol and
+publication of complete reports. P6 and P35–P37 apply to worker failures
+and evidence. P9 and P19 require a distinction between observing an
+approximation and proving an exact result. Reviewed the files listed below
+at parent `217ca5609110c4af38f839525dacd24413b564e1` plus the retained
+patch. Traced the native calls, report helper and integration guide at
+these boundaries. The hashes cover the whole files reviewed.
+
+### Scalar answers and outstanding distance work
+
+Recomputed the nine rational targets and both components or squared
+norm of the five complex targets with reduced fractions. All matched.
+The 26 binary64 target values matched separate 256-bit MPFR calculations.
+The real benchmark accepts a finite projection within
+`2e-12 * max(1, abs(target))`. This comparison cannot establish exact
+equality. Checked the three discrete targets separately. The sine sign
+uses 1/3 and the floor and ceiling use 7/3. Corrected the sign description.
+
+Six retained distance cases can finish after constructing and dropping
+an expression. These are line and segment to point in 2D and point,
+line, segment and plane to point in 3D. Their one-shot projections and
+the retained expression workloads do different work. The point and
+plane cases also need a review of operand preparation inside timing.
+Documented the limit in the memory worker. Keep the existing results
+distinct from any future cases that validate the answer on every call.
+
+### Failures reproduced and fixed
+
+- A Linux child with a 1 KiB file limit wrote part of a two-worker
+  rational report over a previous result before returning an error.
+  Reused the shared `perf_atlas::benchmark_report::write_snapshot`
+  through the optional memory profile. The regression verifies failure,
+  empty stdout, the unchanged prior file, cleanup and a successful retry
+  with both rows. Separate checks preserved a symlink and mode 0640
+  and rejected a dangling link. This covers ordinary write failures.
+  It gives no power-loss durability guarantee.
+- A substitute worker could return a full-width row for the wrong
+  library. Both worker paths now check a single UTF-8 row, nonempty
+  fields and the request. Perturbed the library, workload, mode,
+  cases, repetitions and total work separately on each path.
+- The analyzer accepted impossible phase peaks and corrupt traversals.
+  It now checks both live endpoints of each phase and requires a
+  single streaming case for fixed operations. Hyper counts completed
+  queries. Native scaling checksums repeat 2,1,3 for line sides,
+  1,1,0 for containment and 3,1 for triangle pairs. Tests include
+  partial periods, both libraries, shrinking live storage and bad
+  fixed configurations. These totals alone cannot prove geometry.
+
+### Checks and limits
+
+On Linux with Rust 1.100.0 and CORE
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838`, the comparison package
+passed 239 tests with 18 ignored under all features and 193 with 13
+ignored by default. Criterion smoke mode completed 417 cases. Passed
+21 analyzer tests, nine probe tests, 12 report helper tests and both
+format checks. Passed standalone all-target all-feature Clippy and
+private Rustdoc with warnings denied. Verified the release locks, all
+115 cached registry checksums in the standalone lock and the optional
+dependency boundary. The 109 previous packages remain pinned. Rechecked
+the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) against
+the archived 40 failures, four controls and separate probes. No new
+upstream finding here.
+
+The debug sweep returned 392 rows for 196 pairs, including all 160
+catalog operations. Reanalyzed it and the archived August sweep as
+JSON, Markdown and summary. In a second run with two repetitions and
+sizes 1, 2, 3, 7 and 8, all 380 rows matched the parent on request
+fields, allocator counters, derived byte counts and checksum. Each
+file matched stdout. Process readings were excluded from the comparison.
+These checks say nothing about release speed or peak RSS.
+
+Nightly library checks covered 388 private pages, 224 public pages,
+55 fields and 59 private and 48 public derived methods. Test builds
+matched all 66 library tests, 14 sweep tests and the publication test
+to expanded documentation. Checked links on 409, 79 and two pages
+respectively plus 19 benchmark pages. Three hidden compiler-generated
+`Eq::assert_fields_are_eq` methods lacked inline prose in the raw
+library test build. Verified the generated supplement separately.
+
+Matched 115 integration digests and all 1,303 block locals. Of 107,149
+parsed declarations, 105,098 had literal documentation. Classified
+the remainder as 2,047 inner docs and four README inclusions. Semantic
+review remains open. Full workflow checks were waived for this session.
+
+Local evidence branch `rustdoc-scalar-bench-20270101` at
+`ff0e2cae7e38ea200cd0561b92663d9242858784` retains
+`docs/evidence/2027-01-01-scalar-bench` (84 files, 381,083 bytes,
+digest `10c2c56b1ad80fec384751ddf04676926a0637e7591508ed3d979590eb6714ac`).
+
+- Whole-file SHA-256 `crates/comparisons/Cargo.toml` `ff61f6e57ec0ba8715f9920baec3d977669afc4ab2ea971437775f4661947199`
+- Whole-file SHA-256 `crates/comparisons/benches/comparable.rs` `e48508ffd1c1e5760a493c418bbb32ca8985e87cb01bb879b610922973181c50`
+- Whole-file SHA-256 `crates/comparisons/benches/support/mod.rs` `405b0be65abfa6c5f64c7bef4e2083f01d51d2779003ff789611c90219c6f85d`
+- Whole-file SHA-256 `crates/comparisons/scripts/analyze-memory.mjs` `f78ece4bc08c4bdc7a5be6d0f6521dc5c739d2a0ba05c134c8d6b1f62daa8628`
+- Whole-file SHA-256 `crates/comparisons/scripts/measurement-status.mjs` `cb9006f0b009343b661df50d1b79c8675c3e1c793589ddb538adc49814d36a9e`
+- Whole-file SHA-256 `crates/comparisons/scripts/test-analyze-criterion.mjs` `faafe92b53d78010d7973cbb3fc5b604bfa985f146dd1ce1b76bd8107eaccb81`
+- Whole-file SHA-256 `crates/comparisons/src/bin/memory_sweep.rs` `2223e47b9556ee877fc60c2edb5ceccb789489ae845e5997869a05f794a53ff0`
+- Whole-file SHA-256 `crates/comparisons/src/complex_benchmark.rs` `00ea1b79c730fe142480b5938f22e505da500de289d0647d86c08f905b01c63c`
+- Whole-file SHA-256 `crates/comparisons/src/memory_operations.rs` `8e6d652dece3e234582b8653c470ed2dfd6322dfea8382d4019b9130529351cc`
+- Whole-file SHA-256 `crates/comparisons/src/operation_catalog.rs` `e809a6db1ef279c9f611634cbc6fafff264f2af4575bf53de893010a3ddc0e43`
+- Whole-file SHA-256 `crates/comparisons/src/rational_benchmark.rs` `47c65268edd434bf9b478b69432f23cbf34c7cae36a3ba940b030659bb63954e`
+- Whole-file SHA-256 `crates/comparisons/src/real_benchmark.rs` `08712343216abbb80688447a79cbc30a56b32dd6e631838f71ca65350ecddeeb`
+- Whole-file SHA-256 `crates/comparisons/tests/memory_report.rs` `f97fe2d9ed1bc8b03e905f962ac5d07829c6167673d791ae54beb855c3347257`

@@ -14,7 +14,7 @@ default = []
 curve = ["dep:hypercurve"]
 mesh = ["dep:hypermesh"]
 path = ["dep:hyperpath"]
-memory-profile = ["curve", "mesh", "path"]
+memory-profile = ["curve", "mesh", "path", "dep:perf-atlas"]
 
 [dependencies]
 hyperreal = { path = "../hyperreal", features = ["simple"] }
@@ -25,10 +25,12 @@ hypersolve = { path = "../hypersolve" }
 hypercurve = { path = "../hypercurve", optional = true }
 hypermesh = { path = "../hypermesh", optional = true }
 hyperpath = { path = "../hyperpath", optional = true }
+perf-atlas = { path = "../perf-atlas", features = ["benchmark-report"], optional = true }
 
 [dev-dependencies]
 criterion = "0.5"
 proptest = "1.7"
+tempfile = "3"
 
 [[bench]]
 name = "comparable"
@@ -52,6 +54,11 @@ required-features = ["path"]
 [[bin]]
 name = "memory-sweep"
 path = "src/bin/memory_sweep.rs"
+required-features = ["memory-profile"]
+
+[[test]]
+name = "memory_report"
+path = "tests/memory_report.rs"
 required-features = ["memory-profile"]
 
 [[test]]

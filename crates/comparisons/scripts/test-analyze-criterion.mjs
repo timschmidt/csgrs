@@ -404,4 +404,54 @@ test("memory reports reject corrupt counters before producing a summary", (t) =>
     operation_live_delta_bytes: "-7",
   });
   assert.equal(shrinking.largestStreaming[0].operationGrowth.exactBytes, -7);
+  // The derived growth columns can both be zero even when a reported
+  // peak is smaller than the live payload carried into or out of a phase.
+  for (const phase of ["fixture", "operation", "drop"]) {
+    const peak = phase + "_peak_live_bytes";
+    const changes = { [peak]: "0" };
+    if (phase === "operation") {
+      changes.operation_peak_growth_bytes = "0";
+      changes.operation_ephemeral_peak_bytes = "0";
+    }
+    assert.throws(() => run(changes), new RegExp(peak));
+  }
+  for (const [start, end] of [[12, 5], [5, 12]]) {
+    assert.throws(() => run({
+      fixture_live_bytes: String(start), operation_live_bytes: String(end),
+      operation_peak_live_bytes: "10", operation_live_delta_bytes: String(end - start),
+      operation_peak_growth_bytes: String(Math.max(0, 10 - start)),
+      operation_ephemeral_peak_bytes: "0",
+    }), /operation_peak_live_bytes/);
+  }
+});
+
+test("memory rows identify one catalog call or a complete generated traversal", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "csgrs-traversals-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const input = path.join(root, "rows.tsv");
+  const analyzer = fileURLToPath(new URL("./analyze-memory.mjs", import.meta.url));
+  const archive = new URL("../results/memory-sweep-2026-08-21.tsv", import.meta.url);
+  const [header, exact, hyper] = fs.readFileSync(archive, "utf8").split("\n");
+  function run(id, cases, native, rust, mode = "streaming") {
+    const rows = [exact, hyper].map((line, index) => {
+      const fields = line.split("\t");
+      fields.splice(1, 5, id, mode, cases, 2, 2 * cases);
+      fields[fields.length - 1] = index === 0 ? native : rust;
+      return fields.join("\t");
+    });
+    fs.writeFileSync(input, [header, ...rows].join("\n"));
+    return execFileSync(process.execPath, [analyzer, input], { stdio: "pipe" });
+  }
+  for (const [id, cases, native] of [
+    ["rational.add.checked", 1, 2],
+    ["line-point.checked", 8, 30],
+    ["triangle-point.checked", 7, 10],
+    ["triangle-pair.checked", 7, 30],
+  ]) {
+    run(id, cases, native, 2 * cases);
+    assert.throws(() => run(id, cases, native - 1, 2 * cases), /checksum/);
+    assert.throws(() => run(id, cases, native, 2 * cases + 1), /checksum/);
+  }
+  assert.throws(() => run("real.sqrt.checked", 2, 4, 4), /fixed operation/);
+  assert.throws(() => run("real.sqrt.checked", 1, 2, 2, "materialized"), /fixed operation/);
 });
