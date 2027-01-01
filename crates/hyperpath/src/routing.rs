@@ -12,7 +12,10 @@
 
 use std::cmp::Ordering;
 
-use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign, compare_reals};
+use hyperlimit::{
+    CircleLineRelation, Point2, PredicatePolicy, Sign, classify_circle_line2, classify_real_sign,
+    compare_reals, ordered_aabb2s_intersect_coordinates, point_in_ordered_aabb2_coordinates,
+};
 use hyperreal::Real;
 use hypersolve::{
     CandidateCertificationReport, Constraint, ConstraintKind, Expr, Problem, SymbolId, VariableId,
@@ -149,7 +152,8 @@ pub use lookahead::plan_jerk_feasible_lookahead_schedule;
 ///
 pub use lookahead::plan_lookahead_feed_schedule;
 use orthogonal_keepout::{
-    segment_intersects_orthogonal_keepout, validate_orthogonal_keepout_vertices,
+    segment_intersects_loop, segment_intersects_orthogonal_keepout,
+    validate_orthogonal_keepout_vertices,
 };
 
 /// Exact length-match solve model for one continuous extension parameter.
@@ -271,15 +275,10 @@ pub struct MeanderObstacle {
 
 /// Exact retained keepout shape used by meander placement.
 ///
-/// This is still a routing-scheduler object, not a full copper or stock
-/// boolean. Rectangular keepouts preserve the legacy [`MeanderObstacle`] model;
-/// circular keepouts add exact disc predicates for vias, drills, round pads,
-/// and machine exclusion zones without polygonal approximation. Orthogonal
-/// polygon keepouts retain notched route blockages by exact vertex loops and
-/// classify segment hits through rectilinear point-in-polygon and edge
-/// intersection predicates. Lee/Hightower style search may propose these
-/// candidates, but Yap's exact-computation boundary is preserved by rejecting
-/// undecidable comparisons before a route is committed.
+/// Each shape blocks the centerline, including boundary contact. A
+/// single proved hit settles blockage even if another incidence remains
+/// unresolved. Proving a clear path requires excluding every keepout.
+/// Account for copper width separately.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MeanderKeepout {
     /// Axis-aligned rectangular keepout.
@@ -815,11 +814,13 @@ pub fn nonuniform_detour_meander(
 }
 
 /// Choose the preferred side of each equal bump when clear of every closed
-/// rectangle, otherwise the opposite side. Both candidates are checked.
+/// rectangle. Use the opposite side only after proving the preferred
+/// side blocked. An unresolved backup does not prevent a preferred run.
 /// A zero extension checks the entire unchanged source, including a diagonal
 /// or point, and records no side choices. Contact blocks even at an endpoint.
-/// Reversed bounds fail before placement. Undecided comparisons return
-/// [`MeanderError::ObstacleDecisionUnknown`] under either policy.
+/// Reversed bounds fail before placement. A strict gap on either axis
+/// separates an axial leg. If neither clearance nor contact can be proved,
+/// return [`MeanderError::ObstacleDecisionUnknown`] under either policy.
 pub fn obstacle_aware_detour_meander(
     source: &LinePathSegment,
     extra_length: Real,
@@ -836,10 +837,12 @@ pub fn obstacle_aware_detour_meander(
     match classify_real_sign(&extra_length, policy).value() {
         Some(Sign::Negative) => return Err(MeanderError::NegativeExtraLength),
         Some(Sign::Zero) => {
-            for obstacle in &obstacles {
-                if segment_intersects_obstacle(source, obstacle, policy)? {
-                    return Err(MeanderError::ObstacleConflict);
-                }
+            if any_contact(
+                obstacles
+                    .iter()
+                    .map(|obstacle| segment_intersects_obstacle(source, obstacle, policy)),
+            )? {
+                return Err(MeanderError::ObstacleConflict);
             }
             let meander = MultiDetourMeander {
                 source: source.clone(),
@@ -881,20 +884,13 @@ pub fn obstacle_aware_detour_meander(
             .map_err(|_| MeanderError::UnsupportedDivision)?,
     };
 
-    let selected_sides = classify_meander_placement_slots_with_step(
-        source,
-        amplitude.clone(),
-        bump_count,
+    let candidates = equal_windows(source, &amplitude, bump_count, step_x, step_y, policy)?;
+    let selected_sides = select_meander_sides(
+        candidates,
         preferred_side,
-        obstacles.clone(),
-        step_x,
-        step_y,
+        &rectangular_keepouts(&obstacles),
         policy,
-    )?
-    .slots
-    .into_iter()
-    .map(|slot| slot.selected_side.ok_or(MeanderError::ObstacleConflict))
-    .collect::<Result<Vec<_>, _>>()?;
+    )?;
 
     let meander =
         build_multi_detour_meander_with_side(source, extra_length, bump_count, policy, |index| {
@@ -908,14 +904,19 @@ pub fn obstacle_aware_detour_meander(
 }
 
 /// Place equal rectangular bumps around closed rectangles, discs and simple
-/// orthogonal polygons. For positive extra length, classify both sides of
-/// every axial window and prefer the requested clear side. Zero extension
+/// orthogonal polygons. For positive extra length, keep a proved-clear
+/// preferred side even if its alternative is undecided. Changing sides
+/// requires proof of blockage and clearance of the fallback. Zero extension
 /// checks the original segment once, including a diagonal or point, and
 /// retains it with no side choices only when clear. Tangency counts as contact.
 ///
 /// All keepouts are validated first. A blocked route returns
-/// [`MeanderError::ObstacleConflict`]. An unresolved incidence returns
-/// [`MeanderError::ObstacleDecisionUnknown`] under either policy.
+/// [`MeanderError::ObstacleConflict`]. One hit on any leg blocks that
+/// side. A window with both sides blocked rules out the route even
+/// when another window is undecided. Otherwise return
+/// [`MeanderError::ObstacleDecisionUnknown`] for a missing required proof.
+/// Use [`classify_meander_placement_slots_with_keepouts`] to require
+/// both verdicts for every window.
 /// This tests centerlines only. Copper width and board spacing need separate checks.
 pub fn keepout_aware_detour_meander(
     source: &LinePathSegment,
@@ -976,20 +977,8 @@ pub fn keepout_aware_detour_meander(
             .map_err(|_| MeanderError::UnsupportedDivision)?,
     };
 
-    let selected_sides = classify_meander_placement_slots_with_keepout_step(
-        source,
-        amplitude,
-        bump_count,
-        preferred_side,
-        keepouts.clone(),
-        step_x,
-        step_y,
-        policy,
-    )?
-    .slots
-    .into_iter()
-    .map(|slot| slot.selected_side.ok_or(MeanderError::ObstacleConflict))
-    .collect::<Result<Vec<_>, _>>()?;
+    let candidates = equal_windows(source, &amplitude, bump_count, step_x, step_y, policy)?;
+    let selected_sides = select_meander_sides(candidates, preferred_side, &keepouts, policy)?;
 
     let meander =
         build_multi_detour_meander_with_side(source, extra_length, bump_count, policy, |index| {
@@ -1004,10 +993,10 @@ pub fn keepout_aware_detour_meander(
 
 /// Classify equal meander placement windows against retained obstacles.
 ///
-/// The function does not emit route geometry. It only splits the source into
-/// exact equal windows and classifies both candidate sides for each window,
-/// making obstacle-aware placement auditable before a meander topology is
-/// committed.
+/// Split the axial source into a positive number of equal windows.
+/// The common amplitude must be nonnegative. A report requires both
+/// side decisions even when the preferred side is clear. A window
+/// with two blocked sides retains both hits and no selected side.
 pub fn classify_meander_placement_slots(
     source: &LinePathSegment,
     amplitude: Real,
@@ -1045,16 +1034,14 @@ pub fn classify_meander_placement_slots(
         Axis::Y => ((source.end().y.clone() - source.start().y.clone()) / bump_divisor)
             .map_err(|_| MeanderError::UnsupportedDivision)?,
     };
-    classify_meander_placement_slots_with_step(
-        source,
+    let candidates = equal_windows(source, &amplitude, bump_count, step_x, step_y, policy)?;
+    let slots = classify_meander_candidates(&candidates, preferred_side, &obstacles, policy)?;
+    Ok(MeanderPlacementReport {
+        source: source.clone(),
         amplitude,
-        bump_count,
-        preferred_side,
         obstacles,
-        step_x,
-        step_y,
-        policy,
-    )
+        slots,
+    })
 }
 
 /// Classify arbitrary exact meander placement candidates against keepouts.
@@ -1086,7 +1073,8 @@ pub fn classify_meander_candidate_slots(
 /// Test closed rectangles by axial bounds, discs by squared distance and
 /// simple rectilinear loops by containment and edge incidence. At zero
 /// amplitude both choices cover the base. A blocked pair produces a slot
-/// with no selected side. Invalid or undecided inputs fail the query.
+/// with no selected side. An undecided side prevents the complete report
+/// even if the preferred side is clear.
 pub fn classify_meander_placement_slots_with_keepouts(
     source: &LinePathSegment,
     amplitude: Real,
@@ -1124,16 +1112,15 @@ pub fn classify_meander_placement_slots_with_keepouts(
         Axis::Y => ((source.end().y.clone() - source.start().y.clone()) / bump_divisor)
             .map_err(|_| MeanderError::UnsupportedDivision)?,
     };
-    classify_meander_placement_slots_with_keepout_step(
-        source,
+    let candidates = equal_windows(source, &amplitude, bump_count, step_x, step_y, policy)?;
+    let slots =
+        classify_meander_candidates_with_keepouts(&candidates, preferred_side, &keepouts, policy)?;
+    Ok(MeanderKeepoutPlacementReport {
+        source: source.clone(),
         amplitude,
-        bump_count,
-        preferred_side,
         keepouts,
-        step_x,
-        step_y,
-        policy,
-    )
+        slots,
+    })
 }
 
 /// Classify arbitrary exact meander placement candidates against keepouts.
@@ -1495,19 +1482,16 @@ fn opposite_side(side: OffsetSide) -> OffsetSide {
     }
 }
 
-/// Split a validated axial source by the supplied step and classify each
-/// window against closed rectangular bounds. Keep input order and obstacles.
-#[allow(clippy::too_many_arguments)]
-fn classify_meander_placement_slots_with_step(
+/// Generate all equal windows in traversal order before testing sides.
+/// Derive every split from the original start to avoid cumulative drift.
+fn equal_windows(
     source: &LinePathSegment,
-    amplitude: Real,
+    amplitude: &Real,
     bump_count: u64,
-    preferred_side: OffsetSide,
-    obstacles: Vec<MeanderObstacle>,
     step_x: Real,
     step_y: Real,
     policy: PredicatePolicy,
-) -> Result<MeanderPlacementReport, MeanderError> {
+) -> Result<Vec<MeanderPlacementCandidate>, MeanderError> {
     let mut candidates = meander_buffer(bump_count, 1)?;
     for index in 0..bump_count {
         let start = meander_split_point(source.start(), &step_x, &step_y, index)?;
@@ -1518,46 +1502,35 @@ fn classify_meander_placement_slots_with_step(
             amplitude: amplitude.clone(),
         });
     }
-    let slots = classify_meander_candidates(&candidates, preferred_side, &obstacles, policy)?;
-    Ok(MeanderPlacementReport {
-        source: source.clone(),
-        amplitude,
-        obstacles,
-        slots,
-    })
+    Ok(candidates)
 }
 
-/// Construct equal windows from the original start and a signed axial step.
-/// Each retains the same amplitude and uses the full validated keepout set.
-#[allow(clippy::too_many_arguments)]
-fn classify_meander_placement_slots_with_keepout_step(
-    source: &LinePathSegment,
-    amplitude: Real,
-    bump_count: u64,
+/// Keep only the decisions needed for emission. A complete obstruction
+/// anywhere disproves feasibility. Never publish a partial list of sides.
+fn select_meander_sides(
+    candidates: Vec<MeanderPlacementCandidate>,
     preferred_side: OffsetSide,
-    keepouts: Vec<MeanderKeepout>,
-    step_x: Real,
-    step_y: Real,
+    keepouts: &[MeanderKeepout],
     policy: PredicatePolicy,
-) -> Result<MeanderKeepoutPlacementReport, MeanderError> {
-    let mut candidates = meander_buffer(bump_count, 1)?;
-    for index in 0..bump_count {
-        let start = meander_split_point(source.start(), &step_x, &step_y, index)?;
-        let end = meander_split_point(source.start(), &step_x, &step_y, index + 1)?;
-        let base = line_segment_with_policy(start, end, policy)?;
-        candidates.push(MeanderPlacementCandidate {
-            base,
-            amplitude: amplitude.clone(),
-        });
+) -> Result<Vec<OffsetSide>, MeanderError> {
+    let mut sides = meander_buffer(candidates.len(), 1)?;
+    let mut pending = false;
+    for candidate in candidates {
+        match decide_bump(&candidate, preferred_side, keepouts, policy) {
+            Ok(decision) => sides.push(
+                decision
+                    .selected_side
+                    .ok_or(MeanderError::ObstacleConflict)?,
+            ),
+            Err(MeanderError::ObstacleDecisionUnknown) => pending = true,
+            Err(error) => return Err(error),
+        }
     }
-    let slots =
-        classify_meander_candidates_with_keepouts(&candidates, preferred_side, &keepouts, policy)?;
-    Ok(MeanderKeepoutPlacementReport {
-        source: source.clone(),
-        amplitude,
-        keepouts,
-        slots,
-    })
+    if pending {
+        Err(MeanderError::ObstacleDecisionUnknown)
+    } else {
+        Ok(sides)
+    }
 }
 
 /// Wrap rectangular obstacles in the shared shape vocabulary for the two-sided test.
@@ -1571,9 +1544,74 @@ fn classify_meander_candidates(
     classify_meander_candidates_with_keepouts(candidates, preferred_side, &keepouts, policy)
 }
 
-/// Require nonnegative amplitudes and axial bases. Evaluate both sides in
-/// preference order even when the first is clear. A blocked pair records
-/// no choice. Unknown predicates abort the report before publication.
+/// A proved choice or a proved conflict. Only an unused alternative
+/// can lack an incidence verdict.
+struct BumpDecision {
+    /// Whether a keepout hits the preferred excursion.
+    preferred_blocked: bool,
+    /// Absent only if the preferred excursion is clear and this test was inconclusive.
+    opposite_blocked: Option<bool>,
+    /// None exactly when both excursions meet closed keepouts.
+    selected_side: Option<OffsetSide>,
+}
+
+/// Require an axial base and nonnegative amplitude. Test both sides in
+/// preference order. An unresolved preferred side cannot authorize a switch.
+fn decide_bump(
+    candidate: &MeanderPlacementCandidate,
+    preferred_side: OffsetSide,
+    keepouts: &[MeanderKeepout],
+    policy: PredicatePolicy,
+) -> Result<BumpDecision, MeanderError> {
+    match classify_real_sign(&candidate.amplitude, policy).value() {
+        Some(Sign::Negative) => return Err(MeanderError::NegativeAmplitude),
+        Some(Sign::Zero | Sign::Positive) => {}
+        None => return Err(MeanderError::PredicateUnresolved),
+    }
+    candidate
+        .base
+        .axis_length(policy)
+        .ok_or(MeanderError::UnsupportedSourceGeometry)?;
+    candidate
+        .base
+        .facts()
+        .axis_aligned
+        .ok_or(MeanderError::UnsupportedSourceGeometry)?;
+    let preferred_blocked = candidate_bump_blocked(
+        &candidate.base,
+        &candidate.amplitude,
+        preferred_side,
+        keepouts,
+        policy,
+    )?;
+    let opposite = opposite_side(preferred_side);
+    let opposite_blocked = match candidate_bump_blocked(
+        &candidate.base,
+        &candidate.amplitude,
+        opposite,
+        keepouts,
+        policy,
+    ) {
+        Ok(hit) => Some(hit),
+        Err(MeanderError::ObstacleDecisionUnknown) if !preferred_blocked => None,
+        Err(error) => return Err(error),
+    };
+    let selected_side = if !preferred_blocked {
+        Some(preferred_side)
+    } else if opposite_blocked == Some(false) {
+        Some(opposite)
+    } else {
+        None
+    };
+    Ok(BumpDecision {
+        preferred_blocked,
+        opposite_blocked,
+        selected_side,
+    })
+}
+
+/// A placement report promises both verdicts per candidate, including
+/// the unused side. Never infer that a missing comparison was a miss.
 fn classify_meander_candidates_with_keepouts(
     candidates: &[MeanderPlacementCandidate],
     preferred_side: OffsetSide,
@@ -1583,58 +1621,26 @@ fn classify_meander_candidates_with_keepouts(
     let mut slots = meander_buffer(candidates.len(), 1)?;
     let opposite = opposite_side(preferred_side);
     for (index, candidate) in candidates.iter().enumerate() {
-        match classify_real_sign(&candidate.amplitude, policy).value() {
-            Some(Sign::Negative) => return Err(MeanderError::NegativeAmplitude),
-            Some(Sign::Zero | Sign::Positive) => {}
-            None => return Err(MeanderError::PredicateUnresolved),
-        }
-        candidate
-            .base
-            .axis_length(policy)
-            .ok_or(MeanderError::UnsupportedSourceGeometry)?;
-        candidate
-            .base
-            .facts()
-            .axis_aligned
-            .ok_or(MeanderError::UnsupportedSourceGeometry)?;
-        let preferred_blocked = candidate_bump_blocked(
-            &candidate.base,
-            &candidate.amplitude,
-            preferred_side,
-            keepouts,
-            policy,
-        )?;
-        let opposite_blocked = candidate_bump_blocked(
-            &candidate.base,
-            &candidate.amplitude,
-            opposite,
-            keepouts,
-            policy,
-        )?;
-        let selected_side = if !preferred_blocked {
-            Some(preferred_side)
-        } else if !opposite_blocked {
-            Some(opposite)
-        } else {
-            None
-        };
+        let decision = decide_bump(candidate, preferred_side, keepouts, policy)?;
         let index = u64::try_from(index).map_err(|_| MeanderError::BumpCountTooLarge)?;
         slots.push(MeanderPlacementSlot {
             index,
             base: candidate.base.clone(),
             amplitude: candidate.amplitude.clone(),
             preferred_side,
-            preferred_blocked,
+            preferred_blocked: decision.preferred_blocked,
             opposite_side: opposite,
-            opposite_blocked,
-            selected_side,
+            opposite_blocked: decision
+                .opposite_blocked
+                .ok_or(MeanderError::ObstacleDecisionUnknown)?,
+            selected_side: decision.selected_side,
         });
     }
     Ok(slots)
 }
 
 /// Check the outgoing connector, parallel leg and returning connector in
-/// traversal order. Stop querying keepouts on the first contact or error.
+/// traversal order. A later leg can settle a pending contact on this side.
 fn candidate_bump_blocked(
     base: &LinePathSegment,
     amplitude: &Real,
@@ -1650,15 +1656,28 @@ fn candidate_bump_blocked(
         offset_segment.clone(),
         line_segment_with_policy(offset_segment.end().clone(), base.end().clone(), policy)?,
     ];
-    candidate_segments
-        .iter()
-        .try_fold(false, |blocked, segment| {
-            if blocked {
-                Ok(true)
-            } else {
-                segment_intersects_any_keepout(segment, keepouts, policy)
-            }
-        })
+    any_contact(
+        candidate_segments
+            .iter()
+            .map(|segment| segment_intersects_any_keepout(segment, keepouts, policy)),
+    )
+}
+
+/// A single certified contact blocks the whole union. Defer only an
+/// unresolved incidence. An empty scan or all proved misses is clear.
+fn any_contact(
+    tests: impl IntoIterator<Item = Result<bool, MeanderError>>,
+) -> Result<bool, MeanderError> {
+    let mut result = Ok(false);
+    for test in tests {
+        match test {
+            Ok(true) => return Ok(true),
+            Ok(false) => (),
+            Err(MeanderError::ObstacleDecisionUnknown) => result = test,
+            Err(_) => return test,
+        }
+    }
+    result
 }
 
 /// Copy each rectangle into a closed keepout without changing input order.
@@ -1670,23 +1689,52 @@ fn rectangular_keepouts(obstacles: &[MeanderObstacle]) -> Vec<MeanderKeepout> {
         .collect()
 }
 
+/// A proved domain violation rejects the set. Otherwise keep the first
+/// missing input proof. Incidence is meaningful only after complete admission.
+fn validate_all_obstacles(
+    checks: impl Iterator<Item = Result<(), MeanderError>>,
+) -> Result<(), MeanderError> {
+    let mut pending = None;
+    for result in checks {
+        match result {
+            Err(
+                error @ (MeanderError::ObstacleDecisionUnknown | MeanderError::PredicateUnresolved),
+            ) => {
+                pending.get_or_insert(error);
+            }
+            other => other?,
+        }
+    }
+    pending.map_or(Ok(()), Err)
+}
+
 /// Decide both coordinate orders. A proved reversal makes the rectangle
 /// invalid even if the other order is unknown. Equal bounds are permitted.
+fn validate_rectangle(
+    obstacle: &MeanderObstacle,
+    policy: PredicatePolicy,
+) -> Result<(), MeanderError> {
+    let ordered_x = compare_reals(&obstacle.min.x, &obstacle.max.x, policy).value();
+    let ordered_y = compare_reals(&obstacle.min.y, &obstacle.max.y, policy).value();
+    if ordered_x == Some(Ordering::Greater) || ordered_y == Some(Ordering::Greater) {
+        return Err(MeanderError::InvalidObstacleBounds);
+    }
+    if ordered_x.is_none() || ordered_y.is_none() {
+        return Err(MeanderError::ObstacleDecisionUnknown);
+    }
+    Ok(())
+}
+
+/// Admit closed rectangles before any placement or side selection.
 fn validate_obstacles(
     obstacles: &[MeanderObstacle],
     policy: PredicatePolicy,
 ) -> Result<(), MeanderError> {
-    for obstacle in obstacles {
-        let ordered_x = compare_reals(&obstacle.min.x, &obstacle.max.x, policy).value();
-        let ordered_y = compare_reals(&obstacle.min.y, &obstacle.max.y, policy).value();
-        if ordered_x == Some(Ordering::Greater) || ordered_y == Some(Ordering::Greater) {
-            return Err(MeanderError::InvalidObstacleBounds);
-        }
-        if ordered_x.is_none() || ordered_y.is_none() {
-            return Err(MeanderError::ObstacleDecisionUnknown);
-        }
-    }
-    Ok(())
+    validate_all_obstacles(
+        obstacles
+            .iter()
+            .map(|obstacle| validate_rectangle(obstacle, policy)),
+    )
 }
 
 /// Validate every shape before placement. A zero-radius disc is a point.
@@ -1696,39 +1744,31 @@ pub(crate) fn validate_meander_keepouts(
     keepouts: &[MeanderKeepout],
     policy: PredicatePolicy,
 ) -> Result<(), MeanderError> {
-    for keepout in keepouts {
-        match keepout {
-            MeanderKeepout::Rectangular(obstacle) => {
-                validate_obstacles(std::slice::from_ref(obstacle), policy)?;
-            }
-            MeanderKeepout::Circular { radius, .. } => {
-                match classify_real_sign(radius, policy).value() {
-                    Some(Sign::Negative) => return Err(MeanderError::NegativeObstacleRadius),
-                    Some(Sign::Zero | Sign::Positive) => {}
-                    None => return Err(MeanderError::PredicateUnresolved),
-                }
-            }
-            MeanderKeepout::OrthogonalPolygon { vertices } => {
-                validate_orthogonal_keepout_vertices(vertices, policy)?;
-            }
+    validate_all_obstacles(keepouts.iter().map(|keepout| match keepout {
+        MeanderKeepout::Rectangular(obstacle) => validate_rectangle(obstacle, policy),
+        MeanderKeepout::Circular { radius, .. } => match classify_real_sign(radius, policy).value()
+        {
+            Some(Sign::Negative) => Err(MeanderError::NegativeObstacleRadius),
+            Some(Sign::Zero | Sign::Positive) => Ok(()),
+            None => Err(MeanderError::PredicateUnresolved),
+        },
+        MeanderKeepout::OrthogonalPolygon { vertices } => {
+            validate_orthogonal_keepout_vertices(vertices, policy)
         }
-    }
-    Ok(())
+    }))
 }
 
-/// Scan admitted keepouts in order until contact or an undecided test. An empty list is clear.
+/// Scan admitted keepouts in order until a proved contact or the end of the list.
 fn segment_intersects_any_keepout(
     segment: &LinePathSegment,
     keepouts: &[MeanderKeepout],
     policy: PredicatePolicy,
 ) -> Result<bool, MeanderError> {
-    keepouts.iter().try_fold(false, |blocked, keepout| {
-        if blocked {
-            Ok(true)
-        } else {
-            segment_intersects_keepout(segment, keepout, policy)
-        }
-    })
+    any_contact(
+        keepouts
+            .iter()
+            .map(|keepout| segment_intersects_keepout(segment, keepout, policy)),
+    )
 }
 
 /// Dispatch closed centerline incidence to the predicate for the retained shape.
@@ -1752,7 +1792,9 @@ fn segment_intersects_keepout(
 
 /// Use strict separation of bounds for axial legs, including points. A
 /// diagonal can miss a rectangle within its bounds, so test the actual
-/// squared distance to the closed rectangle in that case.
+/// squared distance to the closed rectangle in that case. When the
+/// distance cannot be decided, use box separation, containment and
+/// direct segment incidence without ranking the disjoint edges.
 fn segment_intersects_obstacle(
     segment: &LinePathSegment,
     obstacle: &MeanderObstacle,
@@ -1765,26 +1807,68 @@ fn segment_intersects_obstacle(
             obstacle.min.y.clone(),
             obstacle.max.y.clone(),
         );
-        let distance = crate::pcb::segment_rect_distance_squared(segment, bounds, policy)
-            .ok_or(MeanderError::ObstacleDecisionUnknown)?;
-        return compare_reals(&distance, &Real::zero(), policy)
-            .value()
-            .map(|order| order == Ordering::Equal)
-            .ok_or(MeanderError::ObstacleDecisionUnknown);
+        if let Some(order) = crate::pcb::segment_rect_distance_squared(segment, bounds, policy)
+            .and_then(|d| compare_reals(&d, &Real::zero(), policy).value())
+        {
+            return Ok(order == Ordering::Equal);
+        }
+        // The closest edge may be unknown when intersection is decidable.
+        let min = &obstacle.min;
+        let max = &obstacle.max;
+        let overlap = ordered_aabb2s_intersect_coordinates(
+            [&segment.bounds_min().x, &segment.bounds_min().y],
+            [&segment.bounds_max().x, &segment.bounds_max().y],
+            [&min.x, &min.y],
+            [&max.x, &max.y],
+            policy,
+        )
+        .value();
+        if overlap == Some(false) {
+            return Ok(false);
+        }
+        let vertices = [
+            min.clone(),
+            Point2::new(max.x.clone(), min.y.clone()),
+            max.clone(),
+            Point2::new(min.x.clone(), max.y.clone()),
+        ];
+        return segment_intersects_loop(
+            segment,
+            &vertices,
+            |p| {
+                point_in_ordered_aabb2_coordinates(
+                    [&min.x, &min.y],
+                    [&max.x, &max.y],
+                    [&p.x, &p.y],
+                    policy,
+                )
+                .value()
+            },
+            policy,
+        );
     }
-    let separated_left = strict_less_with_policy(&segment.bounds_max().x, &obstacle.min.x, policy)?;
-    let separated_right =
-        strict_less_with_policy(&obstacle.max.x, &segment.bounds_min().x, policy)?;
-    let separated_below =
-        strict_less_with_policy(&segment.bounds_max().y, &obstacle.min.y, policy)?;
-    let separated_above =
-        strict_less_with_policy(&obstacle.max.y, &segment.bounds_min().y, policy)?;
-    Ok(!(separated_left || separated_right || separated_below || separated_above))
+    // Preserve all four existing comparisons in axis order. An axial
+    // segment fills its bounds, so the four inequalities are sufficient.
+    let gaps = [
+        compare_reals(&segment.bounds_max().x, &obstacle.min.x, policy).value(),
+        compare_reals(&obstacle.max.x, &segment.bounds_min().x, policy).value(),
+        compare_reals(&segment.bounds_max().y, &obstacle.min.y, policy).value(),
+        compare_reals(&obstacle.max.y, &segment.bounds_min().y, policy).value(),
+    ];
+    if gaps.contains(&Some(Ordering::Less)) {
+        Ok(false)
+    } else if gaps.contains(&None) {
+        Err(MeanderError::ObstacleDecisionUnknown)
+    } else {
+        Ok(true)
+    }
 }
 
 /// Compare squared distance with squared radius, counting tangency.
-/// Clamp each component for an axial leg and project onto the finite
-/// segment for a diagonal. An undecided projection cannot clear a route.
+/// If the closest point or its comparison is unresolved, either endpoint
+/// can establish contact. For a point segment either endpoint settles
+/// the complete distance test. A strict gap to the supporting line excludes
+/// the whole segment. A secant or tangent line alone cannot prove a hit.
 fn segment_intersects_circular_keepout(
     segment: &LinePathSegment,
     center: &Point2,
@@ -1793,60 +1877,69 @@ fn segment_intersects_circular_keepout(
 ) -> Result<bool, MeanderError> {
     let distance_squared = if segment.facts().axis_aligned.is_none() {
         crate::pcb_shared::point_segment_distance_squared(center, segment, policy)
-            .ok_or(MeanderError::ObstacleDecisionUnknown)?
     } else {
-        let dx = distance_to_interval(
+        distance_to_interval(
             &center.x,
             &segment.bounds_min().x,
             &segment.bounds_max().x,
             policy,
-        )?;
-        let dy = distance_to_interval(
-            &center.y,
-            &segment.bounds_min().y,
-            &segment.bounds_max().y,
-            policy,
-        )?;
-        dx.clone() * dx + dy.clone() * dy
+        )
+        .and_then(|dx| {
+            let dy = distance_to_interval(
+                &center.y,
+                &segment.bounds_min().y,
+                &segment.bounds_max().y,
+                policy,
+            )?;
+            Some(dx.clone() * dx + dy.clone() * dy)
+        })
     };
     let radius_squared = radius.clone() * radius.clone();
-    match compare_reals(&distance_squared, &radius_squared, policy).value() {
-        Some(Ordering::Less | Ordering::Equal) => Ok(true),
-        Some(Ordering::Greater) => Ok(false),
-        None => Err(MeanderError::ObstacleDecisionUnknown),
+    if let Some(order) =
+        distance_squared.and_then(|d| compare_reals(&d, &radius_squared, policy).value())
+    {
+        return Ok(order != Ordering::Greater);
     }
+    for endpoint in [segment.start(), segment.end()] {
+        let d = crate::pcb::squared_distance_points(center, endpoint);
+        match compare_reals(&d, &radius_squared, policy).value() {
+            Some(Ordering::Less | Ordering::Equal) => return Ok(true),
+            Some(Ordering::Greater) if segment.facts().endpoint_order == [Ordering::Equal; 2] => {
+                return Ok(false);
+            }
+            _ => {}
+        }
+    }
+    let relation = classify_circle_line2(
+        center,
+        &radius_squared,
+        segment.start(),
+        segment.end(),
+        policy,
+    )
+    .map_err(|_| MeanderError::ObstacleDecisionUnknown)?
+    .value();
+    if relation == Some(CircleLineRelation::Disjoint) {
+        return Ok(false);
+    }
+    Err(MeanderError::ObstacleDecisionUnknown)
 }
 
-/// Measure distance to a closed ordered interval. Interior and boundary points contribute zero.
+/// Measure distance to a closed ordered interval. Interior and boundary
+/// points contribute zero. Return None if a clamp order is unresolved.
 fn distance_to_interval(
     coordinate: &Real,
     min: &Real,
     max: &Real,
     policy: PredicatePolicy,
-) -> Result<Real, MeanderError> {
-    match compare_reals(coordinate, min, policy).value() {
-        Some(Ordering::Less) => return Ok(min.clone() - coordinate.clone()),
-        Some(Ordering::Equal | Ordering::Greater) => {}
-        None => return Err(MeanderError::ObstacleDecisionUnknown),
+) -> Option<Real> {
+    if compare_reals(coordinate, min, policy).value()? == Ordering::Less {
+        return Some(min.clone() - coordinate.clone());
     }
-    match compare_reals(max, coordinate, policy).value() {
-        Some(Ordering::Less) => Ok(coordinate.clone() - max.clone()),
-        Some(Ordering::Equal | Ordering::Greater) => Ok(Real::zero()),
-        None => Err(MeanderError::ObstacleDecisionUnknown),
+    if compare_reals(max, coordinate, policy).value()? == Ordering::Less {
+        return Some(coordinate.clone() - max.clone());
     }
-}
-
-/// Require a proved strict gap. Equality gives contact and undecided order propagates.
-fn strict_less_with_policy(
-    left: &Real,
-    right: &Real,
-    policy: PredicatePolicy,
-) -> Result<bool, MeanderError> {
-    match hyperlimit::compare_reals(left, right, policy).value() {
-        Some(std::cmp::Ordering::Less) => Ok(true),
-        Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) => Ok(false),
-        None => Err(MeanderError::ObstacleDecisionUnknown),
-    }
+    Some(Real::zero())
 }
 
 /// Sum the stored legs without evaluating continuity. Fail on the first unavailable axial length.

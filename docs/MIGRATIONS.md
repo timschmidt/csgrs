@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Meander contact and side selection (2026-12-31)
+
+`obstacle_aware_detour_meander` and `keepout_aware_detour_meander`
+can now return a route when the preferred side is proved clear and
+the opposite side has unresolved incidence. Use the placement
+classifiers when you need both decisions. They still require both
+sides of every window to be decided.
+
+The first undecided comparison no longer determines the outcome. A
+proved invalid shape rejects the input even after an unresolved shape
+check. Once inputs are valid, a single contact blocks a side. A window
+with both sides blocked gives `MeanderError::ObstacleConflict` even
+when another window is undecided. If a required contact decision
+remains open, handle `MeanderError::ObstacleDecisionUnknown`. The
+router never switches to the opposite side without proving the
+preferred side blocked and its replacement clear.
+
 ## Specctra rule diagnostics (2026-12-31)
 
 For fixed-grid import and text parsing, match

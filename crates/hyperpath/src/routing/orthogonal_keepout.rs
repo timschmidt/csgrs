@@ -40,25 +40,42 @@ pub(super) fn validate_orthogonal_keepout_vertices(
         })
 }
 
-/// Test a closed segment against an admitted loop, including a point
-/// segment or a diagonal retained at zero extension. Endpoint containment
-/// covers a segment wholly inside. Two exterior endpoints still require
-/// edge tests for crossings, vertex contacts and overlaps. Stop at the
-/// first hit or undecided predicate.
+/// Test a closed segment against an admitted rectilinear polygon in
+/// either winding. A contained endpoint or any edge contact blocks.
 pub(super) fn segment_intersects_orthogonal_keepout(
     segment: &LinePathSegment,
     vertices: &[Point2],
     policy: PredicatePolicy,
 ) -> Result<bool, MeanderError> {
-    let contains = |point| {
-        point_inside_orthogonal_polygon(point, vertices, policy)
-            .ok_or(MeanderError::ObstacleDecisionUnknown)
-    };
-    if contains(segment.start())? || contains(segment.end())? {
-        return Ok(true);
+    segment_intersects_loop(
+        segment,
+        vertices,
+        |point| point_inside_orthogonal_polygon(point, vertices, policy),
+        policy,
+    )
+}
+
+/// Test an admitted loop or closed rectangle, including a collapsed
+/// rectangle. One exterior endpoint and disjointness from every boundary
+/// edge suffice for separation by continuity. Without an exterior witness
+/// a disjoint segment could still lie wholly inside.
+pub(super) fn segment_intersects_loop(
+    segment: &LinePathSegment,
+    vertices: &[Point2],
+    contains: impl Fn(&Point2) -> Option<bool>,
+    policy: PredicatePolicy,
+) -> Result<bool, MeanderError> {
+    let mut outside = false;
+    for endpoint in [segment.start(), segment.end()] {
+        match contains(endpoint) {
+            Some(true) => return Ok(true),
+            Some(false) => outside = true,
+            None => (),
+        }
     }
-    for edge in polygon_edges(vertices, policy).ok_or(MeanderError::ObstacleDecisionUnknown)? {
-        let relation = classify_segment_intersection_with_facts(
+    let edges = polygon_edges(vertices, policy).ok_or(MeanderError::ObstacleDecisionUnknown)?;
+    let hit = super::any_contact(edges.iter().map(|edge| {
+        classify_segment_intersection_with_facts(
             segment.start(),
             segment.end(),
             edge.start(),
@@ -68,10 +85,12 @@ pub(super) fn segment_intersects_orthogonal_keepout(
             policy,
         )
         .value()
-        .ok_or(MeanderError::ObstacleDecisionUnknown)?;
-        if !matches!(relation, SegmentIntersection::Disjoint) {
-            return Ok(true);
-        }
+        .map(|relation| relation != SegmentIntersection::Disjoint)
+        .ok_or(MeanderError::ObstacleDecisionUnknown)
+    }))?;
+    if hit || outside {
+        Ok(hit)
+    } else {
+        Err(MeanderError::ObstacleDecisionUnknown)
     }
-    Ok(false)
 }

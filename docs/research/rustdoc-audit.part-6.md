@@ -23424,3 +23424,86 @@ digest `7a37da4fb6363983c919b754e17b25d51b42631cdb9de64fc7de9935d054d752`).
 - Whole-file SHA-256 `crates/hyperpath/tests/support/routing_feed.rs` `c3d7554ea3233362c771abfd85881fddbab01c3f3256432ece50c5cf69240330`
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/routing_keepout.rs` `147467043b69f13febf0d1d1ca10d682ae8cda13918639acc03b507be5a9356d`
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/routing_feed.rs` `6d0dec75ac02912a7cfde6191c5787ca33f483612374ecdee42ccf714a6fafa3`
+
+## Meander contact and side selection (31 December 2026)
+
+Reviewed Hyperpath routing, orthogonal keepouts, offset construction,
+solve helpers, the associated regression and dispatch tests, the CAM
+benchmark and the schedule example against
+`4416255025a8c289180d05406c6d1ba1ad5be5ef`. Rechecked the shared
+point distance in the previously reviewed PCB module. Hyperlimit owns
+certified comparisons and incidence. Hyperpath owns closed keepout
+admission, placement choices, storage errors and the resulting route
+(P4, P6, P8–P11, P30, P35–P37).
+
+The parent passed 40 selected tests but failed all eleven new cases.
+An unknown comparison hid decisive evidence on another axis, endpoint,
+edge, leg, obstacle or window. A missing verdict on an unused alternative
+also prevented a proved route. The [routing change](../MIGRATIONS.md#meander-contact-and-side-selection-2026-12-31)
+applies to centerlines, including a point or diagonal checked without
+extension. The router still requires an axial source to insert bumps.
+
+- Validate the shapes before using any hit. A proved invalid input
+  takes precedence over pending validation. For admitted shapes one
+  contact blocks an excursion. Separation requires excluding every
+  keepout on every leg. A strict gap on either axis suffices for axial
+  rectangles. For a closed polygon one exterior endpoint and no
+  boundary crossing or touch prove separation by continuity.
+- If a disc projection is undecided, an endpoint in the disc proves
+  contact. For a stationary segment that endpoint gives the entire
+  distance. A strict gap from the supporting line proves separation.
+  A line intersection alone cannot establish segment contact.
+- Switch sides only after proving the preferred side blocked and the
+  opposite clear. A window with both sides blocked rules out the
+  whole route. Placement reports still require both verdicts. Route
+  construction retains the chosen sides without copying the keepout
+  list for a slot report. Refusing storage for 17 sides returned the
+  requested size and retry succeeded. This tests one allocation site.
+- The original dispatch test still observes 715 predicates and 674
+  sign or zero queries without approximation. Isolated mixed rational
+  placements and a zero-extension diagonal matched every parent
+  dispatch row under both policies, including 675 exact comparisons.
+  Unknown cases can require more work.
+
+An independent integer caller tested a square, disc and concave L at
+63 positions in both traversal directions with either side preferred.
+Per policy, all 756 inputs matched the slot and route expectations.
+Of 492 complete walks, 236 switched sides at least once. Checked
+vertices, retained keepouts and replay at length 14. The remaining
+264 returned conflict. Three complete debug runs took 2.85–2.97 s
+with 5,284–5,296 KiB peak RSS on this host. No speed comparison.
+
+Passed 773 all-feature Hyperpath tests including doctests, 74 selected
+default tests, 60 each on Rust 1.95 and WASI, ten Hypercircuit layout
+and 42 HyperDRC tests. Passed formatting, all-target Hyperpath Clippy,
+private docs, the README test, basic and schedule examples, 196 benchmark
+smoke cases and seven fuzz drivers with Clippy and 260 fixed inputs each.
+Full workflows were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived observations. No new upstream run or finding.
+
+Nightly checked 1,382 private and 602 public Hyperpath pages, 1,297
+fields and 1,269 private and 1,095 public derived methods. Checked
+expanded docs for 24 unit, 18 interchange, 449 primitive, 29 spacing,
+three routing replay, eleven meander, 16 offset and one dispatch test,
+the path benchmark, the schedule example and 22 fuzz targets.
+The raw hidden unit pages still lack direct prose for 67 local Eq checks.
+Verified the separate notes. Of 106,918 parsed declarations, 104,911
+had literal docs, 2,004 resolved to inner modules and three to included
+READMEs. All 1,303 block-local declarations and 115 integration digests
+passed. Whole-file records cover 72 of 119 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-bumps-20261231` at
+`8c8d2c212055082ab3af209cefc4f536b302163c` retains
+`docs/evidence/2026-12-31-bumps` (110 files, 480,760 bytes,
+digest `9fb1c4585c205b70f8e4a964384d2565afee96d6ea2f149a46d7090c7f0b1d21`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/routing.rs` `83cc9093e253a8e4c70526e88c9abe87116b2b99777c043616c94235b5009837`
+- Whole-file SHA-256 `crates/hyperpath/src/routing/orthogonal_keepout.rs` `296643842f6bcf0bf5cdc874c8c64c60f16e1db7ed6399f2f7e87216db2af1c6`
+- Whole-file SHA-256 `crates/hyperpath/tests/meander_clearance.rs` `be09088554fc7d8a90dcb58241f85ca575e6b86b6a2834359e7ab9786c63604d`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb.rs` `765c957bda87673026d6d32ff7df616621bf0e2d4d34033bad9497c3dff84987`
+- Whole-file SHA-256 `crates/hyperpath/src/offset.rs` `d22cdf0114dd4edd7c59f6ff7e1c8045d6871caca22e246ac987ac4e6fe2f336`
+- Whole-file SHA-256 `crates/hyperpath/tests/offset_domain.rs` `e83c282ce887a2a845ee215f56c93b11df8579f9ecd084432be8666169f9c990`
+- Whole-file SHA-256 `crates/hyperpath/src/solve.rs` `101f5bfead7be9342dd544d7999446271b113f5e4ea2c60b9f79c1a3a6d45e8f`
+- Whole-file SHA-256 `crates/hyperpath/tests/keepout_dispatch.rs` `9ce608b8aef822e3e1dfdec0c98b18530a5911da871c8e2cbf62f220255f70c5`
+- Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/cam.rs` `b2c3b88fd9c678cf0eb09ea48ad6725b871d67c65a08f8f312043f64a1721e44`
+- Whole-file SHA-256 `crates/hyperpath/examples/certified_schedule.rs` `31c70a7bbcb170fae650a029487493aed302eefe490e74ed7c93b1691df25dfc`

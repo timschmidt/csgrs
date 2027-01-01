@@ -537,3 +537,33 @@ fn target_replay_checks_each_retained_meander_walk() {
         );
     }
 }
+
+/// Route emission reserves side choices independently of slot reports.
+/// A refused buffer must not publish a partial route or prevent a retry.
+#[test]
+fn a_refused_meander_side_buffer_can_be_retried() {
+    use hyperpath::{MeanderError, keepout_aware_detour_meander};
+    use std::alloc::Layout;
+    let policy = PredicatePolicy::STRICT;
+    let source = LinePathSegment::new(point(0, 0), point(17, 0), policy).unwrap();
+    let build =
+        || keepout_aware_detour_meander(&source, 34.into(), 17, OffsetSide::Left, vec![], policy);
+    let layout = Layout::array::<OffsetSide>(17).unwrap();
+    assert_eq!(
+        test_allocation::refuse(Some(layout), 0, build).unwrap_err(),
+        MeanderError::StorageUnavailable {
+            elements: 17,
+            element_bytes: size_of::<OffsetSide>()
+        }
+    );
+    let retry = build().unwrap();
+    assert_eq!(retry.selected_sides, [OffsetSide::Left; 17]);
+    assert_eq!(retry.meander.segments.len(), 51);
+    assert!(
+        retry
+            .meander
+            .certify_target_length(51.into(), policy)
+            .unwrap()
+            .all_satisfied()
+    );
+}

@@ -219,7 +219,12 @@ Freeform curved pocket trimming is not inferred from these rectangular APIs.
   `alternating_detour_meander`, `nonuniform_detour_meander`,
   `obstacle_aware_detour_meander`, and `keepout_aware_detour_meander` build
   exact structured candidates.
-- Placement classifiers report which slots or keepouts accept a candidate.
+- Placement classifiers report both sides of each window. Contact with
+  a closed keepout blocks that side, including tangency. The router can
+  emit a proved-clear preferred side even when the opposite side is
+  undecided. It switches sides only after proving the preferred side
+  blocked and the alternative clear. Check copper width and spacing
+  separately from centerline placement.
 - `certify_differential_pair_skew`, `certify_constant_feed_time`, and
   `certify_acceleration_limited_feed_time` cover common route/toolpath checks.
 - Path-wide feed APIs certify constant, acceleration-limited, symmetric

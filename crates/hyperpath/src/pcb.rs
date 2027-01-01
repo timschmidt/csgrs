@@ -2511,7 +2511,7 @@ fn edge_cross(a: &Point2, b: &Point2, c: &Point2) -> Real {
 }
 
 /// Sum the squared coordinate differences without extracting a square root.
-fn squared_distance_points(a: &Point2, b: &Point2) -> Real {
+pub(crate) fn squared_distance_points(a: &Point2, b: &Point2) -> Real {
     let dx = b.x.clone() - a.x.clone();
     let dy = b.y.clone() - a.y.clone();
     dx.clone() * dx + dy.clone() * dy
