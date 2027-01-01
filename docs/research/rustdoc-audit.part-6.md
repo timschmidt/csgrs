@@ -28390,3 +28390,64 @@ digest `05efb5eb8daee0ce1d5abb2b6e46ae0454f1cf9fecb45fe3782336a1d75cb804`).
 - Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/transport.rs` `86804fef374361903b474a2f7fdc78bdc75b783184c8392032e04467aa0fb6fc`
 - Whole-file SHA-256 `crates/hypersolve/tests/recursive_quadratic_field_embeddings.rs` `990eaeff852b9cbf75946f2928d020d0656c4675ca937dc6e7937ddb6e00775a`
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/field_owners.rs` `165a313a73d7847657449cd6d104997ab77c5fe2107d4afd4dc96e64c9607df0`
+
+## Solver benchmark checks (1 January 2027)
+
+Hypersolve owns the distinction between constructing exact candidates
+and certifying residuals in its benchmark descriptions and checks.
+P4–P6, P8–P11 and P35–P37 apply. Reviewed the competitive driver,
+parameter lift and quadratic extraction fixtures, report gate, shared
+report callback and three examples. Traced the calls into direct
+solving, candidate replay, Bareiss, interval certification, Criterion
+registration and the shared catalog writer.
+
+On 130ec3e30 the quadratic benchmark claimed residual proof but
+timed only candidate construction. Its count checks accepted two
+copies of one root and a substitution of seven in separate runs.
+The fixture now checks the source row and registered symbol, binds
+each returned candidate, certifies the equation and requires both
+signs of √2 in either order. Repeating the injections in a disposable
+tree failed at the sign and residual checks respectively. The timed
+loops are unchanged. The integer Bareiss fixture now requires exact
+solve and replay receipts even though the policy allows approximation.
+The two floating controls remain proposals.
+
+The parameter lifts check map construction and denominator storage
+for both axes including a leading coefficient that vanishes at t = 1.
+They establish no pointwise denominator guarantee. Extraction checks
+coefficients for symbolic π, compares the other accepted expressions
+at one binding, rejects higher degrees and examines two sixteen-row
+analyses. The basic example certifies x² = 4 at two. The Krawczyk
+example certifies a unique root in the larger box. At y radius 3/32
+the separate remainder bound is 393/3072 while the actual maximum
+displacement is 265/3072. Failure of that bound leaves the root
+question open for the certifier.
+
+All four competitive rows passed in both feature configurations.
+The 22 lift and extraction rows, two solver examples and two report
+tests passed. Two explicit writes with no estimates produced identical
+catalogs for twelve suites in scratch storage, preserving the promoted
+score. Automatic publication stayed disabled. No C++ comparison ran.
+
+Workspace formatting, focused Clippy with warnings denied, release
+lockfile checks and 115 integration digests passed. The parsed source
+and block-local totals matched the preceding transport check. Nightly
+private Rustdoc checked 164 items and 166 pages across five binaries,
+then 13 items and 13 pages in the report test build. No missing item
+prose or link errors appeared. Both expanded test cases had prose.
+Checked the rendered fixture claims. The certification driver still
+needs a full read. Full CI was waived.
+
+Local evidence branch `rustdoc-solverbenches-20270101` at
+`05a042f7a3834b4769b7c16dd2f80a882837e512` retains
+`docs/evidence/2027-01-01-solverbenches` (41 files, 79,667 bytes,
+digest `dc4239864aa8d3198a92c9504a723eb67c70675a0e1df752d4967f999642bf5c`).
+
+- Whole-file SHA-256 `crates/hypersolve/examples/basic.rs` `204ab827a8e838c83f1e30e296f8f7b782024268f5e98849a678b4b04eb2587f`
+- Whole-file SHA-256 `crates/hypersolve/examples/krawczyk_certificate.rs` `0404b6fb8a993ed1d5cf0f050f638fa97efce5e935fba0f3422fef6aa46f6487`
+- Whole-file SHA-256 `crates/hypersolve/examples/write_benchmarks_md.rs` `a9c2e42f6484f0491d79e9fc6f253902a81a9fcbf4cbf7a173d80b7a28f05de5`
+- Whole-file SHA-256 `crates/hypersolve/benches/competitive.rs` `80fb95a0021ca729f46b9df1369e09b4213e05a834661fe5a5c6cab7a1cf852a`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/parameter_lifts.rs` `9715a0bf56f74e468e6b726fdd8ee79252276709cc303c420ba178d2bdcd2d8b`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/report_mode.rs` `b77e5d32bd8df13e302b2dbe3d9ef51eeea0cbd8e50fecbd6b7ac4669fb99fcd`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/quadratic_extraction.rs` `77cc5cd3da25ecdf4e4f86ef83e2badf3316f6de937f52c320cdd839a5cc2b90`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/benchmark_report.rs` `56167e10ce11862f71c71b78cf43b49ee791561a78624d6a04e5ab05a473967e`
