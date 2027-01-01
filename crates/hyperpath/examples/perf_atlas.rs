@@ -972,14 +972,15 @@ fn cam(atlas: &mut Atlas) {
     }
 }
 
-/// Convert the sampled coordinate pair to the atlas emitter's representation.
+/// Propagate admission and normalization errors before requiring two
+/// finite projections for the atlas emitter.
 fn emitted_offset(
     sample: Result<hyperpath::BezierOffsetSampleCandidate, hyperpath::BezierOffsetError>,
 ) -> Checked<(f64, f64)> {
     let point = sample
         .map_err(|error| format!("{error:?}"))?
         .offset_point
-        .ok_or("missing normalized offset witness")?;
+        .map_err(|error| format!("offset normalization failed with {error}"))?;
     let finite = |coordinate: &Real| {
         coordinate
             .to_f64_lossy()
@@ -1233,7 +1234,7 @@ fn offsets(atlas: &mut Atlas) {
                         STRICT,
                     ),
                     _ => offset_higher_order_bezier_sample(
-                        &HigherOrderBezier::try_new(c.clone()).expect("quartic or quintic"),
+                        &HigherOrderBezier::new(c.clone()).expect("quartic or quintic"),
                         t,
                         int(1),
                         OffsetSide::Left,
@@ -2083,9 +2084,19 @@ mod tests {
             )
         };
         assert_eq!(emitted_offset(sample()).unwrap(), (2.0, 1.0));
-        let mut missing = sample().unwrap();
-        missing.offset_point = None;
-        assert!(!emitted_offset(Ok(missing)).succeeded());
+        for error in [
+            hyperreal::Problem::Exhausted,
+            hyperreal::Problem::UnknownZero,
+        ] {
+            let mut missing = sample().unwrap();
+            missing.offset_point = Err(error);
+            let failure = emitted_offset(Ok(missing));
+            assert!(!failure.succeeded());
+            assert_eq!(
+                failure.unwrap_err(),
+                format!("offset normalization failed with {error}")
+            );
+        }
         let mut oversized = sample().unwrap();
         oversized.offset_point.as_mut().unwrap().y = (int(1) / half_pow(2048)).unwrap();
         assert!(!emitted_offset(Ok(oversized)).succeeded());

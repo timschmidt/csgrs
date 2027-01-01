@@ -10,11 +10,12 @@
 use std::cmp::Ordering;
 
 use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign, compare_reals};
-use hyperreal::Real;
+use hyperreal::{Problem, Real};
 
 use crate::arc::{ArcDirection, CircularArc, CircularArcError, ExplicitCircularArc};
 use crate::bezier::{BezierParameter, CubicBezier, HigherOrderBezier, QuadraticBezier};
 use crate::segment::{Axis, LinePathSegment};
+use crate::tangent::tangent_norm_squared;
 
 /// Side of a directed path segment to offset toward.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -89,15 +90,32 @@ pub enum ArcOffsetError {
     PredicateUnresolved,
 }
 
-/// One exact Bezier offset sample candidate.
+/// Exact differential data and the result of displacing one Bézier point.
 ///
-/// Polynomial Bezier offsets are generally not polynomial Beziers. Following
-/// Yap's exact-computation boundary and the staged offset approaches discussed
-/// by Tiller-Hanson, Levien, and Blend2D/Yzerman, this candidate records the
-/// exact local offset facts without pretending they form a completed offset
-/// curve. Arrangement and fitting code can consume the retained point,
-/// hodograph, normal, and speed facts; when `hyperreal` can exactly represent
-/// the unit-normal division, `offset_point` is populated as an exact witness.
+/// Zero distance returns the source point even at a stationary parameter.
+/// Otherwise both policies require proof of a nonzero tangent. If its squared
+/// speed is unresolved, a single nonzero component suffices. Normalizing
+/// after dividing by its magnitude gives a squared norm of at least one.
+///
+/// Inspect [`Self::offset_point`] before consuming displaced coordinates.
+/// The original differential remains available if scalar arithmetic fails.
+/// Precision limits on sign tests do not bound expression size, total work
+/// or allocation. A single sample establishes no joins or global topology.
+///
+/// ```
+/// use hyperlimit::{Point2, PredicatePolicy};
+/// use hyperpath::{BezierParameter, OffsetSide, QuadraticBezier, offset_quadratic_bezier_sample};
+///
+/// let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+/// let curve = QuadraticBezier::new(p(0, 0), p(3, 4), p(6, 8));
+/// let sample = offset_quadratic_bezier_sample(
+///     &curve, BezierParameter::new(1, 2).unwrap(), 5.into(),
+///     OffsetSide::Left, PredicatePolicy::STRICT,
+/// ).unwrap();
+/// assert_eq!(sample.normal, p(-8, 6));
+/// assert_eq!(sample.offset_point?, p(-1, 7));
+/// # Ok::<(), hyperreal::Problem>(())
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierOffsetSampleCandidate {
     /// Side used to construct this local candidate.
@@ -116,8 +134,10 @@ pub struct BezierOffsetSampleCandidate {
     pub speed_squared: Real,
     /// Exact squared offset distance.
     pub offset_distance_squared: Real,
-    /// The source point at certified zero distance, or the displaced point when normalization succeeds.
-    pub offset_point: Option<Point2>,
+    /// The exact displaced point or the scalar error from rescaling,
+    /// taking a square root or dividing by the speed. Zero distance
+    /// bypasses all three operations.
+    pub offset_point: Result<Point2, Problem>,
 }
 
 /// Errors while constructing exact Bezier offset sample candidates.
@@ -125,9 +145,9 @@ pub struct BezierOffsetSampleCandidate {
 pub enum BezierOffsetError {
     /// The distance has certified negative sign.
     NegativeDistance,
-    /// A certified comparison found nonpositive squared speed at a non-identity sample.
+    /// A positive offset needs a direction but the derivative is certified zero.
     DegenerateTangent,
-    /// The distance sign or the sign of the squared speed was undecided.
+    /// The distance sign or regularity of the required tangent remains undecided.
     PredicateUnresolved,
 }
 
@@ -247,8 +267,9 @@ pub fn offset_explicit_arc(
 /// Build an exact local offset sample for a quadratic Bezier.
 ///
 /// The validated parameter selects a point and derivative on the source span.
-/// A positive distance requires certified positive speed. Inspect
-/// [`BezierOffsetSampleCandidate::offset_point`] for the normalized witness.
+/// A negative distance, stationary tangent at positive distance or missing
+/// proof returns [`BezierOffsetError`]. Check [`BezierOffsetSampleCandidate::offset_point`]
+/// separately for the displaced point or a scalar failure.
 pub fn offset_quadratic_bezier_sample(
     curve: &QuadraticBezier,
     parameter: BezierParameter,
@@ -264,8 +285,9 @@ pub fn offset_quadratic_bezier_sample(
 /// Build an exact local offset sample for a cubic Bezier.
 ///
 /// The validated parameter selects a point and derivative on the source span.
-/// A positive distance requires certified positive speed. Inspect
-/// [`BezierOffsetSampleCandidate::offset_point`] for the normalized witness.
+/// A negative distance, stationary tangent at positive distance or missing
+/// proof returns [`BezierOffsetError`]. Check [`BezierOffsetSampleCandidate::offset_point`]
+/// separately for the displaced point or a scalar failure.
 pub fn offset_cubic_bezier_sample(
     curve: &CubicBezier,
     parameter: BezierParameter,
@@ -281,8 +303,9 @@ pub fn offset_cubic_bezier_sample(
 /// Build an exact local offset sample for a quartic or quintic Bezier.
 ///
 /// The validated parameter selects a point and derivative on the source span.
-/// A positive distance requires certified positive speed. Inspect
-/// [`BezierOffsetSampleCandidate::offset_point`] for the normalized witness.
+/// A negative distance, stationary tangent at positive distance or missing
+/// proof returns [`BezierOffsetError`]. Check [`BezierOffsetSampleCandidate::offset_point`]
+/// separately for the displaced point or a scalar failure.
 pub fn offset_higher_order_bezier_sample(
     curve: &HigherOrderBezier,
     parameter: BezierParameter,
@@ -356,33 +379,35 @@ fn bezier_offset_sample_from_parts(
         Some(Sign::Positive) => false,
         None => return Err(BezierOffsetError::PredicateUnresolved),
     };
-    let speed_squared = Real::signed_product_sum(
-        [true, true],
-        [[&tangent.x, &tangent.x], [&tangent.y, &tangent.y]],
-    );
+    let speed_squared = tangent_norm_squared(&tangent);
     let normal = bezier_normal(&tangent, side);
     let offset_distance_squared = distance.clone() * distance.clone();
     let offset_point = if identity {
-        Some(point.clone())
+        Ok(point.clone())
     } else {
         match compare_reals(&speed_squared, &Real::zero(), policy).value() {
-            Some(Ordering::Greater) => {}
-            Some(Ordering::Equal | Ordering::Less) => {
-                return Err(BezierOffsetError::DegenerateTangent);
+            // A warm norm proof can succeed after component refinement.
+            // Keep the exact axial displacement instead of rebuilding a
+            // symbolic quotient of equal magnitudes.
+            Some(Ordering::Greater)
+                if speed_squared.exact_rational_ref().is_none()
+                    && (normal.x.definitely_zero() || normal.y.definitely_zero())
+                    && let Ok((component, sign)) = normal_component(&normal, policy) =>
+            {
+                rescaled_offset(&point, &normal, &distance, component, sign)
             }
-            None => return Err(BezierOffsetError::PredicateUnresolved),
+            Some(Ordering::Greater) => speed_squared
+                .clone()
+                .sqrt()
+                .and_then(|speed| distance.clone() / speed)
+                .map(|scale| scaled_displacement(&point, &normal, scale)),
+            Some(Ordering::Equal) => return Err(BezierOffsetError::DegenerateTangent),
+            Some(Ordering::Less) => return Err(BezierOffsetError::PredicateUnresolved),
+            None => {
+                let (component, sign) = normal_component(&normal, policy)?;
+                rescaled_offset(&point, &normal, &distance, component, sign)
+            }
         }
-        speed_squared
-            .clone()
-            .sqrt()
-            .ok()
-            .and_then(|speed| (distance.clone() / speed).ok())
-            .map(|scale| {
-                Point2::new(
-                    point.x.clone() + normal.x.clone() * scale.clone(),
-                    point.y.clone() + normal.y.clone() * scale,
-                )
-            })
     };
     Ok(BezierOffsetSampleCandidate {
         side,
@@ -395,6 +420,66 @@ fn bezier_offset_sample_from_parts(
         offset_distance_squared,
         offset_point,
     })
+}
+
+/// For an undecided or symbolic axial norm, seek a nonzero component in
+/// coordinate order. Only two certified zeros prove a stationary sample.
+fn normal_component(
+    normal: &Point2,
+    policy: PredicatePolicy,
+) -> Result<(Axis, Sign), BezierOffsetError> {
+    let mut error = BezierOffsetError::DegenerateTangent;
+    for (axis, value) in [(Axis::X, &normal.x), (Axis::Y, &normal.y)] {
+        match classify_real_sign(value, policy).value() {
+            Some(sign @ (Sign::Positive | Sign::Negative)) => return Ok((axis, sign)),
+            Some(Sign::Zero) => {}
+            None => error = BezierOffsetError::PredicateUnresolved,
+        }
+    }
+    Err(error)
+}
+
+/// Divide the normal by the absolute value of a certified nonzero component.
+/// One coordinate becomes ±1, so the rescaled squared length is at least one.
+/// The positive divisor preserves the selected side. Propagate scalar failures.
+fn rescaled_offset(
+    point: &Point2,
+    normal: &Point2,
+    distance: &Real,
+    component: Axis,
+    sign: Sign,
+) -> Result<Point2, Problem> {
+    let (pivot, other) = match component {
+        Axis::X => (&normal.x, &normal.y),
+        Axis::Y => (&normal.y, &normal.x),
+    };
+    let (unit, magnitude) = if sign == Sign::Negative {
+        (-Real::one(), -pivot.clone())
+    } else {
+        (Real::one(), pivot.clone())
+    };
+    let direction = |ratio| match component {
+        Axis::X => Point2::new(unit, ratio),
+        Axis::Y => Point2::new(ratio, unit),
+    };
+    if other.definitely_zero() {
+        return Ok(scaled_displacement(
+            point,
+            &direction(Real::zero()),
+            distance.clone(),
+        ));
+    }
+    let direction = direction((other / magnitude)?);
+    let length = Real::hypot2(&direction.x, &direction.y)?;
+    Ok(scaled_displacement(point, &direction, (distance / length)?))
+}
+
+/// Add the scaled normal to the source coordinates without normalizing it again.
+fn scaled_displacement(point: &Point2, normal: &Point2, scale: Real) -> Point2 {
+    Point2::new(
+        point.x.clone() + normal.x.clone() * scale.clone(),
+        point.y.clone() + normal.y.clone() * scale,
+    )
 }
 
 /// Rotate the tangent through a signed quarter turn, retaining its magnitude.

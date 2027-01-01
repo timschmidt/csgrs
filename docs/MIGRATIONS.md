@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Bézier controls and offset samples (2026-12-31)
+
+Use `HigherOrderBezier::new(controls)` in place of `try_new`. Five or
+six controls select the quartic or quintic Bernstein basis, even if
+the represented polynomial has lower degree.
+
+After calling an `offset_*_bezier_sample` function, handle two results.
+The outer `BezierOffsetError` covers distance and tangent validation.
+The sample's `offset_point` now holds `Result<Point2, hyperreal::Problem>`.
+Handle `Ok(point)` and `Err(problem)` in place of `Some` and `None`.
+The sample retains its exact differential when normalization fails.
+
+A certified nonzero component can establish regularity even if the
+squared speed is too small to resolve. This can produce a sample where
+the previous code returned `PredicateUnresolved`. If neither component
+nor the squared speed decides regularity, that error remains possible.
+
 ## PH inverse length and smoothing (2026-12-31)
 
 Call `all_satisfied()` on the Hyperpath report to check a proposed

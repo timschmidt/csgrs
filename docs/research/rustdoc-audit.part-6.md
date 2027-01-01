@@ -23772,3 +23772,99 @@ digest `22443400a8a18d2bd28a00d11c902f369edd6e65602ba912be2ffb75825eca3c`).
 - Whole-file SHA-256 `crates/hyperpath/tests/ph_certainty.rs` `8b15333b53ee8a05a15a358cf688bbd030f97d89c138f0549801e71b00cce90f`
 - Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/bezier.rs` `d409213394621739f750da57d41ee6b8f74beb7d12f09b0cc098b1d6e744ac5e`
 - Whole-file SHA-256 `crates/hyperpath/tests/support/routing_feed.rs` `51d0dc3d15c98a3617690017f376fda3b432fc7d7016475600098753d34bd7b6`
+
+## Bézier offset normalization (31 December 2026)
+
+Reviewed Hyperpath's polynomial and rational Bézier carriers, the
+offset implementation and domain tests, the shared Bézier fixtures and
+arrangement fuzz target against `fac3b14047cb5fd4d95a745f234a5d3a50329d77`.
+Rechecked the two atlas sweeps, projection and failure tests, and the
+three benchmark callers against their recorded versions. Traced the
+primitive tests and the solver's distance, perpendicularity and side
+rows. Hyperpath owns the sampled derivative, direction, validation
+and displaced point. Hyperreal owns the scalar arithmetic (P4–P6,
+P8–P11, P30, P35–P37). See [the migration](../MIGRATIONS.md#bézier-controls-and-offset-samples-2026-12-31).
+
+The parent passed 165 selected tests but returned `PredicateUnresolved`
+on both new witnesses. One horizontal derivative is twice the sum of
+2⁻³⁵⁰ and a hidden 2⁻²⁰⁴⁸. Its sign is accessible while its squared
+speed need not be. The second derivative is parallel to (1, 1), with
+one rational and one trigonometric representation of the same tiny
+component.
+
+- Keep the squared norm decision first. If undecided, certify a nonzero
+  normal coordinate and divide by its magnitude. This positive scale
+  preserves the side and brings one coordinate to ±1, making the new
+  norm at least one. Two certified zeros reject positive distance.
+  An unknown direction remains unresolved. Zero distance keeps the
+  source without requiring a direction.
+- Repeating a symbolic axial sample on the other side exposed a warm
+  norm proof and a symbolic quotient in place of the exact integer.
+  With one structurally zero coordinate and one signed coordinate, keep
+  the exact axial displacement even on a warm proof. Test both signs,
+  both sides and repeated queries. For the diagonal witness the initial
+  unscaled precision of −64 was insufficient after scaling by 2²⁰⁴⁸.
+  At −2176 each positive magnitude had an enclosure narrower than
+  2⁻⁴⁸ whose squared bounds bracket 1/2. This checks orientation and
+  consistency with the independent identity, without proving equality
+  by enclosure overlap.
+- Keep the original differential and return the scalar `Problem` in
+  `offset_point` on normalization failure. The atlas test injects
+  `Exhausted` and `UnknownZero` at this boundary and checks the emitted
+  diagnostics. Neither was needed to construct the two new samples.
+  Sign precision limits do not bound allocation or total work.
+- The vector constructor now uses `HigherOrderBezier::new`. Constant
+  controls still have Bernstein degree four or five. The conic
+  denominator is at least 1/2 on the closed interval because both
+  endpoint weights are one and the middle weight is nonnegative.
+  Check the quotient derivative against integer pairwise control
+  differences at rational tenths, including zero weight.
+
+The external consumer used controls j² times an integer vector of
+length five. The binomial second moment gives the position coefficient
+`n t + n(n−1)t²` independently of the evaluators. Each policy passed
+576 offsets, velocities and subsequent segment length checks over
+eight directions, both sides, four degrees and nine parameters.
+Hypersolve accepted the selected displacement and rejected its mirror
+in the side row. Ordinary rational dispatch counts matched the parent
+under both policies. See [the tradeoff ledger](feature-tradeoffs.md#bézier-offset-normalization-31-december-2026).
+
+The previous PH record counted 260 invocations per fuzz driver.
+Reconstructing its inputs showed that only four met the Bézier
+driver's 18-byte minimum. The shared regression helper now rejects
+truncated fixtures. Both drivers passed Clippy and replayed 256
+full-length inputs and five retained seeds each. No coverage-guided
+campaign was run.
+
+Passed 811 all-feature Hyperpath tests including doctests, 165 selected
+default tests and 176 each on Rust 1.95 and WASI. Passed formatting,
+all-target Hyperpath Clippy, stable private docs, 196 benchmark smoke
+cases, README tests, basic and schedule examples, ten Hypercircuit
+layout and 42 HyperDRC tests. Full workflows were waived. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) matched the
+archived observations. No new upstream run or finding.
+
+Nightly checked 1,389 private and 602 public pages, 1,311 fields, 1,270
+private and 1,095 public derived methods. Expanded docs covered 25
+unit, 449 primitive, 85 Bézier cell, 22 offset, one keepout dispatch,
+three routing replay, twelve PH, eleven axis, sixteen feed, fourteen
+jerk, one depth, two representation, five tangent, four G1 and five
+atlas tests, the benchmark and schedule example. Checked 22 fuzz
+binaries. Verified separate notes for 68 generated Eq methods still
+missing direct prose on hidden unit pages. Of 106,985 parsed declarations,
+104,978 had literal docs, 2,004 resolved to inner modules and three to
+included READMEs. All 1,303 block-local declarations and 115 integration
+digests passed. Whole-file records cover 91 of 120 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-bezier-20261231` at
+`4825dbeb012270e7a78d7d01747e82e93b30412b` retains
+`docs/evidence/2026-12-31-bezier` (121 files, 562,695 bytes,
+digest `eb081eaebb47a6137899c85d63e07dc5898a4c648978e3dc635449ab1ac19aa3`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/bezier.rs` `8cf301a65bc8bde0429c31ade646598c6b52da976d9c1b1976f8ba3d42d02dcc`
+- Whole-file SHA-256 `crates/hyperpath/src/offset.rs` `3f00bca0c24b4b48a66264c636646f6d671c42136afcd4761148ff6061a74255`
+- Whole-file SHA-256 `crates/hyperpath/tests/offset_domain.rs` `afd875425b082adddf59248278200a5dc0315a781e2e8e8e6fe75ee7d6890f21`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/bezier_inputs.rs` `f4029716d11c79ac2d7d54e44ddfac2f2a7f4f6b580bba04dc5c455c5abdba2c`
+- Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/bezier.rs` `7bd1cd2a0cb8923518bc68df2c2ba1d47faf772576c9922027228ba4876644a9`
+- Whole-file SHA-256 `crates/hyperpath/examples/perf_atlas.rs` `faa5e7017708f315a9e65ae4d13812c805252317cfc72e58929a296f20e7ddaf`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/bezier_arrangement.rs` `5c48729cdeedabb45bfab95b6e5c7781ae5694833faa2368666ebcd841286fef`

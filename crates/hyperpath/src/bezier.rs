@@ -1,14 +1,30 @@
-//! Exact Bezier path carriers.
+//! Exact planar Bézier spans on the closed unit interval.
 //!
-//! Bezier curves are a compact polynomial representation for smoothing and
-//! controller/export planning. This module starts with polynomial quadratic
-//! and cubic Beziers plus rational quadratic conics, all with exact
-//! rational-parameter evaluation. It follows Yap, "Towards Exact Geometric
-//! Computation", by preserving the curve object and evaluating polynomial
-//! points with exact `Real` arithmetic instead of sampling a tolerance
-//! polyline. Farouki and Sakkalis, "Pythagorean hodographs", motivates
-//! keeping polynomial curve structure available for later exact arc-length and
-//! feed-rate planning.
+//! [`QuadraticBezier`] and [`CubicBezier`] use the Bernstein basis directly.
+//! [`HigherOrderBezier`] interpolates five or six controls with de Casteljau's
+//! algorithm. The degree here is the control count minus one. Degree elevation
+//! or repeated controls can represent a polynomial of lower degree.
+//!
+//! [`RationalQuadraticBezier`] adds a nonnegative middle weight. Its
+//! denominator stays positive even at zero weight. All four carriers evaluate
+//! positions and unnormalized derivatives at a [`BezierParameter`]. A zero
+//! derivative at one parameter need not mean a constant curve.
+//!
+//! ```
+//! use hyperlimit::{Point2, PredicatePolicy};
+//! use hyperpath::{BezierParameter, RationalQuadraticBezier};
+//!
+//! let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+//! let curve = RationalQuadraticBezier::new(
+//!     p(0, 0), p(1, 5), p(4, 0), 0.into(), PredicatePolicy::STRICT,
+//! )?;
+//! // A zero middle weight removes its contribution. At t = 1/3
+//! // the two endpoints have weights 4/9 and 1/9 before division.
+//! assert_eq!(curve.derivative(BezierParameter::new(0, 1).unwrap())?, p(0, 0));
+//! assert_eq!(curve.eval(BezierParameter::new(1, 3).unwrap())?.x,
+//!            (hyperreal::Real::from(4) / hyperreal::Real::from(5)).unwrap());
+//! # Ok::<(), hyperpath::RationalQuadraticBezierError>(())
+//! ```
 
 use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign};
 use hyperreal::{Rational, Real, RealExactSetFacts};
@@ -64,7 +80,8 @@ impl BezierParameter {
         denominator: 1,
     };
 
-    /// Construct a valid closed-interval rational parameter.
+    /// Reject a zero denominator first, then a numerator outside
+    /// `0..=denominator`. Unreduced pairs are accepted.
     pub const fn new(numerator: i64, denominator: u64) -> Result<Self, BezierParameterError> {
         if denominator == 0 {
             return Err(BezierParameterError::ZeroDenominator);
@@ -113,7 +130,8 @@ pub struct QuadraticBezierFacts {
     pub control_exact: RealExactSetFacts,
     /// Squared chord length from start to end.
     pub chord_length_squared: Real,
-    /// True when structural equality recognizes all controls as the same point.
+    /// True when structural equality recognizes one repeated point.
+    /// False does not rule out equal values with different representations.
     pub known_degenerate: bool,
 }
 
@@ -122,7 +140,8 @@ pub struct QuadraticBezierFacts {
 pub struct QuadraticBezier {
     /// First Bernstein control and image at parameter zero.
     start: Point2,
-    /// Interior control that determines the endpoint tangent directions when its weight is nonzero.
+    /// Endpoint velocities are twice the successive differences from
+    /// the start to this control and from this control to the end.
     control: Point2,
     /// Last Bernstein control and image at parameter one.
     end: Point2,
@@ -139,19 +158,17 @@ pub struct RationalQuadraticBezierFacts {
     pub chord_length_squared: Real,
 }
 
-/// Exact rational quadratic Bezier segment.
+/// A rational quadratic with unit endpoint weights.
 ///
-/// Rational quadratic Beziers are the standard exact carrier for conic
-/// segments. CGAL's circular-arc/conic arrangement traits use this same
-/// separation of curve object from arrangement predicates, and Farouki's curve
-/// work motivates preserving the rational polynomial form for later exact
-/// offset, fitting, and feed-rate stages. The endpoint weights are normalized
-/// to one; the middle control point carries the exact weight.
+/// A zero middle weight retains the middle control for inspection but
+/// removes its contribution to both position and velocity. For distinct
+/// endpoints the image is then a segment with stationary ends.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RationalQuadraticBezier {
     /// First Bernstein control and image at parameter zero.
     start: Point2,
-    /// Interior control that determines the endpoint tangent directions when its weight is nonzero.
+    /// Each endpoint derivative is twice the weight times its adjacent
+    /// control difference. A zero weight makes both derivatives vanish.
     control: Point2,
     /// Last Bernstein control and image at parameter one.
     end: Point2,
@@ -168,17 +185,13 @@ pub struct CubicBezierFacts {
     pub control_exact: RealExactSetFacts,
     /// Squared chord length from start to end.
     pub chord_length_squared: Real,
-    /// True when structural equality recognizes all controls as the same point.
+    /// True when structural equality recognizes one repeated point.
+    /// False does not rule out equal values with different representations.
     pub known_degenerate: bool,
 }
 
-/// Exact cubic Bezier path segment.
-///
-/// Cubic Beziers are the common smoothing and export primitive for CAD/CAM
-/// paths. Keeping them as exact polynomial objects follows Yap's object-layer
-/// discipline and preserves the curve structure needed by later PH-curve and
-/// feed-rate work discussed by Farouki, rather than immediately sampling into
-/// tolerance-polylines.
+/// Four Bernstein controls in traversal order. Repeating the first
+/// or last control makes the corresponding endpoint stationary.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CubicBezier {
     /// First Bernstein control and image at parameter zero.
@@ -198,24 +211,21 @@ pub struct CubicBezier {
 pub struct HigherOrderBezierFacts {
     /// Exact-set facts across all control point coordinates.
     pub control_exact: RealExactSetFacts,
-    /// Polynomial degree.
+    /// Bernstein degree from the control count, even for a constant span.
     pub degree: usize,
     /// Squared chord length from start to end.
     pub chord_length_squared: Real,
-    /// True when structural equality recognizes all controls as the same point.
+    /// True when structural equality recognizes one repeated point.
+    /// False does not rule out equal values with different representations.
     pub known_degenerate: bool,
 }
 
-/// Exact quartic/quintic Bezier path segment.
+/// A quartic or quintic span with an owned control polygon.
 ///
-/// Quartic and quintic Beziers are common carriers for specialized smoothing
-/// and Pythagorean-hodograph construction. This type preserves the exact
-/// polynomial control polygon and evaluates with de Casteljau subdivision in
-/// `Real`, following Yap's exact object/predicate boundary and Farouki's
-/// emphasis on retaining polynomial hodographs for exact length/feed-rate
-/// analysis. It intentionally admits only degree 4 and 5 for now; lower
-/// degrees use the specialized quadratic/cubic carriers and higher degrees
-/// should be added only with concrete path-planning fixtures.
+/// Use [`Self::quartic`] or [`Self::quintic`] for fixed arity and
+/// [`Self::new`] to validate a vector. Evaluation copies the polygon
+/// into scratch space. Derivatives also allocate a polygon of adjacent
+/// differences. Allocation failure is outside the degree error contract.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HigherOrderBezier {
     /// Five or six Bernstein controls in traversal order, including both endpoints.
@@ -243,7 +253,7 @@ pub enum RationalQuadraticBezierError {
 }
 
 impl CubicBezier {
-    /// Construct a cubic Bezier.
+    /// Store all four controls, allowing closed loops and stationary endpoints.
     pub fn new(start: Point2, control0: Point2, control1: Point2, end: Point2) -> Self {
         let facts = cubic_bezier_facts(&start, &control0, &control1, &end);
         Self {
@@ -275,7 +285,7 @@ impl CubicBezier {
         &self.end
     }
 
-    /// Return cached facts.
+    /// Borrow the scalar inventory and chord data computed at construction.
     pub const fn facts(&self) -> &CubicBezierFacts {
         &self.facts
     }
@@ -310,10 +320,8 @@ impl CubicBezier {
     ///
     /// The derivative is the quadratic Bezier
     /// `3(1-t)^2(p1-p0) + 6(1-t)t(p2-p1) + 3t^2(p3-p2)`.
-    /// Farouki's Pythagorean-hodograph work treats this derivative curve as
-    /// the object that controls exact arc length and feed-rate behavior; this
-    /// method exposes that object directly in `Real` so later PH predicates and
-    /// `hypersolve` residuals do not need sampled finite differences.
+    /// The returned vector is the velocity at `t`, including zero
+    /// at a stationary parameter.
     pub fn derivative(&self, t: BezierParameter) -> Point2 {
         let t = t.to_real();
         let one_minus_t = Real::one() - t.clone();
@@ -336,9 +344,8 @@ impl CubicBezier {
 
     /// Return the exact squared speed at a rational parameter.
     ///
-    /// This is the dot product of the exact hodograph with itself. It is an
-    /// exact predicate input for PH classification and feed-rate planning, not
-    /// a floating approximation to geometric speed.
+    /// The dot product avoids taking a square root. A zero value
+    /// certifies a stationary parameter only at this sample.
     pub fn speed_squared(&self, t: BezierParameter) -> Real {
         let derivative = self.derivative(t);
         Real::signed_product_sum(
@@ -352,7 +359,7 @@ impl CubicBezier {
 }
 
 impl QuadraticBezier {
-    /// Construct a quadratic Bezier.
+    /// Store all three controls, including coincident points and retracing spans.
     pub fn new(start: Point2, control: Point2, end: Point2) -> Self {
         let facts = quadratic_bezier_facts(&start, &control, &end);
         Self {
@@ -368,7 +375,7 @@ impl QuadraticBezier {
         &self.start
     }
 
-    /// Return the middle control point.
+    /// Return the interior Bernstein control, which may lie off the curve.
     pub const fn control(&self) -> &Point2 {
         &self.control
     }
@@ -378,7 +385,7 @@ impl QuadraticBezier {
         &self.end
     }
 
-    /// Return cached facts.
+    /// Borrow the scalar inventory and chord data computed at construction.
     pub const fn facts(&self) -> &QuadraticBezierFacts {
         &self.facts
     }
@@ -447,7 +454,7 @@ impl HigherOrderBezier {
         control2: Point2,
         end: Point2,
     ) -> Self {
-        Self::try_new(vec![start, control0, control1, control2, end])
+        Self::new(vec![start, control0, control1, control2, end])
             .expect("quartic constructor supplies five control points")
     }
 
@@ -460,12 +467,13 @@ impl HigherOrderBezier {
         control3: Point2,
         end: Point2,
     ) -> Self {
-        Self::try_new(vec![start, control0, control1, control2, control3, end])
+        Self::new(vec![start, control0, control1, control2, control3, end])
             .expect("quintic constructor supplies six control points")
     }
 
-    /// Construct a quartic or quintic Bezier from exact control points.
-    pub fn try_new(control_points: Vec<Point2>) -> Result<Self, HigherOrderBezierError> {
+    /// Take five or six controls in traversal order. Any other length,
+    /// including zero, returns [`HigherOrderBezierError::UnsupportedDegree`].
+    pub fn new(control_points: Vec<Point2>) -> Result<Self, HigherOrderBezierError> {
         let degree = control_points
             .len()
             .checked_sub(1)
@@ -495,7 +503,7 @@ impl HigherOrderBezier {
         &self.control_points[self.control_points.len() - 1]
     }
 
-    /// Return cached facts.
+    /// Borrow the scalar inventory and chord data computed at construction.
     pub const fn facts(&self) -> &HigherOrderBezierFacts {
         &self.facts
     }
@@ -513,10 +521,8 @@ impl HigherOrderBezier {
     /// Evaluate the exact hodograph at a rational parameter.
     ///
     /// The derivative of an `n` degree Bezier is the `n - 1` degree Bezier
-    /// with control points `n * (p[i + 1] - p[i])`. Farouki's PH work uses
-    /// this hodograph as the first-class object for speed and length
-    /// reasoning; returning it exactly lets later `hypersolve` models replay
-    /// tangent/feed residuals without sampled secants.
+    /// with control points `n * (p[i + 1] - p[i])`. Evaluate that
+    /// polygon at `t` to obtain a single velocity vector.
     pub fn derivative(&self, t: BezierParameter) -> Point2 {
         let degree = Real::from(self.facts.degree as i64);
         let derivative_controls = self
@@ -576,7 +582,7 @@ impl RationalQuadraticBezier {
         &self.start
     }
 
-    /// Return the middle control point.
+    /// Return the interior Bernstein control, which may lie off the curve.
     pub const fn control(&self) -> &Point2 {
         &self.control
     }
@@ -591,17 +597,16 @@ impl RationalQuadraticBezier {
         &self.control_weight
     }
 
-    /// Return cached facts.
+    /// Borrow the scalar inventory and chord data computed at construction.
     pub const fn facts(&self) -> &RationalQuadraticBezierFacts {
         &self.facts
     }
 
     /// Evaluate the rational quadratic at an exact rational parameter.
     ///
-    /// The homogeneous numerator is divided by
-    /// `(1-t)^2 + 2(1-t)t*w + t^2`. Positive weights keep ordinary conic
-    /// segments well-behaved, but division still reports failure explicitly
-    /// rather than forcing a lossy fallback.
+    /// The denominator `(1-t)^2 + 2(1-t)t*w + t^2` is at least
+    /// `(1-t)^2 + t^2 >= 1/2`. If the scalar implementation cannot
+    /// divide either coordinate, return [`RationalQuadraticBezierError::DenominatorFailure`].
     pub fn eval(&self, t: BezierParameter) -> Result<Point2, RationalQuadraticBezierError> {
         let t = t.to_real();
         let one_minus_t = Real::one() - t.clone();
@@ -627,11 +632,8 @@ impl RationalQuadraticBezier {
     ///
     /// The derivative is computed with the homogeneous quotient rule
     /// `(N'W - NW') / W^2`, where `N` is the weighted control-point numerator
-    /// and `W` is the scalar weight polynomial. This is the conic analogue of
-    /// the polynomial hodograph methods above: CGAL-style exact conic
-    /// arrangement predicates and Farouki-style feed-rate analyses can consume
-    /// the retained rational structure directly instead of relying on sampled
-    /// secants.
+    /// and `W` is the weight polynomial. A failed coordinate division
+    /// returns [`RationalQuadraticBezierError::DenominatorFailure`].
     pub fn derivative(&self, t: BezierParameter) -> Result<Point2, RationalQuadraticBezierError> {
         let t = t.to_real();
         let one_minus_t = Real::one() - t.clone();
@@ -667,7 +669,8 @@ impl RationalQuadraticBezier {
         ))
     }
 
-    /// Return the exact squared speed at a rational parameter.
+    /// Square and sum both velocity components, propagating any
+    /// denominator failure from [`Self::derivative`].
     pub fn speed_squared(&self, t: BezierParameter) -> Result<Real, RationalQuadraticBezierError> {
         let derivative = self.derivative(t)?;
         Ok(Real::signed_product_sum(

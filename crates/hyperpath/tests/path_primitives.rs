@@ -5567,7 +5567,7 @@ fn mixed_path_feed_replay_accepts_native_quintic_ph_length() {
 #[test]
 fn higher_order_bezier_rejects_unsupported_degrees_and_detects_degenerate_curve() {
     assert_eq!(
-        HigherOrderBezier::try_new(vec![p(0, 0), p(1, 1), p(2, 0)]).unwrap_err(),
+        HigherOrderBezier::new(vec![p(0, 0), p(1, 1), p(2, 0)]).unwrap_err(),
         HigherOrderBezierError::UnsupportedDegree
     );
     let degenerate = HigherOrderBezier::quartic(p(1, 1), p(1, 1), p(1, 1), p(1, 1), p(1, 1));
@@ -6309,7 +6309,7 @@ fn offset_side_follows_traversal_across_path_families() {
                     )
                     .unwrap()
                     .offset_point,
-                    Some(expected.clone())
+                    Ok(expected.clone())
                 );
                 assert_eq!(
                     offset_cardinal_arc(&cardinal, r(1), side, policy)
@@ -6396,7 +6396,7 @@ fn bezier_offset_stationary_identity() {
                 policy,
             )
             .unwrap();
-            assert_eq!(sample.offset_point, Some(p(1, 2)));
+            assert_eq!(sample.offset_point, Ok(p(1, 2)));
             assert_eq!(sample.speed_squared, Real::zero());
             assert_eq!(sample.normal, p(0, 0));
         }
@@ -8340,7 +8340,7 @@ fn bezier_offset_samples_retain_exact_normal_facts() {
     assert_eq!(sample.normal, p(0, 10));
     assert_eq!(sample.speed_squared, r(100));
     assert_eq!(sample.offset_distance_squared, r(9));
-    assert_eq!(sample.offset_point, Some(p(5, 3)));
+    assert_eq!(sample.offset_point, Ok(p(5, 3)));
 
     let cubic = CubicBezier::new(p(0, 0), p(3, 0), p(6, 0), p(9, 0));
     let cubic_sample = offset_cubic_bezier_sample(
@@ -8356,7 +8356,7 @@ fn bezier_offset_samples_retain_exact_normal_facts() {
     assert_eq!(cubic_sample.normal, p(0, -9));
     assert_eq!(
         cubic_sample.offset_point,
-        Some(Point2::new(nine_halves, r(-2)))
+        Ok(Point2::new(nine_halves, r(-2)))
     );
 }
 
@@ -13577,7 +13577,7 @@ proptest! {
         prop_assert_eq!(sample.tangent, p(2 * step, 0));
         prop_assert_eq!(sample.normal, p(0, 2 * step));
         prop_assert_eq!(sample.speed_squared, r(4 * step * step));
-        prop_assert_eq!(sample.offset_point, Some(p(step, distance)));
+        prop_assert_eq!(sample.offset_point, Ok(p(step, distance)));
     }
 
     /// Count all multiples of the stepover through half the side length, including a

@@ -364,7 +364,7 @@ pub(super) fn register(c: &mut impl Cases) {
                 PredicatePolicy::STRICT,
             )
         },
-        |v| assert_eq!(v.offset_point, Some(p(500, 125))),
+        |v| assert_eq!(v.offset_point, Ok(p(500, 125))),
     );
     c.fallible(
         "cubic_bezier_offset_sample",
@@ -377,7 +377,7 @@ pub(super) fn register(c: &mut impl Cases) {
                 PredicatePolicy::STRICT,
             )
         },
-        |v| assert_eq!(v.offset_point, Some(p(500, 250))),
+        |v| assert_eq!(v.offset_point, Ok(p(500, 250))),
     );
     c.fallible(
         "higher_order_bezier_offset_sample",
@@ -390,7 +390,7 @@ pub(super) fn register(c: &mut impl Cases) {
                 PredicatePolicy::STRICT,
             )
         },
-        |v| assert_eq!(v.offset_point, Some(pq(500, 1, 725, 4))),
+        |v| assert_eq!(v.offset_point, Ok(pq(500, 1, 725, 4))),
     );
 }
 

@@ -12,11 +12,11 @@ use hyperpath::{
 use std::cmp::Ordering;
 
 /// Decode one interior tenth, two polynomial curves sharing their endpoints,
-/// and a separate conic with unit endpoint weights. Ignore short inputs.
+/// and a separate conic with unit endpoint weights. The fuzz entry point
+/// filters short inputs. Reject a truncated regression seed here so it
+/// cannot silently skip all three checks.
 pub(super) fn check(data: &[u8]) {
-    if data.len() < 18 {
-        return;
-    }
+    assert!(data.len() >= 18, "incomplete Bézier fixture");
     let t = BezierParameter::new(positive(data[0], 9), 10).unwrap();
     quadratic_split(data, t);
     cubic_split(data, t);
@@ -175,6 +175,9 @@ fn cubic_loop_area(data: &[u8], k: i64) -> hyperreal::Real {
     rq(3 * scale * det.abs(), 10_000)
 }
 
+/// Check the velocity using the pairwise control differences and
+/// integer Bernstein weights scaled by 100. With signed bytes, weights
+/// up to 15 and tenths, each numerator fits comfortably in i64.
 /// Count edges using the homogeneous split point. Each half with coincident
 /// endpoints can only retrace a line or stay stationary. Both parameter
 /// fragments must survive even when only one half yields a graph edge.
@@ -200,6 +203,15 @@ fn conic_split(data: &[u8], t: BezierParameter) {
         PredicatePolicy::STRICT,
     )
     .unwrap();
+    let denominator = u * u + 2 * w * u * k + k * k;
+    let velocity = |i: usize| {
+        let [a, b, c] = [12, 14, 16].map(|base| signed(data[base + i]));
+        let pairs = w * u * u * (b - a) + u * k * (c - a) + w * k * k * (c - b);
+        rq(200 * pairs, denominator * denominator)
+    };
+    let derivative = conic.derivative(t).unwrap();
+    assert_eq!(derivative.x, velocity(0));
+    assert_eq!(derivative.y, velocity(1));
     let conic_horizontal = LinePathSegment::new(
         p(signed(data[12]), signed(data[13])),
         p(signed(data[16]), signed(data[13])),

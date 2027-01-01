@@ -567,3 +567,193 @@ fn a_refused_meander_side_buffer_can_be_retried() {
             .all_satisfied()
     );
 }
+
+/// Squaring a nonzero component can hide its sign at the predicate floor.
+/// The tangent still points right, so a unit left offset points north.
+#[test]
+fn tiny_axial_offset_uses_the_component_direction() {
+    let start = BezierParameter::new(0, 1).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let x = hidden_positive() + Real::from(2).powi_i64(-350).unwrap();
+        let curve = QuadraticBezier::new(point(0, 0), Point2::new(x, Real::zero()), point(1, 1));
+        let sample =
+            offset_quadratic_bezier_sample(&curve, start, 1.into(), OffsetSide::Left, policy)
+                .unwrap();
+        assert_eq!(sample.offset_point.unwrap(), point(0, 1));
+    }
+}
+
+/// A known nonzero x component proves regularity even when neither
+/// the y component nor the sum of squares separates from zero.
+#[test]
+fn tiny_oblique_offset_retains_the_differential() {
+    let start = BezierParameter::new(0, 1).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let x = Real::from(2).powi_i64(-2048).unwrap();
+        let curve = QuadraticBezier::new(
+            point(0, 0),
+            Point2::new(x.clone(), hidden_positive()),
+            point(1, 1),
+        );
+        let sample =
+            offset_quadratic_bezier_sample(&curve, start, 1.into(), OffsetSide::Left, policy)
+                .unwrap();
+        assert_eq!(sample.tangent.x, x * Real::from(2));
+        assert_eq!(sample.normal.y, sample.tangent.x);
+        assert_eq!(sample.normal.x, -sample.tangent.y);
+        // The trigonometric identity leaves exactly x in the second
+        // coordinate. Each positive magnitude must enclose sqrt(1/2).
+        // Allow 2048 bits for the reciprocal scale before checking width.
+        let displaced = sample.offset_point.unwrap();
+        for component in [-displaced.x, displaced.y] {
+            let [lo, hi] = component.certified_dyadic_interval(-2176).unwrap();
+            let half = hyperreal::Rational::fraction(1, 2).unwrap();
+            assert!(lo > hyperreal::Rational::from(0));
+            assert!(&lo * &lo <= half && &hi * &hi >= half);
+            assert!(hi - lo < hyperreal::Rational::fraction(1, 1 << 48).unwrap());
+        }
+    }
+}
+
+/// Use the cubic and both higher degree carriers with a tiny signed
+/// vertical derivative. Each side must follow the original traversal.
+#[test]
+fn rescaled_offsets_preserve_orientation_across_degrees() {
+    use hyperpath::{
+        CubicBezier, HigherOrderBezier, offset_cubic_bezier_sample,
+        offset_higher_order_bezier_sample,
+    };
+    let start = BezierParameter::new(0, 1).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for dy in [-1, 1] {
+            let y = (hidden_positive() + Real::from(2).powi_i64(-350).unwrap()) * Real::from(dy);
+            let control = Point2::new(Real::zero(), y);
+            for n in 3..=5 {
+                let mut controls = vec![point(0, 0); n + 1];
+                controls[1] = control.clone();
+                for (side, dx) in [(OffsetSide::Left, -dy), (OffsetSide::Right, dy)] {
+                    let sample = if n == 3 {
+                        let c = CubicBezier::new(
+                            point(0, 0),
+                            control.clone(),
+                            point(0, 0),
+                            point(0, 0),
+                        );
+                        offset_cubic_bezier_sample(&c, start, 3.into(), side, policy)
+                    } else {
+                        let h = HigherOrderBezier::new(controls.clone()).unwrap();
+                        offset_higher_order_bezier_sample(&h, start, 3.into(), side, policy)
+                    }
+                    .unwrap();
+                    assert_eq!(sample.offset_point.unwrap(), point(3 * dx, 0));
+                }
+            }
+        }
+    }
+}
+
+/// Identity, rejection and a regular sample must leave normalization
+/// lazy until a positive distance and nonzero speed have both been proved.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn ordinary_offset_dispatch_only_normalizes_regular_motion() {
+    use hyperreal::dispatch_trace;
+    let t = BezierParameter::new(1, 2).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (step, distance, orders, roots) in [
+            (1, 1, 1, 1),
+            (1, 0, 0, 0),
+            (0, 0, 0, 0),
+            (0, 1, 1, 0),
+            (1, -1, 0, 0),
+        ] {
+            let q = QuadraticBezier::new(point(0, 0), point(step, 0), point(2 * step, 0));
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(|| {
+                offset_quadratic_bezier_sample(&q, t, distance.into(), OffsetSide::Left, policy)
+            });
+            let trace = dispatch_trace::take_trace();
+            match (step, distance) {
+                (_, -1) => assert_eq!(result.unwrap_err(), BezierOffsetError::NegativeDistance),
+                (0, 1) => assert_eq!(result.unwrap_err(), BezierOffsetError::DegenerateTangent),
+                _ => assert_eq!(result.unwrap().offset_point.unwrap(), point(step, distance)),
+            }
+            assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), orders);
+            assert_eq!(
+                trace.operation_count("hyperlimit", "resolve_real_sign_direct"),
+                1
+            );
+            assert_eq!(trace.operation_count("real", "sqrt"), roots);
+            assert_eq!(trace.correlation_summary().approximation_events, 0);
+        }
+    }
+}
+
+/// The left and right candidates have the same squared distance and
+/// zero tangent component. Only the requested side passes the third row.
+#[test]
+fn oblique_offsets_replay_the_selected_normal_in_hypersolve() {
+    use hypersolve::{Problem, SolverPoint2, certify_candidate, context_from_problem};
+    let curve = QuadraticBezier::new(point(0, 0), point(3, 4), point(6, 8));
+    let t = BezierParameter::new(1, 2).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (side, expected, opposite) in [
+            (OffsetSide::Left, point(-1, 7), point(7, 1)),
+            (OffsetSide::Right, point(7, 1), point(-1, 7)),
+        ] {
+            let sample = offset_quadratic_bezier_sample(&curve, t, 5.into(), side, policy).unwrap();
+            let displaced = sample.offset_point.unwrap();
+            assert_eq!(displaced, expected);
+            for (candidate, accepted) in [(displaced, true), (opposite, false)] {
+                let mut problem = Problem::default();
+                let bindings = SolverPoint2::new(
+                    problem.add_variable("x", candidate.x),
+                    problem.add_variable("y", candidate.y),
+                );
+                let model = hyperpath::bezier_offset_sample_constraints(
+                    "oblique",
+                    bindings,
+                    sample.point.clone(),
+                    sample.tangent.clone(),
+                    sample.normal.clone(),
+                    sample.offset_distance_squared.clone(),
+                );
+                for row in model.constraints {
+                    problem.add_constraint(row);
+                }
+                let report = certify_candidate(&problem.analyze(), &context_from_problem(&problem));
+                assert_eq!(report.rows.len(), 3);
+                assert_eq!(report.all_satisfied(), accepted);
+                assert!(
+                    report.rows[..2]
+                        .iter()
+                        .all(|row| row.status.is_certified_satisfied())
+                );
+                assert_eq!(report.rows[2].status.is_certified_violation(), !accepted);
+            }
+        }
+    }
+}
+
+/// The number of controls selects the Bernstein basis even for a
+/// constant polynomial. Every other count must be rejected before indexing.
+#[test]
+fn higher_degree_construction_uses_the_control_count() {
+    use hyperpath::{HigherOrderBezier, HigherOrderBezierError};
+    for count in 0..=8 {
+        let candidate = HigherOrderBezier::new(vec![point(7, 2); count]);
+        if count == 5 || count == 6 {
+            let curve = candidate.unwrap();
+            assert_eq!(curve.facts().degree, count - 1);
+            assert!(curve.facts().known_degenerate);
+            let t = BezierParameter::new(i64::MAX, u64::MAX).unwrap();
+            assert_eq!(curve.eval(t), point(7, 2));
+            assert_eq!(curve.derivative(t), point(0, 0));
+        } else {
+            assert_eq!(
+                candidate.unwrap_err(),
+                HigherOrderBezierError::UnsupportedDegree
+            );
+        }
+    }
+}

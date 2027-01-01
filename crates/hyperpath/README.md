@@ -147,8 +147,11 @@ them carry no import provenance.
   quadratic, cubic, or all supported Bézier families.
 - `offset_axis_aligned_segment`, `offset_cardinal_arc`,
   `offset_explicit_arc`, and the `offset_*_bezier_sample` functions return
-  named exact or sampled candidates; sampled offsets are not promoted to
-  trimmed topology.
+  local candidates. A Bézier sample retains its source point, velocity
+  and oriented normal. Check `sample.offset_point` for the displaced
+  point or a scalar error. Zero distance preserves a stationary point.
+  A positive distance requires a provably nonzero velocity. Joining and
+  trimming a complete offset contour remain separate operations.
 - `classify_tangent_alignment`, `classify_tangent_join`,
   `classify_tangent_chain`, and `certify_g1_chain` report direction and G1
   evidence.

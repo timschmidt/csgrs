@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bézier offset normalization (31 December 2026)
+
+Keep [the component proof and scalar result](rustdoc-audit.part-6.md#bézier-offset-normalization-31-december-2026).
+On `fac3b1404` a nonzero derivative could lose its direction when the
+squared norm was too small to resolve. Up to two additional sign tests
+can recover a normal. An oblique direction then needs a component ratio
+and a rescaled norm. Symbolic axial samples can avoid the radical using
+a proved sign. The ordinary rational dispatch traces were unchanged.
+
+For the degree two through five fixture on Linux x86-64, four alternating
+debug process pairs took 1.144–1.222 s before and 1.137–1.188 s after.
+Peak RSS was 8,348 KiB on both revisions. Inline point results stayed
+at 96 bytes, samples and admission results at 552 each. Library source
+grew by 88 lines. The development executable gained 90,456 bytes,
+including 63,600 bytes in `.text` and 12,600 more disassembled instruction
+lines. These observations do not establish a speedup or shipped size.
+
 ### PH inverse length and smoothing (31 December 2026)
 
 Keep [the PH replay checks](rustdoc-audit.part-6.md#ph-inverse-length-and-smoothing-31-december-2026).
