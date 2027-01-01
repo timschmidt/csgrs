@@ -14,6 +14,17 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Signed rational product slices (1 January 2027)
+
+Keep the [typed length error](rustdoc-audit.part-6.md#signed-rational-product-slices-1-january-2027).
+It prevents a panic before exact comparison. Against `454dc3c52`, two
+runs of the development probe measured 0.15–0.16 ns extra per empty
+call and 0.45–0.55 ns extra per singleton call at the median. The
+two three-product cases changed by −0.23% to +0.97%. Allocation
+requests and bytes matched on all four cases. Probe text shrank
+by 140 bytes. Recheck short calls if slice comparisons enter a
+high-frequency consumer. The ring predicate uses paired terms.
+
 ### Rational arithmetic input checks (1 January 2027)
 
 Keep the [scalar admission checks](rustdoc-audit.part-6.md#rational-arithmetic-input-checks-1-january-2027).

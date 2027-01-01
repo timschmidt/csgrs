@@ -141,10 +141,9 @@ pub enum Problem {
     UnknownCertificate,
     /// Operand dimensions do not satisfy the operation's shape requirement.
     ///
-    /// Real::sum_products requires equally long slices and reports this before
-    /// inspecting their values. Empty or all-zero operands still have dimensions;
-    /// matching empty slices instead produce the successful zero sum. This is a
-    /// definite input-shape error, not a parse failure or an unresolved predicate.
+    /// [`crate::Real::sum_products`] and [`crate::Rational::signed_product_sum2_ordering_slice`]
+    /// check slice lengths before arithmetic, even when every product is zero.
+    /// Matching empty slices give an exact zero sum or an equal comparison.
     /// The category carries no expected/actual lengths or operand data.
     /// Rational vector normalization also uses it for a zero-length array.
     DimensionMismatch,

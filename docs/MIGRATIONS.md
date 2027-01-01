@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Signed rational product slices (2027-01-01)
+
+[`Rational::signed_product_sum2_ordering_slice`](../crates/hyperreal/src/rational/arithmetic/aggregate_products.rs)
+now returns `Result<Ordering, Problem>`. Propagate the result with `?`
+or handle `Problem::DimensionMismatch` when the sign and product
+counts differ. Matching empty slices return `Ok(Ordering::Equal)`.
+Keep all terms when correcting a mismatch. Truncating either slice
+can change the sign of the sum.
+
+The [shape tests](../crates/hyperreal/tests/product_sum_dimensions.rs)
+cover missing and surplus signs, zero products and retry. Callers
+with paired inputs can continue to use
+`signed_product_sum2_ordering_iter` with a replayable iterator.
+
 ## Rational arithmetic input checks (2027-01-01)
 
 The [specialized scalar operations](../crates/hyperreal/src/real/arithmetic/facts.rs)

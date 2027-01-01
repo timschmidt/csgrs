@@ -7533,11 +7533,44 @@ mod tests {
         );
     }
 
-    /// A missing polarity is a contract violation even when there are no products.
+    /// An extra polarity must fail even with no products. A missing
+    /// polarity must fail even if the only product vanishes.
     #[test]
-    #[should_panic(expected = "each rational product term must have a sign")]
     fn dynamic_signed_product_sum_rejects_mismatched_slices() {
-        Rational::signed_product_sum2_ordering_slice(&[true], &[]);
+        let zero = Rational::zero();
+        let product = [[&zero, &zero]];
+        assert_eq!(
+            Rational::signed_product_sum2_ordering_slice(&[true], &[]),
+            Err(Problem::DimensionMismatch)
+        );
+        assert_eq!(
+            Rational::signed_product_sum2_ordering_slice(&[], &product),
+            Err(Problem::DimensionMismatch)
+        );
+    }
+
+    /// The Real adapter rejects odd denominators. The scalar reducer can
+    /// still invert a diagonal matrix with a deferred third by falling back
+    /// in both the cofactors and determinant. Repeat with a singular row.
+    #[test]
+    fn matrix3_dyadic_preference_preserves_rational_cofactors() {
+        let zero = Rational::zero();
+        let one = Rational::one();
+        let third = Rational::from_parts_raw_unreduced(Plus, 2_u8.into(), 6_u8.into());
+        let mut matrix = [
+            [&one, &zero, &zero],
+            [&zero, &third, &zero],
+            [&zero, &zero, &one],
+        ];
+        assert_eq!(
+            Rational::matrix3_inverse_components_known_dyadic(matrix),
+            Ok([[1, 0, 0], [0, 3, 0], [0, 0, 1]].map(|row| row.map(Rational::new)))
+        );
+        matrix[2] = matrix[1];
+        assert_eq!(
+            Rational::matrix3_inverse_components_known_dyadic(matrix),
+            Err(Problem::DivideByZero)
+        );
     }
 
     /// Check running LCM rescaling and replay after native overflow. Cancellation
@@ -7642,7 +7675,7 @@ mod tests {
             let mut signs = [true, false, add, false];
             for _ in 0..4 {
                 assert_eq!(
-                    Rational::signed_product_sum2_ordering_slice(&signs, &products),
+                    Rational::signed_product_sum2_ordering_slice(&signs, &products).unwrap(),
                     expected
                 );
                 products.rotate_left(1);
@@ -7679,7 +7712,7 @@ mod tests {
         ];
         let materialized = Rational::signed_product_sum(signs, terms);
         assert_eq!(
-            Rational::signed_product_sum2_ordering_slice(&signs, &terms),
+            Rational::signed_product_sum2_ordering_slice(&signs, &terms).unwrap(),
             materialized.partial_cmp(&Rational::zero()).unwrap()
         );
 
@@ -7694,7 +7727,7 @@ mod tests {
         let wide_terms = [[&wide[0], &wide[1]], [&wide[2], &wide[3]]];
         let wide_materialized = Rational::signed_product_sum(wide_signs, wide_terms);
         assert_eq!(
-            Rational::signed_product_sum2_ordering_slice(&wide_signs, &wide_terms),
+            Rational::signed_product_sum2_ordering_slice(&wide_signs, &wide_terms).unwrap(),
             wide_materialized
                 .partial_cmp(&Rational::zero())
                 .unwrap()

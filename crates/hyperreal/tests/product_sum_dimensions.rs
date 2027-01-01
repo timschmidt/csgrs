@@ -100,3 +100,60 @@ fn retained_dot_product_recognizes_independent_and_replayed_operands() {
         );
     }
 }
+
+/// Pair each sign with exactly one product, even when every factor
+/// vanishes. Unequal lengths would silently lose a suffix under zip.
+#[test]
+fn signed_product_lengths_are_checked_before_zero_shortcuts() {
+    let zero = Rational::zero();
+    let signs = [true, false, true, false, true, false];
+    let products = [[&zero, &zero]; 6];
+    for sign_count in 0..=signs.len() {
+        for product_count in 0..=products.len() {
+            let expected = if sign_count == product_count {
+                Ok(std::cmp::Ordering::Equal)
+            } else {
+                Err(Problem::DimensionMismatch)
+            };
+            assert_eq!(
+                Rational::signed_product_sum2_ordering_slice(
+                    &signs[..sign_count],
+                    &products[..product_count]
+                ),
+                expected,
+                "{sign_count} signs for {product_count} products"
+            );
+        }
+    }
+}
+
+/// Neither an unpaired nonzero product nor a surplus sign may start
+/// scalar evaluation. A valid retry must consume both products.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn signed_product_shape_errors_leave_dispatch_untouched() {
+    use hyperreal::dispatch_trace::{reset, snapshot_trace, with_recording};
+
+    let one = Rational::one();
+    let third = Rational::fraction(1, 3).unwrap();
+    let terms = [[&third, &one], [&one, &one]];
+    let signs = [true, false];
+    reset();
+    let before = snapshot_trace();
+    for (s, t) in [(&signs[..1], &terms[..]), (&signs[..], &terms[..1])] {
+        let result = with_recording(|| Rational::signed_product_sum2_ordering_slice(s, t));
+        assert_eq!(result, Err(Problem::DimensionMismatch));
+        assert_eq!(snapshot_trace(), before);
+    }
+    let result = with_recording(|| Rational::signed_product_sum2_ordering_slice(&signs, &terms));
+    assert_eq!(result, Ok(std::cmp::Ordering::Less));
+    let trace = snapshot_trace();
+    assert_eq!(
+        trace.path_count("rational", "product_sum_ordering_slice", "word-sized"),
+        1
+    );
+    assert_eq!(
+        trace.operation_count("rational", "product_sum_ordering_slice"),
+        1
+    );
+}

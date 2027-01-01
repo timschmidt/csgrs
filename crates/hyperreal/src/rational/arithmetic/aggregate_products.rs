@@ -3577,13 +3577,12 @@ impl Rational {
         Self::matrix3_inverse_components_impl::<false>(matrix)
     }
 
-    /// Invert a 3x3 matrix using caller-established dyadic product-sum schedules.
+    /// Invert a 3x3 rational matrix, preferring dyadic product sums.
     ///
-    /// Every entry must be an exact dyadic, including valid internally unreduced
-    /// representations. The shared implementation preserves adjugate/determinant
-    /// semantics and returns Problem::DivideByZero for singularity. Nondyadic factors
-    /// reached by the unchecked dyadic reducer can panic; this is not a classifier.
-    /// Intermediate exact arithmetic and output storage have no total resource bound.
+    /// The Real adapter checks every input before calling. At this layer a
+    /// live odd denominator selects general exact arithmetic for that sum.
+    /// A singular matrix returns [`Problem::DivideByZero`]. Intermediate
+    /// coefficients and output storage have no total resource bound.
     pub(crate) fn matrix3_inverse_components_known_dyadic(
         matrix: [[&Self; 3]; 3],
     ) -> Result<[[Self; 3]; 3], crate::Problem> {
@@ -3592,12 +3591,12 @@ impl Rational {
 
     /// Evaluate the 3x3 adjugate, determinant and one exact reciprocal in fixed order.
     ///
-    /// KNOWN_DYADIC selects the caller-proved dyadic product-sum schedule; otherwise
-    /// use general signed products. Cofactors are already arranged in transposed
-    /// adjugate order. Expand the determinant along the first matrix row, invert it
-    /// once, then scale all nine entries. Singular inversion returns DivideByZero
-    /// before the aggregate success trace. Dyadic preconditions are not validated
-    /// up front; invalid classifications can panic. Work and memory are unbudgeted.
+    /// With `KNOWN_DYADIC`, each cofactor and the determinant independently
+    /// try [`Self::signed_product_sum_known_dyadic`]. Otherwise use general
+    /// signed products. Arrange the cofactors in adjugate order, expand the
+    /// determinant along the first row and use its reciprocal for all nine
+    /// entries. Singular inversion fails before the aggregate success trace.
+    /// Work and memory are unbudgeted.
     fn matrix3_inverse_components_impl<const KNOWN_DYADIC: bool>(
         matrix: [[&Self; 3]; 3],
     ) -> Result<[[Self; 3]; 3], crate::Problem> {
@@ -5629,9 +5628,9 @@ impl Rational {
     ///
     /// None combines nonfinite/input-width rejection, zero determinant and checked
     /// accumulation failure. No segment-range test or source-incidence certificate
-    /// is added. Compact parameter accessors still have narrower materialization
-    /// bounds than retention. This fixed-buffer path emits its retained-point event;
-    /// it supplies no total resource guarantee for subsequent materialization.
+    /// is added. Parameter accessors promote quotients beyond native width
+    /// to arbitrary precision. The retained-point event records construction
+    /// only. Later materialization has no total resource bound.
     pub(crate) fn line_intersection2_retained_point_with_first_line_exact_dyadic_f64(
         first: &ExactDyadicLine2,
         second_start: [f64; 2],
@@ -6615,22 +6614,21 @@ impl Rational {
 
     /// Compare a signed sum of rational products with zero using parallel slices.
     ///
-    /// Panics on a length mismatch, even for empty or all-zero input. True adds
-    /// the corresponding product and false subtracts it. See
+    /// Each product requires one polarity. Return [`Problem::DimensionMismatch`]
+    /// before inspecting factors if the lengths differ. Matching empty slices
+    /// give [`Ordering::Equal`]. True adds a product and false subtracts it. See
     /// [`Self::signed_product_sum2_ordering_iter`] for the exact reduction and
     /// its storage costs.
     pub fn signed_product_sum2_ordering_slice(
         positive_terms: &[bool],
         terms: &[[&Self; 2]],
-    ) -> Ordering {
-        assert_eq!(
-            positive_terms.len(),
-            terms.len(),
-            "each rational product term must have a sign"
-        );
-        Self::signed_product_sum2_ordering_iter(
+    ) -> Result<Ordering, Problem> {
+        if positive_terms.len() != terms.len() {
+            return Err(Problem::DimensionMismatch);
+        }
+        Ok(Self::signed_product_sum2_ordering_iter(
             positive_terms.iter().copied().zip(terms.iter().copied()),
-        )
+        ))
     }
 
     /// Compare a replayable sequence of signed rational products with zero exactly.

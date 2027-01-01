@@ -26723,3 +26723,118 @@ digest `1a537738b7e8b14b87ee25a13297697eda2fdf0cb083d5adff4117faabb9c79f`).
 - Whole-file SHA-256 `crates/hyperreal/tests/determinant_product_cancellation.rs` `e4670b4d16f17039f3ebf5de22ca12462047ea870e346071304044e4338a9c7c`
 - Whole-file SHA-256 `crates/hyperreal/benches/gmp_api.rs` `04cac4182aafb9c1352cb85be1f105292bb684d780b17a21cf53a1a6fb64c062`
 - Whole-file SHA-256 `crates/hyperreal/tests/gmp_api_coverage.rs` `5e136d192209d6385389d04e53ec60b3d84f0a67f603085e8cab080beaec912d`
+
+## Signed rational product slices (1 January 2027)
+
+Reviewed the twelve versions below. For the previously credited Problem
+enum, checked the delta from `454dc3c52`. The included arithmetic
+`tests.rs` review covered the affected cases and selected boundary
+witnesses only. No whole-file credit for that test fragment.
+
+### Shape and exact sign
+
+The public slice comparison on the parent asserted equal lengths.
+Removing the expected-panic annotation in a separate checkout exposed
+the assertion with one sign and no products. Under P6, unequal counts
+now give `Problem::DimensionMismatch` before any factor inspection.
+Updated all callers directly. The separate iterator accepts paired
+terms. Hyperlimit supplies one positive and one negative product per
+ring edge and retains its exact area sign.
+
+The [dimension suite](../../crates/hyperreal/tests/product_sum_dimensions.rs)
+checks the 49 zero-product length pairs through six, including
+matching empty inputs. A second witness checks full trace equality
+on rejection in both directions and a single native dispatch on a
+valid retry for 1/3 − 1. The [oracle](../../crates/hyperreal/tests/rational_oracle.rs)
+materializes an independent BigRational sum for 2,048 generated
+rows of up to six products with mixed signs and shifts through
+400 bits. Retained existing cancellation and rotated unreduced
+operands. These finite checks assume a replayable iterator and
+do not establish a total storage limit.
+
+### Scalar and consumer review
+
+Traced the entire aggregate fragment through mixed-width GCD selection,
+integer lifting, signed subtotals, means, self-dot reuse, polynomial
+evaluation, cofactor and point construction. A zero factor deactivates
+its product. A product with no factors contributes signed one. The
+shared-factor denominator probe tests individual stored denominators,
+while equal-product scheduling compares their products. With running
+LCMs, both unsigned totals move to the new scale before comparison.
+The arbitrary-precision retry keeps the first two live pairs and
+replays the remainder from its original position.
+
+Corrected two stale descriptions. The 3×3 rational reducer can fall
+back per cofactor and determinant. A deferred 2/6 diagonal now has
+a regression for the inverse entry 3 and a singular retry. The Real
+dyadic adapter still checks all entries. Compact retained line
+parameters can promote beyond word width, as exercised by the
+2⁻²⁰⁰ witness. The eager tuple constructor retains its native gate.
+Neither determines segment incidence.
+
+Compared diagnostic thresholds with the locked num-bigint 0.4.8
+sources and traced fractional remainder and trace argument evaluation.
+Labels predict schedules from widths. Low zero limbs and early exits
+can change backend execution. Checked the promoted-row reader in both
+benchmark consumers, signed mixed numbers, large fractions, lazy
+coordinate width after reduction, translated cancellation and retry,
+and the polynomial quotient with signed residuals after three squares.
+
+Traced rational comparison from identity and signs through dyadic
+shifts, native cross products, binary exponents and disjoint leading
+intervals. Interval overlap still requires exact cross multiplication
+for order. The immediate equality query can decline. Hashing uses
+canonical parts even when comparison succeeds on deferred inputs.
+Checked the 84×84 rational pairs, the trigonometric zero under
+changing precision and signed view comparisons against their
+materialized counterparts.
+
+### Measurement and verification
+
+Two sequences each compared ten alternating pairs of development
+release probes on one CPU. Each measured 2,000 checked calls per
+case after 100 warmups. Empty and singleton medians rose 2.05–2.12%
+and 4.44–5.50%. Two live products and one zero in native arithmetic
+changed by −0.23% to +0.97%. The wide cancellation case changed by
+−0.11% to −0.10%. Requested allocations matched, with four requests
+and 160 bytes per wide call and none on the other cases. Linked probe
+text changed from 652,460 to 652,320 bytes. The candidate unwraps
+each valid result. No shipped image or application speed claim.
+
+Stable Hyperreal passed 287 library and 92 integration tests with
+all features, 252 and 60 with no default features, and 57 doctests.
+The previously ignored two-billion-bit logarithm stress case remained
+ignored. Selected downstream tests passed in Hyperlattice (140),
+Hyperlimit (90), Hypersolve (10), Hypercurve (51) and Hypermesh (65).
+Focused Clippy, both promoted benchmark checks, workspace formatting
+and release lockfiles passed. Standalone rustfmt on the two included
+fragments reported 90 and 194 existing differences respectively for
+aggregate products and tests. The changed-line streams matched the
+parent byte for byte. The owner waived full CI.
+
+Nightly Hyperreal checked 3,868 private inventory entries, 547 fields,
+810 private and 141 public pages, and 464 private and 176 public
+derived methods. Expanded registrations matched 1,294 library tests
+and 81 passing tests across 12 integration targets. Verified separate
+notes for 30 generated Eq checks missing prose in the raw expanded
+pages. The repository scan found 105,171 literal docs in 107,223
+declarations, 2,048 inner docs and four included READMEs. Verified
+1,305 block-local docs and 115 integration digests.
+
+Local evidence branch `rustdoc-aggregates-20270101` at
+`a9495333fbcbabfadc3a631f05d52ff077a070e1` retains
+`docs/evidence/2027-01-01-aggregates` (66 files, 305,312 bytes,
+digest `b4fb6d209017fb1bc10d516d9ceb246b435d8d32d21ca56e14b9577e9fcfb0ec`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs` `bcb0f3f89dd407bf9d10ad37c6ed22c0036a3e790d4742c493ddadd5e5f4ae0d`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/comparison.rs` `4c0af1ccb6051e94dac237196129b55f59a9400e6a0dbdd5a5e45d084a6c4134`
+- Whole-file SHA-256 `crates/hyperreal/src/real/immediate_equality_tests.rs` `e40f9bc1e17b87b6d9ffc1c13ef4bd4c3de73d2e989e310143de2200e789a8a1`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/algorithm_dispatch.rs` `967b9be8ed578cba18a37e023da593539d7d93ac1d4f4c15877fc2dbf4c771c2`
+- Whole-file SHA-256 `crates/hyperreal/src/problem.rs` `e8c2fbd872d2a901880f66acfecd25efa165fddd8eb2cbab36eea69db95686e8`
+- Whole-file SHA-256 `crates/hyperreal/tests/product_sum_dimensions.rs` `6166de08d265e88860332fe2235ac0b03ea96fa5b6f74378b4144c0850f86a80`
+- Whole-file SHA-256 `crates/hyperreal/tests/rational_oracle.rs` `4102d7d522a01f7b8772feb20afb30f35c59a602c647b9667884ae877ae1f31e`
+- Whole-file SHA-256 `crates/hyperreal/tests/promoted_rational.rs` `94cfcd8ce4023f4d3f64a1552cc64d70fe1db30a9751e68a62556005f129b9df`
+- Whole-file SHA-256 `crates/hyperreal/tests/quotient_factor_reduction.rs` `d4262de6962264c69cd41e602c133c0b7226e265f6352c3828b36fb023238c3b`
+- Whole-file SHA-256 `crates/hyperreal/tests/rational_translation_signal.rs` `980fb92ecdac4867a036e9b9f005ffd7c243228344cd1f04cf0abf7637355c17`
+- Whole-file SHA-256 `crates/hyperreal/tests/reduction_input_bits.rs` `961dd025299b0cf7db4b33d66d340ddf5c2626406af8989bdbbf5f2976d8bf5f`
+- Whole-file SHA-256 `crates/hyperreal/benches/support/promoted_rational.rs` `276f8eb533f0a244ebca6bbe853e136111dc15f29d6ecada30ce1642f94a151b`

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,727 Rust files match explicit versions and 1,997
+At this checkpoint 1,738 Rust files match explicit versions and 1,986
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66888,8 +66888,10 @@ covers final coefficient growth, selected fiber refinement and the
 remaining box-certificate suites. The [line and interval review](rustdoc-audit.part-6.md#dyadic-line-inputs-and-principal-roots-1-january-2027)
 covers dyadic coordinates, principal roots and expression enclosures.
 The [rational arithmetic review](rustdoc-audit.part-6.md#rational-arithmetic-input-checks-1-january-2027)
-covers the remaining prepared scalar adapters. Finish the underlying
-rational aggregate file and check the cost of repeated input validation.
+covers the remaining prepared scalar adapters. The
+[aggregate review](rustdoc-audit.part-6.md#signed-rational-product-slices-1-january-2027)
+covers the rational reducer and dynamic product lengths. Check the
+remaining arithmetic tests and repeated input validation costs.
 Continue with represented-root suites and the tensor storage corpus.
 Revisit CORE reduction storage separately from grid construction.
 Check repeated tangent norm queries and the

@@ -105,6 +105,36 @@ proptest! {
         prop_assert_eq!(a.fract(), from_oracle(&(ao - truncated)));
     }
 
+    /// Compare signed pairs with an independently materialized BigRational sum.
+    /// Vary both factor signs and the outer polarity. Binary shifts take some
+    /// products beyond native width while small odd denominators exercise LCM
+    /// rescaling. Keep empty rows and zero factors in the generated domain.
+    #[test]
+    fn signed_product_slice_matches_big_rational(
+        rows in prop::collection::vec(
+            (any::<bool>(), -8_i64..=8, 1_u64..=11, -8_i64..=8, 1_u64..=11,
+             prop_oneof![Just(0_usize), 1_usize..=400]),
+            0..=6,
+        )
+    ) {
+        let mut expected = BigRational::zero();
+        let mut signs = Vec::new();
+        let mut factors = Vec::new();
+        for (add, a, b, c, d, shift) in rows {
+            let left = BigRational::new(BigInt::from(a) << shift, BigInt::from(b));
+            let right = oracle(c, d);
+            signs.push(add);
+            factors.push([from_oracle(&left), hyper(c, d)]);
+            let product = left * right;
+            expected += if add { product } else { -product };
+        }
+        let terms: Vec<_> = factors.iter().map(|pair| pair.each_ref()).collect();
+        prop_assert_eq!(
+            Rational::signed_product_sum2_ordering_slice(&signs, &terms),
+            Ok(expected.cmp(&BigRational::zero()))
+        );
+    }
+
     /// Check positive and negative integer powers and the zero-base domain error.
     #[test]
     fn integer_powers_match_big_rational(
