@@ -973,7 +973,10 @@ impl RecursiveQuadraticValue {
     /// value's own cache. A point proved only during a later axis import
     /// can be available through [`Self::exact_real_value_with_retained_witnesses`]
     /// even when the original base lacks it. Returns `None` if a required
-    /// witness or real square root is unavailable.
+    /// witness or real square root is unavailable. Singleton tensor axes
+    /// consume no recursive frames. Each descent through an active axis
+    /// at least halves the coefficient block. Extension evaluation still
+    /// recurses through the tower and can populate parent caches.
     pub fn compute_exact_real_witness(&self) -> Option<Real> {
         /// Evaluate a dense row-major tensor using the scalar witnesses for its contributing axes.
         fn tensor_value(
@@ -984,19 +987,21 @@ impl RecursiveQuadraticValue {
             if dimensions.len() != values.len() {
                 return None;
             }
-            /// Apply Horner evaluation on one axis. An unwitnessed axis can be skipped
-            /// when all its positive-power coefficient blocks contain only stored rational zeros.
+            /// Horner evaluation descends only through extents of at least
+            /// two, so N coefficients need at most floor(log₂ N) descents.
+            /// An unwitnessed axis also needs stored zeros in every block
+            /// of positive powers before its constant block can be used.
             fn evaluate_axis(
                 polynomial: &DenseTensorPolynomial,
                 values: &[Option<Real>],
-                axis: usize,
+                mut axis: usize,
                 base_index: usize,
             ) -> Option<Real> {
+                while polynomial.dimensions().get(axis) == Some(&1) {
+                    axis += 1;
+                }
                 if axis == values.len() {
                     return polynomial.coefficients().get(base_index).cloned();
-                }
-                if polynomial.dimensions()[axis] == 1 {
-                    return evaluate_axis(polynomial, values, axis + 1, base_index);
                 }
                 let stride = polynomial.dimensions()[axis + 1..]
                     .iter()
@@ -1279,13 +1284,17 @@ impl RecursiveQuadraticValue {
     }
 
     /// Try scheduled source refinements within the inclusive range up to
-    /// 512. Stop at a certified sign or a refused source interval row.
+    /// 512. A stopped work scope takes precedence even for an empty
+    /// schedule. Stop at a certified sign or a refused source interval row.
     /// An empty schedule or inconclusive bounds give a decided `None`,
     /// allowing an independent proof without treating zero as established.
     pub fn bounded_interval_sign(
         &self,
         refinement_range: std::ops::RangeInclusive<usize>,
     ) -> Classification<Option<RealSign>> {
+        if let Err(reason) = check_arithmetic_work() {
+            return Classification::Uncertain(reason);
+        }
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
             if !refinement_range.contains(&refinement_steps) {
                 continue;
@@ -1300,42 +1309,165 @@ impl RecursiveQuadraticValue {
         Classification::Decided(None)
     }
 
-    /// Replays Hypersolve-certified selected-axis witnesses in canonical
-    /// `Real` arithmetic and returns only an exact zero or a separated sign.
-    /// Reaching `minimum_precision` without separation proves nothing; in
-    /// particular, this helper never applies APPROXIMATE_512 equality.
-    pub fn exact_real_witness_sign_through(&self, minimum_precision: i32) -> Option<RealSign> {
-        let value = self.exact_real_value_with_retained_witnesses()?;
-        if value.zero_status() == ZeroKnowledge::Zero {
-            return Some(RealSign::Zero);
+    /// Replay retained scalar witnesses without an approximate terminal.
+    /// A missing witness or no separation through `minimum_precision`
+    /// gives a decided `None`. A cancelled or exhausted solver scope
+    /// stops the query even on a cache hit. The precision exponent does
+    /// not bound total scalar work.
+    pub fn exact_real_witness_sign_through(
+        &self,
+        minimum_precision: i32,
+    ) -> Classification<Option<RealSign>> {
+        if let Err(reason) = check_arithmetic_work() {
+            return Classification::Uncertain(reason);
         }
-        value
-            .immediate_sign()
-            .or_else(|| value.certified_sign_until(minimum_precision).sign())
+        let sign = self
+            .exact_real_value_with_retained_witnesses()
+            .and_then(|value| {
+                if value.zero_status() == ZeroKnowledge::Zero {
+                    return Some(RealSign::Zero);
+                }
+                value
+                    .immediate_sign()
+                    .or_else(|| value.certified_sign_until(minimum_precision).sign())
+            });
+        check_arithmetic_work().map(|()| sign).into()
     }
 
-    /// Cheap exact sign in the retained field. Interval separation remains
-    /// first so the compact scalar replay is paid only for deep or very small
-    /// values whose selected axes already carry exact witnesses.
+    /// Try structural zero, intervals through 16 refinements, scalar
+    /// witnesses through precision −512 and finally intervals through
+    /// 512 refinements. An exhausted scope stops even a structural zero.
     /// A decided absence permits another proof. Work or storage refusal
     /// at either interval stage stops before a fallback can hide it.
     pub fn bounded_or_exact_real_witness_sign(&self) -> Classification<Option<RealSign>> {
+        if let Err(reason) = check_arithmetic_work() {
+            return Classification::Uncertain(reason);
+        }
         if self.is_structurally_zero() {
-            return Classification::Decided(Some(RealSign::Zero));
+            return check_arithmetic_work()
+                .map(|()| Some(RealSign::Zero))
+                .into();
         }
-        let sign = crate::decided!(self.bounded_interval_sign(0..=16))
-            .or_else(|| self.exact_real_witness_sign_through(-512));
-        if sign.is_some() {
-            Classification::Decided(sign)
-        } else {
-            self.bounded_interval_sign(32..=512)
+        match self.bounded_interval_sign(0..=16) {
+            Classification::Decided(None) => {}
+            result => return result,
         }
+        match self.exact_real_witness_sign_through(-512) {
+            Classification::Decided(None) => self.bounded_interval_sign(32..=512),
+            result => result,
+        }
+    }
+
+    /// Bound the complete affine radical at a common precision. Keep
+    /// source and storage failures distinct from an unavailable interval.
+    fn affine_root_interval(
+        retained: &Self,
+        radical: &Self,
+        radicand: &Self,
+        steps: usize,
+        precision: i32,
+    ) -> Result<RealInterval, UncertaintyReason> {
+        let enclose = |value: &Self| value.interval(steps, Some(precision));
+        let retained = enclose(retained)?;
+        let radical = enclose(radical)?;
+        let root = enclose(radicand)?
+            .nonnegative_square_root(Some(precision))
+            .ok_or(UncertaintyReason::Unsupported)?;
+        Ok(retained.add(
+            &radical
+                .multiply(&root)
+                .ok_or(UncertaintyReason::Unsupported)?,
+        ))
+    }
+
+    /// A component may be multiplied by an arbitrarily large outer root.
+    /// Run the algebraic proof strictly. Only a still unresolved sign can
+    /// use the enclosure of the entire expression at the 512-step terminal.
+    /// The optional outer pair supplies the squared scale and additive term.
+    fn positive_root_sum_sign<C: SelectedAlgebraContext>(
+        retained: &Self,
+        radical: &Self,
+        radicand: &Self,
+        outer: Option<(&Self, &Self)>,
+        policy: &C,
+        prove: impl FnOnce(&C) -> Result<Classification<RealSign>, C::Error>,
+    ) -> Result<Classification<RealSign>, C::Error> {
+        with_sign_work(|| {
+            if !policy.permits_approximate_512() {
+                return prove(policy);
+            }
+            let strict = with_sign_work(|| prove(&policy.strict_counterpart()))?;
+            if !matches!(
+                strict,
+                Classification::Uncertain(
+                    UncertaintyReason::Predicate | UncertaintyReason::RealSign
+                )
+            ) {
+                return Ok(strict);
+            }
+            let bounds: Result<_, UncertaintyReason> = (|| {
+                let inner = Self::affine_root_interval(retained, radical, radicand, 512, -512)?;
+                let Some((scale_squared, constant)) = outer else {
+                    return Ok(inner);
+                };
+                let scale = scale_squared
+                    .interval(512, Some(-512))?
+                    .nonnegative_square_root(Some(-512))
+                    .ok_or(UncertaintyReason::Unsupported)?;
+                let scaled = scale
+                    .multiply(&inner)
+                    .ok_or(UncertaintyReason::Unsupported)?;
+                Ok(scaled.add(&constant.interval(512, Some(-512))?))
+            })();
+            match bounds {
+                Err(reason) if reason.is_resource_failure() => {
+                    Ok(Classification::Uncertain(reason))
+                }
+                Err(_) => Ok(strict),
+                Ok(interval) => {
+                    if let Some(sign) = dense_strict_interval_sign(&interval) {
+                        return Ok(Classification::Decided(sign));
+                    }
+                    if let Err(reason) = check_arithmetic_work() {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                    policy.observe_approximate_512();
+                    Ok(Classification::Decided(RealSign::Zero))
+                }
+            }
+        })
     }
 
     /// Signs `retained + radical * sqrt(radicand)` without adjoining the
     /// already-certified positive square root. Opposite-signed terms reduce
     /// to one exact squared-magnitude comparison in the retained field.
+    /// Supply only certified signs of the corresponding coefficients.
+    /// A permitted approximate zero requires an unresolved strict proof
+    /// and an inconclusive enclosure of the sum. A work or storage refusal
+    /// stops the proof before any terminal decision.
     pub fn affine_positive_root_sign<C: SelectedAlgebraContext>(
+        retained: &Self,
+        radical: &Self,
+        radicand: &Self,
+        retained_sign: Option<RealSign>,
+        radical_sign: Option<RealSign>,
+        policy: &C,
+    ) -> Result<Classification<RealSign>, C::Error> {
+        Self::positive_root_sum_sign(retained, radical, radicand, None, policy, |strict| {
+            Self::strict_affine_sign(
+                retained,
+                radical,
+                radicand,
+                retained_sign,
+                radical_sign,
+                strict,
+            )
+        })
+    }
+
+    /// Try scalar replay, correlated enclosures and finally the signs
+    /// of the components and their squared magnitude difference.
+    fn strict_affine_sign<C: SelectedAlgebraContext>(
         retained: &Self,
         radical: &Self,
         radicand: &Self,
@@ -1386,25 +1518,16 @@ impl RecursiveQuadraticValue {
                 refinement_steps.max(64)
             }
             .min(i32::MAX as usize) as i32;
-            let enclose = |value: &Self| value.interval(refinement_steps, Some(-coefficient_bits));
-            let bounds = (|| {
-                let retained_interval = enclose(retained)?;
-                let radical_interval = enclose(radical)?;
-                let root_interval = enclose(radicand)?
-                    .nonnegative_square_root(Some(-coefficient_bits))
-                    .ok_or(UncertaintyReason::Unsupported)?;
-                Ok((retained_interval, radical_interval, root_interval))
-            })();
-            let (retained_interval, radical_interval, root_interval) = match bounds {
-                Ok(bounds) => bounds,
+            let value = match Self::affine_root_interval(
+                retained,
+                radical,
+                radicand,
+                refinement_steps,
+                -coefficient_bits,
+            ) {
+                Ok(value) => value,
                 Err(UncertaintyReason::Unsupported) => continue,
                 Err(reason) => return Ok(Classification::Uncertain(reason)),
-            };
-            let Some(value) = radical_interval
-                .multiply(&root_interval)
-                .map(|radical| retained_interval.add(&radical))
-            else {
-                continue;
             };
             if let Some(sign) = dense_strict_interval_sign(&value) {
                 #[cfg(feature = "dispatch-trace")]
@@ -1496,10 +1619,6 @@ impl RecursiveQuadraticValue {
                 }
             }
         }
-        if policy.permits_approximate_512() {
-            policy.observe_approximate_512();
-            return Ok(Classification::Decided(RealSign::Zero));
-        }
         if policy.has_bounded_exact_predicate_budget() {
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_PARALLEL_ENDPOINT_SIDE").is_some() {
@@ -1548,7 +1667,10 @@ impl RecursiveQuadraticValue {
     /// sqrt(inner_radicand)) + constant` in the common retained field. If the
     /// outer terms oppose, squaring leaves one more affine expression in the
     /// inner positive root, so equality and both signs remain exact without
-    /// constructing either extension.
+    /// constructing either extension. Both radicands must already be
+    /// certified positive. Optional signs must certify the three named
+    /// coefficients. Only the complete sum may consume an approximate
+    /// zero. Cancellation, refused storage and exhausted work stop replay.
     #[allow(clippy::too_many_arguments)]
     pub fn nested_positive_root_affine_sign<C: SelectedAlgebraContext>(
         retained: &Self,
@@ -1561,13 +1683,42 @@ impl RecursiveQuadraticValue {
         constant_sign: Option<RealSign>,
         policy: &C,
     ) -> Result<Classification<RealSign>, C::Error> {
+        Self::positive_root_sum_sign(
+            retained,
+            radical,
+            inner_radicand,
+            Some((outer_radicand, constant)),
+            policy,
+            |strict| {
+                Self::strict_nested_sign(
+                    retained,
+                    radical,
+                    inner_radicand,
+                    constant,
+                    outer_radicand,
+                    [retained_sign, radical_sign, constant_sign],
+                    strict,
+                )
+            },
+        )
+    }
+
+    /// Sign the factored witness first, then compare the two outer
+    /// magnitudes without approximating either intermediate predicate.
+    fn strict_nested_sign<C: SelectedAlgebraContext>(
+        retained: &Self,
+        radical: &Self,
+        inner_radicand: &Self,
+        constant: &Self,
+        outer_radicand: &Self,
+        [retained_sign, radical_sign, constant_sign]: [Option<RealSign>; 3],
+        policy: &C,
+    ) -> Result<Classification<RealSign>, C::Error> {
         // Preserve the authored factorization when every selected axis already
         // owns a compact exact `Real` witness.  Replaying the final scalar in
         // this form lets Hyperreal reuse shared radicals and exact cancellation
         // facts; expanding the two successive squared magnitudes first can
         // obscure those relations and manufacture a much larger tensor norm.
-        // APPROXIMATE_512 is consumed only for this final predicate, never for
-        // either intermediate affine radical.
         if let (
             Some(retained),
             Some(radical),
@@ -1885,7 +2036,9 @@ impl RecursiveQuadraticValue {
         } else {
             -512
         };
-        if let Some(sign) = self.exact_real_witness_sign_through(minimum_precision) {
+        if let Some(sign) =
+            crate::decided!(self.exact_real_witness_sign_through(minimum_precision), Ok)
+        {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypersolve",
@@ -2014,12 +2167,19 @@ impl RecursiveQuadraticValue {
     /// the retained positive-root tower, so a zero on an unrelated conjugate
     /// cannot authorize equality. Refused output-axis storage or an unresolved
     /// coefficient sign stops projection before tuple signing. A resource
-    /// refusal from a component ends sheet replay.
+    /// refusal from a component ends sheet replay. When approximation
+    /// is permitted, use the strict counterpart for both the norm and
+    /// the component signs. A terminal zero cannot certify a conjugate.
+    /// A proved nonzero norm gives `Uncertain(RealSign)`.
     #[track_caller]
     pub fn sign_with_projected_zero_fallback<C: SelectedAlgebraContext>(
         &self,
         policy: &C,
     ) -> Result<Classification<RealSign>, C::Error> {
+        let strict = policy
+            .permits_approximate_512()
+            .then(|| policy.strict_counterpart());
+        let policy = strict.as_ref().unwrap_or(policy);
         let (base, projection) = crate::decided!(
             with_sign_work(|| -> Result<_, C::Error> {
                 let (base, mut projection) = decided!(
@@ -2083,6 +2243,8 @@ impl RecursiveQuadraticValue {
     /// `Unsupported` before any component query. A resource refusal instead
     /// preserves the original blocker. Sheet replay reuses the norm proof
     /// and checks for cancellation or a refused charge after each component callback.
+    /// The callback runs in the supplied context's strict pass and must
+    /// provide certified signs or report why they are unavailable.
     pub fn sign_at_projected_zero<C: SelectedAlgebraContext>(
         &self,
         sources: &[AlgebraicRootRepresentation],
@@ -2095,7 +2257,9 @@ impl RecursiveQuadraticValue {
             if let Err(reason) = self.verify_source_box(sources) {
                 return Ok(Classification::Uncertain(reason));
             }
-            self.sign_at_admitted_projected_zero(sources, policy, component_sign)
+            policy.strict_predicate_pass(|| {
+                self.sign_at_admitted_projected_zero(sources, policy, component_sign)
+            })
         })
     }
 

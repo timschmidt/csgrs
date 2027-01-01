@@ -28106,3 +28106,81 @@ digest `50e688a99b5dad6aaba4fff7301028906caf0925677de6aa3c17b8eed8d05675`).
 - Whole-file SHA-256 `crates/hypersolve/src/represented_root.rs` `addec143e88066f84d7df195eb44673c919ea676b4cce7014ea7300dbb69ef83`
 - Whole-file SHA-256 `crates/hypersolve/tests/represented_root_signs.rs` `4e36e1b2812c885bcbf5da4026a38fe796eaa95579c346050755155305b67ed4`
 - Whole-file SHA-256 `crates/hypersolve/tests/represented_roots.rs` `b17b315c1722848875272078669b9b8490a24428f4e795cf695fa3269b44f5ff`
+
+## Quadratic sign replay (1 January 2027)
+
+Hypersolve owns the sign of a recursive field value and the decision
+to interpret an unresolved sum under the selected policy. P1–P6,
+P8–P11, P18–P20 and P35–P37 apply. Read the field implementation
+and both suites below in full (8,086 lines). Reviewed shared ownership
+and cache isolation, ordered source selections, dependent radicals,
+generator transport and rebase, speed-root selection, coefficient
+arithmetic, projection and denominator guards. Checked use by the
+Hypercurve tangent and chord-side predicates. The three files below
+are the only whole-file credits.
+
+The 114 baseline tests passed on b81e1c232. Six more tests exposed
+five assertion failures and one stack overflow on that revision.
+
+- With c = ∛2 let h = c(2√2 − √8) + 2⁻²⁰⁴⁸. STRICT returned positive
+  for 2²⁰⁴⁸ h − ½. APPROXIMATE_512 returned negative after interpreting
+  h as zero. The exact result is ½. On the unperturbed inner sum,
+  that early terminal also bypassed a refused root proof. Both affine
+  and nested predicates now try strict replay. Only an unresolved
+  sign with an inconclusive enclosure of the entire expression can
+  consume a terminal. A denied proof stops the query. The tests check
+  the retry and one receipt for each unresolved trigonometric zero.
+- Subtracting the lower dyadic bound after 640 bisections from c
+  leaves a positive difference. The lower bound cubed is strictly
+  below two. With the univariate authority declining, the old
+  projected-zero fallback accepted zero at 512 steps. It now requires
+  a certified norm. A nonzero norm declines the zero proof and the
+  ordinary strict query recovers the sign. Separate component callbacks
+  used to see terminal permission during sheet selection. They now
+  run inside a strict pass and the caller regains its original policy.
+- Pre-cancellation still returned a structural zero, an empty schedule
+  and two positive signs. These shortcuts now report exhausted work.
+  The [witness sign query](../MIGRATIONS.md#hypersolve-quadratic-signs-2027-01-01)
+  also distinguishes refused work from an absent proof on cold and
+  warmed values. Callers propagate the reason.
+- Scalar replay of −7 over 8,192 singleton axes overflowed a 2 MiB
+  stack. Horner recursion now skips unit extents. For N coefficients
+  the number of descents is at most floor(log₂ N). Extension depth,
+  scalar work and retained memory remain separate concerns.
+
+The [release probe](feature-tradeoffs.md#quadratic-sign-replay-1-january-2027)
+matched five successful outputs and dispatch traces. The regression
+tests count one multiplication for the compact affine sign, two for
+the nested sign and twelve rational products with two refinements
+for ∛2 − √2. Also checked the highest padded coefficient of the sum
+and difference and quotient equality at the original weight.
+
+Both feature configurations, focused unit tests and doctests passed
+1,500 executions. All 30 selected Hypercurve tests passed, including
+chord refinement, replay, derivative and fillet consumers. The five
+instrumented suites passed 547 tests and reached 625 of 675 executable
+lines in 14 selected functions. The raw report identifies the gaps.
+
+Workspace formatting, focused Clippy with warnings denied, release
+lockfile checks and all 115 integration digests passed. Of 107,352
+parsed declarations, 105,298 had literal documentation, 2,050 used
+inner module prose and four included READMEs. All 1,298 block-local
+items had literal docs. Stable private builds passed with all features
+and with defaults disabled. Nightly checked 9,786 library items
+including 1,534 derived members, 2,341 fields and 1,674 private and
+1,363 public derived method occurrences. The 2,479 private and 1,097
+public pages had no link errors. Expanded tests had documentation
+for 757 unit cases and 690 cases in nine integration suites. Raw
+expanded pages lacked prose for 101 compiler-generated Eq checks
+in the unit build and two in each of four integration builds.
+Verified separate annotations against the signatures. Full CI was
+waived for this session.
+
+Local evidence branch `rustdoc-quadproof-20270101` at
+`9df51cc55a004bd4824b36c8d727453d339493b6` retains
+`docs/evidence/2027-01-01-quadproof` (98 files, 341,349 bytes,
+digest `5a90d7c3b972df552924d5d3fb73a39227b9c11caacc05aab0ece69835bfd349`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field.rs` `1f635dda36e25b4da19e44559a53dbb16ae25018f4bfc036ddc3c13ca4e0ec68`
+- Whole-file SHA-256 `crates/hypersolve/tests/recursive_quadratic_field_signs.rs` `017ec65d117b9509cf48f56cbc75afc1a40ab2cfcf8517d036ce3dce0297ea09`
+- Whole-file SHA-256 `crates/hypersolve/tests/recursive_quadratic_fields.rs` `3a3b10eb6a0ebefd46820596d8f7b898d47ef8d2c145ce847d3413b7a0bb08c3`

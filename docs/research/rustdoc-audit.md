@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,875 Rust files match explicit versions and 1,853
+At this checkpoint 1,878 Rust files match explicit versions and 1,850
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66921,7 +66921,12 @@ Review repeated sketch vector and lookup helpers, the structural sign
 classification name and other mutable proof summaries.
 The [represented coordinate review](rustdoc-audit.part-6.md#represented-coordinate-failures-1-january-2027)
 covers coordinate construction, interval depth and selected sign tests.
-Continue with the tensor storage and recursive quadratic field suites.
+The [quadratic sign review](rustdoc-audit.part-6.md#quadratic-sign-replay-1-january-2027)
+covers the field owner and its construction and sign suites.
+Continue with tensor storage and recursive quadratic field embeddings.
+Check deep tower recursion separately from tensor rank and audit
+work checks on axis remapping and cached source boxes.
+Review remaining uses of approximate component signs in extensions.
 Review caller construction of chord coefficient triples, work checks
 on the remaining tensor shortcuts and how consumers distinguish
 parallel from coincident lines.

@@ -1,11 +1,10 @@
 //! Construction, arithmetic, embedding and join contracts of recursive
 //! quadratic coefficient fields.
 //!
-//! Oracles are independent exact closed forms built directly in `Real`
-//! (for example `sqrt(1 + sqrt(2))`), compared under STRICT predicates, and
-//! algebraic identities such as `generator^2 == radicand` and
-//! `(a + b) - b == a`. No expected value is derived from the function under
-//! test.
+//! Compare exact scalar witnesses with independent closed forms under
+//! STRICT predicates. Check unwitnessed coordinates through defining
+//! equations, isolators and generator identities. Check field ownership,
+//! source provenance, sharing and refusal separately from value equality.
 
 /// Shared source isolators, two-level tower and exact arithmetic oracles.
 #[path = "support/recursive_quadratic.rs"]
@@ -149,7 +148,7 @@ fn scalar_witness_on_a_clone_cannot_reverse_the_stored_sign() {
     assert_real_eq(&value.compute_exact_real_witness().unwrap(), &real(1));
     assert_eq!(
         value.exact_real_witness_sign_through(-128),
-        Some(RealSign::Positive)
+        Classification::Decided(Some(RealSign::Positive))
     );
     let independent = field.constant(real(1)).unwrap();
     assert!(!value.shares_storage(&independent));
@@ -635,7 +634,7 @@ fn stored_equivalence_is_an_exact_certificate() {
     let value = int_value(&field, [1, 2, 3, 4]);
     assert!(value.is_stored_equivalent_to(&value.clone()));
     assert!(value.is_stored_equivalent_to(&int_value(&field, [1, 2, 3, 4])));
-    // A rational coefficient written as an unreduced quotient.
+    // Construct the same coefficient by exact division.
     let quotient = base_value(
         &field,
         [(real(2) / real(2)).unwrap(), real(2), real(3), real(4)],
@@ -1231,8 +1230,7 @@ fn polynomial_square_roots_are_exact_or_absent() {
     for (actual, expected) in root.iter().zip([1, 2, 3]) {
         assert_real_eq(actual, &real(expected));
     }
-    // Trailing zero coefficients and an even valuation: t^2 (2 + t)^2 * ...
-    // (t * (2 + t))^2 = 4t^2 + 4t^3 + t^4.
+    // (t * (2 + t))² = 4t² + 4t³ + t⁴, padded by one trailing zero.
     let shifted = [0, 0, 4, 4, 1, 0].map(real);
     let Classification::Decided(Some(root)) = polynomial_square_root(&shifted, &policy).unwrap()
     else {
@@ -1305,9 +1303,12 @@ fn polynomial_projection_combination_and_products_are_exact() {
     assert_eq!(sum.len(), 3);
     assert_value(&sum[0], &real(2));
     assert_value(&sum[1], &Tower::first_closed_form());
+    assert_value(&sum[2], &(-(real(1) + root_of(2))));
     let difference = recursive_quadratic_polynomial_combine(&product, &left, true).unwrap();
+    assert_eq!(difference.len(), 3);
     assert_value(&difference[0], &real(0));
     assert_value(&difference[1], &(-Tower::first_closed_form()));
+    assert_value(&difference[2], &(-(real(1) + root_of(2))));
     assert!(
         recursive_quadratic_polynomial_combine(&[], &[], false).is_err_and(
             |reason| reason == hypersolve::classification::UncertaintyReason::Unsupported
@@ -1508,7 +1509,11 @@ fn projective_scalars_publish_and_order_exact_quotients() {
             Classification::Decided(ordering)
         );
     }
-    // sqrt(1 + sqrt2)/2 compared with itself is equal.
+    // Check equality with the original denominator and with unit weight.
+    assert_eq!(
+        scalar.order_to_real(&expected, &policy).unwrap(),
+        Classification::Decided(std::cmp::Ordering::Equal)
+    );
     let self_order = RecursiveQuadraticProjectiveScalar {
         numerator: generator(&tower.first),
         denominator: tower.first.constant(Real::one()).unwrap(),

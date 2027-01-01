@@ -252,7 +252,7 @@ fn bounded_intervals_certify_separated_signs_and_singleton_zero() {
     ));
     assert_eq!(
         zero.exact_real_witness_sign_through(-128),
-        Some(RealSign::Zero)
+        Classification::Decided(Some(RealSign::Zero))
     );
     // A structural zero is decided without refinement.
     let stored = field.constant(Real::zero()).unwrap();
@@ -280,7 +280,7 @@ fn exact_witness_signs_decide_zero_and_nonzero_values() {
     assert!(!zero.is_structurally_zero());
     assert_eq!(
         zero.exact_real_witness_sign_through(-64),
-        Some(RealSign::Zero)
+        Classification::Decided(Some(RealSign::Zero))
     );
     assert_eq!(
         zero.bounded_or_exact_real_witness_sign(),
@@ -290,15 +290,18 @@ fn exact_witness_signs_decide_zero_and_nonzero_values() {
     let positive = int_value(&field, [0, 3, -1, 0]);
     assert_eq!(
         positive.exact_real_witness_sign_through(-64),
-        Some(RealSign::Positive)
+        Classification::Decided(Some(RealSign::Positive))
     );
     assert_eq!(
         int_value(&field, [0, 1, -1, 0]).exact_real_witness_sign_through(-64),
-        Some(RealSign::Negative)
+        Classification::Decided(Some(RealSign::Negative))
     );
     // No witness, no answer.
     let unwitnessed = cube(&cube_field(&[real(1)], &[real(1)]));
-    assert_eq!(unwitnessed.exact_real_witness_sign_through(-64), None);
+    assert_eq!(
+        unwitnessed.exact_real_witness_sign_through(-64),
+        Classification::Decided(None)
+    );
 }
 
 /// Sign the fourth root of 1+√2 against two rational thresholds under both policies.
@@ -665,7 +668,7 @@ fn affine_positive_root_signs_of_undecidable_terms_follow_the_policy() {
         RecursiveQuadraticValue::affine_positive_root_sign(&zero, &zero, &two, None, None, &strict),
         RealSign::Zero,
     );
-    // An approximate context may also consume its terminal for this zero.
+    // The same algebraic proof succeeds before any terminal is needed.
     let approximate = TestContext::approximate();
     assert_sign(
         RecursiveQuadraticValue::affine_positive_root_sign(
@@ -678,6 +681,7 @@ fn affine_positive_root_signs_of_undecidable_terms_follow_the_policy() {
         ),
         RealSign::Zero,
     );
+    assert_eq!(approximate.approximations(), 0);
 }
 
 /// Verify a nested radical cancellation and a positive nested sum using factored closed forms over a witnessed base.
@@ -1078,7 +1082,7 @@ fn affine_positive_root_signs_of_undecidable_terms() {
         ),
         RealSign::Zero,
     );
-    assert!(approximate.approximations() > 0);
+    assert_eq!(approximate.approximations(), 1);
     // A bounded pass over witnessed transverse terms still decides.
     let rational = quadratic_base(2, 3);
     let sign = strict
@@ -1126,7 +1130,7 @@ fn nested_positive_root_affine_signs_of_undecidable_terms() {
         ),
         RealSign::Zero,
     );
-    assert!(approximate.approximations() > 0);
+    assert_eq!(approximate.approximations(), 1);
     // A witnessed transverse value decides inside a bounded pass.
     let one = field.constant(real(1)).unwrap();
     let sign = strict
@@ -1353,4 +1357,283 @@ fn fixture_root_query_replays_a_point_before_substitution() {
         context.univariate_sign_at_root(&[real(-1), real(1)], &cube_root_two()),
         RealSign::Positive,
     );
+}
+
+/// A scalar stored over 8,192 singleton axes has only one coefficient.
+/// Replaying a cold or cached witness must fit the ordinary test stack.
+#[test]
+fn singleton_axis_replay() {
+    let rank = 8192;
+    let root = AlgebraicRootRepresentation::from_exact_value(&real(2)).unwrap();
+    let field = decided(RecursiveQuadraticField::base(
+        vec![root; rank],
+        constant_tensor(rank, real(2)),
+        constant_tensor(rank, real(3)),
+    ))
+    .unwrap();
+    let value = field.constant(real(-7)).unwrap();
+    assert_real_eq(&value.compute_exact_real_witness().unwrap(), &real(-7));
+    assert_value(&value, &real(-7));
+    assert_eq!(value.cached_real_witness(), Some(&real(-7)));
+}
+
+/// A cancelled proof cannot publish a structural zero, a compact affine
+/// sign or a nested sum. No approximate terminal may be consumed.
+#[test]
+fn cancelled_quadratic_shortcuts() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let field = quadratic_base(2, 3);
+    let zero = field.constant(real(0)).unwrap();
+    let one = field.constant(real(1)).unwrap();
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        let query = || {
+            [
+                zero.bounded_or_exact_real_witness_sign(),
+                one.bounded_interval_sign(1..=1),
+                one.exact_real_witness_sign_through(-128),
+                RecursiveQuadraticValue::affine_positive_root_sign(
+                    &one, &one, &one, None, None, &policy,
+                )
+                .unwrap()
+                .map(Some),
+                RecursiveQuadraticValue::nested_positive_root_affine_sign(
+                    &one, &one, &one, &one, &one, None, None, None, &policy,
+                )
+                .unwrap()
+                .map(Some),
+            ]
+        };
+        let token = CancellationToken::new();
+        token.cancel();
+        let attempt = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            assert_eq!(
+                query(),
+                [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 5]
+            );
+        });
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let positive = Classification::Decided(Some(RealSign::Positive));
+        assert_eq!(
+            query(),
+            [
+                Classification::Decided(Some(RealSign::Zero)),
+                Classification::Decided(None),
+                positive,
+                positive,
+                positive
+            ]
+        );
+        assert_eq!(policy.approximations(), 0);
+    }
+}
+
+/// c(2√2−√8) vanishes exactly at c = ∛2. Its strict component proof
+/// must precede a terminal zero and any refused root query must stop the sum.
+#[test]
+fn affine_replays_before_approximation() {
+    let field = field_with_dependent_speeds();
+    let zero = hidden_zero(&field).multiply(&cube(&field)).unwrap();
+    let one = field.constant(real(1)).unwrap();
+    let stored = field.constant(real(0)).unwrap();
+    for nested in [false, true] {
+        let query = |ctx| {
+            if nested {
+                RecursiveQuadraticValue::nested_positive_root_affine_sign(
+                    &zero, &stored, &one, &one, &one, None, None, None, ctx,
+                )
+            } else {
+                RecursiveQuadraticValue::affine_positive_root_sign(
+                    &zero, &stored, &one, None, None, ctx,
+                )
+            }
+        };
+        let blocked = TestContext::approximate().with_authority(RootAuthority::StorageUnavailable);
+        assert_eq!(
+            query(&blocked).unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert!(blocked.root_queries() > 0);
+        assert_eq!(blocked.approximations(), 0);
+        let exact = TestContext::approximate();
+        assert_sign(
+            query(&exact),
+            if nested {
+                RealSign::Positive
+            } else {
+                RealSign::Zero
+            },
+        );
+        assert_eq!(exact.approximations(), 0);
+    }
+}
+
+/// c(2√2−√8) + 2⁻²⁰⁴⁸ is positive. The outer scale 2²⁰⁴⁸
+/// makes it one, so subtraction of 1/2 must leave a positive sign.
+#[test]
+fn nested_scaling_preserves_inner_sign() {
+    let field = field_with_dependent_speeds();
+    let zero = hidden_zero(&field).multiply(&cube(&field)).unwrap();
+    let tiny = field.constant(real(2).powi_i64(-2048).unwrap()).unwrap();
+    let retained = zero.add(&tiny).unwrap();
+    let one = field.constant(real(1)).unwrap();
+    let outer = field.constant(real(2).powi_i64(4096).unwrap()).unwrap();
+    let stored = field.constant(real(0)).unwrap();
+    let offset = field.constant(fraction(-1, 2)).unwrap();
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        assert_sign(
+            RecursiveQuadraticValue::nested_positive_root_affine_sign(
+                &retained, &stored, &one, &offset, &outer, None, None, None, &policy,
+            ),
+            RealSign::Positive,
+        );
+        assert_eq!(policy.approximations(), 0);
+    }
+}
+
+/// The strict inner query cannot prove the trigonometric zero. Its
+/// complete sum with ±1 separates before the approximate terminal.
+#[test]
+fn nested_terminal_tests_the_complete_sum() {
+    let field = quadratic_base(2, 3);
+    let u = undecidable_value(&field);
+    let one = field.constant(real(1)).unwrap();
+    let context = TestContext::approximate();
+    for (n, expected) in [(-1, RealSign::Negative), (1, RealSign::Positive)] {
+        let constant = field.constant(real(n)).unwrap();
+        assert_sign(
+            RecursiveQuadraticValue::nested_positive_root_affine_sign(
+                &u, &u, &one, &constant, &one, None, None, None, &context,
+            ),
+            expected,
+        );
+        assert_eq!(context.approximations(), 0);
+    }
+}
+
+/// Compact radical sums each need one scalar replay. Comparing ∛2
+/// with √2 instead separates on the second bisection without a norm.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn quadratic_sign_dispatch() {
+    use hyperreal::dispatch_trace as trace;
+    let field = quadratic_base(2, 3);
+    let one = field.constant(real(1)).unwrap();
+    let two = field.constant(real(2)).unwrap();
+    let strict = TestContext::strict();
+    let permitted = TestContext::approximate();
+    trace::reset();
+    assert_sign(
+        trace::with_recording(|| {
+            RecursiveQuadraticValue::affine_positive_root_sign(
+                &one, &one, &two, None, None, &strict,
+            )
+        }),
+        RealSign::Positive,
+    );
+    let affine = trace::take_trace();
+    assert_eq!(
+        affine.path_count(
+            "hypersolve",
+            "recursive-affine-positive-root-sign",
+            "compact-real-witness"
+        ),
+        1
+    );
+    assert_eq!(affine.operation_count("real", "mul"), 1);
+    trace::reset();
+    assert_sign(
+        trace::with_recording(|| {
+            RecursiveQuadraticValue::nested_positive_root_affine_sign(
+                &one, &one, &two, &one, &two, None, None, None, &permitted,
+            )
+        }),
+        RealSign::Positive,
+    );
+    let nested = trace::take_trace();
+    assert_eq!(
+        nested.path_count(
+            "hypersolve",
+            "recursive-nested-positive-root-sign",
+            "factored-compact-real"
+        ),
+        1
+    );
+    assert_eq!(nested.operation_count("real", "mul"), 2);
+    assert_eq!(permitted.approximations(), 0);
+    let base = cube_field(&[real(1)], &[real(1)]);
+    let c = cube(&base);
+    let minus = base.constant(real(-1)).unwrap();
+    let positive = base.constant(real(2)).unwrap();
+    trace::reset();
+    assert_sign(
+        trace::with_recording(|| {
+            RecursiveQuadraticValue::affine_positive_root_sign(
+                &c, &minus, &positive, None, None, &strict,
+            )
+        }),
+        RealSign::Negative,
+    );
+    let interval = trace::take_trace();
+    assert_eq!(
+        interval.path_count(
+            "hypersolve",
+            "recursive-affine-positive-root-sign",
+            "combined-interval"
+        ),
+        1
+    );
+    assert_eq!(
+        interval.path_count("hypersolve", "represented-root-refinement", "advance"),
+        2
+    );
+    assert_eq!(interval.path_count("real", "mul", "exact-rational"), 12);
+}
+
+/// A selected cubic root is irrational. Its difference from a nearby
+/// dyadic has nonzero norm, even if 512 bisections cannot separate it.
+/// The zero-specific fallback needs a certified norm before sheet replay.
+#[test]
+fn projected_norm_requires_certification() {
+    let reference = cube_field(&[real(2)], &[real(3)]);
+    let refined = base_arc(&reference).source_box(640).unwrap();
+    let lower = &refined[0].interval.lower;
+    assert_real_lt(&(lower * lower * lower), &real(2));
+    let field = cube_field(&[real(2)], &[real(3)]);
+    let value = cube(&field)
+        .subtract(&field.constant(lower.clone()).unwrap())
+        .unwrap();
+    let context = TestContext::approximate().with_authority(RootAuthority::Undecided);
+    let proof = value.sign_with_projected_zero_fallback(&context).unwrap();
+    assert_eq!(
+        proof,
+        Classification::Uncertain(UncertaintyReason::RealSign)
+    );
+    assert_eq!(context.approximations(), 0);
+    assert_sign(value.sign(&TestContext::strict()), RealSign::Positive);
+}
+
+/// Component signs select the authored sheet. Both callbacks see a
+/// strict pass, and terminal permission returns to the caller afterward.
+#[test]
+fn projected_zero_callbacks_are_strict() {
+    use hypersolve::ApproximationPolicy;
+    let (_, zero) = hidden_extension_zero();
+    let context = TestContext::approximate();
+    let mut calls = 0;
+    let result = zero.sign_at_projected_zero(&[cube_root_two()], &context, &mut |term| {
+        assert!(!context.permits_approximate_512());
+        calls += 1;
+        term.sign(&context)
+    });
+    assert_sign(result, RealSign::Zero);
+    assert_eq!(calls, 2);
+    assert!(context.permits_approximate_512());
+    assert_eq!(context.approximations(), 0);
+    assert_sign(
+        zero.sign_with_projected_zero_fallback(&context),
+        RealSign::Zero,
+    );
+    assert_eq!(context.approximations(), 0);
 }

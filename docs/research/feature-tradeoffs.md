@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Quadratic sign replay (1 January 2027)
+
+Keep [strict component signs](rustdoc-audit.part-6.md#quadratic-sign-replay-1-january-2027)
+so that multiplying a small inner term by a large positive root
+cannot reverse a decision through premature rounding. Check work on
+shortcuts. Skip unit tensor extents when replaying scalar witnesses.
+
+The development example ran eight release batches per revision on
+logical CPU 17 alongside local checks. Medians in ms include the
+first cold query in each process and repeated calls on the same
+operands. The five exact results and full debug dispatch traces
+matched. The approximate policy consumed no terminals in this probe.
+
+| Batch | Parent | Revised |
+| --- | ---: | ---: |
+| 1,000 strict signs of 1 + √2 | 0.567 | 0.586 |
+| 1,000 nested signs of √2 (1 + √2) + 1 with approximation permitted | 1.382 | 1.408 |
+| 100 strict comparisons of ∛2 with √2 | 0.714 | 0.696 |
+| 10,000 bounded sign queries for one | 2.094 | 2.136 |
+| 100,000 scalar reconstructions on 128 singleton axes | 16.047 | 12.019 |
+
+The last two ranges were disjoint. Bounded signs rose from
+2.086–2.106 to 2.112–2.201 ms. Scalar replay fell from 15.986–16.080
+to 11.987–12.044 ms. The example gained 7,560 text and 64 data bytes
+and lost 3,520 BSS bytes. No heap or shipped size inference follows.
+Recheck repeated work polls and the cost of strict algebraic replay
+on unresolved expressions at phase close.
+
 ### Represented coordinate failures (1 January 2027)
 
 Keep the [coordinate checks](rustdoc-audit.part-6.md#represented-coordinate-failures-1-january-2027)

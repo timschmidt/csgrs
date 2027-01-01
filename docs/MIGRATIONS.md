@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve quadratic signs (2027-01-01)
+
+`RecursiveQuadraticValue::exact_real_witness_sign_through` returns
+`Classification<Option<RealSign>>`. Match `Decided(Some(sign))` for
+a certified sign. Only `Decided(None)` permits the caller to try
+another proof. Propagate `Uncertain(reason)` even when the value
+already has a scalar witness.
+
+For affine and nested square-root signs, supply strictly positive
+radicands and only certified coefficient signs. Leave an unproved
+sign as `None`. A permitted approximate zero applies to the final sum
+after strict replay. For example, replacing 2⁻²⁰⁴⁸ by zero inside
+2²⁰⁴⁸ × 2⁻²⁰⁴⁸ − ½ would reverse the sign.
+
+`sign_with_projected_zero_fallback` needs a certified zero norm.
+Use the ordinary `sign` query to order a value with a nonzero norm.
+Pass a component callback to `sign_at_projected_zero` only after
+proving the norm vanishes. The callback must respect the context’s
+strict pass and return uncertainty when its evidence runs out.
+
 ## Hypersolve represented coordinates (2027-01-01)
 
 Use `represented_tensor_coordinates` for the shared basis and ordered

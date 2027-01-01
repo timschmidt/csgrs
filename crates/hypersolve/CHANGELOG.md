@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve the sign of a nested radical when a large outer root
+  amplifies a small inner term. Require a certified projected zero
+  and strict component signs before choosing the radical branch.
+- Report cancellation separately from missing scalar signs. See the
+  [quadratic sign migration](../../docs/MIGRATIONS.md#hypersolve-quadratic-signs-2027-01-01).
+- Skip singleton axes during recursive tensor witness evaluation.
+  Thousands of constant axes could previously overflow the stack.
 - Use `represented_tensor_coordinates` for shared tensor bases.
   Strict signs and unit-scale masks now carry their failure reasons.
   See the [caller changes](../../docs/MIGRATIONS.md#hypersolve-represented-coordinates-2027-01-01).
