@@ -732,3 +732,23 @@ fn bernstein_sign_midpoint_and_depth_cutoffs() {
         assert_eq!(trial.usage.refinements, refinements);
     }
 }
+
+/// A coarse enclosure of a principal root must stay on its nonnegative
+/// branch. Translating by one then gives a certified positive divisor.
+#[test]
+fn coarse_root_keeps_the_selected_branch_through_division() {
+    let one = interval(r(1), r(1));
+    for lower in [r(2), r(2).sqrt().unwrap()] {
+        let root = interval(lower, r(3))
+            .nonnegative_square_root(Some(3))
+            .unwrap();
+        assert_eq!(root.lower, r(0));
+        let divisor = root.add(&one);
+        assert_eq!(divisor.strict_nonzero_sign(), Some(RealSign::Positive));
+        let reciprocal = one.divide(&divisor).unwrap();
+        assert_contains(
+            &reciprocal,
+            &(Real::one() / (Real::one() + r(2).sqrt().unwrap())).unwrap(),
+        );
+    }
+}

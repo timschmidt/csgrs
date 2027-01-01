@@ -696,29 +696,10 @@ impl Real {
         second_start: [&Real; 2],
         second_end: [&Real; 2],
     ) -> Option<[Real; 2]> {
-        let [
-            Some(ax),
-            Some(ay),
-            Some(bx),
-            Some(by),
-            Some(cx),
-            Some(cy),
-            Some(dx),
-            Some(dy),
-        ] = [
-            first_start[0],
-            first_start[1],
-            first_end[0],
-            first_end[1],
-            second_start[0],
-            second_start[1],
-            second_end[0],
-            second_end[1],
-        ]
-        .map(Real::exact_rational_ref)
-        else {
-            return None;
-        };
+        let [ax, ay] = rational_line_endpoint(first_start)?;
+        let [bx, by] = rational_line_endpoint(first_end)?;
+        let [cx, cy] = rational_line_endpoint(second_start)?;
+        let [dx, dy] = rational_line_endpoint(second_end)?;
 
         let denominator = Rational::signed_product_sum(
             [true, false, false, true, false, true, true, false],
@@ -755,14 +736,12 @@ impl Real {
         Some([coordinate(ax, bx), coordinate(ay, by)])
     }
 
-    /// Attempt an exact supporting-line intersection from caller-classified dyadic Reals.
+    /// Intersect two supporting lines through stored dyadic rational coordinates.
     ///
-    /// Reads rational scales without checking Real classes. The owning rational
-    /// helper checks dyadic/source/intermediate eligibility and a nonzero determinant;
-    /// None combines these declines and parallel/coincident/degenerate lines. No
-    /// segment-range or proper-crossing predicate is applied, so success alone does
-    /// not certify the caller's geometric selection. Symbolic inputs violate the
-    /// precondition even if their scales happen to pass the compact checks.
+    /// Reject symbolic coordinates even when their rational scales are dyadic.
+    /// Return `None` if any coordinate, difference or intermediate is ineligible
+    /// or the determinant vanishes. Parallel, coincident and degenerate supports
+    /// all decline. The point can lie outside either segment.
     ///
     /// Return retained compact parameters and exact coordinates, with lazy reduction
     /// where available. Parameter materializers promote reduced quotient parts beyond
@@ -775,22 +754,20 @@ impl Real {
         second_end: [&Real; 2],
     ) -> Option<(crate::ExactDyadicLineParameters2, [Real; 2])> {
         Rational::line_intersection2_point_known_dyadic(
-            first_start.map(|value| &value.rational),
-            first_end.map(|value| &value.rational),
-            second_start.map(|value| &value.rational),
-            second_end.map(|value| &value.rational),
+            rational_line_endpoint(first_start)?,
+            rational_line_endpoint(first_end)?,
+            rational_line_endpoint(second_start)?,
+            rational_line_endpoint(second_end)?,
         )
         .map(|(parameters, point)| (parameters, point.map(Real::new)))
     }
 
-    /// Attempt an exact supporting-line intersection from caller-classified dyadic Reals.
+    /// Intersect two supporting lines through stored dyadic rational coordinates.
     ///
-    /// Reads rational scales without checking Real classes. The owning rational
-    /// helper checks dyadic/source/intermediate eligibility and a nonzero determinant;
-    /// None combines these declines and parallel/coincident/degenerate lines. No
-    /// segment-range or proper-crossing predicate is applied, so success alone does
-    /// not certify the caller's geometric selection. Symbolic inputs violate the
-    /// precondition even if their scales happen to pass the compact checks.
+    /// Reject symbolic coordinates even when their rational scales are dyadic.
+    /// Return `None` if any coordinate, difference or intermediate is ineligible
+    /// or the determinant vanishes. Parallel, coincident and degenerate supports
+    /// all decline. The point can lie outside either segment.
     ///
     /// The wider tier uses four-limb determinants while source coordinates and their
     /// differences still require native dyadic words. Return retained wide parameters
@@ -803,22 +780,20 @@ impl Real {
         second_end: [&Real; 2],
     ) -> Option<(crate::ExactDyadicWideLineParameters2, [Real; 2])> {
         Rational::line_intersection2_point_known_dyadic_wide(
-            first_start.map(|value| &value.rational),
-            first_end.map(|value| &value.rational),
-            second_start.map(|value| &value.rational),
-            second_end.map(|value| &value.rational),
+            rational_line_endpoint(first_start)?,
+            rational_line_endpoint(first_end)?,
+            rational_line_endpoint(second_start)?,
+            rational_line_endpoint(second_end)?,
         )
         .map(|(parameters, point)| (parameters, point.map(Real::new)))
     }
 
-    /// Attempt an exact supporting-line intersection from caller-classified dyadic Reals.
+    /// Intersect two supporting lines through stored dyadic rational coordinates.
     ///
-    /// Reads rational scales without checking Real classes. The owning rational
-    /// helper checks dyadic/source/intermediate eligibility and a nonzero determinant;
-    /// None combines these declines and parallel/coincident/degenerate lines. No
-    /// segment-range or proper-crossing predicate is applied, so success alone does
-    /// not certify the caller's geometric selection. Symbolic inputs violate the
-    /// precondition even if their scales happen to pass the compact checks.
+    /// Reject symbolic coordinates even when their rational scales are dyadic.
+    /// Return `None` if any coordinate, difference or intermediate is ineligible
+    /// or the determinant vanishes. Parallel, coincident and degenerate supports
+    /// all decline. The point can lie outside either segment.
     ///
     /// Return both materialized line parameters followed by exact coordinates. Native
     /// parameter quotient limits are checked here: an exponent difference must fit
@@ -832,10 +807,10 @@ impl Real {
         second_end: [&Real; 2],
     ) -> Option<(Real, Real, [Real; 2])> {
         let (first_parameter, second_parameter, point) = Rational::line_intersection2_known_dyadic(
-            first_start.map(|value| &value.rational),
-            first_end.map(|value| &value.rational),
-            second_start.map(|value| &value.rational),
-            second_end.map(|value| &value.rational),
+            rational_line_endpoint(first_start)?,
+            rational_line_endpoint(first_end)?,
+            rational_line_endpoint(second_start)?,
+            rational_line_endpoint(second_end)?,
         )?;
         Some((
             Real::new(first_parameter),
@@ -1409,9 +1384,7 @@ impl Real {
                 // invariant is certified.
                 Some(real_sign_from_num(rational_sign))
             }
-            Irrational => {
-                multiply_public_sign(Some(real_sign_from_num(rational_sign)), basis_sign)
-            }
+            Irrational => multiply_public_sign(Some(real_sign_from_num(rational_sign)), basis_sign),
         };
 
         let zero = match sign {
@@ -1987,7 +1960,10 @@ impl Real {
         if self.is_aborted() {
             return None;
         }
-        let bounds = self.computable.as_ref()?.cached_approximation_bounds(precision)?;
+        let bounds = self
+            .computable
+            .as_ref()?
+            .cached_approximation_bounds(precision)?;
         Some(self.interval_from_units(bounds, precision))
     }
 
@@ -2067,20 +2043,25 @@ impl Real {
     }
 }
 
+/// Borrow both coordinates without normalization or refinement. A symbolic
+/// scalar's rational multiplier alone cannot identify the supporting line.
+#[inline]
+fn rational_line_endpoint([x, y]: [&Real; 2]) -> Option<[&Rational; 2]> {
+    Some([x.exact_rational_ref()?, y.exact_rational_ref()?])
+}
+
 /// Real and exact-binary-float adapters for retained dyadic supporting lines.
 impl crate::ExactDyadicLine2 {
-    /// Retain a supporting line from caller-classified exact dyadic Real endpoints.
+    /// Retain a supporting line through two stored dyadic rational points.
     ///
-    /// Reads the rational scales without checking Real classes. The rational helper
-    /// canonicalizes as needed and requires dyadic endpoints and differences fitting
-    /// native words; None is eligibility failure, not invalid geometry. Coincident
-    /// endpoints are allowed and yield a zero direction. Symbolic Reals violate the
-    /// precondition even if their scales fit. No segment or source-identity proof,
-    /// policy receipt or total allocation/work bound is supplied.
+    /// Return `None` for a symbolic coordinate, a non-dyadic rational or a
+    /// coordinate or difference outside the native word range. Coincident
+    /// endpoints yield a zero direction. Canonicalizing a lazy ratio may
+    /// allocate. This supplies no segment or source-identity proof.
     pub fn from_reals(start: [&Real; 2], end: [&Real; 2]) -> Option<Self> {
         Rational::exact_dyadic_line2_from_rationals(
-            start.map(|value| &value.rational),
-            end.map(|value| &value.rational),
+            rational_line_endpoint(start)?,
+            rational_line_endpoint(end)?,
         )
     }
 
@@ -2096,8 +2077,8 @@ impl crate::ExactDyadicLine2 {
 
     /// Intersect two supporting lines using the compact determinant carrier.
     ///
-    /// Second endpoints must already be exact dyadic Real values. Only rational
-    /// scales are forwarded; symbolic classes are not checked.
+    /// The second line also requires stored dyadic rational coordinates.
+    /// A symbolic coordinate declines even when its scale is dyadic.
     /// Source endpoints/differences still require native dyadic words. None combines
     /// source/intermediate ineligibility and zero determinant, including coincident
     /// or degenerate supports. No proper-crossing or segment-range test is performed;
@@ -2115,8 +2096,8 @@ impl crate::ExactDyadicLine2 {
     ) -> Option<(crate::ExactDyadicLineParameters2, [Real; 2])> {
         Rational::line_intersection2_point_with_first_line(
             self,
-            second_start.map(|value| &value.rational),
-            second_end.map(|value| &value.rational),
+            rational_line_endpoint(second_start)?,
+            rational_line_endpoint(second_end)?,
         )
         .map(|(parameters, point)| (parameters, point.map(Real::new)))
     }
@@ -2179,8 +2160,8 @@ impl crate::ExactDyadicLine2 {
 
     /// Intersect two supporting lines using the wide determinant carrier.
     ///
-    /// Second endpoints must already be exact dyadic Real values. Only rational
-    /// scales are forwarded; symbolic classes are not checked.
+    /// The second line also requires stored dyadic rational coordinates.
+    /// A symbolic coordinate declines even when its scale is dyadic.
     /// Source endpoints/differences still require native dyadic words. None combines
     /// source/intermediate ineligibility and zero determinant, including coincident
     /// or degenerate supports. No proper-crossing or segment-range test is performed;
@@ -2197,8 +2178,8 @@ impl crate::ExactDyadicLine2 {
     ) -> Option<(crate::ExactDyadicWideLineParameters2, [Real; 2])> {
         Rational::line_intersection2_point_wide_with_first_line(
             self,
-            second_start.map(|value| &value.rational),
-            second_end.map(|value| &value.rational),
+            rational_line_endpoint(second_start)?,
+            rational_line_endpoint(second_end)?,
         )
         .map(|(parameters, point)| (parameters, point.map(Real::new)))
     }

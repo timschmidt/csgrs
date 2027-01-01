@@ -14,6 +14,17 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Dyadic line inputs and principal roots (1 January 2027)
+
+Keep the [coordinate checks and nonnegative root bound](rustdoc-audit.part-6.md#dyadic-line-inputs-and-principal-roots-1-january-2027).
+They prevent a symbolic factor from disappearing and preserve a sign
+needed for division. Across two release probe runs against `391548b53`,
+median times for six eligible dyadic line cases changed by −0.64% to
++1.64%. Allocation counts and requested bytes were unchanged for all
+eight cases. Development probe text grew by 228 bytes. The root timing
+covers a fine grid only. Recheck coarse grids and larger line workloads
+before drawing conclusions about application cost.
+
 ### Final tensor norm coefficient limits (1 January 2027)
 
 Keep the [borrowed coefficient check](rustdoc-audit.part-6.md#tensor-norm-limits-and-fiber-refinement-1-january-2027).

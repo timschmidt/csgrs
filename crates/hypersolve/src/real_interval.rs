@@ -12,7 +12,8 @@ use num::bigint::Sign;
 use crate::curve_resultant::{BivariatePolynomial, PolynomialProofError};
 use crate::work_budget::{self, WorkKind};
 
-/// Exact STRICT sign: a structural zero, else a certified predicate sign.
+/// Reuse a known zero from the scalar or its retained evidence before
+/// asking the strict sign predicate. An unresolved sign returns `None`.
 pub(crate) fn strict_real_sign(value: &Real) -> Option<RealSign> {
     if value.zero_status() == ZeroKnowledge::Zero {
         return Some(RealSign::Zero);
@@ -51,9 +52,9 @@ pub(crate) fn strict_compare_reals(left: &Real, right: &Real) -> Option<Ordering
 /// required comparisons can be proved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RealInterval {
-    /// Lower endpoint.
+    /// Included minimum. Arithmetic assumes this is at most [`Self::upper`].
     pub lower: Real,
-    /// Upper endpoint.
+    /// Included maximum. Equal endpoints represent a single value.
     pub upper: Real,
 }
 
@@ -183,8 +184,10 @@ impl RealInterval {
         Self::from_values(products)
     }
 
-    /// Squares an interval without introducing the dependent cross-products
-    /// of generic interval multiplication.
+    /// Enclose the image of one variable under squaring. Both endpoint
+    /// signs must be decidable. Across zero the minimum is zero. If the
+    /// larger magnitude is undecided, the sum of the endpoint squares
+    /// supplies a conservative upper bound.
     pub fn square(&self) -> Option<Self> {
         let zero = Real::zero();
         let lower_sign = Self::compare_to_zero(&self.lower)?;
@@ -212,7 +215,9 @@ impl RealInterval {
         Some(Self { lower: zero, upper })
     }
 
-    /// Returns a certified quotient enclosure when the denominator excludes zero.
+    /// Multiply by the reciprocal interval once a strict sign separates
+    /// the denominator from zero. Return `None` if separation, either
+    /// reciprocal or the product enclosure cannot be certified.
     pub fn divide(&self, other: &Self) -> Option<Self> {
         let denominator_is_positive =
             Self::compare_to_zero(&other.lower) == Some(Ordering::Greater);
@@ -247,7 +252,9 @@ impl RealInterval {
         self.multiply(&reciprocal)
     }
 
-    /// Encloses a power-basis polynomial over a parameter interval by Horner evaluation.
+    /// Enclose a polynomial with coefficients in ascending power order.
+    /// An empty slice gives zero. Horner evaluation can overestimate the
+    /// range and returns `None` if a product enclosure is undecided.
     pub fn evaluate_power_basis(coefficients: &[Real], parameter: &Self) -> Option<Self> {
         let mut value = Self {
             lower: Real::zero(),
@@ -261,7 +268,10 @@ impl RealInterval {
         Some(value)
     }
 
-    /// Encloses a bivariate power-basis polynomial over a parameter box.
+    /// Enclose a bivariate polynomial over a parameter box. Rows ascend
+    /// in powers of `first`, with each row evaluated in `second`. Empty
+    /// rows contribute zero. Either Horner pass can return `None` if a
+    /// required product enclosure is undecided.
     pub fn evaluate_bivariate_power_basis(
         polynomial: &BivariatePolynomial,
         first: &Self,
@@ -287,8 +297,10 @@ impl RealInterval {
     /// exponent `p <= 0`, the rational path scales the numerator by `2^(-2p)` before
     /// integer square root. A nonrational radicand is first enclosed on the requested
     /// grid. A coarser positive exponent uses a certified grid enclosure of the scalar
-    /// root. The grid exponent sets the spacing, with no independent bound on temporary
-    /// integer size or total work.
+    /// root. Intersecting that enclosure with the nonnegative half-line
+    /// preserves the principal branch even when the grid is coarse.
+    /// The exponent sets the spacing, with no independent bound on
+    /// enclosure width, temporary integer size or total work.
     pub fn nonnegative_square_root(&self, precision: Option<i32>) -> Option<Self> {
         let zero = Real::zero();
         if Self::compare_to_zero(&self.upper)? == Ordering::Less {
@@ -318,12 +330,11 @@ impl RealInterval {
             let Some(precision) = precision else {
                 return Some(root);
             };
-            let bounds = root.certified_dyadic_interval(precision)?;
-            Some(Real::new(if lower {
-                bounds[0].clone()
-            } else {
-                bounds[1].clone()
-            }))
+            let [low, high] = root.certified_dyadic_interval(precision)?;
+            if lower && low.sign() == Sign::Minus {
+                return Some(Real::zero());
+            }
+            Some(Real::new(if lower { low } else { high }))
         };
         let lower = match Self::compare_to_zero(&self.lower)? {
             Ordering::Greater => endpoint(&self.lower, true)?,

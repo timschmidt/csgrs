@@ -104,3 +104,44 @@ fn binary64_and_deferred_line_queries_preserve_tiny_parameters() {
     assert_eq!(deferred.materialize(), point);
     assert_eq!(point, [dyadic(1, -100), Real::zero()]);
 }
+
+/// Each coordinate may have a dyadic scale without being a rational value.
+/// The diagonals still cross if that coordinate is replaced by its scale,
+/// so a zero determinant cannot mask a lost symbolic factor.
+#[test]
+fn dyadic_lines_require_the_entire_coordinate_to_be_rational() {
+    for position in 0..8 {
+        for (coordinate, eligible) in [
+            (Real::one(), true),
+            (Real::pi(), false),
+            (Real::from(2).sqrt().unwrap(), false),
+            (Real::new(Rational::fraction(1, 3).unwrap()), false),
+        ] {
+            let mut values = [0, 0, 4, 4, 0, 4, 4, 0].map(Real::from);
+            values[position] = coordinate;
+            let [ax, ay, bx, by, cx, cy, dx, dy] = values.each_ref();
+            let (a, b, c, d) = ([ax, ay], [bx, by], [cx, cy], [dx, dy]);
+            let first = ExactDyadicLine2::from_reals(a, b);
+            let second = ExactDyadicLine2::from_reals(c, d);
+            let (line, start, end) = if position < 4 {
+                (second.unwrap(), a, b)
+            } else {
+                (first.unwrap(), c, d)
+            };
+            let accepted = [
+                ExactDyadicLine2::from_reals(start, end).is_some(),
+                line.intersection_point(start, end).is_some(),
+                line.wide_intersection_point(start, end).is_some(),
+                Real::exact_rational_line_intersection2_point_known_dyadic(a, b, c, d).is_some(),
+                Real::exact_rational_line_intersection2_point_known_dyadic_wide(a, b, c, d)
+                    .is_some(),
+                Real::exact_rational_line_intersection2_known_dyadic(a, b, c, d).is_some(),
+            ];
+            assert_eq!(accepted, [eligible; 6], "position {position} in {values:?}");
+            assert_eq!(
+                Real::exact_rational_line_intersection2_point_known_exact(a, b, c, d).is_some(),
+                values[position].exact_rational_ref().is_some(),
+            );
+        }
+    }
+}

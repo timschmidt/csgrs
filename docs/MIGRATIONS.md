@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Dyadic line coordinates and principal square roots (2027-01-01)
+
+The [dyadic line routines](../crates/hyperreal/src/real/arithmetic/facts.rs)
+now return `None` for symbolic coordinates such as π or √2, even when
+the stored rational multiplier is one. Pass stored dyadic rationals for
+both endpoints of each line. Keep the original coordinates for a general
+fallback. A declined fast path leaves the intersection undecided.
+The [line tests](../crates/hyperreal/tests/dyadic_line_parameter_materialization.rs)
+exercise every coordinate position.
+
+[`RealInterval::nonnegative_square_root`](../crates/hypersolve/src/real_interval.rs)
+now clips a negative lower enclosure bound to zero on coarse grids.
+For [the interval from 2 to 3](../crates/hypersolve/tests/real_interval_enclosures.rs)
+and exponent 3, adding one to the result now proves a positive divisor.
+Use the returned bounds directly. A lower bound of zero alone does
+not prove that the input contained zero.
+
 ## Tensor norm coefficient limits (2027-01-01)
 
 When calling [constrained tensor elimination](../crates/hypersolve/src/tensor_resultant.rs)

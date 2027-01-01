@@ -26544,3 +26544,87 @@ digest `4da20d0102970e56f5c4f69f96949d6b7f7a76545a4b898b6b29cfea12376a8d`).
 - Whole-file SHA-256 `crates/hypersolve/tests/alpha_proof_classification.rs` `21235eb5b894ea58cf2c3042b47bd0faf7ce577d94418a4ff952b063df8caac4`
 - Whole-file SHA-256 `crates/hypersolve/tests/fiber_interval_evidence.rs` `c058381f7e607763612fe792074c0ca15ebb0b65793fdac4a899a3ef86abd9a7`
 - Whole-file SHA-256 `crates/hypersolve/tests/support/unresolved_comparison.rs` `a7923c124c84d368a4fbb8d04f772c5cabafc86d4330677e2412ac7012b5476c`
+
+## Dyadic line inputs and principal roots (1 January 2027)
+
+Reviewed the five files below against `391548b53` and the final changes.
+The scalar review covered stored classes, lazy rationals, structural
+facts, normal form and graph limits, cached evidence and exact arithmetic
+adapters. The interval review covered strict comparisons, closed endpoints,
+products, Horner order, principal roots and Bernstein subdivision. The
+expression tests exercise the separate dyadic interpreter, including 588
+affine boxes consumed by another program, lost dependencies, original
+domain guards, exponent limits, binding and failure order, graph and
+arithmetic limits, cancellation, retry and definition replay.
+
+### Coordinate identity
+
+On the parent, replacing the first zero in the diagonals of a four-unit
+square with π still gave success in all six dyadic line adapters. They
+relied on caller classification and read the unit multiplier of π as
+the coordinate. This witness violated the old caller precondition.
+Hyperlimit already screens dyadic inputs for its segment path.
+
+All six adapters now borrow the complete rational value through the
+same class check as the general rational point construction. Lazy ratios
+stay borrowed. The rational kernel still checks dyadic representation,
+word limits and determinants. A decline says nothing about whether
+the segments cross. The regression moves 1, π, √2 and 1/3 through all
+eight positions and checks general rational eligibility separately.
+Keep checking other caller-proved products, quotients, interpolation,
+complex arithmetic and matrix inputs. This change covers lines only.
+
+### Principal root range
+
+At spacing eight the parent enclosed the square root of [2, 3] with a
+lower bound of −8. The enclosure contained the image but could not
+certify positivity after translation by one. The scalar fallback now
+intersects the lower end with the nonnegative half-line. The upper
+bound, sign decisions and grid stay intact. With either 2 or √2 as the
+left endpoint, the regression checks the zero bound, proves a positive
+translated interval and divides one by it. Both results enclose
+1/(1 + √2). Neither fix touches CORE.
+
+### Verification
+
+Two release runs each used ten alternating parent and candidate pairs
+with 2,000 checked calls per cell after warmup. The six compact and wide
+line cases checked the point (2, 2), with both half parameters checked
+on materialization. Median deltas ranged from −0.61% to +1.17% and
+−0.64% to +1.64%. The general rational route changed by +0.19% and
+−0.95%. The unchanged square root of [0, 4] at exponent −16 changed
+by +3.63% and −0.78%. No timing comparison for the corrected output.
+Allocation counts and requested bytes matched. Probe text grew from
+2,331,876 to 2,332,104 bytes. These probes measure neither peak memory
+nor shipped binary size.
+
+Stable checks passed for 3 line, 14 enclosure, 6 migration and 11
+expression tests with all features and with defaults plus the expression
+feature where needed. Also passed 33 recursive field tests, filtered
+owner tests, 38 Hyperlimit and 32 Hypercurve tests, focused all-feature
+Clippy, default private docs and 57 Hyperreal and 41 Hypersolve doctests.
+The repository owner waived full CI.
+
+Nightly all-feature public and private docs passed link and derived
+checks. Private inventories covered 3,866 and 9,773 items respectively.
+The expanded test builds matched documentation for 1,293 and 757 library
+tests plus the 34 integration tests. The raw expanded pages lacked prose
+for 30 and 100 compiler-generated Eq checks respectively. Verified the
+separate generated notes for those members. Library test inventories
+measure documentation independently of execution.
+
+Formatting and release lockfile checks passed. The source scan found
+105,156 literal docs among 107,208 declarations, 2,048 inner docs,
+four included READMEs and all 1,305 block-local docs. Verified 115
+integration digests.
+
+Local evidence branch `rustdoc-interval-20270101` at
+`ac6063cbe20bb9b55696b42d1a64c68a4c9d53c0` retains
+`docs/evidence/2027-01-01-interval` (69 files, 374,304 bytes,
+digest `4f75e8a409592336304cfe977e8ff970a80e922697a2fda1eeb6374c24f3f971`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/facts.rs` `fbcffec3d66850742af297c0ecc3d76368b6735522733065654c8aa51a84f39e`
+- Whole-file SHA-256 `crates/hyperreal/tests/dyadic_line_parameter_materialization.rs` `4f7e02192285e60bcd402287e1366f1220a64ed1f4a1d8e896e30aa07f534d11`
+- Whole-file SHA-256 `crates/hypersolve/src/real_interval.rs` `dbb97226e66239360e5fb0466b07c4130392f3e7f44b457a283b02d67c9123cc`
+- Whole-file SHA-256 `crates/hypersolve/tests/real_interval_enclosures.rs` `1e5c122beca933560eb2b3f875abe570183a9fc0d07fa3b4a9dba5d3781622df`
+- Whole-file SHA-256 `crates/hypersolve/tests/expression_interval.rs` `c52bdf09001411013002064bc28888c58adbe15fe600779c843f492fe2f95605`
