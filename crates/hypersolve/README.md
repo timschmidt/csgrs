@@ -278,12 +278,15 @@ before publishing a value, including in ordinary nested scopes. A child
 can cancel independently using its own token. Clones share cancellation.
 An earlier denial keeps its original reason within the affected scope.
 Retry outside the cancelled scope with a fresh token.
-`work_budget::with_coefficient_bit_limit` bounds the exact coefficients that
-Bareiss determinants, pseudo-quotient matrices,
-`DenseTensorPolynomial::multiply` and the fused
-`DenseTensorPolynomial::sum_products` produce. The fused sum checks its final
-rational coefficients, so cancelling terms may pass a limit their separate
-products would exceed.
+`work_budget::with_coefficient_bit_limit` checks instrumented Bareiss and
+pseudo-quotient matrix entries. `DenseTensorPolynomial::multiply`,
+`DenseTensorPolynomial::sum_products` and
+`resultant_tensor_polynomial_univariate_constraint` check each final stored
+rational coefficient by adding its numerator and denominator bit lengths.
+The fused sum can admit cancelling terms whose separate products would
+exceed the limit. A constrained norm can hit the limit in an earlier
+product or matrix entry, or when assembling the final coefficients.
+Either way it reports `BudgetExhausted` and returns no tensor.
 A denial records the exact bit limit and observed bit length as `u64` on
 every target. Read `limit()` and `requested()` on the `CoefficientGrowth`
 receipt. For example, the diagnostic for an observation one bit above a

@@ -193,6 +193,9 @@ impl DenseTensorPolynomial {
     }
 
     /// Accumulates same-rank products in one tensor, subtracting flagged terms.
+    /// Each axis keeps the largest product extent even if leading terms cancel.
+    /// Returns `None` for an empty sum, mismatched ranks, unrepresentable
+    /// extents or indices, refused storage or a work denial.
     /// At publication, stored rational coefficients contribute their numerator
     /// and denominator bit counts to the limit. Other representations and
     /// intermediate products supply no size observation here.
@@ -284,13 +287,19 @@ impl DenseTensorPolynomial {
         .then(|| flat_index(&self.dimensions, exponents))
     }
 
-    /// Check the largest stored rational numerator-plus-denominator bit count before publication.
-    /// An exhausted scope returns `None`. Other scalar representations supply no bit observation
-    /// of their own, and this check does not bound intermediate products.
+    /// Keep the product only if the active scope admits all its stored coefficients.
     #[inline(always)]
     fn within_coefficient_bit_limit(self) -> Option<Self> {
+        self.check_coefficient_bit_limit().ok()?;
+        Some(self)
+    }
+
+    /// Observe the largest stored rational numerator-plus-denominator bit count
+    /// before publication. Other representations supply no size observation.
+    /// A work denial stops publication even if every coefficient fits.
+    fn check_coefficient_bit_limit(&self) -> Result<(), crate::work_budget::BudgetExceeded> {
         if !crate::work_budget::is_active() {
-            return Some(self);
+            return Ok(());
         }
         let bits = self
             .coefficients
@@ -300,8 +309,6 @@ impl DenseTensorPolynomial {
             .max()
             .unwrap_or(0);
         crate::work_budget::observe_coefficient_bits(bits)
-            .ok()
-            .map(|()| self)
     }
 
     /// Convolve equal-rank tensors, retaining the sum of the input power bounds
@@ -893,14 +900,16 @@ pub struct TensorConstraintResultantReport {
     pub message: Option<String>,
 }
 
-/// Eliminates one tensor axis constrained to a univariate algebraic root.
+/// Eliminates one tensor axis by taking the product over all roots of a
+/// nonconstant constraint, counted with multiplicity. This norm alone
+/// does not identify the image of a particular selected real root.
 ///
 /// The constraint is normalized to monic form. Multiplying it by a nonzero
 /// scalar leaves the result unchanged. Multiplying the tensor by a scalar
 /// scales the result by that scalar raised to the source constraint degree,
 /// including when a sampled fiber drops degree.
 /// The output axis order is the input order with `eliminated_axis` removed.
-/// For a quadratic constraint and an input of degree at most one on the
+/// For a quadratic constraint and an input of extent at most two on the
 /// eliminated axis, use the two coefficient fibers directly. The compact
 /// output shape is checked before convolution. An extent product outside
 /// `usize` gives [`TensorConstraintResultantStatus::DimensionOverflow`].
@@ -913,8 +922,13 @@ pub struct TensorConstraintResultantReport {
 ///
 /// A valid axis costs one promotion before constraint normalization.
 /// The grid polls the enclosing scope between samples and lines. Every
-/// route checks for denial before publication. This does not bound the
-/// cost of a single coefficient operation or the total grid size.
+/// route checks the final stored rational coefficients against the active
+/// [bit limit](crate::work_budget::with_coefficient_bit_limit), counting
+/// numerator and denominator bits together for each coefficient. Products
+/// and matrix entries can exhaust the limit earlier. A denial returns
+/// [`TensorConstraintResultantStatus::BudgetExhausted`] without a tensor.
+/// The limit does not cover every intermediate, symbolic scalar storage,
+/// the cost of a single coefficient operation or the total grid size.
 pub fn resultant_tensor_polynomial_univariate_constraint(
     polynomial: &DenseTensorPolynomial,
     constraint: &[Real],
@@ -923,11 +937,14 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
 ) -> TensorConstraintResultantReport {
     let report = |status, degree_bounds, resultant, resultant_error, message| {
         use TensorConstraintResultantStatus as Status;
-        // Validate the axis before admission. Once admitted, never publish
-        // a tensor or a secondary failure over an enclosing work denial.
-        if !matches!(status, Status::InvalidAxis | Status::BudgetExhausted)
-            && let Some(error) = crate::work_budget::exhaustion()
-        {
+        // Scaling, summation and interpolation can grow coefficients after
+        // the last instrumented product. On failure preserve the first denial.
+        let denial = match &resultant {
+            Some(tensor) => DenseTensorPolynomial::check_coefficient_bit_limit(tensor).err(),
+            None if matches!(status, Status::InvalidAxis | Status::BudgetExhausted) => None,
+            None => crate::work_budget::exhaustion(),
+        };
+        if let Some(error) = denial {
             return TensorConstraintResultantReport {
                 status: Status::BudgetExhausted,
                 eliminated_axis,

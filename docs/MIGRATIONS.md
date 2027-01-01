@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Tensor norm coefficient limits (2027-01-01)
+
+When calling [constrained tensor elimination](../crates/hypersolve/src/tensor_resultant.rs)
+inside `with_coefficient_bit_limit`, allow for the largest stored rational
+coefficient of the final norm as well as instrumented products and matrix
+entries. For example, the norm of `1 + x` over `x² − 7x + 7` is `15`.
+Its numerator needs four bits and its denominator needs one. A limit of
+four now returns `BudgetExhausted` without a tensor. Read the enclosing
+`CoefficientGrowth` receipt and retry in a fresh scope with five bits for
+this example. The [regression tests](../crates/hypersolve/tests/tensor_resultant_contract.rs)
+also cover growth during interpolation.
+
 ## Spatial triangle operands (2027-01-01)
 
 [`TriangleBenchmark::coordinates()`](../crates/comparisons/src/triangle_benchmark.rs)

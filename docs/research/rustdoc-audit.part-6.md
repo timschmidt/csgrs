@@ -26456,3 +26456,91 @@ digest `df30ea60fc10cb0a615a8fdac67283d2c356904f643e4faa3a4e006301b8a748`).
 - Whole-file SHA-256 `crates/hypersolve/tests/fixtures/krawczyk/second-pivot.bin` `92b5ebbdfad5fef6f305c06c85048e24e9cef67e33667670faed4f8952082d5b`
 - Whole-file SHA-256 `crates/hypersolve/tests/fixtures/krawczyk/singular.bin` `29385c27e6a7caa554d0654adaf014c358a9e6cf03e320cd6d64645dbc22e271`
 - Whole-file SHA-256 `crates/hypersolve/tests/fixtures/krawczyk/two-roots.bin` `bccc0dee53802025b87ef3cdb17849dde5079ce7e59df00903c71b97fd76c60e`
+
+## Tensor norm limits and fiber refinement (1 January 2027)
+
+Reviewed Hypersolve's row-major tensor operations, the monic norm over
+all conjugates, the selected fiber refiner, work scopes and the tests
+below. Checked propagation into tagged projections, algebraic images and
+Hypercurve's selected dense projection. P1, P4, P6, P9–11 and P35–37
+apply to exact tensor coefficients, root evidence, work denials and
+the public examples.
+
+### Coefficient growth after the last product
+
+On `59e6179cb` both new [regressions](../../crates/hypersolve/tests/tensor_resultant_contract.rs)
+returned `Constructed`. The norm of 1+x over x²−7x+7 is 15, which
+takes five bits including its denominator. A four-bit limit admitted it.
+On the integer grid the samples of 3−(3+x)t at x=3 are 3 and −3.
+Both fit three bits. The recovered coefficient −6 requires four.
+
+Extend the [coefficient limit](../MIGRATIONS.md#tensor-norm-coefficient-limits-2027-01-01)
+to final stored rationals on every norm route. Preserve the original
+denial and withhold the tensor. Retry at equality, check the coefficients
+and consume the interpolant at t=1. This leaves symbolic coefficients,
+many intermediates, total work and bytes outside the bit bound.
+Standalone multiplication and fused sums share the same size observation.
+
+Kept the borrowed check. Rejected passing the tensor by value through
+another optional result. In a default-feature release consumer its text
+grew 1,184 bytes over the parent, versus a decrease of 188 bytes with
+the borrowed check. The borrowed variant used the same 15, 22 and 35
+allocation calls and 656, 1,352 and 2,264 requested bytes per completed
+quadratic, quotient and grid call as the parent. Two runs each measured
+ten alternating process pairs with 100 warmups and 2,000 checked calls
+per cell at precision −128. With a five-bit limit the median time changes
+were −2.44% and −1.09%, −0.99% and +1.57%, +2.17% and +2.76% respectively.
+Without a scope the medians ranged from −2.15% to +1.44% relative to
+the parent. These small metered probes include validation and drops.
+No general speed or shipped-size claim.
+
+### Selected roots and boxes
+
+The [refiner example](../../crates/hypersolve/src/algebraic_fiber/refinement.rs)
+failed to compile twice with E0369 because Real has no partial order.
+Require certified comparisons of the squared bounds with two. Reusing
+the refiner still rejects a two-root interval at zero steps. Checked
+point ownership, repeated roots, cached Sturm chains, unresolved versus
+refuted replay, both operand positions, denied scopes and retry.
+
+Reviewed rank failures for 129 singular integer matrices, residual
+replay across six row orders, signed radical centers, derivative and
+multiplicity evidence, radius validation, closed containment and strict
+contraction. Separate scalar certificates need not share a root. A
+failed sufficient image or contraction bound leaves existence open.
+
+### Verification
+
+Stable passed 87 default and 88 all-feature filtered library tests,
+81 default and 86 all-feature integration tests, all 384 tensor storage
+tests with all features and 41 doctests per configuration. All 16
+selected dense budget tests passed in Hypercurve. Ran focused Clippy
+with warnings denied, stable private docs, formatting and the lockfile
+test. Full CI was waived for this session.
+
+Nightly verified 2,340 fields, links on 2,479 private and 1,098 public
+pages and 1,674 private and 1,363 public derived methods. Expanded
+documentation matched 757 library tests and 85 tests in ten integration
+targets. Verified supplemental notes for 100 compiler-generated Eq checks
+absent from raw expanded library pages and two each in the affine residual
+and univariate algebraic suites. The repository scan found 105,153 literal
+docs among 107,205 declarations, 2,048 inner docs, four included READMEs
+and all 1,305 block-local docs. Verified 115 integration digests.
+
+Local evidence branch `rustdoc-tensor-20270101` at
+`43106838470af7a4bba9fb325e8f953d38ba0ad0` retains
+`docs/evidence/2027-01-01-tensor` (75 files, 374,746 bytes,
+digest `4da20d0102970e56f5c4f69f96949d6b7f7a76545a4b898b6b29cfea12376a8d`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/tensor_resultant.rs` `adcd84b93447db92689376ce743fcc32e2f5ad6fe60a90ee28bf7555715bae78`
+- Whole-file SHA-256 `crates/hypersolve/src/work_budget.rs` `23afc9b5e111b28fa71a5447521ac089d5596aabc87e291a0182b549bd1ad5c7`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_resultant_contract.rs` `901ac675dcde8d5377ad7531596a7134f3364e05a99b2e8f2b76fc8a1f2beeb6`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/refinement.rs` `fc8702c2903f8d4355f150be69af672235c2c96a190c5051ac9527ec510659da`
+- Whole-file SHA-256 `crates/hypersolve/tests/krawczyk_affine_residuals.rs` `6bffdbd59abf46998bd07419855650bccc2a1bc034c27a71186588779b8e4feb`
+- Whole-file SHA-256 `crates/hypersolve/tests/krawczyk_affine_rank.rs` `615d183ae14698098d91e4cb4d8de660f2e50852a4b74f1f5ce168e5bcd88308`
+- Whole-file SHA-256 `crates/hypersolve/tests/krawczyk_multivariate_certainty.rs` `9bd4b85ddea82b24d75d8717df8ce90862cc7758186242bfbb2165c87a1b9e51`
+- Whole-file SHA-256 `crates/hypersolve/tests/krawczyk_univariate_algebraic.rs` `797e3ee96ff6d918f1ae14228198b0c1dc553290e3256d84048817a27714194b`
+- Whole-file SHA-256 `crates/hypersolve/tests/interval_box_radius.rs` `c3ccaa44d4f3faf321a57c16d6216e82bf36810545888f24815b574996c382e0`
+- Whole-file SHA-256 `crates/hypersolve/tests/alpha_proof_classification.rs` `21235eb5b894ea58cf2c3042b47bd0faf7ce577d94418a4ff952b063df8caac4`
+- Whole-file SHA-256 `crates/hypersolve/tests/fiber_interval_evidence.rs` `c058381f7e607763612fe792074c0ca15ebb0b65793fdac4a899a3ef86abd9a7`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/unresolved_comparison.rs` `a7923c124c84d368a4fbb8d04f772c5cabafc86d4330677e2412ac7012b5476c`

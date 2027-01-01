@@ -183,3 +183,63 @@ fn sampled_norm_compacts_a_cancelled_axis_and_composes() {
         assert_eq!(at_three.coefficients(), &[Real::from(3 * slope)]);
     }
 }
+
+/// The norm of 1+x over x²−7x+7 is 1+7+7 = 15. Each input fits
+/// four bits including the denominator. The result needs exactly five.
+/// Padding the eliminated axis bypasses the quadratic formula. Retaining
+/// one or two axes then exercises the quotient matrix or the sample grid.
+#[test]
+fn tensor_norm_observes_the_final_coefficient_on_every_route() {
+    let constraint = [7, -7, 1].map(Real::from);
+    for shape in [vec![2], vec![3, 1], vec![3, 1, 1]] {
+        let mut coefficients = vec![Real::one(); shape[0]];
+        coefficients[2..].fill(Real::zero());
+        let input = Tensor::try_new(shape.clone(), coefficients).unwrap();
+        let run = || eliminate(&input, &constraint, 0, -128);
+        let denied = with_coefficient_bit_limit(4, || {
+            let report = run();
+            assert_eq!(report.status, Status::BudgetExhausted, "{shape:?}");
+            assert!(report.resultant.is_none());
+            assert!(report.resultant_error.is_none());
+        });
+        let error = denied.result.unwrap_err();
+        assert_eq!(error.kind(), WorkKind::CoefficientGrowth);
+        assert_eq!((error.limit(), error.requested()), (4, 5));
+        let retry = with_coefficient_bit_limit(5, run).result.unwrap();
+        assert_eq!(retry.status, Status::Constructed);
+        let norm = retry.resultant.unwrap();
+        assert_eq!(norm.dimensions(), &shape[1..]);
+        assert_eq!(norm.coefficients(), &[Real::from(15)]);
+    }
+}
+
+/// At x=3 the grid sees 3 and −3 for t=0 and t=1. Both fit three
+/// bits, but the recovered slope of 3−(3+x)t needs four. The extra
+/// independent axis forces interpolation instead of the direct norm.
+#[test]
+fn interpolation_checks_coefficients_beyond_the_sample_sizes() {
+    let polynomial =
+        Tensor::try_new(vec![2, 2, 1], [3, -3, 0, -1].map(Real::from).to_vec()).unwrap();
+    let constraint = [-3, 1].map(Real::from);
+    let run = || eliminate(&polynomial, &constraint, 0, -128);
+    let denied = with_coefficient_bit_limit(3, || {
+        let report = run();
+        assert_eq!(report.status, Status::BudgetExhausted);
+        assert_eq!(report.degree_bounds, [1, 0]);
+        assert!(report.resultant.is_none());
+    });
+    let error = denied.result.unwrap_err();
+    assert_eq!(error.kind(), WorkKind::CoefficientGrowth);
+    assert_eq!((error.limit(), error.requested()), (3, 4));
+    let norm = with_coefficient_bit_limit(4, run)
+        .result
+        .unwrap()
+        .resultant
+        .unwrap();
+    assert_eq!(norm.dimensions(), &[2, 1]);
+    assert_eq!(norm.coefficients(), &[Real::from(3), Real::from(-6)]);
+    let at_one = eliminate(&norm, &[-1, 1].map(Real::from), 0, -128)
+        .resultant
+        .unwrap();
+    assert_eq!(at_one.coefficients(), &[Real::from(-3)]);
+}

@@ -66,6 +66,7 @@ impl AlgebraicFiberRootRefiner {
     /// when both calls use the same refiner.
     ///
     /// ```
+    /// use std::cmp::Ordering;
     /// use hyperreal::Real;
     /// use hypersolve::{AlgebraicFiberRootIsolationStatus, AlgebraicFiberRootRefiner,
     ///     AlgebraicRootRepresentation, BivariatePolynomial, CurveResultantParameter,
@@ -85,8 +86,11 @@ impl AlgebraicFiberRootRefiner {
     /// let positive = refiner.refine(&select(1), 4);
     /// assert_eq!(positive.status, AlgebraicFiberRootIsolationStatus::Isolated);
     /// let refined = &positive.intervals[0];
-    /// assert!(&refined.lower * &refined.lower < Real::from(2));
-    /// assert!(&refined.upper * &refined.upper > Real::from(2));
+    /// let two = Real::from(2);
+    /// let lower_square = &refined.lower * &refined.lower;
+    /// let upper_square = &refined.upper * &refined.upper;
+    /// assert_eq!(lower_square.certified_cmp_until(&two, -64).ordering(), Some(Ordering::Less));
+    /// assert_eq!(upper_square.certified_cmp_until(&two, -64).ordering(), Some(Ordering::Greater));
     /// let ambiguous = refiner.refine(&select(-2), 0);
     /// assert_eq!(ambiguous.status, AlgebraicFiberRootIsolationStatus::InvalidEvidence);
     /// assert!(ambiguous.intervals.is_empty());

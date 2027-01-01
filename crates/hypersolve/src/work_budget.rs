@@ -127,9 +127,12 @@
 //! The dense workspace and a single scalar operation have no byte or time cap here.
 //!
 //! [`with_coefficient_bit_limit`] bounds instrumented Bareiss and pseudo-quotient
-//! matrix entries. [`crate::DenseTensorPolynomial::multiply`] and
-//! [`crate::DenseTensorPolynomial::sum_products`] observe the final stored rational
-//! coefficients before returning the tensor. An oversized observation fails
+//! matrix entries. [`crate::DenseTensorPolynomial::multiply`],
+//! [`crate::DenseTensorPolynomial::sum_products`] and
+//! [`crate::resultant_tensor_polynomial_univariate_constraint`] observe the
+//! final stored rational coefficients before returning the tensor. Each
+//! contributes its numerator plus denominator bit length to a maximum
+//! over the tensor. An oversized observation fails
 //! with [`WorkKind::CoefficientGrowth`] before it is used. Unlike cancellation
 //! the bound is deterministic. It covers only these constructions: other
 //! coefficient arithmetic, such as subresultant and Sturm sequences or scalar

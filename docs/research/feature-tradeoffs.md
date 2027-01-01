@@ -14,6 +14,16 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Final tensor norm coefficient limits (1 January 2027)
+
+Keep the [borrowed coefficient check](rustdoc-audit.part-6.md#tensor-norm-limits-and-fiber-refinement-1-january-2027).
+It catches growth during summation and interpolation. In two release
+probe runs against `59e6179cb`, completed grid calls with a five-bit
+limit took 2.2% and 2.8% longer at the median. The three small norms
+kept their allocation counts and requested bytes. Probe text shrank
+by 188 bytes. These measurements cover development probes only.
+Recheck the cost on larger grids and in scopes with only unit limits.
+
 ### Memory worker validation (1 January 2027)
 
 Keep the [fixture and row checks](rustdoc-audit.part-6.md#memory-worker-inputs-and-publication-1-january-2027).
