@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,903 Rust files match explicit versions and 1,826
+At this checkpoint 1,909 Rust files match explicit versions and 1,822
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66933,7 +66933,10 @@ The [Jacobian review](rustdoc-audit.part-6.md#active-jacobian-weights-1-january-
 covers active weight cancellation and solver scheduling counts.
 The [proposal method review](rustdoc-audit.part-6.md#proposal-method-selection-1-january-2027)
 covers the four implemented methods and distinguishes configured
-methods from completed directions. Continue the larger certification
+methods from completed directions.
+The [rank and sparse schedule review](rustdoc-audit.part-6.md#affine-ranks-and-sparse-schedules-1-january-2027)
+covers allocation refusal, retry and quadratic convergence evidence.
+Continue the larger certification
 benchmark, root export, smoke and generated residual reviews.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
 covers the symbolic builder, variable capacity and Jacobian proposals.

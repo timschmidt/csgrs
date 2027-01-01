@@ -17,7 +17,7 @@ use hyperreal::{CertifiedRealSign, Rational, Real, RealSign};
 use crate::bareiss::{BareissError, determinant_bareiss, determinant_integer_polynomial_matrix};
 use crate::classification::{Classification, UncertaintyReason};
 use crate::curve_substitution::RationalParametricCurve2;
-use crate::integer_interpolation::{array_row, primitive_gcd_rows, reserved_row};
+use crate::integer_interpolation::{array_row, collect_row, primitive_gcd_rows, reserved_row};
 use crate::resultant::{
     UnivariateResultantError, is_zero_polynomial, real_pow,
     resultant_exact_rational_polynomials_value, resultant_univariate_polynomials, sylvester_matrix,
@@ -3845,13 +3845,6 @@ fn implicit_component_report(
         reduced_equations: Some(reduced_equations),
         determinant_error: None,
     }
-}
-
-/// Materialize one exact-size sequence after reserving all its slots.
-fn collect_row<T>(values: impl ExactSizeIterator<Item = T>) -> Result<Vec<T>, TryReserveError> {
-    let mut row = reserved_row(values.len())?;
-    row.extend(values);
-    Ok(row)
 }
 
 /// Fill a rectangular coefficient table by cloning one exact zero.

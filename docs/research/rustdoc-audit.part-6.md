@@ -28745,3 +28745,92 @@ digest `ac1d5218519935a0b2239ba983713921e326ccaa7b8e6ee31a4995011c765343`).
 - Whole-file SHA-256 `crates/hypersolve/examples/perf_atlas.rs` `46981746a8a5080537880a80ac7c99fb4dc7a34a7a18b5afb356953d4614a43f`
 - Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_quadratic_seed.rs` `3b9526b71acc9f95b8634ca734f340aa82a18feec040598f3fd11310b1a79a1e`
 - Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_substitution_seed.rs` `c6af38e89f2cc14e8c15d52715e966a237ed55785e827616bed615763c7f9b73`
+
+## Affine ranks and sparse schedules (1 January 2027)
+
+On `1dea55cafaab1e9526a6dd81d3214879630e4026`, reviewed Hypersolve
+under P3–P6, P8–P11, P19–P20 and P35–P37. The inputs were active
+affine equality and soft rows, retained univariate quadratic
+equalities and square sparse systems with exact terms.
+
+### Refusal and recovery
+
+- On the parent, denying 48 bytes for the outer rectangular matrix
+  aborted the process. Check rank-owned allocations for source
+  indices and row references, elimination and normalization rows,
+  minor selections, determinant matrices and the first unresolved
+  minor's source indices. Use the existing checked primitive row.
+  Share the exact-size collector with curve resultants. Preserve
+  the order of the minors and the sign calls.
+- A storage stop withholds both ranks and nullity. An unresolved
+  augmented sign still leaves the homogeneous answer available.
+  Checked both distinctions with the masked positive constant
+  2⁻²⁰⁴⁸. The finer retry proves inconsistency. The fractional
+  rectangular retry recovers ranks one and two and nullity five.
+  The two duplicate constraints have no removal evidence on refusal
+  and two separate removal witnesses on retry. The independent
+  729-pair cross products and tall rational dispatch checks remain.
+- Calling the symbolic sparse scheduler with no terms and both
+  dimensions at `usize::MAX` panicked on capacity overflow. Check
+  both dimension-sized tables after validating shape and terms.
+  Both sparse solves propagate the pattern error. Retrying the
+  seven-row identity recovers the right-hand side and exact residual
+  acceptance. An empty order-seven pattern has seven missing pivots.
+  Order zero has a complete empty schedule.
+- Traced source status through duplicate accumulation, strict sign
+  fallback, row swaps and fill. All 174 nonsingular binary 3-by-3
+  matrices had complete schedules by comparison with a direct
+  determinant. So did 74 singular matrices. A full symbolic schedule
+  alone cannot prove invertibility.
+- Reviewed the Newton bound on individual active quadratic equalities.
+  A strict cross-product bound implies a regular center. Equality
+  requires separate derivative evidence. The two policy inputs give
+  the same boundary result. Work checks cover cancellation and
+  exhaustion between rows. Report rows and names, scalar payloads,
+  sparse maps, fill and individual step lists retain ordinary
+  allocation. No total work or memory bound follows.
+
+### Verification
+
+The parent and patch used separate Cargo output directories after a
+shared build reused the wrong control. Compared all 512 sparse pattern
+reports, four affine rank reports, two alpha statuses and their full
+dispatch snapshots byte for byte. All twelve benchmark dispatch
+summaries matched. The sparse triangular fuzz target completed 1,024
+instrumented runs with a fourteen-byte seed under AddressSanitizer.
+
+The final targeted runs passed 3,193 test executions across both
+feature configurations, including doctests and the all-feature atlas.
+Twenty-two certification benchmark checks passed. The
+[development timings](feature-tradeoffs.md#affine-ranks-and-sparse-schedules-1-january-2027)
+show higher costs for small rank calls. Retain the typed failures
+and revisit that overhead.
+
+Workspace formatting, release-lockfile checks and focused Clippy
+passed. The source inventory found literal documentation for 105,346
+of 107,403 declarations, inner prose for 2,053 modules and four README
+inclusions. All 1,298 block-local items and 115 integration digests
+checked out. The six digests below record whole-file review. The root
+exports, determinant, interpolation, resultant and storage harness
+received targeted review only.
+
+Stable private docs passed in both feature configurations. Nightly
+checked 2,349 fields, 2,480 private and 1,095 public pages, and
+1,669 private and 1,357 public derived method occurrences. Checked
+rendered failure boundaries, visibility and both benchmark inventories.
+Expanded docs covered 760 unit tests, 820 tests across ten integration
+suites and 16 atlas tests. Separately verified annotations for the
+compiler's missing Eq field checks on 100 unit and four integration
+occurrences. The owner's full-check waiver applies.
+
+Local evidence branch `rustdoc-exports-20270101` at
+`7c04e120bd9c888541f4e675ded8bb8d35054ab6` retains
+`docs/evidence/2027-01-01-exports` (94 files, 348,315 bytes,
+digest `f7fe26b530e1c1c795eaba3bdbda962db9aa24d66c16be2bb1e0e1354be30a59`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/rank.rs` `81e2c128c9bc87ace7efb8f07f42b3ef76ae39ca7c4c333568063c94b4e80349`
+- Whole-file SHA-256 `crates/hypersolve/tests/affine_rank.rs` `49ef63c63e813e8f843f4b608734c06ca6500a01ef26dae5ffdee8bcaf205580`
+- Whole-file SHA-256 `crates/hypersolve/src/alpha.rs` `938013b0031fcb00da433a1cef91626fccbb9dd95c83c0df19b6bbb185fc1d0f`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/affine_rank.rs` `28d1a8d6699629f18f6989acf87528a58d940f1405b9033ca686c899954197af`
+- Whole-file SHA-256 `crates/hypersolve/src/sparse_pattern.rs` `a234132926c31b32fbca42fe14be16b52adba14d24e546f589596f7c0da04600`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/sparse_pattern.rs` `5e41618d5f3f114e92e7460fa4d8f326f8a893c78568dd4e5411b6b952ac9975`

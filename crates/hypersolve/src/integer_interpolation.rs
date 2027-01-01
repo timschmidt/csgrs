@@ -384,6 +384,15 @@ pub(crate) fn reserved_row<T>(length: usize) -> Result<Vec<T>, TryReserveError> 
     Ok(row)
 }
 
+/// Materialize one exact-size sequence after reserving all its slots.
+pub(crate) fn collect_row<T>(
+    values: impl ExactSizeIterator<Item = T>,
+) -> Result<Vec<T>, TryReserveError> {
+    let mut row = reserved_row(values.len())?;
+    row.extend(values);
+    Ok(row)
+}
+
 /// Reserve a short coefficient row before moving its entries. Even
 /// constant and linear polynomials need storage for exact field arithmetic.
 pub(crate) fn array_row<T, const N: usize>(entries: [T; N]) -> Result<Vec<T>, TryReserveError> {

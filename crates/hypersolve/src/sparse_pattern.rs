@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hyperreal::{Real, RealSign};
 
+use crate::integer_interpolation::{collect_row, reserved_row};
 use crate::residual_replay::SparseResidualTerm;
 
 /// Failure mode for exact sparse pattern analysis.
@@ -15,6 +16,8 @@ use crate::residual_replay::SparseResidualTerm;
 pub enum SparsePatternError {
     /// The declared matrix was not square.
     DimensionMismatch,
+    /// The source-row permutation or the per-column step table could not be reserved.
+    StorageUnavailable,
     /// A sparse term addressed a row or column outside the declared shape.
     TermOutOfBounds {
         /// Offending term row.
@@ -88,7 +91,8 @@ pub struct SymbolicSparseFactorizationReport {
     pub unknown_positions: Vec<(usize, usize)>,
     /// Symbolic elimination steps.
     pub steps: Vec<SymbolicSparseEliminationStep>,
-    /// Unique symbolic fill entries introduced by all steps.
+    /// Unique working coordinates at the time of insertion across all steps.
+    /// A later swap can move a filled entry in the final pattern.
     pub fill_in_positions: Vec<(usize, usize)>,
     /// Final active structural pattern after symbolic elimination.
     pub final_pattern: Vec<(usize, usize)>,
@@ -116,6 +120,13 @@ impl SymbolicSparseFactorizationReport {
 /// with the pivot row's trailing structure. This uses sparse triangular
 /// factorization scheduling. [`crate::solve_sparse_linear_system_bareiss_pattern_preserving`]
 /// performs the numeric updates and strictly checks the actual pivots.
+///
+/// Even a matrix with no terms needs one row index and one step per
+/// column. Failure to reserve either table, including an unrepresentable
+/// size, returns [`SparsePatternError::StorageUnavailable`] after shape
+/// and term validation. An empty 0-by-0 matrix needs neither allocation.
+/// Entry maps, fill sets, per-step lists and scalar payloads still use
+/// ordinary allocation. The refinement floor is not a total work limit.
 pub fn analyze_sparse_bareiss_elimination_pattern(
     row_count: usize,
     column_count: usize,
@@ -163,8 +174,10 @@ pub fn analyze_sparse_bareiss_elimination_pattern(
         });
     }
 
-    let mut source_rows: Vec<_> = (0..row_count).collect();
-    let mut steps = Vec::new();
+    let mut steps =
+        reserved_row(column_count).map_err(|_| SparsePatternError::StorageUnavailable)?;
+    let mut source_rows =
+        collect_row(0..row_count).map_err(|_| SparsePatternError::StorageUnavailable)?;
     let mut fill_in_positions = BTreeSet::<(usize, usize)>::new();
     let mut structurally_singular = false;
 
@@ -353,6 +366,36 @@ mod tests {
             .unwrap_err(),
             SparsePatternError::TermOutOfBounds { row: 1, column: 0 }
         );
+    }
+
+    /// A dimension without any terms can still overflow the schedule.
+    /// Reject shape and coordinate errors first. Order zero needs no pivots.
+    #[test]
+    fn sparse_pattern_checks_dimension_storage_after_validation() {
+        let order = usize::MAX;
+        let analyze = |rows, terms: &[SparseResidualTerm]| {
+            analyze_sparse_bareiss_elimination_pattern(rows, order, terms, -64)
+        };
+        assert_eq!(analyze(0, &[]), Err(SparsePatternError::DimensionMismatch));
+        let outside = SparseResidualTerm {
+            row: 0,
+            column: order,
+            coefficient: real(1),
+        };
+        assert_eq!(
+            analyze(order, &[outside]),
+            Err(SparsePatternError::TermOutOfBounds {
+                row: 0,
+                column: order
+            })
+        );
+        assert_eq!(
+            analyze(order, &[]),
+            Err(SparsePatternError::StorageUnavailable)
+        );
+        let empty = analyze_sparse_bareiss_elimination_pattern(0, 0, &[], -64).unwrap();
+        assert!(empty.steps.is_empty());
+        assert!(empty.fully_certified_pattern());
     }
 
     /// A strict predicate certifies the normal-derived input while the opaque zero stays active and unresolved.

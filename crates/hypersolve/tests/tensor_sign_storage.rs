@@ -11473,3 +11473,9 @@ fn source_box_cancellation_during_witness_copy() {
         assert_eq!(roots[0].exact_point_witness(), Some(witness));
     }
 }
+
+#[path = "tensor_sign_storage/affine_rank.rs"]
+mod affine_rank;
+
+#[path = "tensor_sign_storage/sparse_pattern.rs"]
+mod sparse_pattern;

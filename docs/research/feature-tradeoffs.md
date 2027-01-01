@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Affine ranks and sparse schedules (1 January 2027)
+
+Keep the [checked reservations](rustdoc-audit.part-6.md#affine-ranks-and-sparse-schedules-1-january-2027).
+The parent aborted on a refused affine matrix and panicked on a
+sparse schedule of unrepresentable size. The revised calls report
+the obstruction and permit retry. The affine diagnostic counts
+rows before reserving storage so it retains the input counts on
+failure. The sparse schedule reserves both dimension-sized tables.
+
+The release development probe ran six interleaved batches per build
+on logical CPU 17. Times are median nanoseconds per completed call,
+including report checks and drop. Rank inputs have six variables.
+The tall system repeats each unit row twice.
+
+| Input | Calls per batch | Parent | Revised |
+| --- | ---: | ---: | ---: |
+| Single affine row | 10,000 | 355.9 | 406.9 |
+| Twelve affine rows | 10,000 | 3,361.0 | 3,432.8 |
+| Cyclic sparse permutation of order 32 | 1,000 | 45,612.2 | 45,613.0 |
+
+The example lost 2,640 text and 1,472 BSS bytes and gained 16 data
+bytes. No shipped size or general memory bound follows. Inlining
+the collector and changing the row loop left the one-row median
+at 406.0 ns. A separate loop to push individual minor entries
+had a lower median than the shared collector in a three-way rerun
+(410.5 versus 433.9 ns), with overlapping ranges. Retain the shared
+collector. Revisit small-minor storage at phase close. Preserve the
+original traversal, stopped outcomes and retry witnesses.
+
 ### Quadratic constants and lifts (1 January 2027)
 
 The [tower checks](rustdoc-audit.part-6.md#quadratic-constants-and-lifts-1-january-2027)

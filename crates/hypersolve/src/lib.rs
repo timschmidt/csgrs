@@ -1223,10 +1223,10 @@ pub use predicates::PredicateBackend;
 ///
 pub use predicates::PredicateReport;
 
-/// Retains coefficient and augmented ranks for active affine equations.
+/// Reports available ranks and homogeneous nullity, even when consistency remains undecided.
 ///
 pub use rank::ExactAffineRankReport;
-/// Indicates whether the analyzed affine rows admit a rank diagnosis.
+/// Distinguishes consistency and inconsistency from missing forms, open signs and stopped work.
 ///
 pub use rank::ExactAffineRankStatus;
 /// Compares coefficient and augmented ranks of retained equality and soft rows.
@@ -1810,7 +1810,7 @@ pub use sparse_pattern::SparsePatternEntry;
 /// Distinguishes proved zero and nonzero entries from unresolved signs.
 ///
 pub use sparse_pattern::SparsePatternEntryStatus;
-/// Reports a nonsquare matrix or an entry outside its declared shape.
+/// Reports invalid matrix dimensions, out-of-bounds entries or unavailable schedule storage.
 ///
 pub use sparse_pattern::SparsePatternError;
 /// Records a symbolic elimination choice and its effect on the sparsity pattern.

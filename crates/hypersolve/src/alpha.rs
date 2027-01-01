@@ -168,6 +168,8 @@ impl UnivariateQuadraticAlphaReport {
 /// and exhaustion are polled between rows and before publication. An error
 /// returns the original receipt and discards all partial results. Polls
 /// neither charge arithmetic units nor interrupt individual scalar calls.
+/// Report rows, copied names and scalar payloads use ordinary allocation.
+/// The work receipt covers cancellation and budget denial only.
 pub fn certify_univariate_quadratic_alpha(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,

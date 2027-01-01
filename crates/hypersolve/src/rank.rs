@@ -4,12 +4,14 @@
 //! Other systems use descending minors. An unresolved minor can block a rank
 //! proof only after every other minor of that order has been tried.
 
+use std::collections::TryReserveError;
+
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
 use crate::affine::AffineResidual;
 use crate::analysis::ProblemAnalysis;
 use crate::bareiss::{BareissError, bareiss_update, determinant_bareiss};
-use crate::integer_interpolation::primitive_integer_polynomial;
+use crate::integer_interpolation::{collect_row, reserved_row, sturm_primitive_row};
 use crate::model::ConstraintKind;
 use crate::work_budget::check_work;
 
@@ -34,7 +36,7 @@ pub enum ExactAffineRankStatus {
         /// Requested binary refinement floor for the determinant sign.
         min_precision: i32,
     },
-    /// Elimination, a determinant construction or the active work scope stopped the search.
+    /// Workspace reservation, elimination, determinant construction or the active work scope stopped the search.
     Stopped(
         /// Original kernel error, including the receipt on work denial.
         BareissError,
@@ -54,6 +56,7 @@ pub struct ExactAffineRankReport {
     /// Active inequalities skipped by this equality-rank diagnostic.
     pub skipped_non_equality_rows: usize,
     /// Source constraint indices of active equality or soft rows without affine forms.
+    /// Empty if the index list itself could not be reserved. Check the status first.
     pub unsupported_rows: Vec<usize>,
     /// Certified coefficient rank, retained if only the augmented sign search is open.
     pub coefficient_rank: Option<usize>,
@@ -80,53 +83,79 @@ pub struct ExactAffineRankReport {
 /// work. A nonzero minor supersedes open signs at its order. A determinant
 /// error stops immediately.
 ///
-/// The binary refinement floor applies only to sign queries. Work denial
-/// withholds both ranks, including for empty systems. Polls before and
-/// after the search and between elimination rows or minors do not bound
-/// coefficient growth, scalar work or allocation.
+/// The binary refinement floor applies only to sign queries. An unresolved
+/// augmented sign preserves the coefficient rank and homogeneous nullity.
+/// Work denial (even on an empty system) and refused workspace withhold
+/// both ranks. A failed reservation for row indices, a matrix, normalization
+/// or minor evidence reports [`BareissError::StorageUnavailable`]. Scalar
+/// payloads may still allocate separately. Work polls before and after the
+/// search and between elimination rows or minors do not bound coefficient
+/// growth, scalar work or allocation.
 pub fn analyze_exact_affine_rank(
     analysis: &ProblemAnalysis<'_>,
     min_precision: i32,
 ) -> ExactAffineRankReport {
     use ExactAffineRankStatus as Status;
     let n = analysis.problem().variables.len();
-    let mut rows = Vec::new();
-    let mut unsupported_rows = Vec::new();
-    let mut skipped_non_equality_rows = 0;
-    for (i, constraint) in analysis.problem().constraints.iter().enumerate() {
-        if !constraint.active {
-            continue;
-        }
-        if !matches!(
-            constraint.kind,
-            ConstraintKind::Equality | ConstraintKind::Soft
-        ) {
-            skipped_non_equality_rows += 1;
-        } else if let Some(affine) = &analysis.affine_residuals()[i] {
-            rows.push((i, affine));
+    let equalities = analysis
+        .problem()
+        .constraints
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            c.active && matches!(c.kind, ConstraintKind::Equality | ConstraintKind::Soft)
+        })
+        .map(|(i, _)| (i, analysis.affine_residuals()[i].as_ref()));
+
+    // Count first so a stopped report still describes the entire input.
+    // Only one of the two source tables will be needed.
+    let mut equality_row_count = 0;
+    let mut unsupported_count = 0;
+    for (_, row) in equalities.clone() {
+        if row.is_some() {
+            equality_row_count += 1;
         } else {
-            unsupported_rows.push(i);
+            unsupported_count += 1;
         }
     }
-
+    let skipped_non_equality_rows =
+        analysis.facts().active_constraint_count - equality_row_count - unsupported_count;
     let mut report = ExactAffineRankReport {
         status: Status::UnsupportedNonAffineRows,
         variable_count: n,
-        equality_row_count: rows.len(),
+        equality_row_count,
         skipped_non_equality_rows,
-        unsupported_rows,
+        unsupported_rows: Vec::new(),
         coefficient_rank: None,
         augmented_rank: None,
         degrees_of_freedom: None,
     };
+    if unsupported_count > 0 {
+        match report.unsupported_rows.try_reserve_exact(unsupported_count) {
+            Ok(()) => report.unsupported_rows.extend(
+                equalities
+                    .clone()
+                    .filter_map(|(i, row)| row.is_none().then_some(i)),
+            ),
+            Err(error) => report.status = Status::Stopped(error.into()),
+        }
+    }
     if let Err(receipt) = check_work() {
         report.status = Status::Stopped(BareissError::WorkDenied(receipt));
         return report;
     }
-    if !report.unsupported_rows.is_empty() {
+    if unsupported_count > 0 {
         return report;
     }
 
+    let mut rows = match reserved_row(equality_row_count) {
+        Ok(rows) => rows,
+        Err(error) => {
+            report.status = Status::Stopped(error.into());
+            return report;
+        }
+    };
+    rows.extend(equalities.filter_map(|(i, row)| row.map(|row| (i, row))));
     let result = if rows.len() > 1 && rows.iter().all(|(_, row)| row.is_exact_rational()) {
         rational_ranks(&rows, n).map_err(Status::Stopped)
     } else {
@@ -150,6 +179,10 @@ pub fn analyze_exact_affine_rank(
                 Status::Certified
             }
         }
+        Err(status @ Status::Stopped(BareissError::StorageUnavailable)) => {
+            report.coefficient_rank = None;
+            status
+        }
         Err(status) => status,
     };
     report.degrees_of_freedom = report.coefficient_rank.map(|rank| n - rank);
@@ -170,15 +203,14 @@ fn rational_ranks(
     rows: &[(usize, &AffineResidual)],
     n: usize,
 ) -> Result<(usize, usize), BareissError> {
-    let mut work = Vec::with_capacity(rows.len());
+    let mut work = reserved_row(rows.len())?;
     for &(_, row) in rows {
         check_work().map_err(BareissError::WorkDenied)?;
-        let mut values = Vec::with_capacity(n + 1);
+        let mut values = reserved_row(n + 1)?;
         values.extend_from_slice(row.coefficients());
         values.push(row.constant().clone());
         if row.coefficient_exact().exact_integer_count != values.len() {
-            values =
-                primitive_integer_polynomial(&values).expect("all entries are stored rationals");
+            values = sturm_primitive_row(&values)?.expect("all entries are stored rationals");
         }
         work.push(values);
     }
@@ -228,13 +260,14 @@ fn exact_matrix_rank(
     column_count: usize,
     min_precision: i32,
 ) -> Result<usize, ExactAffineRankStatus> {
+    let storage = |error: TryReserveError| ExactAffineRankStatus::Stopped(error.into());
     let row_count = matrix.len();
     for size in (1..=row_count.min(column_count)).rev() {
         let mut unresolved_minor = None;
-        let mut rows: Vec<_> = (0..size).collect();
-        let mut columns: Vec<_> = (0..size).collect();
+        let mut rows = collect_row(0..size).map_err(storage)?;
+        let mut columns = collect_row(0..size).map_err(storage)?;
         loop {
-            let minor = minor_matrix(matrix, &rows, &columns);
+            let minor = minor_matrix(matrix, &rows, &columns).map_err(storage)?;
             let determinant = determinant_bareiss(&minor, min_precision)
                 .map_err(ExactAffineRankStatus::Stopped)?;
             match determinant.determinant.certified_sign_until(min_precision) {
@@ -247,11 +280,14 @@ fn exact_matrix_rank(
                     ..
                 } => {}
                 CertifiedRealSign::Unknown { min_precision } => {
-                    unresolved_minor.get_or_insert_with(|| ExactAffineRankStatus::UndecidedMinor {
-                        constraint_indices: rows.iter().map(|&i| matrix[i].0).collect(),
-                        columns: columns.clone(),
-                        min_precision,
-                    });
+                    if unresolved_minor.is_none() {
+                        unresolved_minor = Some(ExactAffineRankStatus::UndecidedMinor {
+                            constraint_indices: collect_row(rows.iter().map(|&i| matrix[i].0))
+                                .map_err(storage)?,
+                            columns: crate::root_isolation::copy_row(&columns).map_err(storage)?,
+                            min_precision,
+                        });
+                    }
                 }
             }
             if !advance_minor(&mut rows, &mut columns, row_count, column_count) {
@@ -271,22 +307,19 @@ fn minor_matrix(
     matrix: &[(usize, &AffineResidual)],
     rows: &[usize],
     columns: &[usize],
-) -> Vec<Vec<Real>> {
-    rows.iter()
-        .map(|&row| {
-            let affine = matrix[row].1;
-            columns
-                .iter()
-                .map(|&column| {
-                    if column == affine.coefficients().len() {
-                        affine.constant().clone()
-                    } else {
-                        affine.coefficients()[column].clone()
-                    }
-                })
-                .collect()
-        })
-        .collect()
+) -> Result<Vec<Vec<Real>>, TryReserveError> {
+    let mut minor = reserved_row(rows.len())?;
+    for &row in rows {
+        let affine = matrix[row].1;
+        minor.push(collect_row(columns.iter().map(|&column| {
+            if column == affine.coefficients().len() {
+                affine.constant().clone()
+            } else {
+                affine.coefficients()[column].clone()
+            }
+        }))?);
+    }
+    Ok(minor)
 }
 
 /// Advance one pair of increasing selections in row-major lexicographic

@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Sparse symbolic elimination returns `SparsePatternError::StorageUnavailable`
+  when the source permutation or pivot schedule cannot be reserved.
+- Exact affine rank analysis reports `Stopped(BareissError::StorageUnavailable)`
+  when a workspace reservation fails. It withholds both ranks and nullity.
+  A retry can reuse the same problem analysis.
 - Use `run_proposal` and select one of four numerical methods.
   The report distinguishes the configured method from completed
   directions. See the [proposal migration](../../docs/MIGRATIONS.md#hypersolve-proposal-methods-2027-01-01).

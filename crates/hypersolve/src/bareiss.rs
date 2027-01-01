@@ -33,7 +33,7 @@ use crate::sparse_pattern::{
 /// Failure mode for exact Bareiss-style dense linear algebra.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BareissError {
-    /// A determinant matrix, normalization row or pivot list could not be reserved.
+    /// A determinant or rank workspace, including its index lists, could not be reserved.
     StorageUnavailable,
     /// The active work scope refused further computation.
     WorkDenied(
