@@ -1416,8 +1416,8 @@ impl Computable {
     }
 
     /// Try retained sign evidence, separated samples and structural sign proofs for valid recipes.
-    /// At the root, try cached certification, sample sign, then the Add inverse-trig
-    /// relation before honoring a cached Unknown. The explicit-stack arithmetic walk
+    /// At the root, try cached certification, sample sign, then inverse-trig relations
+    /// on Add or LinearCombination3 before honoring a cached Unknown. The explicit-stack arithmetic walk
     /// visits left before right, publishes results, and tries a quadratic projection
     /// if the final result is unresolved. Direct function cases may recursively query
     /// children. It does not validate all native domains: annihilating zeros and
@@ -1445,8 +1445,10 @@ impl Computable {
                 .replace_exact_sign(ExactSignCache::Valid(sign));
             return Some(sign);
         }
-        if matches!(self.internal.approximation, Approximation::Add(_, _))
-            && let Some(sign) = self.inverse_trig_linear_sign()
+        if matches!(
+            self.internal.approximation,
+            Approximation::Add(_, _) | Approximation::LinearCombination3(_)
+        ) && let Some(sign) = self.inverse_trig_linear_sign()
         {
             self.internal
                 .facts

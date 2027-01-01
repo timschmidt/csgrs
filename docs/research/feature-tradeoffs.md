@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Direct angle projections (1 January 2027)
+
+Keep [shared traversal and sibling reuse](rustdoc-audit.part-6.md#direct-angle-projections-1-january-2027).
+The first memoized version slowed a single doubling. Delaying table
+construction alone with a shorter leaf path still left overhead.
+Reusing the left projection for an identical right child under the
+same guard removed one allocation per query in that control.
+
+In eight release batches, 25,000 sign queries after one doubling took
+8.63–8.70 ms against 9.19–9.26 ms and requested 9.60 MB against
+11.40 MB. After fourteen doublings, ten queries took 21.0–21.4 µs
+against 29.26–29.62 ms and requested 6,960 bytes against 15,731,280.
+Every query proved a positive sign. These cumulative requests exclude
+construction of the input graph. Builds ran concurrently. The matched
+test executable gained 31,036 text bytes. Peak storage, shipped size
+and general throughput remain unmeasured. Check large lists of
+distinct atan operands and the cost of unsuccessful projections.
+
 ### Shared angle coefficients (1 January 2027)
 
 Keep the [bounded retry](rustdoc-audit.part-6.md#shared-angle-coefficients-1-january-2027)

@@ -27537,3 +27537,119 @@ digest `0c370dbee6465db1d674a98390924da1ab810959ddda89708df7e3d3e1fe501d`).
 - Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/representation_size.rs` `c1fee914295a18a4810a2f2470da7aaff0dd48c37ba326bedc9875e8767af6b1`
 - Whole-file SHA-256 `crates/hyperreal/tests/support/representation_checks.rs` `b3eefbf8529faad6e6be3213686f424082ce39e6dc941c2f580f5f6429cfa705`
 - Whole-file SHA-256 `crates/hyperreal/tests/support/serde_variants.rs` `d05bd1212fc61fbe828b3fee1c1bbbd89a88d986ef39665599838918b610fdd3`
+
+## Direct angle projections (1 January 2027)
+
+Reviewed the files below against `3fc7fd459` and the final patch.
+The [direct readers](../../crates/hyperreal/src/computable/node/algebra.rs)
+feed sign certification, principal-angle reconstruction and rotations.
+For P2–P6 and P35–P37, the parent left a retained dot product
+asin(3/5) + asin(4/5) − π/2 undecided at floor zero. The arguments
+are nonnegative and their squares sum to one, so these principal
+angles are complementary. Adding ±2⁻⁶⁰⁰ to the π coefficient makes
+the sign strictly positive or negative. A separate process read
+all three parent encodings and confirmed three unknowns on the parent
+and three correct structural certificates on the candidate. JSON
+bytes matched across versions and after queries. Inversion failed at
+zero. The parent also left [point equality](../../crates/hyperlimit/tests/point_equality.rs)
+undecided. Exact equality and lexicographic order now hold through
+strict, approximate-512 and strict policies, including a tie breaker.
+
+The direct π reader timed out after four seconds on 55 doublings
+of the same node. All four direct readers now use one ordered walk.
+Identity queries retain their original grammar. Sign queries can
+also read three-term sums. They scale all three lanes, including
+zero weights, and merge from the left. Once a dot is encountered,
+subsequent binary shifts of magnitude at least 256 decline this
+projection. The lower-level rational and Laurent helpers retain
+their own expansion costs. This rule leaves existing numerical
+and exact fallback paths available.
+
+An addition can reuse its first form immediately when both edges
+point to the same live node and the shift guard has not changed.
+Both weights still contribute. After 64 visits the walk also stores
+completed shared forms by allocation, remaining depth and guard.
+The first revision omitted the guard and wrongly reused a wide
+offset inside a zero-weight lane. The regression retains both the
+original shared prefix and a 127-node unshared prefix that forces
+table use. All storage is query-local. Supported depth remains
+32 or 64 at the existing entry points. This does not cap coefficient
+growth, total work, retained lists or cancellation latency.
+
+Six direct regressions cover the projection limits, both guards,
+55 doublings, a Fibonacci sum with unequal siblings, 24 nested
+triples, order, cancellation and trace counts. All six passed under
+four seconds and 240,000 KiB of virtual address space. A cold
+complementary dot visited the three sign readers once each.
+A repeat used no new projection and neither refined. LLVM recorded
+210/210 executable lines across nine changed reader functions.
+This says nothing about untested branches. The
+[matched probes](feature-tradeoffs.md#direct-angle-projections-1-january-2027)
+record the initial shallow slowdown, alternate implementation and
+retained release results, including test executable growth.
+
+Reviewed the Real module boundaries and Laurent reconstruction,
+including preservation of a proved sign and the stop handle. Traced
+[structural analysis](../../crates/hyperreal/src/computable/node/structural_analysis.rs)
+through the 256-visit algebraic separation parser, conjugate bounds,
+directed binary64 filters, π and τ cache transport, planning and
+certified exponents, iterative sign publication and quadratic
+projection. Checked 84 inverse identities, 336 perturbations and
+245 directed root enclosures. Reviewed the exponential relation
+parser and its separate import grammar. The 128 visits, sixteen
+combined slots and 1,024-bit coefficient checks exclude nested work.
+Checked the independent rational corpus and weak-key comparisons,
+including collisions, eviction, borrow conflict and thread exit.
+
+With all features and without defaults, the focused Hyperreal runs
+passed 113 and 102 unit tests and 23 and 17 integration tests.
+Additional structural runs passed 17 per configuration. Separation
+and exponential relation runs passed 27 and 25. The additional
+integration suites covered cone and periodic replay, rounding,
+interrupted comparison, quadratic forms and cold precision limits.
+Both doctest groups passed (53 and 6). Clippy passed with warnings
+denied in both Hyperreal configurations and on the all-feature
+Hyperlimit point target. The downstream run passed 62 Hyperlimit
+tests and a B-rep chart test. Point tests passed separately in
+both configurations.
+
+Hyperreal and Hyperlimit private docs and links passed under both
+configurations. Paired Hyperreal builds checked 3,891 items including
+319 generated members, 554 fields, 812 private pages and 141 public
+pages. All 1,326 expanded unit tests had descriptions. Verified
+separate annotations for 30 generated Eq methods without prose on
+raw test pages. Checked fields, links and expanded test descriptions
+for eleven owner integrations and the downstream point suite.
+Workspace and changed-file formatting passed. Of 107,293 parsed
+declarations, 105,241 had literal documentation, 2,048 used inner
+docs and four included READMEs. All 1,298 block-local declarations
+and 115 integration digests checked out. Full CI was waived by the owner.
+
+Local evidence branch `rustdoc-directangles-20270101` at
+`125150da46ba3e86c0c1980570c63f03b5ffa305` retains
+`docs/evidence/2027-01-01-directangles` (125 files, 319,132 bytes,
+digest `700b871cbea63e9d92117a8df5b61319c8e620ec7746cf80e89901027722bae3`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/algebra.rs` `97a311f6f55753e36ee497540ddf44889b58eeb2c7d4ee8e4a73a9ebe65d1e49`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/structural_analysis.rs` `fd12e5eaac4e59e846ad743f8b108bcc009ff6c5398af1c05c71f49a38001e99`
+- Whole-file SHA-256 `crates/hyperlimit/tests/point_equality.rs` `0769a65634a50035799fb1542fc7a2a53693ea9492e5649cdc79f1dfca830ea6`
+- Whole-file SHA-256 `crates/hyperreal/tests/torus_angles.rs` `580249356beb6d5f55fbb95c774b6e84402dca5c9b8c254eaad7a92d83eeaa1b`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/facts.rs` `0ba6f8cc1f6a529f7ab16b91f91ed9859b661ce5375c18db608d8baeaf3d1a32`
+- Whole-file SHA-256 `crates/hyperreal/src/real/mod.rs` `b9340fbc4e9e286ae905a99178c147d1447eb1030f140803745ffcdcd57c4e48`
+- Whole-file SHA-256 `crates/hyperreal/src/real/constructors.rs` `551c067cc88d4d9d0392afcf9b8732d8815573e3964d042490a5f57b08cfefac`
+- Whole-file SHA-256 `crates/hyperreal/src/real/approximation.rs` `7efe6e6c29301b01e171f42d6098ba27786b3bb3ffb5eec8c43b140f228a4190`
+- Whole-file SHA-256 `crates/hyperreal/src/real/facts.rs` `a4d5bf9cb6deb907ab192a723aa037e4a9ca177b218d7c7fd321ad82c52f8eac`
+- Whole-file SHA-256 `crates/hyperreal/src/real/linear_combination.rs` `07392099126a1a8de5dabbd5f43e3eea21a4ed314c5dede5a7832366b23e31aa`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic.rs` `c72882a91abd4b811fb31e09e7b1de19d3eaedf3bf2d8970e975938dd3e933e2`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/pi_laurent_compaction.rs` `74d0d292f2b5824ee28ecdd05883705ae1194d70f86aef37e48f607e18843f0e`
+- Whole-file SHA-256 `crates/hyperreal/tests/exact_quadratic_normal_form.rs` `e4f45188ae357f79100f0b47a3f7e1d80ff206557d33056b4c5ef89ed7196679`
+- Whole-file SHA-256 `crates/hyperreal/tests/cone_chart_relations.rs` `0be278a7e702da6f984fe9eb1e53b09ed4be2aa4f5fdc414fd33f39147dd105a`
+- Whole-file SHA-256 `crates/hyperreal/tests/periodic_rounding.rs` `9935f479187343ffa9ca0c0671e2ab425bb3e3be73c996f5c32cce41316f04a0`
+- Whole-file SHA-256 `crates/hyperreal/tests/precision_limits.rs` `bfff23c1373f369d80689e169f426c29298d5d1094e6001ab0b4c39b8ddd083a`
+- Whole-file SHA-256 `crates/hyperreal/tests/interrupted_order.rs` `38dc7a3dcb2fb62b7fa89c2307db9f9e40fc1380326817b4e610cf7d616f1f07`
+- Whole-file SHA-256 `crates/hyperreal/tests/periodic_endpoint_congruence.rs` `255124fc1451f3eeecfd39cef454df4d714be6b6e143e36395c13774fc1ebafe`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/fractional_separation_tests.rs` `7bc3862e02b2434d02251e91bb1457c8c3279485f116b90706ebc3051f3ffd5f`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/exp_relation_reuse.rs` `d795df37f743dc35b442631464c6d1b6ec899dde4fece5aa7a6192e37ffb4645`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/exp_relation_reuse_tests.rs` `85e763c84d56a08ef60a2ad256822287d4448abb7316463d848a5c25fc8adc66`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/exp_relation.rs` `aa68ec540494ccb855a718f6ab3adf860d17c2b34900d9a17e0bc026261416bf`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/exp_relation_tests.rs` `e2eed82be4bf61d5808f7d9cd189219ff18fa2b3228a339136965962dea9825f`

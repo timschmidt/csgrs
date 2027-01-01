@@ -1600,6 +1600,14 @@ impl Real {
     /// its sign by the rational scale and report BoundedRefinement with the requested
     /// floor. Unknown records that floor, not a proof of zero or total exhaustion.
     ///
+    /// A retained [three-term dot product](Self::active_dot3_refs) can
+    /// admit an exact sign even at floor zero. For example, the acute
+    /// angles asin(3/5) and asin(4/5) sum to π/2. The direct angle
+    /// recognizer inspects up to 32 levels, including zero-weight lanes.
+    /// After reaching a dot product it declines binary offsets of magnitude
+    /// 256 or more. This guard applies only to that projection. Other
+    /// sign routes and rational arithmetic can still require large allocations.
+    ///
     /// The floor constrains outer refinement requests, not child guard bits, prior
     /// cached precision or total work/memory. Structural analysis and numerical
     /// refinement may publish reusable facts. No approximate-policy terminal is

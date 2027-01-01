@@ -5,6 +5,15 @@
 `Real::sum_results` streams fallible terms in order and propagates the
 first error. Long and unknown-length streams use balanced addition.
 
+### Exact signs for retained angle dot products
+
+[Sign queries](src/real/arithmetic/facts.rs) now recognize selected
+three-term dot products of principal angles. For example, the two
+acute angles of a 3–4–5 triangle minus π/2 give exact zero, even
+after JSON replay. Direct angle readers also reuse shared sums
+without counting a repeated operand only once. Recognition remains
+limited by expression depth, argument forms and binary shifts.
+
 ### Exact rotations with shared angle expressions
 
 A [radical sign query](src/real/arithmetic/quadratic_tower_sign.rs) can

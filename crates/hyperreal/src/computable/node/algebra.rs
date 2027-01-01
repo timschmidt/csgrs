@@ -37,6 +37,221 @@ mod quarter_turn_atan_tests {
         }
     }
 
+    /// A DAG of 55 additions has 2^55 paths to a single angle. The
+    /// projection must visit shared states once it leaves the small
+    /// traversal, retaining both edges and their exact multiplicity.
+    #[test]
+    fn direct_angle_shared_doubling() {
+        let expected = Rational::new(1_i64 << 55);
+        for pi in [true, false] {
+            let mut angle = if pi {
+                Computable::pi()
+            } else {
+                raw(Approximation::AtanRational(
+                    Rational::fraction(3, 4).unwrap(),
+                ))
+            };
+            for _ in 0..55 {
+                angle = raw(Approximation::Add(angle.clone(), angle));
+            }
+            if pi {
+                assert_eq!(
+                    angle.retained_pi_rational_multiple(56),
+                    Some(expected.clone())
+                );
+                assert_eq!(
+                    angle
+                        .pi_atan_linear_form(56, AngleUse::Identity)
+                        .unwrap()
+                        .pi,
+                    expected
+                );
+                assert_eq!(
+                    angle
+                        .pi_acos_linear_form(56, AngleUse::Identity)
+                        .unwrap()
+                        .pi,
+                    expected
+                );
+                assert_eq!(angle.pi_atan_terms_form(56).unwrap().pi, expected);
+            } else {
+                assert_eq!(
+                    angle
+                        .pi_atan_linear_form(56, AngleUse::Identity)
+                        .unwrap()
+                        .atan,
+                    expected
+                );
+                assert_eq!(
+                    angle
+                        .pi_acos_linear_form(56, AngleUse::Identity)
+                        .unwrap()
+                        .acos,
+                    -expected.clone()
+                );
+                assert_eq!(angle.pi_atan_terms_form(56).unwrap().terms[0].1, expected);
+            }
+            assert!(angle.pi_atan_linear_form(55, AngleUse::Identity).is_none());
+            assert!(angle.cached().is_none());
+        }
+    }
+
+    /// Build 127 distinct nodes of depth seven, with no shared
+    /// children. This reaches the memo threshold independently of
+    /// the shortcut for adding a node to itself.
+    fn direct_angle_prefix() -> Computable {
+        let mut level: Vec<_> = (0..64)
+            .map(|_| raw(Approximation::Constant(SharedConstant::Pi)))
+            .collect();
+        while level.len() > 1 {
+            level = level
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| raw(Approximation::Add(pair[0].clone(), pair[1].clone())))
+                .collect();
+        }
+        level.pop().unwrap()
+    }
+
+    /// Each new sum shares two distinct earlier sums. At index 55,
+    /// F(55) is the exact π coefficient. The paths to a given node
+    /// can have different lengths and never use identical siblings.
+    #[test]
+    fn direct_angle_fibonacci_sharing() {
+        let mut a = raw(Approximation::Constant(SharedConstant::Pi));
+        let mut b = raw(Approximation::Constant(SharedConstant::Pi));
+        for _ in 3..=55 {
+            (a, b) = (b.clone(), raw(Approximation::Add(b, a)));
+        }
+        assert_eq!(
+            b.retained_pi_rational_multiple(54),
+            Some(Rational::new(139_583_862_445_i64))
+        );
+        assert!(b.retained_pi_rational_multiple(53).is_none());
+        assert!(b.cached().is_none());
+    }
+
+    /// A warm shallow expansion of the shared child must not sidestep
+    /// the additional negations on the right. The same walk with one more
+    /// level proves cancellation. A separate query can retry freely.
+    #[test]
+    fn direct_angle_depth_is_per_path() {
+        let mut doubles = Computable::pi();
+        for _ in 0..10 {
+            doubles = raw(Approximation::Add(doubles.clone(), doubles));
+        }
+        for (prefix, expected) in [(doubles, 1024), (direct_angle_prefix(), 64)] {
+            let shared = raw(Approximation::Negate(Computable::pi()));
+            let left = raw(Approximation::Add(prefix, shared.clone()));
+            let mut deep = shared;
+            for _ in 0..11 {
+                deep = raw(Approximation::Negate(deep));
+            }
+            let total = raw(Approximation::Add(left, deep));
+            assert_eq!(total.retained_pi_rational_multiple(13), None);
+            assert_eq!(
+                total.retained_pi_rational_multiple(14),
+                Some(Rational::new(expected))
+            );
+            assert_eq!(total.retained_pi_rational_multiple(13), None);
+            assert!(total.cached().is_none());
+        }
+    }
+
+    /// Every shared triple contributes twice with positive sign and
+    /// once with negative sign. Test the principal tangent equality,
+    /// order of distinct operands and the one-argument restriction.
+    #[test]
+    fn direct_angle_nested_dot_products() {
+        let mut a = raw(Approximation::AtanRational(Rational::one()));
+        for _ in 0..24 {
+            a = Computable::linear_combination3(
+                [a.clone(), a.clone(), a],
+                [Rational::one(), Rational::one(), Rational::new(-1)],
+            );
+        }
+        assert!(a.pi_atan_linear_form(32, AngleUse::Identity).is_none());
+        let b = raw(Approximation::AtanRational(HALF_RATIONAL.clone()));
+        let difference = raw(Approximation::Add(a.clone(), b.negate()));
+        assert_eq!(difference.sign_until(0), Some(RealSign::Positive));
+        assert!(difference.pi_atan_linear_form(32, AngleUse::Sign).is_none());
+        let delta = raw(Approximation::Add(
+            a.clone(),
+            Computable::pi().multiply_rational(Rational::fraction(-1, 4).unwrap()),
+        ));
+        assert_eq!(delta.sign_until(0), Some(RealSign::Zero));
+        assert!(delta.cached().is_none());
+        assert!(a.cached().is_none());
+    }
+
+    /// The sign projection must inspect a zero-weight lane and decline
+    /// an unrecognized leaf or a wide shift without expanding it.
+    /// An earlier shared visit outside the dot uses a different guard.
+    #[test]
+    fn direct_angle_dot_shift_and_leaf_guards() {
+        let dot = |other| {
+            Computable::linear_combination3(
+                [Computable::pi(), Computable::pi(), other],
+                [Rational::one(), Rational::new(-1), Rational::zero()],
+            )
+        };
+        for term in [
+            Computable::sqrt_constant(2).unwrap(),
+            raw(Approximation::Offset(Computable::pi(), i32::MAX)),
+            raw(Approximation::Offset(Computable::pi(), i32::MIN)),
+        ] {
+            let value = dot(term);
+            assert!(value.inverse_trig_linear_sign().is_none());
+            assert!(value.cached().is_none());
+        }
+        let mut doubles = Computable::pi();
+        for _ in 0..9 {
+            doubles = raw(Approximation::Add(doubles.clone(), doubles));
+        }
+        for prefix in [doubles, direct_angle_prefix()] {
+            let wide = raw(Approximation::Offset(Computable::pi(), 256));
+            let left = raw(Approximation::Add(prefix, wide.clone()));
+            let sum = raw(Approximation::Add(left, dot(wide.clone())));
+            assert!(sum.pi_atan_terms_form(32).is_none());
+        }
+    }
+
+    /// Certify the complementary dot once, then reuse its exact
+    /// sign without a second projection or a numeric sample.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn direct_angle_dot_dispatch() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        let asin = |n| {
+            raw(Approximation::AsinRational(
+                Rational::fraction(n, 5).unwrap(),
+            ))
+        };
+        let dot = Computable::linear_combination3(
+            [asin(3), asin(4), Computable::pi()],
+            [Rational::one(), Rational::one(), -HALF_RATIONAL.clone()],
+        );
+        for count in [1, 0] {
+            reset();
+            assert_eq!(with_recording(|| dot.sign_until(0)), Some(RealSign::Zero));
+            let trace = take_trace();
+            assert_eq!(
+                trace.path_count("computable", "sign_until", "exact-sign-cache"),
+                1
+            );
+            assert_eq!(
+                trace.path_count("computable", "sign_until", "precision-refinement"),
+                0
+            );
+            assert_eq!(
+                trace.path_count("computable", "direct_angle", "dot"),
+                count * 3
+            );
+            assert!(dot.cached().is_none());
+        }
+    }
+
     /// Native arcsine retains rational arguments at half and one. Prove
     /// the principal identities before sampling and reuse them for checked
     /// reciprocal admission, including after serialization strips the cache.
@@ -73,7 +288,11 @@ mod quarter_turn_atan_tests {
                 raw(Approximation::Multiply(acos.clone(), Computable::pi())),
                 Computable::pi_inverse_constant(),
             ));
-            assert!(wrapped.pi_acos_linear_form(32).is_none());
+            assert!(
+                wrapped
+                    .pi_acos_linear_form(32, AngleUse::Identity)
+                    .is_none()
+            );
             for value in [acos, wrapped] {
                 for k in [3, -3] {
                     let delta = raw(Approximation::Add(
@@ -195,7 +414,7 @@ mod quarter_turn_atan_tests {
         ));
         let expected = Computable::pi().multiply_rational(Rational::fraction(-2, 3).unwrap());
         let delta = raw(Approximation::Add(wrapped, expected));
-        assert!(delta.pi_acos_linear_form(32).is_none());
+        assert!(delta.pi_acos_linear_form(32, AngleUse::Identity).is_none());
         assert!(delta.pi_acos_laurent_form(1).is_none());
         assert_eq!(delta.exact_sign(), Some(Sign::NoSign));
         assert!(delta.cached().is_none());
@@ -396,8 +615,8 @@ mod quarter_turn_atan_tests {
             atan,
             raw(Approximation::Multiply(ratio, Computable::pi())),
         ));
-        assert!(quarter.pi_atan_linear_form(0).is_none());
-        assert!(quarter.pi_atan_linear_form(1).is_none());
+        assert!(quarter.pi_atan_linear_form(0, AngleUse::Identity).is_none());
+        assert!(quarter.pi_atan_linear_form(1, AngleUse::Identity).is_none());
         // A smaller unsuccessful search must not poison the later certificate.
         assert!(quarter.quarter_turn_plus_or_minus_atan_argument().is_some());
         assert!(quarter.cached().is_none());
@@ -411,7 +630,7 @@ mod quarter_turn_atan_tests {
     fn diagonal_rotation_reuses_exact_coefficients_without_refinement() {
         let atan = Computable::rational(Rational::fraction(4, 3).unwrap()).atan();
         let angle = raw(Approximation::Add(atan, Computable::pi().shift_right(2)));
-        assert!(angle.pi_atan_linear_form(0).is_none());
+        assert!(angle.pi_atan_linear_form(0, AngleUse::Identity).is_none());
         assert!(angle.diagonal_turn_plus_or_minus_atan_argument().is_some());
         let sine = angle.clone().sin();
         let cosine = angle.clone().cos();
@@ -941,7 +1160,11 @@ impl PiAcosLinearForm {
 /// swap. This exact coefficient test does no argument evaluation.
 fn quarter_turn_signs(pi: &Rational, reflected: bool) -> Option<(bool, Sign, Sign)> {
     if let Some(multiple) = pi.integer_magnitude() {
-        let cosine = if multiple.bit(0) { Sign::Minus } else { Sign::Plus };
+        let cosine = if multiple.bit(0) {
+            Sign::Minus
+        } else {
+            Sign::Plus
+        };
         return Some((false, if reflected { -cosine } else { cosine }, cosine));
     }
     let doubled = pi * Rational::new(2);
@@ -997,6 +1220,121 @@ impl PiAtanLinearForm {
             atan: self.atan + other.atan,
             argument,
         })
+    }
+}
+
+/// Sign queries may inspect retained dot products. Constructor and
+/// rotation queries keep their existing direct and Laurent precedence.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AngleUse {
+    /// Recover an identity for use in another expression.
+    Identity,
+    /// Prove a sign without changing the retained recipe.
+    Sign,
+}
+
+/// Temporary direct projection of a defined angle. The form F determines
+/// the admissible leaves, exact scaling and ordered addition. Each walk
+/// belongs to one root, one interpretation and one query.
+struct AngleWalk<F> {
+    /// Permit retained three-term sums only when deciding signs.
+    purpose: AngleUse,
+    /// Once a dot product is reached, avoid expanding extreme binary
+    /// offsets in its children and in the remainder of this new path.
+    saw_dot: bool,
+    /// Delay reference-count checks and memo storage on small inputs.
+    visits: usize,
+    /// Successful shared subexpressions keyed by live node, depth and shift guard.
+    /// Operands remain borrowed from the input throughout the query.
+    shared: std::collections::HashMap<(*const Node, usize, bool), F>,
+}
+
+/// Preserve grouping, including the first retained operand used for
+/// complementary acos arguments. Allocation identity can only save work.
+impl<F: Clone> AngleWalk<F> {
+    /// Begin with no allocated table or retained proofs.
+    fn new(purpose: AngleUse) -> Self {
+        Self {
+            purpose,
+            saw_dot: false,
+            visits: 0,
+            shared: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Visit the left branch first, using either exact rational factor
+    /// of a product in left-to-right preference order. Inspect all three
+    /// dot lanes, even at zero weight. Decline unsupported leaves and
+    /// exhausted depth without publishing a partial result.
+    ///
+    /// When both addition edges share a child and the shift guard stays
+    /// unchanged, reuse the first form immediately. After 64 visits,
+    /// also reuse completed forms for other shared nodes at the
+    /// same remaining depth and guard. A hit still contributes once per edge.
+    /// Depth limits recursion only. The table, coefficients, structural
+    /// comparisons and nested helpers have no aggregate resource cap.
+    fn read(
+        &mut self,
+        value: &Computable,
+        depth: usize,
+        leaf: impl Fn(&Computable) -> Option<F> + Copy,
+        add: impl Fn(F, F) -> Option<F> + Copy,
+        scale: impl Fn(F, Rational) -> F + Copy,
+    ) -> Option<F> {
+        let next = depth.checked_sub(1)?;
+        let shared = self.visits >= 64 && Arc::strong_count(&value.internal) > 1;
+        let key = (Arc::as_ptr(&value.internal), depth, self.saw_dot);
+        if shared && let Some(form) = self.shared.get(&key) {
+            return Some(form.clone());
+        }
+        self.visits = self.visits.saturating_add(1);
+        let mut child = |node: &Computable| self.read(node, next, leaf, add, scale);
+        let form = match &value.internal.approximation {
+            Approximation::Add(a, b) => {
+                let left = child(a)?;
+                // Both edges have the same depth. Reuse the left
+                // projection only if the shift guard also stayed fixed.
+                let right = if Arc::ptr_eq(&a.internal, &b.internal) && self.saw_dot == key.2 {
+                    left.clone()
+                } else {
+                    self.read(b, next, leaf, add, scale)?
+                };
+                add(left, right)?
+            }
+            Approximation::Negate(a) => scale(child(a)?, Rational::new(-1)),
+            Approximation::Offset(a, n) => {
+                let form = child(a)?;
+                if self.saw_dot && u64::from(n.unsigned_abs()) >= AtanRotation::MAX_WEIGHT_BITS {
+                    return None;
+                }
+                scale(form, Computable::power_of_two_rational(*n)?)
+            }
+            Approximation::Multiply(a, b) => {
+                if let Some(q) = a.exact_rational() {
+                    scale(child(b)?, q)
+                } else {
+                    let q = b.exact_rational()?;
+                    scale(child(a)?, q)
+                }
+            }
+            Approximation::LinearCombination3(dot) => {
+                if self.purpose == AngleUse::Identity {
+                    return None;
+                }
+                self.saw_dot = true;
+                crate::trace_dispatch!("computable", "direct_angle", "dot");
+                let mut lane = |i: usize| {
+                    let form = self.read(&dot.coefficients[i], next, leaf, add, scale)?;
+                    Some(scale(form, dot.values[i].clone()))
+                };
+                add(add(lane(0)?, lane(1)?)?, lane(2)?)?
+            }
+            _ => leaf(value)?,
+        };
+        if shared {
+            self.shared.insert(key, form.clone());
+        }
+        Some(form)
     }
 }
 
@@ -1336,16 +1674,26 @@ impl Computable {
 
     /// Recognize a rational offset plus rational multiples of pi and one principal atan.
     /// At positive depth, try rational metadata, direct pi and retained atan operands,
-    /// then Add, Negate, Offset and products with an exact-rational child, in that order.
+    /// including Add, Negate, Offset and products with an exact-rational child.
+    /// Sign queries also admit three-term sums under AngleWalk's shift guard.
     /// Distinct atan operands must merge structurally; multiplication prefers the left
     /// rational scale. Unsupported forms or depth zero decline without refinement.
     /// Budget limits recursive depth, not aggregate visits, coefficient growth or nested
     /// helper work. Defined operands and admissible offset shifts are preconditions;
     /// this optional reader adds no cancellation poll or independent domain validation.
-    fn pi_atan_linear_form(&self, budget: usize) -> Option<PiAtanLinearForm> {
-        if budget == 0 {
-            return None;
-        }
+    fn pi_atan_linear_form(&self, budget: usize, purpose: AngleUse) -> Option<PiAtanLinearForm> {
+        AngleWalk::new(purpose).read(
+            self,
+            budget,
+            Self::pi_atan_linear_leaf,
+            PiAtanLinearForm::add,
+            PiAtanLinearForm::scaled,
+        )
+    }
+
+    /// Admit an exact rational, π or one retained atan operand.
+    /// Unsupported leaves decline without numerical refinement.
+    fn pi_atan_linear_leaf(&self) -> Option<PiAtanLinearForm> {
         if let Some(rational) = self.exact_rational() {
             return Some(PiAtanLinearForm {
                 constant: rational,
@@ -1370,31 +1718,7 @@ impl Computable {
                 argument: Some(argument),
             });
         }
-        match &self.internal.approximation {
-            Approximation::Add(left, right) => left
-                .pi_atan_linear_form(budget - 1)?
-                .add(right.pi_atan_linear_form(budget - 1)?),
-            Approximation::Negate(child) => Some(
-                child
-                    .pi_atan_linear_form(budget - 1)?
-                    .scaled(Rational::new(-1)),
-            ),
-            Approximation::Offset(child, shift) => Some(
-                child
-                    .pi_atan_linear_form(budget - 1)?
-                    .scaled(Self::power_of_two_rational(*shift)?),
-            ),
-            Approximation::Multiply(left, right) => {
-                if let Some(scale) = left.exact_rational() {
-                    return Some(right.pi_atan_linear_form(budget - 1)?.scaled(scale));
-                }
-                if let Some(scale) = right.exact_rational() {
-                    return Some(left.pi_atan_linear_form(budget - 1)?.scaled(scale));
-                }
-                None
-            }
-            _ => None,
-        }
+        None
     }
 
     /// Recognize orientation*pi/2-atan(x), with orientation exactly ±1, at depth 32.
@@ -1402,7 +1726,7 @@ impl Computable {
     /// and retained operand. This reader alone does not require x to have that sign
     /// and does not prove the resulting angle lies on a reciprocal atan's principal branch.
     fn half_pi_minus_atan_argument(&self) -> Option<(Sign, Computable)> {
-        let form = self.pi_atan_linear_form(32)?;
+        let form = self.pi_atan_linear_form(32, AngleUse::Identity)?;
         if form.constant.sign() != Sign::NoSign || !form.atan.is_minus_one() {
             return None;
         }
@@ -1451,7 +1775,7 @@ impl Computable {
         recover_pi_anchor: bool,
     ) -> Option<(bool, Sign, Sign, Computable)> {
         let form = self
-            .pi_atan_linear_form(64)
+            .pi_atan_linear_form(64, AngleUse::Identity)
             .or_else(|| self.pi_atan_laurent_form(64))?;
         if recover_pi_anchor
             && form.constant.sign() == Sign::NoSign
@@ -1476,7 +1800,7 @@ impl Computable {
         &self,
     ) -> Option<(Sign, Sign, Sign, Computable)> {
         let form = self
-            .pi_atan_linear_form(64)
+            .pi_atan_linear_form(64, AngleUse::Identity)
             .or_else(|| self.pi_atan_laurent_form(64))?;
         if form.constant.sign() != Sign::NoSign
             || (!form.atan.is_one() && !form.atan.is_minus_one())
@@ -1555,14 +1879,24 @@ impl Computable {
     /// later families. For asin, use pi/2-acos(x), with the reflected formula for an
     /// exact negative rational x. The complement tag stores acos(-r)=pi-acos(r).
     ///
-    /// Recurse through Add, Negate, Offset and exact-rational products; form addition
+    /// Recurse through Add, Negate, Offset and exact-rational products. Sign
+    /// queries also admit guarded three-term sums. Form addition
     /// may use the nonnegative rational unit-circle complement relation. Principal
     /// real domains must already be admitted. Depth bounds do not meter aggregate or
     /// nested work, rational size or allocations, and no signal poll occurs here.
-    fn pi_acos_linear_form(&self, budget: usize) -> Option<PiAcosLinearForm> {
-        if budget == 0 {
-            return None;
-        }
+    fn pi_acos_linear_form(&self, budget: usize, purpose: AngleUse) -> Option<PiAcosLinearForm> {
+        AngleWalk::new(purpose).read(
+            self,
+            budget,
+            Self::pi_acos_linear_leaf,
+            PiAcosLinearForm::add,
+            PiAcosLinearForm::scaled,
+        )
+    }
+
+    /// Admit an exact rational, π or one retained acos operand or a principal-angle conversion.
+    /// Unsupported leaves decline without numerical refinement.
+    fn pi_acos_linear_leaf(&self) -> Option<PiAcosLinearForm> {
         if let Some(rational) = self.exact_rational() {
             return Some(PiAcosLinearForm {
                 constant: rational,
@@ -1638,31 +1972,7 @@ impl Computable {
                 argument: Some(argument),
             });
         }
-        match &self.internal.approximation {
-            Approximation::Add(left, right) => left
-                .pi_acos_linear_form(budget - 1)?
-                .add(right.pi_acos_linear_form(budget - 1)?),
-            Approximation::Negate(child) => Some(
-                child
-                    .pi_acos_linear_form(budget - 1)?
-                    .scaled(Rational::new(-1)),
-            ),
-            Approximation::Offset(child, shift) => Some(
-                child
-                    .pi_acos_linear_form(budget - 1)?
-                    .scaled(Self::power_of_two_rational(*shift)?),
-            ),
-            Approximation::Multiply(left, right) => {
-                if let Some(scale) = left.exact_rational() {
-                    return Some(right.pi_acos_linear_form(budget - 1)?.scaled(scale));
-                }
-                if let Some(scale) = right.exact_rational() {
-                    return Some(left.pi_acos_linear_form(budget - 1)?.scaled(scale));
-                }
-                None
-            }
-            _ => None,
-        }
+        None
     }
 
     /// Project recognized Laurent arithmetic back into one principal-acos linear basis.
@@ -1693,7 +2003,10 @@ impl Computable {
                 0 => {
                     form.constant = form.constant + coefficient.rational;
                     for (atom, scale) in coefficient.atoms {
-                        form = form.add(atom.pi_acos_linear_form(budget - 1)?.scaled(scale))?;
+                        form = form.add(
+                            atom.pi_acos_linear_form(budget - 1, AngleUse::Identity)?
+                                .scaled(scale),
+                        )?;
                     }
                 }
                 1 if coefficient.atoms.is_empty() => form.pi = form.pi + coefficient.rational,
@@ -1705,14 +2018,23 @@ impl Computable {
 
     /// Collect rational offset/pi terms and a linear list of retained principal-atan operands.
     /// Follow the direct linear reader's rational/pi/atan precedence and supported
-    /// Add, Negate, Offset and rational-product grammar, but preserve distinct arguments
+    /// Add, Negate, Offset, rational products and guarded three-term sums. Preserve distinct arguments
     /// for later monotonicity and sign deductions. Addition merges structural matches.
     /// Depth zero or an unsupported branch declines. Depth does not cap list size,
     /// aggregate traversal or coefficient work, and this reader does not poll cancellation.
     fn pi_atan_terms_form(&self, budget: usize) -> Option<PiAtanTermsForm> {
-        if budget == 0 {
-            return None;
-        }
+        AngleWalk::new(AngleUse::Sign).read(
+            self,
+            budget,
+            Self::pi_atan_terms_leaf,
+            |a: PiAtanTermsForm, b| Some(a.add(b)),
+            PiAtanTermsForm::scaled,
+        )
+    }
+
+    /// Admit an exact rational, π or one entry in the ordered atan list.
+    /// Unsupported leaves decline without numerical refinement.
+    fn pi_atan_terms_leaf(&self) -> Option<PiAtanTermsForm> {
         if let Some(rational) = self.exact_rational() {
             return Some(PiAtanTermsForm {
                 constant: rational,
@@ -1734,32 +2056,7 @@ impl Computable {
                 terms: vec![(argument, Rational::one())],
             });
         }
-        match &self.internal.approximation {
-            Approximation::Add(left, right) => Some(
-                left.pi_atan_terms_form(budget - 1)?
-                    .add(right.pi_atan_terms_form(budget - 1)?),
-            ),
-            Approximation::Negate(child) => Some(
-                child
-                    .pi_atan_terms_form(budget - 1)?
-                    .scaled(Rational::new(-1)),
-            ),
-            Approximation::Offset(child, shift) => Some(
-                child
-                    .pi_atan_terms_form(budget - 1)?
-                    .scaled(Self::power_of_two_rational(*shift)?),
-            ),
-            Approximation::Multiply(left, right) => {
-                if let Some(scale) = left.exact_rational() {
-                    return Some(right.pi_atan_terms_form(budget - 1)?.scaled(scale));
-                }
-                if let Some(scale) = right.exact_rational() {
-                    return Some(left.pi_atan_terms_form(budget - 1)?.scaled(scale));
-                }
-                None
-            }
-            _ => None,
-        }
+        None
     }
 
     /// Recognize orientation*(acos(x)-pi/2), with orientation exactly ±1, at depth 32.
@@ -1768,7 +2065,7 @@ impl Computable {
     /// the resulting angle, and no sign restriction on x is imposed. The principal
     /// acos domain must already be valid. This entry point uses no Laurent fallback.
     pub(crate) fn signed_acos_minus_half_pi_argument(&self) -> Option<(Sign, Computable)> {
-        let form = self.pi_acos_linear_form(32)?;
+        let form = self.pi_acos_linear_form(32, AngleUse::Identity)?;
         if form.constant.sign() != Sign::NoSign {
             return None;
         }
@@ -1795,17 +2092,19 @@ impl Computable {
         {
             return None;
         }
-        if let (Some(left), Some(right)) =
-            (self.pi_atan_linear_form(32), other.pi_atan_linear_form(32))
-            && let Some(form) = left.add(right)
+        if let (Some(left), Some(right)) = (
+            self.pi_atan_linear_form(32, AngleUse::Identity),
+            other.pi_atan_linear_form(32, AngleUse::Identity),
+        ) && let Some(form) = left.add(right)
             && form.pi.sign() == Sign::NoSign
             && form.atan.sign() == Sign::NoSign
         {
             return Some(form.constant);
         }
-        if let (Some(left), Some(right)) =
-            (self.pi_acos_linear_form(32), other.pi_acos_linear_form(32))
-            && let Some(form) = left.add(right)
+        if let (Some(left), Some(right)) = (
+            self.pi_acos_linear_form(32, AngleUse::Identity),
+            other.pi_acos_linear_form(32, AngleUse::Identity),
+        ) && let Some(form) = left.add(right)
             && form.pi.sign() == Sign::NoSign
             && form.acos.sign() == Sign::NoSign
         {
@@ -1905,7 +2204,7 @@ impl Computable {
             }
         }
 
-        if let Some(form) = self.pi_atan_linear_form(32)
+        if let Some(form) = self.pi_atan_linear_form(32, AngleUse::Sign)
             && form.constant.sign() == Sign::NoSign
         {
             if form.pi.sign() == Sign::NoSign {
@@ -1939,7 +2238,7 @@ impl Computable {
         }
 
         if let Some(form) = self
-            .pi_acos_linear_form(32)
+            .pi_acos_linear_form(32, AngleUse::Sign)
             .or_else(|| self.pi_acos_laurent_form(32))
             && form.constant.sign() == Sign::NoSign
         {
@@ -2015,36 +2314,16 @@ impl Computable {
     /// Require positive remaining depth at every visited node; try the left rational
     /// factor before the right. Pure rational leaves, including zero, decline this
     /// route. The returned coefficient is exact for admitted operands and shifts.
-    /// No memo or aggregate-work counter is used, so depth alone does not bound the
-    /// whole traversal, coefficient growth or allocations; no signal poll occurs.
+    /// Large traversals reuse shared forms at equal depth. Depth alone does
+    /// not bound total work or coefficient size. No signal poll occurs.
     fn retained_pi_rational_multiple(&self, budget: usize) -> Option<Rational> {
-        if budget == 0 {
-            return None;
-        }
-        if self.shared_constant_kind() == Some(SharedConstant::Pi) {
-            return Some(Rational::one());
-        }
-        match &self.internal.approximation {
-            Approximation::Multiply(left, right) => {
-                if let Some(scale) = left.exact_rational() {
-                    Some(right.retained_pi_rational_multiple(budget - 1)? * scale)
-                } else if let Some(scale) = right.exact_rational() {
-                    Some(left.retained_pi_rational_multiple(budget - 1)? * scale)
-                } else {
-                    None
-                }
-            }
-            Approximation::Negate(child) => Some(-child.retained_pi_rational_multiple(budget - 1)?),
-            Approximation::Offset(child, shift) => Some(
-                child.retained_pi_rational_multiple(budget - 1)?
-                    * Self::power_of_two_rational(*shift)?,
-            ),
-            Approximation::Add(left, right) => Some(
-                left.retained_pi_rational_multiple(budget - 1)?
-                    + right.retained_pi_rational_multiple(budget - 1)?,
-            ),
-            _ => None,
-        }
+        AngleWalk::new(AngleUse::Identity).read(
+            self,
+            budget,
+            |v| (v.shared_constant_kind() == Some(SharedConstant::Pi)).then(Rational::one),
+            |a, b| Some(a + b),
+            |a, q| a * q,
+        )
     }
 
     /// Recover (r, scale) from a stored scale*sin(pi*r) with 0<r<1/2.
