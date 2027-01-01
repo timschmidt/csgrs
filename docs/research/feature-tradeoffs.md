@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Scale-aware polyline fitting (1 January 2027)
+
+Keep the [scale and direction checks](rustdoc-audit.part-6.md#scale-aware-polyline-fitting-1-january-2027).
+The first correction increased the strict horizontal fit from
+222,158 to 368,173.5 ns. Each new endpoint triggered a full scan.
+A directed horizontal or vertical prefix lies on its chord at every
+scale. Checking the next step suffices until the first bend, where
+the fitter checks the whole prefix again. The final comparison
+shows a saving on that line and about 3–4% extra time for the arc
+and zigzag. Longer oblique runs with positive allowances can still
+require quadratic work.
+
+| Warm fit | Requests | Requested bytes | Strict ns | Approximate terminal permitted ns |
+| --- | ---: | ---: | ---: | ---: |
+| 256 horizontal samples | 5 | 6,504 | 221,835.5 → 7,954 | 222,010 → 7,982 |
+| 129 semicircle samples | 112 | 9,288 | 41,700 → 42,989 | 41,803.5 → 42,893.5 |
+| 64 alternating samples | 8 | 11,120 | 34,123.5 → 35,438.5 | 34,013 → 35,353.5 |
+| Closed 4 × 3 rectangle | 8 | 1,040 | 5,104 → 5,073.5 | 5,049 → 5,027 |
+
+Compare `345c4e8ef` and the revised release test on CPU 17. Each
+median uses 288 samples of eight calls over 24 groups of original,
+revised, revised and original processes. Checks include receipts,
+segment counts, open endpoints, arc direction and closed area as
+applicable. Both policies kept the allocation counts, requested
+bytes and dispatch summaries. No predicate consumed approximation.
+The fit itself uses finite observations. The development executable
+grew 22,920 bytes. These probes measure neither peak memory nor
+shipped size.
+
 ### Filled area of repeated boundaries (1 January 2027)
 
 Keep the [checked area workspaces](rustdoc-audit.part-6.md#filled-area-of-repeated-boundaries-1-january-2027).

@@ -31692,3 +31692,123 @@ digest `4810b49b6ad0b04dfd1e92649c1bf2c7c75f68f978d33caaf1fef69ffd1ee232`).
 - Whole-file SHA-256 `crates/hypercurve/src/reconstruct.rs` `738df9ea6cdc7d1140a5c026d4663cf1a386355cf566466690128f7d73e6a4fb`
 - Whole-file SHA-256 `crates/hypercurve/benches/reconstruction.rs` `93829e363795cd5478588b95fc874acd7f05ccb6e556d049a307cf0e720cd146`
 - Whole-file SHA-256 `crates/hypercurve/benches/curve_path.rs` `314c16af885c4c2d4f0a735339cb7ad5f57a496f19b55c4aa680b1f63f254877`
+
+## Scale-aware polyline fitting (1 January 2027)
+
+Hypercurve owns the fit from a finite sequence to a new line and
+arc model. P6, P20, P26, P29–P30 and P35–P37 apply to the import,
+failure reporting, resource checks and qualification. On `345c4e8ef`
+both feature configurations passed all 19 reconstruction tests.
+The archived three-point probe still returned one edge for
+(0,0), (h,h), (2h,0) at h = 2⁻⁵⁴⁰ and 2⁻⁶⁰⁰, with every tolerance
+zero. The determinant 2h² rounded to zero. All six initial public
+regressions failed on that revision.
+
+Local powers of two now scale displacements and absolute allowances
+together. A subtraction that overflows uses scaled operands. The
+circle center stays relative to the first sample. The sweep,
+orientation and radial tests use the same frame. A successful first
+line triple rules out an arc candidate. Relative and angular limits
+keep their units.
+
+Scaling alone failed two more tests. A chord of length 2⁶⁰¹ can
+erase both a height of 2⁻⁶⁰⁰ and its half-height allowance. Near a
+diagonal, cancellation can hide a determinant of twice the square
+of binary64 epsilon. At zero allowance, check directed collinearity
+of the projections. For positive allowances at or below epsilon
+times the chord length in the working frame, compare step dot
+products exactly and test the determinant against the combined
+allowance. Squaring only the positive excess over the relative term
+preserves equality without constructing a square root.
+
+An ordinate of 1 + 2⁻¹⁰⁰ rounds to one. The regression refuses the
+owner for that projected point, denies work and retries the same
+fit at zero and tiny positive allowances. Retained vertices still
+carry their native coordinates. Chord selection at larger allowances,
+duplicate removal and circle fitting remain floating-point decisions.
+An exact test of projected values cannot certify the original curve
+or the topology of its reconstruction.
+
+Ten whole-file reviews cover 3,771 lines.
+
+- Followed projection, run selection, signed bulges and closure into
+  native segments and profiles. Checked both signs of the semicircle,
+  reversed diagonals, the least subnormal height, the largest finite
+  coordinates and exact triangle area after closure. Reviewed the
+  adversarial polygon generators and the strict checks for holes,
+  combs, spikes and crossings.
+- Traced the closed capsule test through end caps, the interior strip,
+  a collapsed chord and algebraic equality. The selected polynomial
+  sampler checks rounded endpoints and encloses the connected graph
+  before emitting a chord. Verified the separate limits on parameter
+  separation, ordinate refinement, box count and depth. Reviewed
+  retained trims, ownership of sampled holes, storage and measurement
+  tests and all four finite projection benchmark workloads.
+- Checked fixed-distance contacts on finite charts, at a bridge
+  anchor and on the open ray. The shared anchor occurs once. The
+  shifted horizontal support meets the quarter-unit circle at 3/8
+  and 5/8 with opposite crossing signs. Reviewed owner refusal,
+  cancellation, promotion and local selected-fiber dispatch.
+
+The [cost comparison](feature-tradeoffs.md#scale-aware-polyline-fitting-1-january-2027)
+includes the slower first correction. The directed axis prefix avoids
+rechecking every preceding point. At the first bend, a new chord
+must still include every earlier sample. The test checks both axes.
+The first dispatch assertion compared a cold 13-event observation
+with the probe's warm 14. Matching the warm-up reproduced 14 before
+and after the optimization. The line, arc, zigzag and rectangle
+had 14, 104, 820 and 121 warm events in both policies, with no
+approximation events.
+
+Targeted checks on this revision include the following.
+
+- Both release builds returned two edges at all four original scales.
+  A separate consumer checked 20,960 fits per build for binary
+  exponents −1074 through 1021. It compared each retained endpoint
+  for two signs, axis bends with zero and 7/32 relative allowance,
+  and a diagonal reversal. This sweep covers those patterns only.
+- The six integration suites passed 51 cases with all features and
+  49 without defaults. Polynomial projection passed 9 and 7.
+  The bulge doctest and both benchmark smoke runs passed in both
+  configurations. The downstream csgrs ring recovery dispatch test
+  passed with curve support and tracing.
+- Native unit filters passed 29 and 27 tests. The optimized test
+  binary also ran the measurement probe. Additional projection and
+  fixed-distance filters passed 31 optimized native tests and 28
+  WASI tests. The latter omits two dispatch checks and triangulation.
+  WASI without defaults also passed 27 unit cases and 28 open,
+  closed and scale integration cases.
+- Formatting, Hypercurve library and test Clippy with warnings denied,
+  private Rustdoc in both configurations and private WASI Rustdoc
+  passed. Nightly checked 3,449 and 3,315 fields. Public and private
+  link scans covered 603 and 4,215 pages with all features, 494 and
+  3,861 without defaults. Generated method checks covered 671 and
+  2,321 methods, then 638 and 2,271. All expanded test inventories
+  passed for 4,024 and 3,901 library tests and 51 integration tests
+  with all features. All 15 authored benchmark functions retained
+  documentation after expansion.
+- Across 3,791 Rust files, 105,798 of 107,896 parsed declarations
+  carry literal docs. The remaining sites resolve to 2,094 modules
+  with inner documentation and four README includes. All 1,296
+  block-local declarations and 115 integration digests passed.
+  The version ledger now matches 2,097 files, leaving 1,694 open.
+  The inventory alone gives no whole-file credit.
+
+The owner waived the full workflow matrix. This review found no new
+CORE defect. The fitting changes are local to Hypercurve.
+
+Local evidence branch `rustdoc-fit-20270101` at
+`eb788896e76c87fea570ecf4c72bce4fbd1b0600` retains
+`docs/evidence/2027-01-01-fit` (128 files, 415,292 bytes,
+digest `11dc0e8748c51b16cfdb1f1a04f4817496398fb37c8fa07727c9f7798ef4c568`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/reconstruct.rs` `ca15324978865c3a811fa0dade5027bb0654ad310baa80fbb8463dfd1865f2ef`
+- Whole-file SHA-256 `crates/hypercurve/tests/reconstruction_scale.rs` `421b7681a5acb55478759c76394dc61fa53f5c57611d0153d5e161096847e622`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_adversarial_polygons.rs` `cd1b03a36861ca5db374e14043a2400940920eb6b1c13b771305fa5df24eb422`
+- Whole-file SHA-256 `crates/hypercurve/src/bulge.rs` `88dbe8394dca4d7bed7de21f03d5651c8691970099e8e46caf294f9a0bfa50fc`
+- Whole-file SHA-256 `crates/hypercurve/src/finite_projection_capsule.rs` `a0d49329b044fd219343619585d0c2c4ec29b2b662e97da6b92b3f7b5bf0b44b`
+- Whole-file SHA-256 `crates/hypercurve/src/finite_projection_polynomial.rs` `04e7038175c9092dcad2fe55f2f6b83f8853d2d39e48e3d7a7b196c759246c48`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_projection.rs` `873ca2569be7521e6677a6502ac473367c1835f495a7ac2ecc812c6d64d0b9aa`
+- Whole-file SHA-256 `crates/hypercurve/src/finite_projection_chart_tests.rs` `990059e0ca91ba4c06f240a75fb07ecc79fc6885e5ed5249ec989774f1f9a423`
+- Whole-file SHA-256 `crates/hypercurve/benches/finite_projection.rs` `ad6af2fa4994910ec2870b72d36e74b2832bda29036fb79deb7fd5278797bd45`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/projection_tests.rs` `cad558a0e3ec39e52782bb0f07bf9c2b04fac6ab146e71d2172794cb5f833bc7`

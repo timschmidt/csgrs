@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve small turns during polyline reconstruction and keep the
+  direction of semicircular fits across changes of length unit.
+  Zero distance allowance requires ordered collinearity of the
+  projected samples. A failed exact comparison stops the fit.
+
 - Report failed storage and interrupted proofs from `CurveRegion2::filled_area`.
   A refused line projection now keeps its original blocker. Retrying a
   repeated boundary preserves the fill rule and any required qualification.

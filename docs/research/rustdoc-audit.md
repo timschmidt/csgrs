@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,088 Rust files match explicit versions and 1,702
+At this checkpoint 2,097 Rust files match explicit versions and 1,694
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67011,6 +67011,8 @@ The [line traversal review](rustdoc-audit.part-6.md#directed-line-reconstruction
 covers materialized reversals, retained trims and detached profiles.
 The [filled-area review](rustdoc-audit.part-6.md#filled-area-of-repeated-boundaries-1-january-2027)
 covers repeated units, parity, qualified chords and failed proof storage.
+The [polyline review](rustdoc-audit.part-6.md#scale-aware-polyline-fitting-1-january-2027)
+covers extreme scales, projected collinearity and directed arc fitting.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
@@ -67880,11 +67882,9 @@ split lists for refusal, cancellation and retry. Include an empty
 candidate table and a point-image component. Check that filled area
 receives the original failure. Trace set-only line fits separately
 through Boolean carrier exclusion and pair dispatch.
-In `reconstruct.rs`, promote the archived `finite-triangle.rs`
-reproduction to a test first. At zero tolerance, the samples
-(0,0), (h,h), (2h,0) incorrectly collapse to a single edge at
-h = 2⁻⁵⁴⁰ and 2⁻⁶⁰⁰. Repair the line deviation test, then check
-arc promotion, reversals, overflow, scaling and genuinely flat runs.
+Check long, nearly straight fits with mixed absolute and relative
+tolerances close to a rounding boundary. Measure the cost of checking
+successive prefixes and keep the first failing prefix rule.
 In `native_loop_nesting_raw`, exercise the path table and each lazy
 curve row after the bounding pass. Distinguish disjoint boxes from
 intersecting boxes that require exact contacts. Check the retained
