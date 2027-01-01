@@ -253,8 +253,11 @@ compared.
   catalog, with both native and Hyper fixtures constructed and executed in the
   all-feature test suite;
 - every comparable row names existing test and benchmark source files; and
-- divergences identify an active witness or an ignored regression. Unsafe,
-  build-blocked and comparison-pending rows carry an explicit reason.
+- each required counterexample is a named test in a listed suite with
+  the expected active or ignored status. This check parses direct Rust
+  declarations, including inline test modules. The test runs check the
+  behavior. Unsafe, build-blocked and comparison-pending rows carry an
+  explicit reason.
 
 The oracle and Hyper calls run in the same process with the same integer or
 rational input. Decimal queries compare exact fractions as text.

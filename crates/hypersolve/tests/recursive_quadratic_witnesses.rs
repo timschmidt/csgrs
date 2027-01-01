@@ -79,6 +79,7 @@ fn selected_relation_reduction_can_remove_every_generator_dependency() {
 
 /// Zero terms may discard an unwitnessed cubic axis in either position. A nonzero
 /// coefficient of size 2⁻⁸⁰ on that axis must still prevent scalar materialization.
+/// Check both positive cubic powers with and without the square-root factor.
 #[test]
 fn mixed_tensor_axis_orders_keep_every_nonzero_dependency() {
     let root = real(2).sqrt().unwrap();
@@ -104,13 +105,20 @@ fn mixed_tensor_axis_orders_keep_every_nonzero_dependency() {
     for _ in 0..80 {
         epsilon = (epsilon / real(2)).unwrap();
     }
-    for coefficients in [
-        vec![real(0), real(1), real(0), epsilon.clone(), real(0), real(0)],
-        vec![real(0), real(1), real(0), real(0), epsilon, real(0)],
+    // Start with √2. With the cubic axis first its positive powers
+    // occupy two blocks of two. With it last, each block skips its constant.
+    for (field, dimensions, sqrt_index, dependent_indices) in [
+        (&outer_unknown, [3, 2], 1, [2, 3, 4, 5]),
+        (&inner_unknown, [2, 3], 3, [1, 2, 4, 5]),
     ] {
-        let value = value(&outer_unknown, vec![3, 2], coefficients);
-        assert!(value.exact_real_value_with_retained_witnesses().is_none());
-        assert!(value.cached_real_witness().is_none());
-        assert!(value.field().same_field(&outer_unknown));
+        for index in dependent_indices {
+            let mut coefficients = vec![real(0); 6];
+            coefficients[sqrt_index] = real(1);
+            coefficients[index] = epsilon.clone();
+            let value = value(field, dimensions.to_vec(), coefficients);
+            assert!(value.exact_real_value_with_retained_witnesses().is_none());
+            assert!(value.cached_real_witness().is_none());
+            assert!(value.field().same_field(field));
+        }
     }
 }

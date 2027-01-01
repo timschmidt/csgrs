@@ -243,6 +243,7 @@ dependencies = [
  "hypertri",
  "perf-atlas",
  "proptest",
+ "syn 2.0.119",
  "tempfile",
 ]
 

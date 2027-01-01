@@ -226,7 +226,9 @@ int ec_polynomial_root_interval_projections(
 
 /* Each grid supplies x_count * y_count integers, y varying fastest.
  * For the resultant eliminate x (0) or y (1). Other selectors give -1.
- * Both choices build rows in the eliminated power and call CORE resY. */
+ * Both choices build rows in the eliminated power and call CORE resY
+ * before specializing the retained variable. Neither axis negates the
+ * equations. The returned integer is the native signed observation. */
 int ec_bivariate_eval(const int64_t *coefficients, size_t x_count, size_t y_count,
                       int64_t x, int64_t y, OracleTextReceiver out);
 int ec_bivariate_resultant(int eliminate_y, const int64_t *left, const int64_t *right,

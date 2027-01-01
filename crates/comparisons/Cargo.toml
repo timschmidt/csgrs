@@ -30,6 +30,7 @@ perf-atlas = { path = "../perf-atlas", features = ["benchmark-report"], optional
 [dev-dependencies]
 criterion = "0.5"
 proptest = "1.7"
+syn = { version = "2", default-features = false, features = ["full", "parsing"] }
 tempfile = "3"
 
 [[bench]]

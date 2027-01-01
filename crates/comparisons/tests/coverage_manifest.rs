@@ -303,20 +303,67 @@ fn every_hyper_crate_has_an_explicit_audit_disposition() {
     );
 }
 
-/// Find the named test in a suite or an indented unit-test module.
-/// Only adjacent attributes and documentation belong to this function.
-fn has_active_regression(source: &str, witness: &str) -> bool {
-    let Some((before, _)) = source.split_once(&format!("fn {witness}()")) else {
-        return false;
-    };
-    let attributes = before
-        .trim_end_matches([' ', '\t'])
-        .lines()
-        .rev()
-        .map(str::trim)
-        .take_while(|line| line.starts_with("#[") || line.starts_with("///"))
-        .collect::<Vec<_>>();
-    attributes.contains(&"#[test]") && !attributes.iter().any(|line| line.starts_with("#[ignore"))
+/// Whether libtest should run a directly declared regression by default.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Regression {
+    /// Ordinary test that checks the observed difference or its handling.
+    Active,
+    /// Equality control kept for explicit runs against the pinned dependency.
+    Ignored,
+}
+
+/// Accept unconditional declarations and the harness's inline test modules.
+/// Other cfg expressions and conditional attributes need separate evidence.
+fn in_test_build(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().all(|attr| {
+        !attr.path().is_ident("cfg_attr")
+            && (!attr.path().is_ident("cfg")
+                || attr
+                    .parse_args::<syn::Path>()
+                    .is_ok_and(|path| path.is_ident("test")))
+    })
+}
+
+/// Inventory direct tests in a suite and its inline modules. Parse attributes
+/// on the function itself so examples, helpers and unrelated ignores cannot
+/// stand in for the named test. Macro-generated tests need the expanded audit.
+fn regression_tests(source: &str) -> BTreeMap<String, Regression> {
+    /// Collect short names, rejecting ambiguous evidence within a suite.
+    fn collect(items: &[syn::Item], tests: &mut BTreeMap<String, Regression>) {
+        for item in items {
+            match item {
+                syn::Item::Mod(module) if in_test_build(&module.attrs) => {
+                    if let Some((_, contents)) = &module.content {
+                        collect(contents, tests);
+                    }
+                }
+                syn::Item::Fn(function)
+                    if function.sig.inputs.is_empty()
+                        && in_test_build(&function.attrs)
+                        && function.attrs.iter().any(|a| a.path().is_ident("test")) =>
+                {
+                    let name = function.sig.ident.to_string();
+                    let state = if function.attrs.iter().any(|a| a.path().is_ident("ignore")) {
+                        Regression::Ignored
+                    } else {
+                        Regression::Active
+                    };
+                    assert!(
+                        tests.insert(name.clone(), state).is_none(),
+                        "duplicate test {name}"
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let file = syn::parse_file(source).expect("parse regression suite");
+    let mut tests = BTreeMap::new();
+    if in_test_build(&file.attrs) {
+        collect(&file.items, &mut tests);
+    }
+    tests
 }
 
 /// Indentation must preserve the test attribute and any ignore reason.
@@ -325,15 +372,75 @@ fn has_active_regression(source: &str, witness: &str) -> bool {
 fn nested_regression_attributes_stay_attached() {
     for indent in ["", "    ", "\t"] {
         let case = format!("#[test]\n{indent}/// Example.\n{indent}fn witness() {{}}");
-        assert!(has_active_regression(&case, "witness"));
-        assert!(!has_active_regression(
-            &format!("#[ignore = \"known failure\"]\n{indent}{case}"),
-            "witness"
-        ));
-        assert!(!has_active_regression(
-            &format!("{case}\n{indent}fn helper() {{}}"),
-            "helper"
-        ));
+        assert_eq!(regression_tests(&case)["witness"], Regression::Active);
+        let ignored = format!("#[ignore = \"known failure\"]\n{indent}{case}");
+        assert_eq!(regression_tests(&ignored)["witness"], Regression::Ignored);
+        let helper = format!("{case}\n{indent}fn helper() {{}}");
+        assert!(!regression_tests(&helper).contains_key("helper"));
+    }
+}
+
+/// Keep the exact counterexample even when another ignored test in the
+/// same file survives. A comment or disabled declaration is no substitute.
+#[test]
+fn only_declared_regressions_count() {
+    let tests = regression_tests(
+        r#"
+        /* #[test] fn lost() {} */
+        #[test] #[ignore] fn unrelated() {}
+        #[cfg(any())] mod disabled { #[test] fn lost() {} }
+        #[cfg(test)] mod cases {
+            #[cfg_attr(test, ignore)] #[test] fn conditional() {}
+            #[test] fn retained() {}
+        }
+    "#,
+    );
+    assert_eq!(
+        tests,
+        BTreeMap::from([
+            ("unrelated".into(), Regression::Ignored),
+            ("retained".into(), Regression::Active),
+        ])
+    );
+}
+
+/// Equality controls for each family, including the two adapted contracts.
+/// Losing one of several independent counterexamples must fail the audit.
+fn ignored_regressions(identifier: &str) -> &'static [&'static str] {
+    match identifier {
+        "matrix-determinant" => {
+            &["exactcore_matrix_determinant_loses_column_swap_sign_and_position"]
+        }
+        "line-relations-2d" => &[
+            "exactcore_coincident_lines_report_disjoint_dimension",
+            "exactcore_line_member_orientation_does_not_match_free_orientation2d",
+        ],
+        "circle-line-segment-2d" => {
+            &["exactcore_circle_line_distance_is_not_a_signed_boundary_distance"]
+        }
+        "circle-pair-distance" => &["core_circle_distance_cannot_distinguish_secant_from_tangent"],
+        "plane-relations-3d" => &[
+            "exactcore_identical_planes_do_not_report_coincidence",
+            "exactcore_transverse_origin_planes_report_wrong_dimension",
+        ],
+        "triangle-relations-3d" => &[
+            "exactcore_disjoint_coplanar_triangle_and_segment_report_intersection",
+            "exactcore_disjoint_triangles_report_intersection",
+        ],
+        "polynomial-resultant" => &[
+            "univariate_resultant_matches_the_standard_sylvester_orientation",
+            "nonconstant_resultant_preserves_multiplicity_after_sign_adaptation",
+        ],
+        "constant-resultant" => &["constant_polynomial_resultant_uses_the_standard_convention"],
+        "polynomial-discriminant" => &["polynomial_discriminant_matches_the_standard_definition"],
+        "delaunay-2d" => &["duplicate_point_preconditions_match"],
+        "curve-degenerate-line" => &["degenerate_line_segment_constructor_contracts_match"],
+        "mesh-convex-triangles" => &[
+            "off_plane_triangle_point_containment_matches",
+            "outside_point_on_edge_support_line_is_not_contained",
+            "disjoint_triangle_boolean_intersection_matches",
+        ],
+        _ => &[],
     }
 }
 
@@ -352,6 +459,7 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
         .collect::<BTreeSet<_>>();
     let mut compared_crates = BTreeSet::new();
     let mut identifiers = BTreeSet::new();
+    let mut suites = BTreeMap::new();
     let valid_statuses = ["matched", "adapted", "divergent", "blocked"];
 
     for row in &comparison_rows {
@@ -394,44 +502,72 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
                 "comparison {identifier} names missing source {path}"
             );
         }
-        // These active regressions check the distinct outcomes directly.
-        let active_witness = match identifier.as_str() {
+        let active: &[&str] = match identifier.as_str() {
             "polynomial-binary" | "polynomial-gcd" => {
-                Some("trailing_zeros_preserve_polynomial_reduction")
+                &["trailing_zeros_preserve_polynomial_reduction"]
             }
-            "real-unary" => Some("arccosine_half_angle_avoids_recursion"),
-            "rational-unary" => Some("negative_reciprocal_needs_normalization"),
+            "bivariate-resultant" => {
+                &["bivariate_resultant_keeps_multiplicity_before_specialization"]
+            }
+            "curve-degenerate-line" => &["singleton_membership_and_curve_rejection_are_distinct"],
+            "real-unary" => &["arccosine_half_angle_avoids_recursion"],
+            "rational-unary" => &["negative_reciprocal_needs_normalization"],
             "path-contained-segment" => {
-                Some("disk_penetration_preserves_distinct_segment_boundary_contacts")
+                &["disk_penetration_preserves_distinct_segment_boundary_contacts"]
             }
-            "segment-relations-3d" => Some("singleton_spatial_segment_reports_excess_dimension"),
-            "segment-relations-2d" => Some("singleton_segment_contact_has_zero_dimension"),
-            "matrix-adjugate-inverse" => Some("pivoted_observations_cannot_decide_singularity"),
-            _ => None,
+            "segment-relations-3d" => &["singleton_spatial_segment_reports_excess_dimension"],
+            "segment-relations-2d" => &["singleton_segment_contact_has_zero_dimension"],
+            "matrix-determinant" => &["pivoted_observations_cannot_decide_singularity"],
+            "matrix-adjugate-inverse" => &[
+                "pivoted_observations_cannot_decide_singularity",
+                "nonzero_scale_does_not_certify_an_inverse",
+            ],
+            _ => &[],
         };
-        if let Some(witness) = active_witness {
-            assert_eq!(status, "divergent");
-            assert!(row[8].contains(witness));
+        let ignored = ignored_regressions(identifier);
+        if status == "divergent" {
             assert!(
-                listed_paths(&row[6]).any(|path| {
-                    let source = fs::read_to_string(root.join(path)).expect("read path regression");
-                    has_active_regression(&source, witness)
-                }),
-                "missing active regression {witness} for {identifier}"
+                !active.is_empty() || !ignored.is_empty(),
+                "no regression specified for {identifier}"
             );
-        } else if status == "divergent" {
+        }
+        if !active.is_empty() {
+            assert_eq!(
+                status,
+                if identifier == "bivariate-resultant" {
+                    "adapted"
+                } else {
+                    "divergent"
+                }
+            );
+        }
+        if !ignored.is_empty() {
             assert!(
                 row[8].to_ascii_lowercase().contains("ignored"),
-                "divergence {identifier} must point to an ignored regression"
+                "{identifier} must document its ignored regressions"
             );
-            assert!(
-                listed_paths(&row[6]).any(|path| {
-                    fs::read_to_string(root.join(path))
-                        .expect("read divergence test")
-                        .contains("#[ignore")
-                }),
-                "divergence {identifier} has no ignored test in its named sources"
-            );
+        }
+        for (state, names) in [(Regression::Active, active), (Regression::Ignored, ignored)] {
+            for &name in names {
+                assert!(
+                    row[8]
+                        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .any(|word| word == name),
+                    "missing {name} in notes for {identifier}"
+                );
+                assert!(
+                    listed_paths(&row[6]).any(|path| {
+                        let tests = suites.entry(path).or_insert_with(|| {
+                            regression_tests(
+                                &fs::read_to_string(root.join(path))
+                                    .expect("read regression suite"),
+                            )
+                        });
+                        tests.get(name) == Some(&state)
+                    }),
+                    "missing {state:?} regression {name} for {identifier}"
+                );
+            }
         }
     }
 
@@ -452,12 +588,19 @@ fn every_comparable_row_names_tests_benchmarks_and_known_crates() {
         "the independently checked three-root cubic must be recorded in the manifest"
     );
 
-    for family in ["complex-norm", "vector-dot", "vector-norm"] {
+    for family in [
+        "complex-norm",
+        "vector-dot",
+        "vector-norm",
+        "circle-pair-distance",
+        "delaunay-2d",
+        "bivariate-resultant",
+    ] {
         assert!(
             comparison_rows
                 .iter()
                 .any(|row| row[0] == family && row[1] == "adapted"),
-            "{family} uses arithmetic composed in the adapter"
+            "{family} requires an adapted contract"
         );
     }
 

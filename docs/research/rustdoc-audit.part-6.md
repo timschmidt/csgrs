@@ -26356,3 +26356,103 @@ digest `32d2f05b045417a90d9337c6a32063f608f9b06a4a207103e107121236548d5c`).
 - Whole-file SHA-256 `crates/comparisons/tests/polynomial.proptest-regressions` `6d30933c0b77a11e77db81ba56d33bda2cf6f3d40be63a2bd79b715060e13fa4`
 - Whole-file SHA-256 `crates/comparisons/coverage/comparable-api.tsv` `7838388e76a76f9e3d73a941f00c98d4324aa886b3c13aae982928f2c2583abb`
 - Whole-file SHA-256 `crates/comparisons/coverage/hyper-crates.tsv` `8a10bff1cba01967df8191e8bdb142addaa351ad23e546e630af3e54980f5701`
+
+## Native adapters and signed elimination (1 January 2027)
+
+Read the retained C++ benchmark, the one-shot oracle and its header,
+including selector and extent checks, input lifetimes, mutable polynomial
+operations, exact and projected observations, error statuses, callbacks
+and cleanup. Rechecked the Rust comparison changes against the explicit
+parent versions at `5e0583321d50359cc308b846d92644cc6ae75764`.
+The comparison manifest now uses syn as a test dependency. The lockfile
+change adds one edge to the existing 2.0.119 package. This review does
+not credit the entire lockfile or the surrounding reports.
+
+For P35 and P37, removed one planar coincidence test and one repeated-root
+resultant test independently in a disposable copy. Other ignored tests in
+the same files sufficed for the old check. The old check also accepted an
+arccosine regression replaced by a block comment. Each altered inventory
+passed at the parent. Each now fails on the missing name and expected
+status. The verifier parses Rust functions and attributes, including
+inline test modules, and checks each required name in the declared suites
+and row notes. It only admits unconditional declarations and plain
+`cfg(test)`. Macro output and feature selection still need compiled
+inventories. Confirmed all 28 distinct names in the notes against the
+all-feature run, including all 18 ignored controls.
+
+For P1 and P9, compared native resY to independently expanded Sylvester
+determinants on 1,280 systems at four retained integers each. Both
+eliminated degrees ranged from zero through three with affine coefficients
+in the retained variable. All 5,120 observations agreed. This does not
+qualify arbitrary degrees or correct the separate native univariate
+defects. The comparison added no new upstream CORE finding.
+
+The first repeated-factor test expected the same signs on both axes.
+That failed for Hypersolve's second retained axis. Its public convention
+negates both equations, scaling the determinant by (−1)^(m+n) for
+eliminated degrees m and n. The new regression requires the full signed
+coefficient row of (v−2)²(v−3)² with the specified orientation and
+independently checks the native sign. Both operand orders cover six
+sites per axis including two degree drops. The comparison now counts
+37 direct, nine adapted, 18 divergent and one blocked family. The
+fixed first-axis workload is unchanged.
+
+Read six Hypersolve test and support files and decoded the seven
+eight-byte Krawczyk fixtures. Checked the negative primitive scale
+of the square-free product, six independent tensor fibers at two
+rational roots and zero-padded coefficients in a selected cubic field.
+Extended the 2⁻⁸⁰ dependency checks to all eight positions involving
+positive cubic powers across both axis orders. No scalar witness may
+enter the cache while the cubic dependency remains. The affine box
+test checks the exact contained prefix. The mixed oracle uses integer
+adjugates and known roots for 2,025 grid cases and seven saved packets.
+Failed sufficient bounds leave uniqueness open. All eight tests passed
+on stable and nightly with all features. Checked 67 expanded pages and
+ran stable Clippy on the selected targets with warnings denied.
+
+The comparison suite passed 255 tests with 18 ignored under all features
+and 205 with 13 ignored on defaults. Criterion smoke runs completed 417
+and 480 cases. All 380 paired worker rows matched on identifiers,
+allocator counters, bytes and checksums. The development workers both
+measured 15,471,816 bytes on disk and 9,636,341 bytes of text. Checked
+the historical and current 392-row sweeps, nine Python probes, 21 Node
+tests, release lockfiles, formatting, comparison Clippy for all targets
+and features with warnings denied and strict private docs. No latency
+claim. The owner waived full CI for this session.
+
+Nightly checked 393 private and 227 public library pages, 67 fields and
+62 private and 49 public derived methods. Expanded tests matched 72
+library, 16 worker, one report, 35 polynomial and 12 manifest tests.
+Checked links on 415, 79, two, 12 and 16 expanded pages respectively
+and 17 benchmark pages. Verified supplemental notes for the three
+compiler-generated Eq checks absent from the raw expanded library pages.
+All 1,305 block-local declarations passed. The source scan found
+105,150 direct docs across 107,202 declarations, 2,048 inner module
+docs and four included READMEs. Verified 115 integration digests.
+
+Local evidence branch `rustdoc-adapter-20270101` at
+`e1b39f6b9102a9718a40f4d813d05cad582f01b2` retains
+`docs/evidence/2027-01-01-adapter` (90 files, 470,311 bytes,
+digest `df30ea60fc10cb0a615a8fdac67283d2c356904f643e4faa3a4e006301b8a748`).
+
+- Whole-file SHA-256 `crates/comparisons/src/polynomial.rs` `0c1c1030378d45c338cd18c8be3c47a0c948747789300333a233c4519b32b118`
+- Whole-file SHA-256 `crates/comparisons/tests/polynomial.rs` `e3d10c17098c433b8a0af433da705ddfd6ea7356b7570285cd09460f215979da`
+- Whole-file SHA-256 `crates/comparisons/tests/coverage_manifest.rs` `7de408d434528ff5cc0e36c66c89a79ce68ffe5776e9106d163ae6defa802525`
+- Whole-file SHA-256 `crates/comparisons/cpp/exactcore_bench.cpp` `8872444204c7899f341e38f3eca5a0deefea4acdc92176197b02b16e1267ada0`
+- Whole-file SHA-256 `crates/comparisons/cpp/exactcore_oracle.cpp` `d37e2e47c009edb935b91eb2bdbe0380d367dc8feb5039489d5d4d864d0c6081`
+- Whole-file SHA-256 `crates/comparisons/cpp/exactcore_oracle.h` `ef2c33f44cbee13099eea8e551bd0b8e7672e2947aacbecae8af96e69bf3b581`
+- Whole-file SHA-256 `crates/comparisons/Cargo.toml` `eb6a7d29875282b8bc9eb9a187aa90aa45e6251514981337cfd46ba59a7ac75b`
+- Whole-file SHA-256 `crates/comparisons/coverage/comparable-api.tsv` `413ae3d2e0fd2287b1e148ed08830d3238542ec04178c9094977958de96528a0`
+- Whole-file SHA-256 `crates/hypersolve/tests/recursive_quadratic_witnesses.rs` `75819a6fcb8d97d793334759eda09f0cf739a48de8634ea4ff56bf589074392b`
+- Whole-file SHA-256 `crates/hypersolve/tests/square_free_growth.rs` `de632a013be6c46f9df0c4f7184799a605f7f0c41c3c82b9cb248e98e2997fcd`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_remainder_scale.rs` `b7e71ccfc7e702368fe82bfcdc71b1a6b0b41ac4bf0569b852af5017d34dbc37`
+- Whole-file SHA-256 `crates/hypersolve/tests/krawczyk_certificates.rs` `9e0411ccd905d373f13c40e032f01b4d2b4843f6d19ed0ab099e4fc7998351b4`
+- Whole-file SHA-256 `crates/hypersolve/tests/krawczyk_affine_oracle.rs` `57cccbbb71195086c318ea84325a2bf6b2468aeb1631dacb16108ad69165a62a`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/krawczyk_oracle.rs` `268cff089ab35b9583aa4fddbb8b09a876738f5c7edc9b077c96ae6a66a655e9`
+- Whole-file SHA-256 `crates/hypersolve/tests/fixtures/krawczyk/certified-coupled.bin` `cf00234002536510609bc6069855cd1ea577c3b056dd43ee03a6e2b60f38c3ee`
+- Whole-file SHA-256 `crates/hypersolve/tests/fixtures/krawczyk/one-root.bin` `19ff9296a4e45b0661a3b2a59a7d419a534183550f06eb6dc89823464e5bea92`
+- Whole-file SHA-256 `crates/hypersolve/tests/fixtures/krawczyk/replay-cost-1.bin` `454484bff80d3c4377179ed29e34ff632569d2b137e0fd9026059a40013a78a6`
+- Whole-file SHA-256 `crates/hypersolve/tests/fixtures/krawczyk/replay-cost-2.bin` `1667350871e6639b6a1a42a4c52c7776a5685f05cca6f229b0800d47cbc153fe`
+- Whole-file SHA-256 `crates/hypersolve/tests/fixtures/krawczyk/second-pivot.bin` `92b5ebbdfad5fef6f305c06c85048e24e9cef67e33667670faed4f8952082d5b`
+- Whole-file SHA-256 `crates/hypersolve/tests/fixtures/krawczyk/singular.bin` `29385c27e6a7caa554d0654adaf014c358a9e6cf03e320cd6d64645dbc22e271`
+- Whole-file SHA-256 `crates/hypersolve/tests/fixtures/krawczyk/two-roots.bin` `bccc0dee53802025b87ef3cdb17849dde5079ce7e59df00903c71b97fd76c60e`

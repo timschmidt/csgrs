@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,702 Rust files match explicit versions and 2,021
+At this checkpoint 1,708 Rust files match explicit versions and 2,015
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66881,7 +66881,10 @@ workloads. The [geometry comparison review](rustdoc-audit.part-6.md#geometry-com
 covers the remaining four comparison Rust targets. The
 [memory worker review](rustdoc-audit.part-6.md#memory-worker-inputs-and-publication-1-january-2027)
 covers scaling inputs, row validation and the comparison inventories.
-Continue with the retained benchmark and one-shot native adapters.
+The [native adapter review](rustdoc-audit.part-6.md#native-adapters-and-signed-elimination-1-january-2027)
+covers the retained and one-shot paths, comparison regressions and
+selected Hypersolve tests. Continue the solver audit with the tensor
+resultant implementation and remaining box-certificate suites.
 Revisit CORE reduction storage separately from grid construction.
 Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check point snapshot allocation and nested polygon copies. Continue polygon, surface

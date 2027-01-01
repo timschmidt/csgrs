@@ -602,6 +602,67 @@ fn bivariate_elimination_preserves_the_retained_parameter() {
     );
 }
 
+/// Eliminate u from ((v−1)u + v+1)² and vu + 6 before specializing v.
+/// The determinant (6(v−1) − v(v+1))² has double roots at 2 and 3.
+/// Retaining the second axis negates both equations in Hypersolve.
+/// Its three Sylvester rows then contribute a minus sign. Check the
+/// signed coefficients and the degree drops at v = 0 and v = 1.
+#[test]
+fn bivariate_resultant_keeps_multiplicity_before_specialization() {
+    let linear = [6, 0, 0, 0, 1, 0, 0, 0, 0];
+    for (axis, retained, square) in [
+        (
+            Eliminate::Y,
+            CurveResultantParameter::First,
+            [1, -2, 1, 2, 0, -2, 1, 2, 1],
+        ),
+        (
+            Eliminate::X,
+            CurveResultantParameter::Second,
+            [1, 2, 1, -2, 0, 2, 1, -2, 1],
+        ),
+    ] {
+        for (left, right) in [(&square, &linear), (&linear, &square)] {
+            let grid = |data: &[i64; 9]| {
+                BivariatePolynomial::new(
+                    data.as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|row| reals(row))
+                        .collect(),
+                )
+            };
+            let report = resultant_bivariate_polynomial_system(
+                &grid(left),
+                &grid(right),
+                retained,
+                CurveIntersectionResultantConfig::default(),
+            );
+            assert_eq!(report.status, CurveIntersectionResultantStatus::Constructed);
+            assert_eq!(report.retained_parameter, retained);
+            let orientation = match retained {
+                CurveResultantParameter::First => 1,
+                CurveResultantParameter::Second => -1,
+            };
+            assert_eq!(
+                report.resultant_coefficients,
+                [36, -60, 37, -10, 1].map(|c| real(orientation * c))
+            );
+            for v in [-1_i64, 0, 1, 2, 3, 7] {
+                let expected = ((v - 2) * (v - 3)).pow(2);
+                assert_eq!(
+                    Real::eval_poly(&report.resultant_coefficients, &real(v)),
+                    real(orientation * expected)
+                );
+                assert_eq!(
+                    polynomial::bivariate_resultant_eval(axis, left, right, 3, 3, v).unwrap(),
+                    expected.to_string()
+                );
+            }
+        }
+    }
+}
+
 /// For f = v − u² and g = u − 1, eliminating u gives f(1,v) = v − 1
 /// in either argument order. Keep the missing linear term and pad both
 /// axes with high zeros to distinguish a stride error from a sign error.

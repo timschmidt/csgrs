@@ -716,6 +716,17 @@ avoids contracting a padded zero. See [R10 and R11](CORE_BUG_REPORT.md#bivariate
 The native allocation regression covers elimination against zero.
 Nontrivial reductions can still leak as reported in R4.
 
+The [signed resultant test](tests/polynomial.rs) eliminates u from
+`((v−1)u + v+1)²` and `vu + 6`. The Sylvester determinant is
+`(6(v−1) − v(v+1))² = (v−2)²(v−3)²`. Swapping the two inputs keeps
+its sign because their degrees in u multiply to two. Swapping the
+axes changes the comparison. When retaining the second axis,
+Hypersolve negates both equations, multiplying each of the three
+Sylvester rows by −1. The native adapter preserves both equations.
+Check the full signed coefficient vector in Rust and the native values
+at six sites, including the degree drops at v = 0 and v = 1. The
+fixed timing case retains the first axis and still expects 13.
+
 In R7, CORE loses missing powers in a bivariate pseudo-quotient.
 The comparison exposes the resultant only. For the tested monic
 cubics f with f(0) = 1 and divisor y, the leading quotient

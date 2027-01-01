@@ -85,14 +85,19 @@ the raw reciprocal from its normalized decimal result. CORE reports
 a positive sign on the raw reciprocal of −2/3. The positive timing
 case still passes. Both timing and memory reports flag the family.
 
+**Qualification update, 2027-01-01.** The [bivariate comparison](INTEGRATION.md#polynomial-arithmetic-and-elimination)
+now distinguishes the two axis conventions. The family moved from
+direct to adapted. The fixed benchmark retains the first coordinate
+and its timing classification is unchanged.
+
 ## Executive conclusion
 
 There is a substantial, useful common kernel. exactCore and Hyper agree throughout
 the tested domains for normalized rational text, the shared elementary real
 functions, complex arithmetic, most vector and matrix operations, core 2D and 3D
 predicates and distances, most polynomial operations, and generic-position
-Delaunay triangulation. Of 65 distinct semantic comparison families, 38 match
-directly, 8 match through explicit adapters, 18 have a preserved
+Delaunay triangulation. Of 65 distinct semantic comparison families, 37 match
+directly, 9 match through explicit adapters, 18 have a preserved
 counterexample, and 1 is blocked because exercising the exactCore path is not
 memory-safe.
 
@@ -122,8 +127,8 @@ The historical counterexample table below identifies later changes in test statu
 | Compatible crates awaiting a differential suite | 3 (`hyperbrep`, `hyperinterval`, `hyperlattice-interval`) |
 | Crates with no same-domain exactCore contract | 12 |
 | Semantic comparison families | 65 |
-| Direct matches | 38 (58.5% of all rows) |
-| Adapted/convention matches | 8 (12.3%) |
+| Direct matches | 37 (56.9% of all rows) |
+| Adapted/convention matches | 9 (13.8%) |
 | Known divergences | 18 (27.7%) |
 | Unsafe blocked family | 1 (1.5%) |
 | Native exactCore C ABI entry points | 69 (57 oracle + 12 benchmark-fixture) |
@@ -442,7 +447,7 @@ uses 128 cases in addition to deterministic identities.
 | `polynomial-interval-count` | matched | closed Sturm count | half-open Sturm count plus the lower root when present | Cases include both endpoints, singleton intervals and nonroots |
 | `polynomial-root-isolation` | matched | `Sturm::isolateRoots` | `isolate_univariate_polynomial_expr` | The cubic checks each isolator against all three roots. The one-shot bridge projects bounds to binary64 |
 | `bivariate-evaluation` | matched | `BiPoly::eval`/specialization | `BivariatePolynomial` coefficient evaluation | Exact specialization in either variable agrees |
-| `bivariate-resultant` | matched | bivariate resultant in X or Y | `resultant_bivariate_polynomial_system` | Both elimination directions agree at the tested sites. Retained CORE runs require fresh copies of both inputs |
+| `bivariate-resultant` | adapted | bivariate resultant in X or Y | `resultant_bivariate_polynomial_system` | Retaining the second axis in Hypersolve negates both equations. The signed result differs for odd total eliminated degree. Retained CORE runs require fresh copies of both inputs |
 
 ### Triangulation (1 family)
 

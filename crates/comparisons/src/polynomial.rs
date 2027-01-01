@@ -438,7 +438,16 @@ pub fn bivariate_eval(
 /// `resY`. Eliminating x reads contiguous rows, eliminating y reads
 /// strided rows. Zero rows retain their power. If the product of the
 /// true eliminated degrees exceeds the signed native bound, the query
-/// fails with −6. CORE's sign can differ from a Sylvester determinant.
+/// fails with −6. This reports CORE's signed observation without
+/// certifying it as a Sylvester determinant.
+///
+/// The adapter preserves the signs of both inputs on either axis.
+/// For [`Eliminate::X`], Hypersolve's
+/// [`hypersolve::resultant_bivariate_polynomial_system`] retains the
+/// second axis and negates both equations. For eliminated degrees
+/// `m` and `n` this multiplies the determinant by `(-1)^(m+n)`.
+/// Use the degrees before evaluating the retained variable, even
+/// where a leading coefficient vanishes.
 pub fn bivariate_resultant_eval(
     eliminate: Eliminate,
     left: &[i64],
