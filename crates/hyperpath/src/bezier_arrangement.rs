@@ -28,9 +28,10 @@ use crate::bezier::{BezierParameter, CubicBezier, QuadraticBezier, RationalQuadr
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, arrangement_buffer,
     build_cubic_cell_graph, build_quadratic_cell_graph, build_rational_quadratic_cell_graph,
-    fragment_buffer, retain_sources, vector_is_zero,
+    fragment_buffer, retain_sources,
 };
 use crate::segment::{Axis, LinePathSegment};
+use crate::tangent::components_are_zero;
 
 /// Errors while building retained Bezier arrangement fragments.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2383,7 +2384,28 @@ fn cubic_turns_miss_segment(
         Ordering::Greater => (overlap_max, Ordering::Greater),
         Ordering::Less | Ordering::Equal => (overlap_min, Ordering::Less),
     };
-    let [d0, d1, d2] = &overlap.hodograph_controls;
+    cubic_turns_on_side(
+        curve,
+        overlap.axis,
+        &overlap.hodograph_controls,
+        boundary,
+        side,
+        policy,
+    )
+}
+
+/// Check the varying coordinate at every stationary parameter in
+/// [0, 1]. With both endpoints strictly on the required side, this
+/// certifies the entire image. A constant coordinate has no finite
+/// stationary list and needs a separate control check by the caller.
+pub(crate) fn cubic_turns_on_side(
+    curve: &CubicBezier,
+    axis: Axis,
+    [d0, d1, d2]: &[Real; 3],
+    boundary: &Real,
+    side: Ordering,
+    policy: PredicatePolicy,
+) -> Option<bool> {
     let a = d0.clone() - Real::from(2) * d1.clone() + d2.clone();
     let b = Real::from(2) * (d1.clone() - d0.clone());
     let roots = match compare_reals(&a, &Real::zero(), policy).value()? {
@@ -2392,7 +2414,7 @@ fn cubic_turns_miss_segment(
     };
     for root in roots {
         if parameter_in_unit_interval(&root, policy)? {
-            let value = varying_coordinate(&eval_cubic_at_real(curve, &root), overlap.axis);
+            let value = varying_coordinate(&eval_cubic_at_real(curve, &root), axis);
             if compare_reals(&value, boundary, policy).value()? != side {
                 return Some(false);
             }
@@ -2544,7 +2566,7 @@ fn cubic_line_overlap_report(
 /// a(1−t)² + 2bt(1−t) + ct² has a,c > 0 and is strictly positive exactly
 /// when b ≥ 0 or ac > b². Equality for b < 0 is an interior contact.
 /// An undecided sign cannot certify a gap.
-fn conic_image_misses_segment(
+pub(crate) fn conic_image_misses_segment(
     [start, control, end]: &[Real; 3],
     weight: &Real,
     first: &Real,
@@ -2882,7 +2904,7 @@ fn is_degree_elevated_cubic_line(curve: &CubicBezier, policy: PredicatePolicy) -
 
 /// Require all four fixed coordinates to equal the axial line value. An undecided
 /// comparison prevents a support certificate.
-fn cubic_same_support(
+pub(crate) fn cubic_same_support(
     curve: &CubicBezier,
     axis: Axis,
     fixed: &Real,
@@ -2959,7 +2981,7 @@ fn cubic_support_overlap(
 }
 
 /// Differentiate the varying coordinate on a shared axial support.
-fn cubic_hodograph_controls(curve: &CubicBezier, axis: Axis) -> [Real; 3] {
+pub(crate) fn cubic_hodograph_controls(curve: &CubicBezier, axis: Axis) -> [Real; 3] {
     let start = varying_coordinate(curve.start(), axis);
     let control0 = varying_coordinate(curve.control0(), axis);
     let control1 = varying_coordinate(curve.control1(), axis);
@@ -3843,7 +3865,7 @@ fn regular_double_contact(
     if !repeated? || point2_equal(segment.start(), segment.end(), policy).value()? {
         return Some(false);
     }
-    Some(!vector_is_zero(&velocity(), policy)?)
+    Some(!components_are_zero(&velocity(), policy)?)
 }
 
 /// At the admitted affine point P, N′−PW′ equals W times the velocity.

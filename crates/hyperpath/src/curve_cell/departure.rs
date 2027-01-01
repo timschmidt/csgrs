@@ -184,8 +184,11 @@ impl Departure {
         .value()
     }
 
-    /// Compare signed curvature first. If equal, compare successive graph
-    /// coefficients. Distinct regular algebraic branches of degrees at most
+    /// Separate cusps by side and leading terms. For regular branches
+    /// compare the quadratic graph coefficients (signed curvature up to
+    /// a common positive scale), then successive coefficients. An
+    /// undecided earlier comparison blocks every later tie-break.
+    /// Distinct regular algebraic branches of degrees at most
     /// three have intersection multiplicity at most nine by Bézout's theorem.
     /// Return equality for tied local images. The scheduler orders their
     /// separate edges consistently at both ends of a shared span.

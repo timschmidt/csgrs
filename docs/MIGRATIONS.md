@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath loop role blockers (2026-12-31)
+
+Remove `CurveArrangementLoopRoleBlocker::UnsupportedEdge` from exhaustive
+matches. Every retained edge family has a ray test and no path emitted
+that variant. Keep `UnsupportedCubicRay` for a cubic equation whose roots
+cannot be replayed. A horizontal Bézier span can now certify a miss or
+a boundary hit even when the ray equation vanishes identically.
+
 ## Hyperpath arc sweeps and split errors (2026-12-31)
 
 Match `ExplicitArcArrangementError::FragmentConstruction { arc, source }`

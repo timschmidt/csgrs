@@ -289,6 +289,9 @@ pub struct G1JoinProblem {
 /// polynomial Bezier hodographs, rational conic derivatives, and line
 /// direction vectors without introducing square roots. A definite alignment
 /// requires a certificate even when the caller permits terminal approximation.
+/// A nonzero component can establish a direction when squaring a tiny
+/// vector leaves its norm unresolved. Parallelism and orientation still
+/// require their own decisions.
 pub fn classify_tangent_alignment(
     first: &Point2,
     second: &Point2,
@@ -575,11 +578,29 @@ pub fn tangent_norm_squared(vector: &Point2) -> Real {
     )
 }
 
-/// Decide zero from the squared norm, returning no answer for an unresolved or inconsistent sign.
+/// Test components in order. Either nonzero component excludes a
+/// stationary vector, even if the other sign is unknown. Only two
+/// certified zeros establish stationarity.
+pub(crate) fn components_are_zero(vector: &Point2, policy: PredicatePolicy) -> Option<bool> {
+    let policy = policy.certified_only();
+    let x = compare_reals(&vector.x, &Real::zero(), policy).value();
+    if matches!(x, Some(Ordering::Less | Ordering::Greater)) {
+        return Some(false);
+    }
+    match compare_reals(&vector.y, &Real::zero(), policy).value()? {
+        Ordering::Less | Ordering::Greater => Some(false),
+        Ordering::Equal => x.map(|order| order == Ordering::Equal),
+    }
+}
+
+/// Check the squared norm first for alignment. If its sign cannot
+/// be certified, use the components at their original scale. A negative
+/// squared norm is inconsistent and cannot certify a direction.
 fn is_zero_vector(vector: &Point2, policy: PredicatePolicy) -> Option<bool> {
-    match compare_reals(&tangent_norm_squared(vector), &Real::zero(), policy).value()? {
-        Ordering::Equal => Some(true),
-        Ordering::Greater => Some(false),
-        Ordering::Less => None,
+    match compare_reals(&tangent_norm_squared(vector), &Real::zero(), policy).value() {
+        Some(Ordering::Equal) => Some(true),
+        Some(Ordering::Greater) => Some(false),
+        Some(Ordering::Less) => None,
+        None => components_are_zero(vector, policy),
     }
 }

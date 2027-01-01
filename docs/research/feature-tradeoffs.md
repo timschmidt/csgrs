@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Curve departures and loop witnesses (31 December 2026)
+
+Keep [the direction and containment proofs](rustdoc-audit.part-6.md#curve-departures-and-loop-witnesses-31-december-2026).
+An inconclusive norm can require two component comparisons. A horizontal
+Bézier span needs an image test, including up to two stationary parameters
+for a cubic. When midpoints and the vertex average fail to certify an
+interior point, testing arc centers can add one ray query per surviving
+arc. The external check of 72 square arrangements took 695–838 ms per
+debug process on Linux x86-64 with a peak RSS of 5,860 KiB. The parent
+failed the regression cases, so these have no matched completion times.
+
+The ordinary shared tangents, mixed cubic split and tangent alignment
+kept their dispatch counts under both policies. Four alternating process
+pairs took 76.82–97.81 ms on `51fabf1b8` and 74.92–77.53 ms after
+for ten repetitions per policy. Peak RSS was 7,792 KiB on both revisions.
+The graph, role, blocker, join and cubic report retained their inline
+sizes of 144, 152, 1, 3 and 312 bytes. The five library source files
+grew by 218 lines including private tests. The development executable
+grew by 29,672 bytes, its `.text` by 15,568 bytes and the disassembly
+by 3,474 instruction lines. These measurements under concurrent load
+establish neither a general speed change nor a shipped binary size.
+
 ### Arc incidence and split diagnostics (31 December 2026)
 
 Keep [the certified sweep fallback and construction causes](rustdoc-audit.part-6.md#arc-incidence-and-split-diagnostics-31-december-2026).

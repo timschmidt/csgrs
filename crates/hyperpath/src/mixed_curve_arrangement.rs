@@ -29,7 +29,7 @@ use crate::bezier_arrangement::{
 use crate::curve_cell::{
     CurveArrangementCellError, CurveArrangementCellGraph, WalkMode, arrangement_buffer,
     build_line_mixed_bezier_cell_graph, dedup_visits, fragment_buffer, push_arrangement_entry,
-    stationary_endpoint_direction, vector_is_zero,
+    stationary_endpoint_direction,
 };
 use crate::mixed_bezier_arrangement::{
     LineQuadraticBezierArrangementError, LineQuadraticBezierArrangementEvent,
@@ -64,6 +64,7 @@ use crate::mixed_cubic_arrangement::{
     restrict_cubic_with_endpoints,
 };
 use crate::segment::{Axis, LinePathSegment};
+use crate::tangent::components_are_zero;
 
 /// Errors that prevent the bounded mixed-family scheduler from certifying topology.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1201,7 +1202,7 @@ fn box_from_cubic_fragment(
                     if point2_equal(&point, target, policy)
                         .value()
                         .ok_or(LineMixedBezierArrangementError::UndecidablePointEquality)?
-                        && vector_is_zero(&derivative_cubic_real(curve, &root), policy)
+                        && components_are_zero(&derivative_cubic_real(curve, &root), policy)
                             .ok_or(LineMixedBezierArrangementError::UndecidablePointEquality)?
                     {
                         revisit = Some((endpoint, root));
@@ -1964,7 +1965,7 @@ fn outgoing_endpoint_tangent(
         )
     };
     let unresolved = LineMixedBezierArrangementError::UndecidablePointEquality;
-    if !vector_is_zero(&tangent, policy).ok_or(unresolved.clone())? {
+    if !components_are_zero(&tangent, policy).ok_or(unresolved.clone())? {
         return Ok(tangent);
     }
     let second = match fragment.source {

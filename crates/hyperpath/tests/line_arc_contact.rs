@@ -701,6 +701,15 @@ fn algebraic_sweep_incidence_survives_missing_structural_sign() {
     }
 }
 
+/// Positive square roots select the first-quadrant unit radial
+/// for a squared abscissa strictly between zero and one.
+fn first_quadrant_unit(x2: hyperreal::Real) -> Point2 {
+    Point2::new(
+        x2.clone().sqrt().unwrap(),
+        (hyperreal::Real::one() - x2).sqrt().unwrap(),
+    )
+}
+
 /// Moving a first-quadrant unit radial to larger x² decreases its angle.
 /// Negating it puts the new ray just short of a counterclockwise half turn.
 /// The angular gap is first order in 2⁻²⁰⁴⁸ while the cosine gap is quadratic.
@@ -718,18 +727,12 @@ fn nearly_antipodal_lengths_straddle_pi() {
                 Location::OnCircleOutsideSweep,
             ),
         ] {
-            let unit = |x2: Real| {
-                Point2::new(
-                    x2.clone().sqrt().unwrap(),
-                    (Real::one() - x2).sqrt().unwrap(),
-                )
-            };
             let x2: Real = "0.500001".parse().unwrap();
-            let near = unit(x2.clone() + Real::from(2).powi_i64(-2048).unwrap());
+            let near = first_quadrant_unit(x2.clone() + Real::from(2).powi_i64(-2048).unwrap());
             let arc = ExplicitCircularArc::new(
                 p(0, 0),
                 1.into(),
-                unit(x2),
+                first_quadrant_unit(x2),
                 Point2::new(-near.x, -near.y),
                 direction,
                 policy,
@@ -746,6 +749,78 @@ fn nearly_antipodal_lengths_straddle_pi() {
             assert_eq!(arc.classify_point(&p(-1, 0), policy), west);
             assert_eq!(arc.classify_point(arc.start(), policy), Location::OnArc);
             assert_eq!(arc.classify_point(arc.end(), policy), Location::OnArc);
+        }
+    }
+}
+
+/// Two unit disks centered 20 apart have depth zero. Splitting the
+/// first at nearly opposite radials must still permit a strict witness.
+/// The center is available even when neither bisector can be replayed.
+#[test]
+fn near_half_turns_keep_disjoint_disk_witnesses() {
+    use hyperpath::CurveArrangementLoopRoleClass as Role;
+    use hyperreal::Real;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let x2: Real = "0.500001".parse().unwrap();
+        let start = first_quadrant_unit(x2.clone());
+        let near = first_quadrant_unit(x2 + Real::from(2).powi_i64(-2048).unwrap());
+        let end = Point2::new(-near.x, -near.y);
+        let [short, long] = [ArcDirection::Ccw, ArcDirection::Cw].map(|direction| {
+            ExplicitCircularArc::new(
+                p(0, 0),
+                1.into(),
+                start.clone(),
+                end.clone(),
+                direction,
+                policy,
+            )
+            .unwrap()
+        });
+        let remote = ExplicitCircularArc::new(
+            p(20, 0),
+            1.into(),
+            p(21, 0),
+            p(21, 0),
+            ArcDirection::Ccw,
+            policy,
+        )
+        .unwrap();
+        for arcs in [
+            [long.clone(), short.clone(), remote.clone()],
+            [remote, short, long],
+        ] {
+            let report = hyperpath::arrange_explicit_arcs(&arcs, policy).unwrap();
+            let graph = report.cell_graph;
+            assert_eq!(graph.edges.len(), 3);
+            assert_eq!(graph.faces.len(), 4);
+            assert!(graph.unresolved_walks.is_empty());
+            let mut disks = 0;
+            for role in &graph.loop_roles {
+                if role.class == Role::Exterior {
+                    continue;
+                }
+                assert_eq!(role.class, Role::Material, "{role:?}");
+                assert_eq!(role.containment_depth, Some(0));
+                assert!(role.containers.is_empty());
+                assert_eq!(role.blocker, None);
+                let witness = role.representative.as_ref().unwrap();
+                let half = &graph.half_edges[graph.faces[role.face].half_edges[0]];
+                let fragment = &report.fragments[graph.edges[half.edge].fragments[0]];
+                let center = if graph.faces[role.face].half_edges.len() == 2 {
+                    0
+                } else {
+                    20
+                };
+                assert_eq!(fragment.arc.center(), &p(center, 0));
+                let x = &witness.x - Real::from(center);
+                let r2 = &x * &x + &witness.y * &witness.y;
+                assert_eq!(
+                    hyperlimit::compare_reals(&r2, &Real::one(), policy.certified_only()).value(),
+                    Some(std::cmp::Ordering::Less)
+                );
+                disks += 1;
+            }
+            assert_eq!(disks, 2);
         }
     }
 }

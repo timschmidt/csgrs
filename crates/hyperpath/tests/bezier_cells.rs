@@ -3453,3 +3453,112 @@ fn mixed_stationary_returns_reuse_the_existing_box_tests() {
         assert_eq!(trace.correlation_summary().approximation_events, 0);
     }
 }
+
+/// The x component of the northward tangent is unresolved. Its positive
+/// y separates it from zero and orders it between east and west.
+/// Reverse the inputs and the traversal without changing the order.
+#[test]
+fn nonzero_departures_survive_an_unresolved_component() {
+    for policy in POLICIES {
+        for reverse in [false, true] {
+            let mut controls = [
+                [p(0, 0), p(-1, 0), p(-2, 0)],
+                [p(0, 0), Point2::new(hidden_positive(), r(1)), p(0, 2)],
+                [p(0, 0), p(1, 0), p(2, 0)],
+            ];
+            if reverse {
+                controls.reverse();
+                for row in &mut controls {
+                    row.reverse();
+                }
+            }
+            let events = [vec![], vec![], vec![]];
+            let quadratic = controls
+                .clone()
+                .map(|[a, b, c]| QuadraticBezier::new(a, b, c));
+            let conic = controls
+                .clone()
+                .map(|[a, b, c]| RationalQuadraticBezier::new(a, b, c, r(2), policy).unwrap());
+            let stationary = controls.map(|[a, b, c]| {
+                if reverse {
+                    CubicBezier::new(a, b, c.clone(), c)
+                } else {
+                    CubicBezier::new(a.clone(), a, b, c)
+                }
+            });
+            for graph in [
+                arrange_quadratic_beziers(&quadratic, &events, policy)
+                    .unwrap()
+                    .cell_graph,
+                arrange_rational_quadratic_beziers(&conic, &events, policy)
+                    .unwrap()
+                    .cell_graph,
+                arrange_cubic_beziers(&stationary, &events, policy)
+                    .unwrap()
+                    .cell_graph,
+            ] {
+                assert_eq!(departures(&graph), [p(2, 0), p(0, 2), p(-2, 0)]);
+                assert_eq!(graph.edges.len(), 3);
+                assert!(graph.faces.is_empty());
+                assert!(graph.unresolved_walks.is_empty());
+            }
+        }
+    }
+}
+
+/// The first square's interior witness (4,2) lies on the bottom of
+/// its smaller child and on the extension of a disjoint square's base.
+/// Only the inner square is a hole. All sides are native Bézier spans.
+#[test]
+fn horizontal_bezier_edges_preserve_loop_roles() {
+    use hyperpath::CurveArrangementLoopRoleClass as Role;
+    for policy in POLICIES {
+        let mut q = Vec::new();
+        let mut c = Vec::new();
+        let mut w = Vec::new();
+        for (x, y, s) in [(0, 0, 8), (2, 2, 4), (12, 2, 8)] {
+            let corners = [(x, y), (x + s, y), (x + s, y + s), (x, y + s), (x, y)];
+            for pair in corners.windows(2) {
+                let [(a, b), (u, v)] = [pair[0], pair[1]];
+                let m = p((a + u) / 2, (b + v) / 2);
+                q.push(QuadraticBezier::new(p(a, b), m.clone(), p(u, v)));
+                c.push(CubicBezier::new(p(a, b), p(a, b), p(u, v), p(u, v)));
+                w.push(RationalQuadraticBezier::new(p(a, b), m, p(u, v), r(1), policy).unwrap());
+            }
+        }
+        let events = vec![vec![]; 12];
+        for graph in [
+            arrange_quadratic_beziers(&q, &events, policy)
+                .unwrap()
+                .cell_graph,
+            arrange_cubic_beziers(&c, &events, policy)
+                .unwrap()
+                .cell_graph,
+            arrange_rational_quadratic_beziers(&w, &events, policy)
+                .unwrap()
+                .cell_graph,
+        ] {
+            assert_eq!(graph.faces.len(), 6);
+            assert!(graph.unresolved_walks.is_empty());
+            let mut bounded = graph
+                .loop_roles
+                .iter()
+                .filter(|role| graph.faces[role.face].class == Face::Bounded);
+            let outer = bounded.next().unwrap();
+            let inner = bounded.next().unwrap();
+            let remote = bounded.next().unwrap();
+            assert!(bounded.next().is_none());
+            assert_eq!(outer.representative.as_ref(), Some(&p(4, 2)));
+            for role in [outer, remote] {
+                assert_eq!(role.class, Role::Material, "{role:?}");
+                assert_eq!(role.containment_depth, Some(0));
+                assert!(role.containers.is_empty());
+                assert_eq!(role.blocker, None);
+            }
+            assert_eq!(inner.class, Role::Hole);
+            assert_eq!(inner.containers, [outer.face]);
+            assert_eq!(inner.containment_depth, Some(1));
+            assert_eq!(inner.blocker, None);
+        }
+    }
+}

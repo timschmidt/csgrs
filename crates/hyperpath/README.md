@@ -150,7 +150,11 @@ them carry no import provenance.
   quadratic carriers, including axis-aligned specialized routes and algebraic
   breakpoint evidence.
 - Mixed arrangement entry points combine lines with quadratic, rational
-  quadratic, cubic, or all supported Bézier families.
+  quadratic, cubic, or all supported Bézier families. For complete
+  subdivisions of simple, nested or disjoint loops, inspect `loop_roles`
+  for containment depth and blockers. A horizontal Bézier edge contributes
+  no crossings. The witness must still clear its full image, including
+  any part that turns back.
 - `offset_axis_aligned_segment`, `offset_cardinal_arc`,
   `offset_explicit_arc`, and the `offset_*_bezier_sample` functions return
   local candidates. At zero distance an admitted line or arc retains
@@ -162,7 +166,9 @@ them carry no import provenance.
   trimming a complete offset contour remain separate operations.
 - `classify_tangent_alignment`, `classify_tangent_join`,
   `classify_tangent_chain`, and `certify_g1_chain` report direction and G1
-  evidence.
+  evidence. Either component can prove that a tangent is nonzero when
+  its squared norm is unresolved. A join can still be unknown if the
+  endpoint, parallelism or direction test is inconclusive.
 - `CubicPythagoreanHodograph` and `QuinticPythagoreanHodograph`
   integrate polynomial speed. Positive total length allows isolated
   zero speed. For example, the cubic generator with real part

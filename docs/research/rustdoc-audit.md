@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,607 Rust files match explicit versions and 2,073
+At this checkpoint 1,609 Rust files match explicit versions and 2,071
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66849,13 +66849,14 @@ continue Hypertri shape and certainty handling through location, flips
 and edits. Trace the proofs supplied to the collinearity index from
 surface arrangement. Check closest-point constructions, SDF cell
 composition and how predicate-only reports project scalar failures.
-After [arc incidence and split diagnostics](rustdoc-audit.part-6.md#arc-incidence-and-split-diagnostics-31-december-2026),
+After [curve departures and loop witnesses](rustdoc-audit.part-6.md#curve-departures-and-loop-witnesses-31-december-2026),
 check where missing input signs hide independent rejection proofs in
 feed and schedule APIs. Trace any other deep, input-sized expression
 sums through the end of their lifetimes. Follow remaining sweep length,
 tangency and secant arithmetic failures through the arrangement reports. Check point segments in
 the line and circle classifiers against certified endpoint orders.
-Review the curve cell norm and division blockers,
+Check how contact lists handle a solver row marked InvalidEvidence.
+Review homogeneous projection errors, cubic ray storage and solver limits,
 the mixed curve and Bézier arrangement callers, and the remaining
 segment bound refusals and the evidence available for unknown PCB spacing.
 Check whether board line and arc clearance can prove a violation
@@ -66866,7 +66867,7 @@ cached facts and dispatch obligations.
 Check optional extrema for polygonal board margins, axial and rounded rectangle gaps
 and ambiguous projections in trace-to-pad spacing. Check whether the
 new capsule bounds can also settle contact without losing short precedence.
-Review the remaining path primitive tests, tangent join evidence and the
+Review the remaining path primitive tests, repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check solver diagnostics for
 area refusals, point snapshot allocation and nested polygon copies. Continue polygon, surface
 arrangement and mesh reviews. Reconcile generated solver members separately.

@@ -27,8 +27,9 @@ use crate::arrangement::direction_upper_half;
 use crate::arrangement::{ExplicitArcArrangementFragment, LineArrangementFragment};
 use crate::bezier_arrangement::{
     CubicBezierArrangementFragment, HomogeneousPoint2, QuadraticBezierArrangementFragment,
-    RationalQuadraticBezierArrangementFragment, eval_quadratic_at_real, solve_linear_root,
-    solve_quadratic_roots,
+    RationalQuadraticBezierArrangementFragment, conic_image_misses_segment,
+    cubic_hodograph_controls, cubic_same_support, cubic_turns_on_side, eval_quadratic_at_real,
+    solve_linear_root, solve_quadratic_roots,
 };
 use crate::mixed_bezier_arrangement::{
     MixedLineArrangementFragment, QuadraticBezierRealBreakpoint, QuadraticBezierRealFragment,
@@ -39,6 +40,8 @@ use crate::mixed_conic_arrangement::{
 use crate::mixed_cubic_arrangement::{
     CubicBezierRealBreakpoint, CubicBezierRealFragment, MixedCubicLineArrangementFragment,
 };
+use crate::segment::Axis;
+use crate::tangent::components_are_zero;
 
 /// Errors that prevent retained curve cell scheduling from producing trusted topology.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -130,6 +133,9 @@ pub struct CurveArrangementCellEdge {
 /// model prescribes. Rational quadratic conics use the homogeneous endpoint
 /// quotient derivative `W_i P'_i - W'_i P_i`, so the tangent order is certified
 /// before affine division. For line fragments the chord vector is the tangent.
+/// At a stationary Bézier endpoint the first nonzero control difference
+/// in traversal order gives the limiting direction. Either component
+/// can exclude zero. Ordering the directions still needs its own proof.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CurveArrangementHalfEdge {
     /// Undirected cell edge index.
@@ -161,11 +167,14 @@ pub enum CurveArrangementCellFaceClass {
 /// The area comparison excludes children that also contain that witness.
 /// Callers must supply all required intersections before using these roles.
 /// A single positive-area walk has depth zero only when every other
-/// walk has a certified area sign or cancels. Boundary hits, tangent ray
-/// contacts, and genuinely cubic ray equations whose represented roots cannot
-/// certify parameter, image, and derivative predicates stay
-/// [`Uncertain`](Self::Uncertain). Retained topology may be classified
-/// only when exact witnesses replay; otherwise uncertainty is explicit.
+/// walk has a certified area sign or cancels.
+///
+/// A rightward ray counts odd interior crossings and endpoint branches
+/// approaching the ray from below. An even interior contact or a horizontal
+/// span contributes zero, but the witness must still miss the entire span,
+/// including any reversal. A witness on a potential container or a missing
+/// proof of incidence or crossing parity leaves the role
+/// [`Uncertain`](Self::Uncertain).
 /// Explicit arcs use retained circle/sweep predicates in the style of exact
 /// circular-arc arrangements such as CGAL `Arrangement_on_surface_2`;
 /// polynomial Bezier ray equations use the Bernstein hodograph model
@@ -181,7 +190,7 @@ pub enum CurveArrangementLoopRoleClass {
     Hole,
     /// Negative-area exterior walk.
     Exterior,
-    /// Exact role replay was blocked by unsupported, boundary, or tangent evidence.
+    /// A required area, interior witness or containment decision is unavailable.
     Uncertain,
 }
 
@@ -195,10 +204,9 @@ pub enum CurveArrangementLoopRoleBlocker {
     /// The witness lies on a potential container or in an equal-area
     /// walk whose boundary cannot be distinguished by strict nesting.
     BoundaryContact,
-    /// A horizontal ray was tangent to the tested loop.
+    /// The tested derivatives all vanished at an isolated ray root,
+    /// so they could not establish its crossing multiplicity.
     TangentContact,
-    /// The tested loop contains an unsupported edge family for exact ray replay.
-    UnsupportedEdge,
     /// The representative or a cubic ray proof could not reserve its
     /// working storage. A proved role can survive a missing optional point.
     StorageUnavailable,
@@ -218,7 +226,9 @@ pub struct CurveArrangementLoopRoleReport {
     pub face: usize,
     /// Certified role or explicit uncertainty.
     pub class: CurveArrangementLoopRoleClass,
-    /// Exact representative point when one was certified.
+    /// Point proved strictly inside this walk, when available. Probes
+    /// use edge witnesses, the vertex average and finally arc centers.
+    /// The point need not avoid a smaller loop nested in this walk.
     pub representative: Option<Point2>,
     /// Number of strictly enclosing bounded walks when the role is decided.
     pub containment_depth: Option<usize>,
@@ -254,8 +264,9 @@ pub struct CurveArrangementLoopRoleReport {
 /// logarithmic denominators. The log branch evaluates the antiderivative as a
 /// difference of `ln|L(t)-sqrt(D)|` and `ln|L(t)+sqrt(D)|`, so exact-real sign
 /// certification never has to invert a nested square-root ratio. If the
-/// projective denominator sign or branch cannot be certified, the face is left
-/// unavailable instead of being sampled.
+/// projective denominator sign or branch cannot be certified, the face is
+/// unavailable. The reduction also declines a nonconstant quadratic weight
+/// with a repeated root, even outside the fragment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveArrangementCellFace {
     /// Half-edges traversed in order.
@@ -322,8 +333,9 @@ pub struct CurveArrangementCellGraph {
 }
 
 impl CurveArrangementCellGraph {
-    /// Return an empty retained graph when unresolved arrangement evidence
-    /// prevents certified connectivity from being scheduled.
+    /// Construct a graph with no incidence or walks. Both an empty
+    /// arrangement and a report withholding unresolved connectivity can
+    /// carry this graph. Inspect the enclosing report to distinguish them.
     pub const fn empty() -> Self {
         Self {
             vertices: Vec::new(),
@@ -1492,7 +1504,7 @@ fn curve_half_edge_direction(
         cubic_fragments,
         conic_fragments,
     );
-    if !vector_is_zero(&tangent, policy)? {
+    if !components_are_zero(&tangent, policy)? {
         return Some(tangent);
     }
     let half = &half_edges[half_edge];
@@ -1538,7 +1550,7 @@ fn curve_half_edge_direction(
             }
         }
     };
-    if vector_is_zero(&direction, policy)? {
+    if components_are_zero(&direction, policy)? {
         None
     } else {
         Some(direction)
@@ -1561,7 +1573,7 @@ pub(crate) fn stationary_endpoint_direction(
             next.x.clone() - from.x.clone(),
             next.y.clone() - from.y.clone(),
         );
-        if !vector_is_zero(&direction, policy)? {
+        if !components_are_zero(&direction, policy)? {
             return Some(direction);
         }
     }
@@ -1635,14 +1647,6 @@ fn curve_half_edge_tangent(
             }
         }
     }
-}
-
-/// Test both vector components, short-circuiting on a nonzero x component.
-pub(crate) fn vector_is_zero(vector: &Point2, policy: PredicatePolicy) -> Option<bool> {
-    Some(
-        compare_reals(&vector.x, &Real::zero(), policy).value()? == Ordering::Equal
-            && compare_reals(&vector.y, &Real::zero(), policy).value()? == Ordering::Equal,
-    )
 }
 
 /// At the destination take the cyclic predecessor of the arriving edge's twin. A
@@ -1966,10 +1970,11 @@ fn uncertain_loop_role(
     }
 }
 
-/// Try points halfway from the vertex average to edge witnesses, then the average
-/// itself. Require a certified interior classification and decline failed
-/// constructions. An inconclusive candidate can give way to another.
-/// A solver resource refusal ends the search immediately.
+/// Try points halfway from the vertex average to available edge witnesses,
+/// then the average itself. As a last resort test the supporting centers
+/// of surviving arcs. A center may lie outside a circular segment, so
+/// every candidate needs the same strict interior proof. Skip unavailable
+/// midpoints. A storage or solver budget refusal ends the search.
 #[allow(clippy::too_many_arguments)]
 fn native_face_representative(
     face: &CurveArrangementCellFace,
@@ -2005,8 +2010,8 @@ fn native_face_representative(
         }
         _ => Ok(false),
     };
-    for half_edge in area_cycle {
-        let midpoint = half_edge_midpoint(
+    for half_edge in area_cycle.clone() {
+        let Some(midpoint) = half_edge_midpoint(
             half_edge,
             vertices,
             edges,
@@ -2017,9 +2022,12 @@ fn native_face_representative(
             cubic_fragments,
             conic_fragments,
             policy,
-        )
-        .ok_or(Representative)?;
-        let candidate = midpoint_between(&vertex_average, &midpoint).ok_or(Representative)?;
+        ) else {
+            continue;
+        };
+        let Some(candidate) = midpoint_between(&vertex_average, &midpoint) else {
+            continue;
+        };
         if inside(&candidate)? {
             return Ok(candidate);
         }
@@ -2032,9 +2040,21 @@ fn native_face_representative(
     // conic. It is still accepted only after the same exact boundary-first ray
     // replay, keeping the representative step inside Yap's exact
     // construction/predicate split.
-    inside(&vertex_average)?
-        .then_some(vertex_average)
-        .ok_or(Representative)
+    if inside(&vertex_average)? {
+        return Ok(vertex_average);
+    }
+    // Near a half turn both the radial sum and the vertex average
+    // can be hard to separate from zero. The center needs neither.
+    for half_edge in area_cycle {
+        let edge = &edges[half_edges[half_edge].edge];
+        if edge.kind == CurveArrangementCellEdgeKind::ExplicitArc {
+            let center = arc_fragments[edge.fragments[0]].arc.center();
+            if inside(center)? {
+                return Ok(center.clone());
+            }
+        }
+    }
+    Err(Representative)
 }
 
 /// Average unique origin vertices exactly. Repeated visits carry no extra weight. An
@@ -2294,7 +2314,9 @@ enum RayCrossingResult {
     ),
 }
 
-/// Dispatch by native edge family and orient parameter ownership by the selected twin.
+/// Follow the chosen twin for lines. For curves use the first retained
+/// fragment in source order. Reversal exchanges the parameter endpoints
+/// and preserves which local branches lie below the ray.
 #[allow(clippy::too_many_arguments)]
 fn horizontal_ray_crossings(
     point: &Point2,
@@ -2537,6 +2559,66 @@ fn arc_ray_contribution(
     (sign != Ordering::Equal).then(|| parameter.crossings(sign, transverse))
 }
 
+/// A horizontal edge on the ray contributes no crossings. Its incident
+/// branches own the endpoint counts. Still check whether the query lies
+/// on the edge, including any excursion beyond the endpoint interval.
+fn horizontal_ray_result(misses: Option<bool>) -> RayCrossingResult {
+    match misses {
+        Some(true) => RayCrossingResult::Crossings(0),
+        Some(false) => RayCrossingResult::Boundary,
+        None => RayCrossingResult::Unknown(CurveArrangementLoopRoleBlocker::UndecidablePredicate),
+    }
+}
+
+/// First require all three ordinate residuals to vanish. Test whether
+/// the quadratic Bernstein polynomial X − xW misses zero. Its controls
+/// already include the weights, so the scalar range test takes unit
+/// weight even for a restricted conic. Admitted conics have W > 0.
+fn horizontal_quadratic_ray(residuals: [Point2; 3], policy: PredicatePolicy) -> RayCrossingResult {
+    let policy = policy.certified_only();
+    if residuals
+        .iter()
+        .any(|p| compare_reals(&p.y, &Real::zero(), policy).value() != Some(Ordering::Equal))
+    {
+        return horizontal_ray_result(None);
+    }
+    let zero = Real::zero();
+    horizontal_ray_result(conic_image_misses_segment(
+        &residuals.map(|p| p.x),
+        &Real::one(),
+        &zero,
+        &zero,
+        policy,
+    ))
+}
+
+/// Prove horizontal coincidence before testing the abscissa. Opposite
+/// endpoint sides force a boundary hit. If both lie strictly on one
+/// side, the control hull or all stationary values must prove the gap.
+fn horizontal_cubic_misses_point(
+    point: &Point2,
+    curve: &crate::CubicBezier,
+    policy: PredicatePolicy,
+) -> Option<bool> {
+    let policy = policy.certified_only();
+    if !cubic_same_support(curve, Axis::X, &point.y, policy)? {
+        return None;
+    }
+    let start = compare_reals(&curve.start().x, &point.x, policy).value()?;
+    if start == Ordering::Equal || compare_reals(&curve.end().x, &point.x, policy).value()? != start
+    {
+        return Some(false);
+    }
+    if [curve.control0(), curve.control1()]
+        .iter()
+        .all(|p| compare_reals(&p.x, &point.x, policy).value() == Some(start))
+    {
+        return Some(true);
+    }
+    let controls = cubic_hodograph_controls(curve, Axis::X);
+    cubic_turns_on_side(curve, Axis::X, &controls, &point.x, start, policy)
+}
+
 /// Solve the quadratic ordinate equation and replay each finite root against the
 /// directed fragment. An identity has no finite root list.
 fn quadratic_ray_crossing(
@@ -2553,8 +2635,11 @@ fn quadratic_ray_crossing(
     ) {
         Some(roots) => roots,
         None => {
-            return RayCrossingResult::Unknown(
-                CurveArrangementLoopRoleBlocker::UndecidablePredicate,
+            let q = &fragment.curve;
+            return horizontal_quadratic_ray(
+                [q.start(), q.control(), q.end()]
+                    .map(|p| Point2::new(&p.x - &point.x, &p.y - &point.y)),
+                policy,
             );
         }
     };
@@ -2604,9 +2689,11 @@ fn cubic_ray_crossing(
     ) {
         Some(roots) => roots,
         None => {
-            return RayCrossingResult::Unknown(
-                CurveArrangementLoopRoleBlocker::UndecidablePredicate,
-            );
+            return horizontal_ray_result(horizontal_cubic_misses_point(
+                point,
+                &fragment.curve,
+                policy,
+            ));
         }
     };
     ray_crossings_from_roots(
@@ -3041,8 +3128,14 @@ fn conic_ray_crossing(
     ) {
         Some(roots) => roots,
         None => {
-            return RayCrossingResult::Unknown(
-                CurveArrangementLoopRoleBlocker::UndecidablePredicate,
+            return horizontal_quadratic_ray(
+                [
+                    &fragment.start_control,
+                    &fragment.control,
+                    &fragment.end_control,
+                ]
+                .map(|h| Point2::new(&h.x - &point.x * &h.w, &h.y - &point.y * &h.w)),
+                policy,
             );
         }
     };
@@ -4151,5 +4244,83 @@ mod cubic_ray_tests {
             ),
             RayCrossingResult::Unknown(CurveArrangementLoopRoleBlocker::UndecidablePredicate)
         );
+    }
+
+    /// A horizontal return can hit the query beyond both endpoints
+    /// while missing points inside the control hull. The maxima of
+    /// 8t(1−t), 12t(1−t) and 27t²(1−t) are 2, 3 and 4.
+    #[test]
+    fn horizontal_turns_check_the_image_in_both_directions() {
+        use RayCrossingResult::{Boundary, Crossings, Unknown};
+        let p = |x: i32| Point2::new(x.into(), 1.into());
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for x in -1..=5 {
+                let expected = |max| {
+                    if (0..=max).contains(&x) {
+                        Boundary
+                    } else {
+                        Crossings(0)
+                    }
+                };
+                assert_eq!(
+                    horizontal_quadratic_ray(
+                        [0, 4, 0].map(|v| Point2::new((v - x).into(), 0.into())),
+                        policy
+                    ),
+                    expected(2)
+                );
+                for (a, b, max) in [(4, 4, 3), (0, 9, 4), (9, 0, 4)] {
+                    let c = whole_cubic(crate::CubicBezier::new(p(0), p(a), p(b), p(0)));
+                    assert_eq!(cubic_ray_crossing(&p(x), &c, policy), expected(max));
+                }
+                // At weight 2 the projected maximum is 6t(1−t)·2/(1+2t(1−t))
+                // at t=1/2. Zero weight removes the middle control entirely.
+                let h = |x: i32, w: i32| HomogeneousPoint2 {
+                    x: x.into(),
+                    y: w.into(),
+                    w: w.into(),
+                };
+                for w in [0, 2] {
+                    let f = RationalQuadraticCellFragment {
+                        source_curve: 0,
+                        start_point: p(0),
+                        end_point: p(0),
+                        start_control: h(0, 1),
+                        control: h(3 * w, w),
+                        end_control: h(0, 1),
+                    };
+                    assert_eq!(conic_ray_crossing(&p(x), &f, policy), expected(w));
+                }
+            }
+            let unknown = Unknown(CurveArrangementLoopRoleBlocker::UndecidablePredicate);
+            let residual = |x: i32| Point2::new(x.into(), 0.into());
+            assert_eq!(
+                horizontal_quadratic_ray(
+                    [
+                        residual(1),
+                        Point2::new(1.into(), hidden_positive()),
+                        residual(1)
+                    ],
+                    policy
+                ),
+                unknown
+            );
+            assert_eq!(
+                horizontal_quadratic_ray(
+                    [
+                        Point2::new(hidden_positive(), 0.into()),
+                        residual(1),
+                        residual(1)
+                    ],
+                    policy
+                ),
+                unknown
+            );
+            let c = whole_cubic(crate::CubicBezier::new(p(0), p(1), p(2), p(3)));
+            assert_eq!(
+                cubic_ray_crossing(&Point2::new(hidden_positive(), 1.into()), &c, policy),
+                unknown
+            );
+        }
     }
 }

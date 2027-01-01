@@ -244,3 +244,44 @@ fn a_tangent_chain_needs_every_original_join() {
         assert_eq!(report.first_non_g1_join(), Some(1));
     }
 }
+
+/// The component 2⁻³⁵⁰ + 2⁻²⁰⁴⁸ is positive even when the squared
+/// norm cannot separate from zero. Test each axis and both signs.
+#[test]
+fn a_component_can_certify_alignment_after_norm_refusal() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for sign in [-1, 1] {
+            let a = Real::from(sign) * (hidden_positive() + Real::from(2).powi_i64(-350).unwrap());
+            for (tangent, axis, other) in [
+                (Point2::new(a.clone(), 0.into()), point(1, 0), point(0, 1)),
+                (Point2::new(0.into(), a.clone()), point(0, 1), point(1, 0)),
+                (
+                    Point2::new(hidden_positive(), a.clone()),
+                    point(0, 1),
+                    point(1, 0),
+                ),
+            ] {
+                assert_eq!(
+                    classify_tangent_alignment(&tangent, &other, policy),
+                    TangentAlignment::NotParallel
+                );
+                let join =
+                    classify_tangent_join(&point(0, 0), &tangent, &point(0, 0), &other, policy);
+                assert_eq!(join.class, TangentJoinClass::Corner);
+                let expected = if tangent.x.definitely_zero() || tangent.y.definitely_zero() {
+                    if sign > 0 {
+                        TangentAlignment::SameDirection
+                    } else {
+                        TangentAlignment::OppositeDirection
+                    }
+                } else {
+                    TangentAlignment::Unknown
+                };
+                assert_eq!(
+                    classify_tangent_alignment(&tangent, &axis, policy),
+                    expected
+                );
+            }
+        }
+    }
+}

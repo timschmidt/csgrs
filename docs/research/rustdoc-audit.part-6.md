@@ -24175,3 +24175,96 @@ digest `8c1dbac5c4703f24ec5ae194f4a311403348b56a4e02e83e7750434069582caf`).
 - Whole-file SHA-256 `crates/hyperpath/tests/quadratic_dispatch.rs` `c083cc2d9dc45ad457442c5cfb10bc4161269f306b7360205e723ef4d45385a8`
 - Whole-file SHA-256 `crates/hyperpath/src/arc.rs` `2adac4728ff347477d98e1fe90dbea2364c6c7b32a40680d915685166f42e879`
 - Whole-file SHA-256 `crates/hyperpath/tests/line_arc_contact.rs` `6c77339ce3dab695cfca6fcc28c9fdb059beb5e91742996621c8313a1a9db93c`
+
+## Curve departures and loop witnesses (31 December 2026)
+
+Reviewed the Hyperpath curve cell graph and local departure series.
+Refreshed the tangent classifier, tangent certification tests and
+line/arc tests against their changes. Followed the contact, mixed
+schedule and topology callers. The full Bézier arrangement, mixed
+curve schedule and Bézier cell test files remain pending. Hyperpath
+owns the regularity, direction and parity claims. Hyperlimit supplies
+the certified comparisons and Hypersolve isolates the genuine cubic
+ray roots (P4, P6, P8–P11, P18–P19, P30, P35–P37).
+
+Four integration tests failed on `51fabf1b8`.
+
+- An unknown horizontal component hid a positive vertical one,
+  blocking the vertex order. Either certified nonzero component
+  excludes stationarity. Both must vanish to advance to the next
+  control difference. East, north and west now retain that order
+  under input and traversal reversal for quadratics, stationary
+  cubics and weight-two conics. A genuinely undecided direction
+  still blocks ordering.
+- The nonzero tangent component ±(2⁻³⁵⁰ + 2⁻²⁰⁴⁸) outlived the
+  available squared-norm proof. Keep the norm first and consult
+  components on refusal. Check both axes, both signs, an unresolved
+  companion component and the downstream join. A nonzero direction
+  still needs a cross product decision for parallelism and a dot
+  product decision for orientation.
+- The witness (4, 2) of an eight-unit square lies on a smaller
+  child's base and on the extension of a disjoint base. The ray
+  equation vanishes identically. After checking all ordinate
+  controls, test the complete abscissa image. For conics the
+  residual X − xW already includes the weights. For cubics with
+  endpoints on one side, check the hull or all stationary values.
+  A miss contributes zero. An on-edge witness still matters for
+  potential containers. The smaller child's area excludes it as
+  a parent. Checks cover all three families, both turn directions,
+  interior contacts at maxima 2, 3 and 4, zero middle weight and
+  undecided signs. See the [blocker migration](../MIGRATIONS.md#hyperpath-loop-role-blockers-2026-12-31).
+- A unit disk split at the [nearly antipodal rays](#arc-incidence-and-split-diagnostics-31-december-2026)
+  lost its depth proof beside a second disk twenty units away.
+  Neither the other bisector nor the vertex average sufficed.
+  Skip unavailable edge probes and finally try arc centers.
+  A center requires the same strict interior proof. Storage and
+  ray work refusals still stop the search. Both source orders
+  certify two material disks. The test verifies the witness
+  distance from each source center independently.
+
+Checked source ranges, duplicate image grouping, common tangents
+through graph degree nine, cusp order by inverse height, opposite
+endpoint ties, and incidence-only versus linked walk publication.
+Reviewed bridge cancellation, Green integrals, conic weight signs,
+one-sided endpoint ownership, even contacts, cubic root images,
+unknown area and partial container evidence. This covers the retained
+families under the complete subdivision precondition. It does not
+establish that every input supplies all intersections or that the
+finite probe set finds every interior.
+
+The four integration regressions recorded no approximate events.
+Ordinary tangent, split and arc dispatch rows matched the parent.
+An external caller checked 72 square arrangements with translated,
+reflected, reordered and reversed inputs under both policies.
+See [the measurements](feature-tradeoffs.md#curve-departures-and-loop-witnesses-31-december-2026).
+
+Passed 830 all-feature Hyperpath tests including doctests, 282 selected
+default tests and 335 each on Rust 1.95 and WASI. Passed formatting,
+all-target Hyperpath Clippy, private docs, README tests, basic and
+schedule examples and 196 benchmark smoke cases. Passed 181 Hypercircuit
+tests, affected Clippy and private docs, and 42 HyperDRC tests.
+Four arrangement fuzz drivers passed Clippy and replayed 256 fixed
+inputs each. Debug drivers lacked sanitizer hooks. No sanitizer or
+coverage-guided claim. Full workflows were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived observations. No new upstream run or finding.
+
+Nightly checks covered 1,394 private and 602 public Hyperpath pages,
+1,322 fields, 1,270 private and 1,095 public derived methods, 784
+expanded unit and integration tests, five atlas tests, the benchmark,
+schedule example and 22 fuzz binaries. The hidden unit build still has
+69 generated Eq methods without direct prose. Verified their supplementary
+notes separately. Of 107,026 parsed declarations, 105,017 had literal
+docs, 2,006 resolved to inner modules and three to included READMEs.
+All 1,303 block-local declarations and 115 integration digests passed.
+Whole-file records cover 112 of 120 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-departure-20261231` at
+`18238eaea5c2d368fe45d9f0c2c55e4b7358dcf3` retains
+`docs/evidence/2026-12-31-departure` (132 files, 663,314 bytes,
+digest `8ed8c1d59a25788388948b7194f12f353abc1e92c3045db23e872d7bfeabca33`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/curve_cell.rs` `745f0ca7701a8ee2d82d6c10a6f20447c6a918b6972eb70d9615139a36bae3bc`
+- Whole-file SHA-256 `crates/hyperpath/src/curve_cell/departure.rs` `d51ffc1b544f49428f7fe90d960629f21d80a2ae54fa9ad91d31678cdea8ccfd`
+- Whole-file SHA-256 `crates/hyperpath/src/tangent.rs` `95437ae3d29eb03f11dc59067979195661dac950c99794b0a9720387b6bfd47c`
+- Whole-file SHA-256 `crates/hyperpath/tests/tangent_certification.rs` `912a1a0afcd47456f1481df870e6cc51005bfe1ed041b06e5ef55a5b3a7f2e05`
+- Whole-file SHA-256 `crates/hyperpath/tests/line_arc_contact.rs` `e75cdfb86e93dd7e746e322a48ff221a14086e82a56a3189bb613de9f08a77f3`
