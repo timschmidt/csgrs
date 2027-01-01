@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Stop local image norms and subresultants at matrix construction and
+  determinant row boundaries after cancellation. Preserve the original
+  work receipt and discard partial coefficients.
 - Retain the entire specialized source factor when both rows of a
   rational map vanish at the selected base. Preserve repeated roots
   and input axis order, without authorizing any finite image.

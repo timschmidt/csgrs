@@ -33,7 +33,9 @@ pub enum AlgebraicFiberSubresultantError {
 /// fiber coordinate is inverted. One common nonzero scale clears base-field
 /// denominators across all returned coefficients, preserving the polynomial's
 /// roots and its specialized GCD meaning. All evidence is replayed strictly.
-/// A denied base refinement or cancellation returns
+/// Matrix construction and determinant expansion poll cancellation
+/// between rows. A row can include expensive field arithmetic. A denied
+/// base refinement or cancellation returns
 /// [`AlgebraicFiberSubresultantError::BudgetExhausted`] before exporting any
 /// coefficients. An ordinary undecided pivot can still use a division-free
 /// determinant. A refused table, including a pivot minor, returns
@@ -101,6 +103,7 @@ pub fn subresultant_in_algebraic_fiber(
         let mut reduce = |coefficients: &[BivariatePolynomial]| -> Result<_, LocalFieldError> {
             let mut reduced = reserved_row(coefficients.len())?;
             for coefficient in coefficients {
+                check_work()?;
                 let coefficient =
                     local_fiber_polynomial(coefficient, CurveResultantParameter::First, field)?;
                 reduced.push(local_polynomial_remainder(coefficient, &fiber, field)?);
@@ -128,16 +131,21 @@ pub fn subresultant_in_algebraic_fiber(
                 .checked_mul(columns)
                 .ok_or(LocalFieldError::StorageUnavailable)?;
             let mut matrix = reserved_row(size)?;
-            for _ in 0..size {
-                matrix.push(local_image_polynomial_zero()?);
+            for _ in 0..rows {
+                check_work()?;
+                for _ in 0..columns {
+                    matrix.push(local_polynomial_zero()?);
+                }
             }
             for row in 0..first_rows {
+                check_work()?;
                 for (power, coefficient) in first.iter().enumerate() {
                     matrix[row * columns + row + first_degree - power] =
                         copy_local_polynomial(coefficient)?;
                 }
             }
             for row in 0..second_rows {
+                check_work()?;
                 for (power, coefficient) in second.iter().enumerate() {
                     matrix[(first_rows + row) * columns + row + second_degree - power] =
                         copy_local_polynomial(coefficient)?;
@@ -146,7 +154,7 @@ pub fn subresultant_in_algebraic_fiber(
             let mut coefficients = reserved_row(order + 1)?;
             if order == 0 {
                 // The only minor is the entire square Sylvester matrix.
-                coefficients.push(local_polynomial_matrix_determinant(
+                coefficients.push(polynomial_matrix::determinant(
                     &matrix,
                     rows,
                     Some(&fiber),
@@ -157,17 +165,19 @@ pub fn subresultant_in_algebraic_fiber(
                 // column depends on the requested coefficient of z.
                 let mut minor = reserved_row(rows * rows)?;
                 for row in 0..rows {
+                    check_work()?;
                     for column in 0..rows - 1 {
                         minor.push(copy_local_polynomial(&matrix[row * columns + column])?);
                     }
                     minor.push(Vec::new());
                 }
                 for power in 0..=order {
+                    check_work()?;
                     for row in 0..rows {
                         minor[(row + 1) * rows - 1] =
                             copy_local_polynomial(&matrix[(row + 1) * columns - 1 - power])?;
                     }
-                    coefficients.push(local_polynomial_matrix_determinant(
+                    coefficients.push(polynomial_matrix::determinant(
                         &minor,
                         rows,
                         Some(&fiber),
@@ -193,6 +203,7 @@ pub fn subresultant_in_algebraic_fiber(
         // Clearing trims trailing zeros. Restore their positions before rebuilding each row.
         let mut coefficients = reserved_row(lengths.len())?;
         for length in lengths {
+            check_work()?;
             let mut row = reserved_row(length)?;
             for _ in 0..length {
                 row.push(match cleared.next() {
@@ -282,15 +293,14 @@ mod tests {
                     }
                 }
                 let actual =
-                    local_polynomial_matrix_determinant(&matrix, 3, Some(&fiber), &mut field)
-                        .unwrap();
+                    polynomial_matrix::determinant(&matrix, 3, Some(&fiber), &mut field).unwrap();
                 let expected = if (inversions(rows) + inversions(columns)) % 2 == 0 {
                     expected.clone()
                 } else {
-                    local_image_polynomial_negated(&expected).unwrap()
+                    polynomial_matrix::negated(&expected).unwrap()
                 };
                 let difference =
-                    local_image_polynomial_add(&actual, &expected, true, &mut field).unwrap();
+                    polynomial_matrix::combine(&actual, &expected, true, &mut field).unwrap();
                 assert!(local_polynomial_is_zero(&difference, &mut field).unwrap());
             }
         }
@@ -340,7 +350,7 @@ mod tests {
             one,
         ];
         let denied = with_budget(WorkBudget::ZERO, || {
-            let actual = local_polynomial_matrix_determinant(&entries, 3, Some(&fiber), &mut field);
+            let actual = polynomial_matrix::determinant(&entries, 3, Some(&fiber), &mut field);
             assert_eq!(
                 crate::work_budget::exhaustion().map(|e| e.kind()),
                 Some(WorkKind::RootRefinement)
@@ -348,8 +358,7 @@ mod tests {
             assert_eq!(actual.unwrap_err(), LocalFieldError::BudgetExhausted);
         });
         assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
-        let result =
-            local_polynomial_matrix_determinant(&entries, 3, Some(&fiber), &mut field).unwrap();
+        let result = polynomial_matrix::determinant(&entries, 3, Some(&fiber), &mut field).unwrap();
         assert_eq!(
             local_fiber_to_bivariate(result, CurveResultantParameter::First).unwrap(),
             Some(coefficient(&[&[1]]))
@@ -402,14 +411,14 @@ mod tests {
             &mut field,
         )
         .unwrap();
-        let mut diagonal = vec![local_image_polynomial_zero().unwrap(); 9];
+        let mut diagonal = vec![local_polynomial_zero().unwrap(); 9];
         for index in [0, 4, 8] {
             diagonal[index] = u.clone();
         }
         let actual =
-            local_polynomial_matrix_determinant(&diagonal, 3, Some(&fiber), &mut field).unwrap();
+            polynomial_matrix::determinant(&diagonal, 3, Some(&fiber), &mut field).unwrap();
         // det(u I)=u^3=u on both components, including the zero sheet.
-        let difference = local_image_polynomial_add(&actual, &u, true, &mut field).unwrap();
+        let difference = polynomial_matrix::combine(&actual, &u, true, &mut field).unwrap();
         assert!(local_polynomial_is_zero(&difference, &mut field).unwrap());
     }
 

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,951 Rust files match explicit versions and 1,804
+At this checkpoint 1,958 Rust files match explicit versions and 1,800
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66970,8 +66970,10 @@ The [zero fiber review](rustdoc-audit.part-6.md#zero-bivariate-fibers-1-january-
 covers bivariate quotient projection and selected incidence tests.
 The [image review](rustdoc-audit.part-6.md#undefined-rational-fiber-images-1-january-2027)
 covers polynomial and rational projections, quotient matrices and
-selected image tests. Review the remaining local field and determinant
-code alongside its algebraic fiber tests.
+selected image tests. The [determinant review](rustdoc-audit.part-6.md#local-determinant-cancellation-1-january-2027)
+covers matrix cancellation, modular exclusion and bracket signs.
+Review the remaining local field and root counting code alongside
+its algebraic fiber tests.
 Continue with the remaining sketch module, smoke tests, storage harness
 and certification driver.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)

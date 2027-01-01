@@ -661,7 +661,11 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   presentations. A valid root with no certified substitution can still
   give `Undecided`. Denominators must be nonzero at the selected root.
 - Selected-fiber and tensor-image operations preserve the defining field and
-  source relations through projection. Consult the performance record for the
+  source relations through projection. Local fiber image norms and
+  subresultants check for cancellation while building matrices and
+  expanding determinants. A single row can still require expensive
+  arithmetic. Retry in a fresh work scope after a cancellation.
+  Consult the performance record for the
   determinant, reduction and storage strategies and their measured domains.
   [Retained measurements](PERFORMANCE.md#retained-measurements)
 - Bézier, rational Bézier, B-spline span, and NURBS span substitution functions

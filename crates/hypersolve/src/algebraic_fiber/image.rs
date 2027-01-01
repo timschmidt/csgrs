@@ -116,11 +116,14 @@ pub struct AlgebraicFiberPolynomialImageProjectionConfig {
 /// axis is `u`.
 ///
 /// The explicit degree limits protect the bounded-memory fast path. A caller
-/// whose dimensions exceed them must retain or invoke a complete construction
-/// path rather than interpreting `DegreeLimitExceeded` as geometric evidence.
-/// A work budget charges one promotion before starting the local norm;
-/// refinements inside it share the enclosing refinement allowance. Exhaustion
-/// returns `BudgetExhausted` without a partial eliminant or retained relation.
+/// whose dimensions exceed them needs another construction path.
+/// `DegreeLimitExceeded` gives no geometric evidence. A work budget
+/// charges one promotion before starting the local norm. Refinements
+/// share the enclosing allowance. The matrix builder polls cancellation
+/// between columns and reduction steps. The determinant also polls
+/// between rows. These checks cannot interrupt an individual scalar
+/// operation. Exhaustion returns `BudgetExhausted` without a partial
+/// eliminant or retained relation.
 /// A refused local matrix, determinant table or export row gives
 /// [`AlgebraicFiberPolynomialImageProjectionStatus::StorageUnavailable`].
 /// A refused global norm can leave the complete local relation available.
@@ -537,7 +540,7 @@ enum LocalImageCoefficients {
     /// A rational map has already specialized its numerator and denominator at the retained base.
     Field(
         /// Each source power contributes a polynomial in the image coordinate over that base.
-        Vec<LocalImagePolynomial>,
+        Vec<LocalPolynomial>,
     ),
 }
 
@@ -553,7 +556,7 @@ impl LocalImageCoefficients {
 
     /// Lift scalar coefficients as constant field elements or move the already specialized rows.
     /// Reserve the lifted tables only after the image degree passes admission.
-    fn into_field(self) -> Result<Vec<LocalImagePolynomial>, TryReserveError> {
+    fn into_field(self) -> Result<Vec<LocalPolynomial>, TryReserveError> {
         let rows = match self {
             Self::Field(rows) => return Ok(rows),
             Self::Scalars(rows) => rows,
@@ -635,7 +638,7 @@ fn local_image_coefficients(
 /// Take the determinant of multiplication by the image relation modulo the source fiber, then remove common coefficient content.
 fn primitive_local_polynomial_image_norm(
     fiber: &[LocalFieldElement],
-    image_coefficients: &[LocalImagePolynomial],
+    image_coefficients: &[LocalPolynomial],
     field: &mut LocalAlgebraicField,
 ) -> Result<Option<Vec<Vec<Real>>>, LocalFieldError> {
     let fiber_degree = fiber
@@ -643,7 +646,7 @@ fn primitive_local_polynomial_image_norm(
         .checked_sub(1)
         .ok_or(LocalFieldError::Undecided)?;
     let matrix = local_polynomial_quotient_multiplication_matrix(fiber, image_coefficients, field)?;
-    let local_image = local_polynomial_matrix_determinant(&matrix, fiber_degree, None, field)?;
+    let local_image = polynomial_matrix::determinant(&matrix, fiber_degree, None, field)?;
     primitive_local_image_coefficients(local_image, field)
 }
 
@@ -657,7 +660,7 @@ fn primitive_local_polynomial_image_norm(
 /// root lying on a genuinely positive-dimensional image.
 fn saturate_identically_zero_image_fiber_factor(
     fiber: &[LocalFieldElement],
-    image_coefficients: &[LocalImagePolynomial],
+    image_coefficients: &[LocalPolynomial],
     retained_parameter: CurveResultantParameter,
     field: &mut LocalAlgebraicField,
 ) -> Result<Option<(Vec<LocalFieldElement>, BivariatePolynomial)>, LocalFieldError> {
@@ -681,9 +684,7 @@ fn saturate_identically_zero_image_fiber_factor(
     // residual with that same content so every primary multiplicity is
     // removed even when the image contains the factor only once.
     let mut coefficients = coefficients.into_iter();
-    let mut common_image_factor = coefficients
-        .next()
-        .map_or_else(local_image_polynomial_zero, Ok)?;
+    let mut common_image_factor = coefficients.next().map_or_else(local_polynomial_zero, Ok)?;
     for coefficient in coefficients {
         common_image_factor =
             local_polynomial_greatest_common_divisor(common_image_factor, coefficient, field)?;
@@ -782,9 +783,9 @@ fn trim_strict_exact_zero_storage(coefficients: &mut Vec<Real>) {
 /// square table or product row aborts the construction.
 fn local_polynomial_quotient_multiplication_matrix(
     source: &[LocalFieldElement],
-    relation: &[LocalImagePolynomial],
+    relation: &[LocalPolynomial],
     field: &mut LocalAlgebraicField,
-) -> Result<Vec<LocalImagePolynomial>, LocalFieldError> {
+) -> Result<Vec<LocalPolynomial>, LocalFieldError> {
     let degree = source
         .len()
         .checked_sub(1)
@@ -803,26 +804,29 @@ fn local_polynomial_quotient_multiplication_matrix(
     let mut matrix = reserved_row(matrix_len)?;
     // Every column writes exactly one entry per row. The private
     // placeholders never enter arithmetic or escape on error.
+    check_work()?;
     matrix.resize_with(matrix_len, Vec::new);
     for column in 0..degree {
+        check_work()?;
         let mut product = reserved_row(product_len)?;
         for _ in 0..product_len {
-            product.push(local_image_polynomial_zero()?);
+            product.push(local_polynomial_zero()?);
         }
         for (power, coefficient) in relation.iter().enumerate() {
             product[column + power] = copy_local_polynomial(coefficient)?;
         }
         for power in (degree..product_len).rev() {
+            check_work()?;
             let eliminand = std::mem::take(&mut product[power]);
             let shift = power - degree;
             for coefficient in &mut product[..shift] {
-                *coefficient = local_image_polynomial_scale(coefficient, leading, field)?;
+                *coefficient = polynomial_matrix::scale(coefficient, leading, field)?;
             }
             for (source_power, source_coefficient) in source[..degree].iter().enumerate() {
                 let index = shift + source_power;
-                let retained = local_image_polynomial_scale(&product[index], leading, field)?;
-                let removed = local_image_polynomial_scale(&eliminand, source_coefficient, field)?;
-                product[index] = local_image_polynomial_add(&retained, &removed, true, field)?;
+                let retained = polynomial_matrix::scale(&product[index], leading, field)?;
+                let removed = polynomial_matrix::scale(&eliminand, source_coefficient, field)?;
+                product[index] = polynomial_matrix::combine(&retained, &removed, true, field)?;
             }
         }
         for row in 0..degree {
@@ -836,7 +840,7 @@ fn local_polynomial_quotient_multiplication_matrix(
 /// content by exact division. A vanishing image has no primitive relation.
 /// Refusing a GCD or division row stops before publishing any coefficients.
 fn primitive_local_image_coefficients(
-    mut image: LocalImagePolynomial,
+    mut image: LocalPolynomial,
     field: &mut LocalAlgebraicField,
 ) -> Result<Option<Vec<Vec<Real>>>, LocalFieldError> {
     trim_local_polynomial(&mut image, field)?;

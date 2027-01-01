@@ -13,6 +13,7 @@ use std::{borrow::Cow, cmp::Ordering, collections::TryReserveError};
 
 mod field;
 mod image;
+mod polynomial_matrix;
 mod projection;
 mod refinement;
 mod subresultant;
@@ -91,6 +92,7 @@ use crate::root_isolation::{
     divide_for_proof, gcd_for_proof, polynomial_vanishes_at_owned_root,
     refine_isolated_univariate_polynomial_interval,
 };
+use crate::work_budget::check_work;
 
 /// Speculative interval rounds before consulting the exact sign fallback for general coefficients.
 const LOCAL_FIELD_INTERVAL_SIGN_REFINEMENT_ROUNDS: usize = 8;
@@ -1823,8 +1825,9 @@ fn algebraic_fiber_rational_reduction_error_report(
     algebraic_fiber_rational_reduction_report(status, None, certainty)
 }
 
-/// Ascending powers of an image coordinate with coefficients in the selected base field.
-type LocalImagePolynomial = Vec<LocalFieldElement>;
+/// Ascending powers of the source or image coordinate over the selected
+/// base field. The consuming operation supplies the variable and modulus.
+type LocalPolynomial = Vec<LocalFieldElement>;
 
 /// Recognize zero without a field query when every scalar in the numerator is structurally zero.
 fn local_field_element_is_structurally_zero(coefficient: &LocalFieldElement) -> bool {
@@ -1834,18 +1837,11 @@ fn local_field_element_is_structurally_zero(coefficient: &LocalFieldElement) -> 
         .all(|value| value.zero_status() == ZeroKnowledge::Zero)
 }
 
-/// Test whether every coefficient has an immediately zero numerator, including the empty polynomial.
-fn local_image_polynomial_is_structurally_zero(polynomial: &[LocalFieldElement]) -> bool {
-    polynomial
-        .iter()
-        .all(local_field_element_is_structurally_zero)
-}
-
 /// Copy a coefficient sequence without dropping explicit denominators.
 /// Reserve both the sequence and its nested polynomial rows fallibly.
 fn copy_local_polynomial(
     polynomial: &[LocalFieldElement],
-) -> Result<LocalImagePolynomial, TryReserveError> {
+) -> Result<LocalPolynomial, TryReserveError> {
     let mut row = reserved_row(polynomial.len())?;
     for coefficient in polynomial {
         row.push(coefficient.copy_coefficients()?);
@@ -1853,403 +1849,9 @@ fn copy_local_polynomial(
     Ok(row)
 }
 
-/// Construct the one-coefficient zero in the image variable.
-fn local_image_polynomial_zero() -> Result<LocalImagePolynomial, TryReserveError> {
+/// Construct the constant zero polynomial with implicit unit denominator.
+fn local_polynomial_zero() -> Result<LocalPolynomial, TryReserveError> {
     array_row([LocalFieldElement::constant(Real::zero())?])
-}
-
-/// Construct the multiplicative identity as a constant of the current field.
-fn local_image_polynomial_one(
-    field: &LocalAlgebraicField,
-) -> Result<LocalImagePolynomial, LocalFieldError> {
-    Ok(array_row([LocalFieldElement::from_polynomial(
-        array_row([Real::one()])?,
-        field,
-    )?])?)
-}
-
-/// Combine corresponding image powers over the selected field, using structural zeros before aligning or subtracting coefficients.
-fn local_image_polynomial_add(
-    first: &[LocalFieldElement],
-    second: &[LocalFieldElement],
-    subtract: bool,
-    field: &mut LocalAlgebraicField,
-) -> Result<LocalImagePolynomial, LocalFieldError> {
-    if local_image_polynomial_is_structurally_zero(second) {
-        return Ok(copy_local_polynomial(first)?);
-    }
-    if local_image_polynomial_is_structurally_zero(first) {
-        return Ok(if subtract {
-            local_image_polynomial_negated(second)?
-        } else {
-            copy_local_polynomial(second)?
-        });
-    }
-    let mut result = reserved_row(first.len().max(second.len()))?;
-    for power in 0..first.len().max(second.len()) {
-        // At most one side needs padding. Borrow every stored coefficient,
-        // including its selected-field denominator.
-        let padding;
-        let (left, right) = match (first.get(power), second.get(power)) {
-            (Some(left), Some(right)) => (left, right),
-            (Some(left), None) => {
-                padding = LocalFieldElement::constant(Real::zero())?;
-                (left, &padding)
-            }
-            (None, Some(right)) => {
-                padding = LocalFieldElement::constant(Real::zero())?;
-                (&padding, right)
-            }
-            (None, None) => unreachable!("power is below the larger coefficient count"),
-        };
-        result.push(if subtract {
-            left.subtract(right, field)?
-        } else {
-            left.add(right, field)?
-        });
-    }
-    trim_local_polynomial(&mut result, field)?;
-    Ok(result)
-}
-
-/// Convolve image coefficients and skip structurally zero terms. The product length must fit in a machine index.
-fn local_image_polynomial_multiply(
-    first: &[LocalFieldElement],
-    second: &[LocalFieldElement],
-    field: &mut LocalAlgebraicField,
-) -> Result<LocalImagePolynomial, LocalFieldError> {
-    if local_image_polynomial_is_structurally_zero(first)
-        || local_image_polynomial_is_structurally_zero(second)
-    {
-        return Ok(local_image_polynomial_zero()?);
-    }
-    let length = first
-        .len()
-        .checked_add(second.len())
-        .and_then(|length| length.checked_sub(1))
-        .ok_or(LocalFieldError::StorageUnavailable)?;
-    let mut result: Vec<Option<LocalFieldElement>> = reserved_row(length)?;
-    result.resize_with(length, || None);
-    for (first_power, first_coefficient) in first.iter().enumerate() {
-        if local_field_element_is_structurally_zero(first_coefficient) {
-            continue;
-        }
-        for (second_power, second_coefficient) in second.iter().enumerate() {
-            if local_field_element_is_structurally_zero(second_coefficient) {
-                continue;
-            }
-            let product = first_coefficient.multiply(second_coefficient, field)?;
-            let target = &mut result[first_power + second_power];
-            match target {
-                Some(retained) => *retained = retained.add(&product, field)?,
-                None => *target = Some(product),
-            }
-        }
-    }
-    let mut product = reserved_row(length)?;
-    for coefficient in result {
-        product.push(match coefficient {
-            Some(value) => value,
-            None => LocalFieldElement::constant(Real::zero())?,
-        });
-    }
-    trim_local_polynomial(&mut product, field)?;
-    Ok(product)
-}
-
-/// Multiply each image coefficient by the same field element and trim the resulting degree on the selected sheet.
-fn local_image_polynomial_scale(
-    polynomial: &[LocalFieldElement],
-    scale: &LocalFieldElement,
-    field: &mut LocalAlgebraicField,
-) -> Result<LocalImagePolynomial, LocalFieldError> {
-    if local_image_polynomial_is_structurally_zero(polynomial)
-        || local_field_element_is_structurally_zero(scale)
-    {
-        return Ok(local_image_polynomial_zero()?);
-    }
-    let mut result = reserved_row(polynomial.len())?;
-    for coefficient in polynomial {
-        result.push(coefficient.multiply(scale, field)?);
-    }
-    trim_local_polynomial(&mut result, field)?;
-    Ok(result)
-}
-
-/// Clone the coefficient sequence with every numerator negated, retaining its denominators.
-fn local_image_polynomial_negated(
-    polynomial: &[LocalFieldElement],
-) -> Result<LocalImagePolynomial, TryReserveError> {
-    let mut row = copy_local_polynomial(polynomial)?;
-    for coefficient in &mut row {
-        coefficient.negate();
-    }
-    Ok(row)
-}
-
-/// Multiply in the image variable and take the remainder when an additional source modulus is supplied.
-fn local_image_polynomial_multiply_reduced(
-    first: &[LocalFieldElement],
-    second: &[LocalFieldElement],
-    modulus: Option<&[LocalFieldElement]>,
-    field: &mut LocalAlgebraicField,
-) -> Result<LocalImagePolynomial, LocalFieldError> {
-    let product = local_image_polynomial_multiply(first, second, field)?;
-    match modulus {
-        Some(modulus) => local_polynomial_remainder(product, modulus, field),
-        None => Ok(product),
-    }
-}
-
-/// Eliminates a manifest rational unit before expanding a determinant.
-///
-/// Schur reduction needs only this scalar's inverse, even when the source
-/// quotient has zero divisors. Moving row r and column c to the front changes
-/// the determinant by (-1)^(r+c). Every product keeps the same source modulus.
-fn local_polynomial_matrix_scalar_unit_elimination(
-    entries: &[LocalImagePolynomial],
-    dimension: usize,
-    modulus: Option<&[LocalFieldElement]>,
-    field: &mut LocalAlgebraicField,
-) -> Result<Option<LocalImagePolynomial>, LocalFieldError> {
-    let Some((index, pivot)) = entries.iter().enumerate().find_map(|(index, entry)| {
-        let [value] = entry.as_slice() else {
-            return None;
-        };
-        let [constant] = value.numerator.as_slice() else {
-            return None;
-        };
-        (value.denominator.is_none()
-            && constant.exact_rational_ref().is_some()
-            && !constant.definitely_zero())
-        .then_some((index, constant))
-    }) else {
-        return Ok(None);
-    };
-    let pivot_row = index / dimension;
-    let pivot_column = index % dimension;
-    let inverse = LocalFieldElement::from_polynomial(
-        array_row([(Real::one() / pivot).map_err(|_| LocalFieldError::Undecided)?])?,
-        field,
-    )?;
-    // The caller already checked the enclosing square layout.
-    let mut minor = reserved_row((dimension - 1) * (dimension - 1))?;
-    for row in 0..dimension {
-        if row == pivot_row {
-            continue;
-        }
-        let multiplier = local_image_polynomial_scale(
-            &entries[row * dimension + pivot_column],
-            &inverse,
-            field,
-        )?;
-        for column in 0..dimension {
-            if column == pivot_column {
-                continue;
-            }
-            let removed = local_image_polynomial_multiply_reduced(
-                &multiplier,
-                &entries[pivot_row * dimension + column],
-                modulus,
-                field,
-            )?;
-            minor.push(local_image_polynomial_add(
-                &entries[row * dimension + column],
-                &removed,
-                true,
-                field,
-            )?);
-        }
-    }
-    let determinant = local_polynomial_matrix_determinant(&minor, dimension - 1, modulus, field)?;
-    let scale = if (pivot_row + pivot_column).is_multiple_of(2) {
-        pivot.clone()
-    } else {
-        -pivot
-    };
-    Ok(Some(local_image_polynomial_scale(
-        &determinant,
-        &LocalFieldElement::from_polynomial(array_row([scale])?, field)?,
-        field,
-    )?))
-}
-
-/// Determinant over a commutative polynomial or source quotient ring.
-/// Manifest rational units reduce source-quotient matrices first. Otherwise,
-/// division-free Berkowitz arithmetic needs no inverse in the quotient ring.
-/// A failed pivot proof can use that fallback while the work scope remains
-/// live. A refused pivot table, denied refinement or cancellation
-/// stops the determinant before another algorithm can run.
-fn local_polynomial_matrix_determinant(
-    entries: &[LocalImagePolynomial],
-    dimension: usize,
-    modulus: Option<&[LocalFieldElement]>,
-    field: &mut LocalAlgebraicField,
-) -> Result<LocalImagePolynomial, LocalFieldError> {
-    if crate::work_budget::exhaustion().is_some() {
-        return Err(LocalFieldError::BudgetExhausted);
-    }
-    if entries.len()
-        != dimension
-            .checked_mul(dimension)
-            .ok_or(LocalFieldError::Undecided)?
-    {
-        return Err(LocalFieldError::Undecided);
-    }
-    if dimension > 2 && modulus.is_some() {
-        let pivot =
-            local_polynomial_matrix_scalar_unit_elimination(entries, dimension, modulus, field);
-        if crate::work_budget::exhaustion().is_some() {
-            return Err(LocalFieldError::BudgetExhausted);
-        }
-        match pivot {
-            Ok(Some(determinant)) => return Ok(determinant),
-            Err(
-                error @ (LocalFieldError::BudgetExhausted | LocalFieldError::StorageUnavailable),
-            ) => return Err(error),
-            Ok(None) | Err(_) => {}
-        }
-    }
-    let mut determinant = match dimension {
-        0 => local_image_polynomial_one(field)?,
-        1 => copy_local_polynomial(&entries[0])?,
-        2 => {
-            let diagonal =
-                local_image_polynomial_multiply_reduced(&entries[0], &entries[3], modulus, field)?;
-            let off_diagonal =
-                local_image_polynomial_multiply_reduced(&entries[1], &entries[2], modulus, field)?;
-            local_image_polynomial_add(&diagonal, &off_diagonal, true, field)?
-        }
-        _ => {
-            let mut characteristic =
-                local_polynomial_matrix_characteristic(entries, dimension, modulus, field)?;
-            let mut determinant = characteristic.pop().ok_or(LocalFieldError::Undecided)?;
-            if dimension % 2 == 1 {
-                for coefficient in &mut determinant {
-                    coefficient.negate();
-                }
-            }
-            determinant
-        }
-    };
-    trim_local_polynomial(&mut determinant, field)?;
-    Ok(determinant)
-}
-
-/// Build the characteristic coefficients in descending degree by the division-free Berkowitz recurrence on a principal minor.
-fn local_polynomial_matrix_characteristic(
-    entries: &[LocalImagePolynomial],
-    dimension: usize,
-    modulus: Option<&[LocalFieldElement]>,
-    field: &mut LocalAlgebraicField,
-) -> Result<Vec<LocalImagePolynomial>, LocalFieldError> {
-    if entries.len()
-        != dimension
-            .checked_mul(dimension)
-            .ok_or(LocalFieldError::Undecided)?
-    {
-        return Err(LocalFieldError::Undecided);
-    }
-    if dimension == 0 {
-        return Ok(array_row([local_image_polynomial_one(field)?])?);
-    }
-    if dimension == 1 {
-        return Ok(array_row([
-            local_image_polynomial_one(field)?,
-            local_image_polynomial_negated(&entries[0])?,
-        ])?);
-    }
-
-    let minor_dimension = dimension - 1;
-    let mut minor = reserved_row(minor_dimension * minor_dimension)?;
-    for row in 1..dimension {
-        for column in 1..dimension {
-            minor.push(copy_local_polynomial(&entries[row * dimension + column])?);
-        }
-    }
-    let minor_characteristic =
-        local_polynomial_matrix_characteristic(&minor, minor_dimension, modulus, field)?;
-
-    let mut first_column = reserved_row(dimension + 1)?;
-    first_column.push(local_image_polynomial_one(field)?);
-    first_column.push(local_image_polynomial_negated(&entries[0])?);
-    let row = &entries[1..dimension];
-    let mut vector = reserved_row(minor_dimension)?;
-    for source_row in 1..dimension {
-        vector.push(copy_local_polynomial(&entries[source_row * dimension])?);
-    }
-    for power in 0..minor_dimension {
-        let mut product: Option<LocalImagePolynomial> = None;
-        for (left, right) in row.iter().zip(&vector) {
-            if local_image_polynomial_is_structurally_zero(left)
-                || local_image_polynomial_is_structurally_zero(right)
-            {
-                continue;
-            }
-            let term = local_image_polynomial_multiply_reduced(left, right, modulus, field)?;
-            product = Some(match product {
-                Some(product) => local_image_polynomial_add(&product, &term, false, field)?,
-                None => term,
-            });
-        }
-        let mut product = product.map_or_else(local_image_polynomial_zero, Ok)?;
-        for coefficient in &mut product {
-            coefficient.negate();
-        }
-        first_column.push(product);
-        if power + 1 == minor_dimension {
-            break;
-        }
-        let mut next = reserved_row(minor_dimension)?;
-        for matrix_row in 0..minor_dimension {
-            let mut value: Option<LocalImagePolynomial> = None;
-            for matrix_column in 0..minor_dimension {
-                if local_image_polynomial_is_structurally_zero(
-                    &minor[matrix_row * minor_dimension + matrix_column],
-                ) || local_image_polynomial_is_structurally_zero(&vector[matrix_column])
-                {
-                    continue;
-                }
-                let term = local_image_polynomial_multiply_reduced(
-                    &minor[matrix_row * minor_dimension + matrix_column],
-                    &vector[matrix_column],
-                    modulus,
-                    field,
-                )?;
-                value = Some(match value {
-                    Some(value) => local_image_polynomial_add(&value, &term, false, field)?,
-                    None => term,
-                });
-            }
-            next.push(value.map_or_else(local_image_polynomial_zero, Ok)?);
-        }
-        vector = next;
-    }
-
-    let mut characteristic = reserved_row(dimension + 1)?;
-    for output_power in 0..=dimension {
-        let mut coefficient: Option<LocalImagePolynomial> = None;
-        for source_power in 0..minor_characteristic.len().min(output_power + 1) {
-            let factor = &first_column[output_power - source_power];
-            if local_image_polynomial_is_structurally_zero(factor)
-                || local_image_polynomial_is_structurally_zero(&minor_characteristic[source_power])
-            {
-                continue;
-            }
-            let term = local_image_polynomial_multiply_reduced(
-                factor,
-                &minor_characteristic[source_power],
-                modulus,
-                field,
-            )?;
-            coefficient = Some(match coefficient {
-                Some(coefficient) => local_image_polynomial_add(&coefficient, &term, false, field)?,
-                None => term,
-            });
-        }
-        characteristic.push(coefficient.map_or_else(local_image_polynomial_zero, Ok)?);
-    }
-    Ok(characteristic)
 }
 
 /// Return denominator-free numerators in the requested axis order. An explicit field denominator prevents direct polynomial export.
@@ -2493,6 +2095,14 @@ enum LocalFieldError {
     BudgetExhausted,
     /// A coefficient row, proof table or inverse or transport cache entry could not be reserved.
     StorageUnavailable,
+}
+
+impl From<crate::work_budget::BudgetExceeded> for LocalFieldError {
+    /// Leave the precise denial in the enclosing work receipt. Any
+    /// denial stops local arithmetic before another proof can start.
+    fn from(_: crate::work_budget::BudgetExceeded) -> Self {
+        Self::BudgetExhausted
+    }
 }
 
 impl From<TryReserveError> for LocalFieldError {
@@ -3054,7 +2664,7 @@ fn derivative_local_polynomial(
     field: &LocalAlgebraicField,
 ) -> Result<Vec<LocalFieldElement>, LocalFieldError> {
     if polynomial.len() <= 1 {
-        return local_image_polynomial_zero().map_err(Into::into);
+        return local_polynomial_zero().map_err(Into::into);
     }
     let mut derivative = reserved_row(polynomial.len() - 1)?;
     for (power, coefficient) in polynomial.iter().enumerate().skip(1) {

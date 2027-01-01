@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Local determinant cancellation (1 January 2027)
+
+Keep the [matrix cancellation checks](rustdoc-audit.part-6.md#local-determinant-cancellation-1-january-2027).
+The previous solver withheld cancelled results but could fill a minor
+and expand its determinant after cancellation. The new checks stop
+before filling the watched tables. They leave the order of the field
+operations unchanged on completed inputs.
+
+| Calculation over √2 | Median ns before → after | Requested bytes both | Peak live bytes both |
+| --- | ---: | ---: | ---: |
+| Retained identity on u⁵=x | 63,354 → 62,573 | 49,632 | 13,632 |
+| Resultant | 17,972 → 17,954 | 15,352 | 8,888 |
+| Order-one subresultant | 31,805 → 31,649 | 28,312 | 12,744 |
+| Retained identity with token | 63,945 → 64,763 | 49,632 | 13,632 |
+| Resultant with token | 18,007 → 18,412 | 15,248 | 8,784 |
+| Order-one subresultant with token | 31,970 → 32,544 | 28,312 | 12,744 |
+
+Six alternating release samples per revision included output and drop
+on one logical CPU with other builds running. The token remained live
+throughout the completed workloads. Medians with a token rose by
+1.3–2.2%. The order-one ranges with a token were disjoint. The other
+five ranges overlapped. The development probe grew from 7,768,664 to
+7,777,224 bytes. All allocation epochs ended with zero live byte delta.
+These local costs exclude Hypercurve and shipped binaries. Recheck
+polling cost and the memory held by recursive minors at phase close.
+
 ### Undefined rational fiber images (1 January 2027)
 
 Keep the [whole source factor](rustdoc-audit.part-6.md#undefined-rational-fiber-images-1-january-2027)

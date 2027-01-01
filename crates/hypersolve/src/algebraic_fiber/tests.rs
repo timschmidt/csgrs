@@ -682,8 +682,7 @@ fn sturm_rows_preserve_variations_and_repeated_roots() {
                 selected_factor,
                 vec![element(vec![real(-3)]), one],
             ] {
-                polynomial =
-                    local_image_polynomial_multiply(&polynomial, &factor, &mut field).unwrap();
+                polynomial = polynomial_matrix::multiply(&polynomial, &factor, &mut field).unwrap();
             }
             let sequence = local_sturm_sequence(polynomial, &mut field).unwrap();
             for (lower, upper, expected) in [
@@ -854,7 +853,7 @@ fn local_exact_division_preserves_skipped_degrees_and_reduced_coefficients() {
         half_root,
     ];
     let dividend =
-        local_image_polynomial_multiply(&divisor, &expected, &mut field).expect("exact product");
+        polynomial_matrix::multiply(&divisor, &expected, &mut field).expect("exact product");
     let quotient = local_polynomial_divide_exact(dividend, &divisor, &mut field)
         .expect("the generated product divides exactly");
 
@@ -871,74 +870,6 @@ fn local_exact_division_preserves_skipped_degrees_and_reduced_coefficients() {
                 .expect("decidable local identity")
         );
     }
-    assert_eq!(field.certainty, Certainty::Exact);
-}
-
-/// Check the signed two-by-two determinant against −2 and reject the matrix with one missing
-/// entry.
-#[test]
-fn local_two_by_two_determinant_checks_sign_and_matrix_length() {
-    let policy = PredicatePolicy::STRICT;
-    let alpha = represented_root(
-        vec![real(-2), Real::zero(), Real::one()],
-        Real::one(),
-        real(2),
-        policy,
-    );
-    let mut field = LocalAlgebraicField::new(&alpha, policy).expect("valid local field");
-    let constant = |value| {
-        vec![
-            LocalFieldElement::from_polynomial(vec![real(value)], &field)
-                .expect("constant local coefficient"),
-        ]
-    };
-    let entries = vec![constant(1), constant(2), constant(3), constant(4)];
-    let determinant = local_polynomial_matrix_determinant(&entries, 2, None, &mut field)
-        .expect("valid two-by-two determinant");
-
-    assert_eq!(determinant.len(), 1);
-    assert_eq!(determinant[0].numerator, vec![real(-2)]);
-    assert!(determinant[0].denominator.is_none());
-    assert_eq!(field.certainty, Certainty::Exact);
-    assert!(matches!(
-        local_polynomial_matrix_determinant(&entries[..3], 2, None, &mut field),
-        Err(LocalFieldError::Undecided)
-    ));
-}
-
-/// Square 1 + u² and verify all five coefficients, including structural zeros at the two odd
-/// powers.
-#[test]
-fn local_image_convolution_preserves_sparse_zero_slots() {
-    let policy = PredicatePolicy::STRICT;
-    let alpha = represented_root(
-        vec![real(-2), Real::zero(), Real::one()],
-        Real::one(),
-        real(2),
-        policy,
-    );
-    let mut field = LocalAlgebraicField::new(&alpha, policy).expect("valid local field");
-    let one =
-        LocalFieldElement::from_polynomial(vec![Real::one()], &field).expect("unit coefficient");
-    let sparse = vec![
-        one.clone(),
-        LocalFieldElement::constant(Real::zero()).unwrap(),
-        one,
-    ];
-    let product = local_image_polynomial_multiply(&sparse, &sparse, &mut field)
-        .expect("sparse local convolution");
-
-    assert_eq!(product.len(), 5);
-    assert_eq!(product[0].numerator, vec![Real::one()]);
-    assert!(local_field_element_is_structurally_zero(&product[1]));
-    assert_eq!(product[2].numerator, vec![real(2)]);
-    assert!(local_field_element_is_structurally_zero(&product[3]));
-    assert_eq!(product[4].numerator, vec![Real::one()]);
-    assert!(
-        product
-            .iter()
-            .all(|coefficient| coefficient.denominator.is_none())
-    );
     assert_eq!(field.certainty, Certainty::Exact);
 }
 

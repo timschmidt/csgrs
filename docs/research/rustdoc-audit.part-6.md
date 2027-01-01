@@ -29709,3 +29709,90 @@ digest `f20181320fe3c8289f2387fd77218bbef48c32031619f4494f1f77c31a55cf5e`).
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/projection.rs` `da7eb659d6c81bb6e19da99966b3b6e61516e84fad3addabc9470c8aaff41ce3`
 - Whole-file SHA-256 `crates/hypersolve/src/quotient_ring.rs` `82f9797e9e2926b801cc3b2c6c3839673c6698ef8621d56654746bee7a0f6eb0`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/selected_fiber/image_tests.rs` `401033f77e81cac5b25f54b516e50d8f07a159c8cdc39a8d585660e9fffff625`
+
+## Local determinant cancellation (1 January 2027)
+
+Reviewed the [polynomial matrix routines](../../crates/hypersolve/src/algebraic_fiber/polynomial_matrix.rs),
+their [unit tests](../../crates/hypersolve/src/algebraic_fiber/polynomial_matrix/tests.rs),
+[image norms](../../crates/hypersolve/src/algebraic_fiber/image.rs),
+[subresultants](../../crates/hypersolve/src/algebraic_fiber/subresultant.rs)
+and [allocation tests](../../crates/hypersolve/tests/tensor_sign_storage/determinant.rs).
+P5, P6, P20 and P35–P37 apply to matrix growth, typed interruption,
+exact retry and [completed-work measurements](feature-tradeoffs.md#local-determinant-cancellation-1-january-2027).
+The remaining parent modules and storage harness still have partial reviews.
+
+On `b504dc548` a cancelled projection withheld the result but kept
+allocating single-scalar rows. The host tests cancel when a matrix
+is reserved, then count subsequent allocations matching one Real.
+Each row below uses a separate run. Both normal calculations on the
+new revision still exercise each watched layout.
+
+| Reserved table | Image on parent | Subresultant on parent | Either after |
+| --- | ---: | ---: | ---: |
+| 5×5 | 228 | 84 | 0 |
+| 4×4 | 331 | 73 | 0 |
+| 3×3 | 299 | 43 | 0 |
+
+These counts measure one allocation layout. Total work can vary. The local norm uses
+u⁵=x at x³=2. The order-zero subresultant eliminates z between
+z²−1 and z³−2. The storage suite also interrupts the 5×6 table and
+square minors for order one on z³−2 and z⁴−3. All retain the cancellation
+receipt and expose no coefficients. Fresh attempts verify z¹⁵−2, 3
+and 4z−6, respectively. Existing refusal and dispatch assertions remain.
+Checks between columns, reduction steps and matrix rows cannot bound
+time spent inside a row. Recursive expansion still retains nested minors.
+
+The free image variable and the source quotient now share a named
+polynomial matrix module. An independent three-by-three expansion checks
+every coefficient of (t−u)³−5(t−u)−24 both before and after imposing
+u²=u. The latter admits zero divisors. The determinant also uses an
+off-diagonal rational unit pivot in that ring. The subresultant tests
+cover both permutation signs, fallback after an undecided pivot, a denied
+refinement and a single denominator scale across coefficients.
+
+Reviewed the [modular filter](../../crates/hypersolve/src/modular_gcd.rs)
+and followed its consumers into [integer polynomials](../../crates/hypercurve/src/bezier_parameter/integer_polynomial.rs),
+[bracket signs](../../crates/hypercurve/src/bezier_parameter/bracket_sign.rs)
+and [sign regressions](../../crates/hypercurve/src/bezier_parameter/bracket_sign/rational_bernstein_sign_regression.rs).
+A constant modular GCD at a good prime excludes common factors.
+The extension test checks the resultant against the entire defining
+polynomial. Failure to exclude a foreign factor leaves the selected
+root to the exact proof. The bracket filter keeps one positive scale
+and all degree slots. Rational reconstruction removes content before
+using the leading magnitude as a denominator bound. Tests cover
+discarded interpolation points, reversed brackets, midpoint charging,
+wide signed integers, storage failure, cancellation and cache reuse.
+
+With all features and no defaults respectively, Hypersolve passed 786
+and 772 unit tests. Both passed 97 integration tests, 44 doctests,
+nine fiber benchmark rows, private documentation and Clippy. Twelve
+dispatch summaries matched the parent. Hypercurve passed 79 and 77
+distinct focused tests respectively, all-feature Clippy and private
+documentation. With no defaults on wasm32-wasip1, 21 unit and four
+storage tests passed, including the 32-bit interpolation overflow
+case. Private solver documentation built on that target as well.
+
+Verified 2,369 fields, links on 1,108 public and 2,507 private pages
+and 1,360 public and 1,688 private derived methods in Hypersolve.
+The hidden harness had 2,373 fields and 2,606 linked pages. Its 100
+generated `Eq::assert_fields_are_eq` methods lack raw prose. Verified
+the generated annotations separately. Expanded tests had prose for
+786 solver units, 426 storage cases, five retained images and 3,955
+Hypercurve units. Formatting, release lockfiles, 1,299 local declarations
+and 115 integration digests passed. The source inventory resolved
+2,077 inner module descriptions and four README inclusions separately.
+
+Local evidence branch `rustdoc-determinant-20270101` at
+`065daadee6df1b5d9f6d29969989c77dd4e1ab8e` retains
+`docs/evidence/2027-01-01-determinant` (67 files, 255,659 bytes,
+digest `23da205a5d0c4290d4c5a643ead44dba77853e18240f43b1b0bcea1ab47a742b`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/polynomial_matrix.rs` `c70d788f557fca1c918b05d73f4f4a906ae27092b24f9652865cde2c53479d1f`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/polynomial_matrix/tests.rs` `f6cd342fb76e3b13c193a8eabc00510ee7386d17bf45f2e02683c77a088f7cd6`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/image.rs` `8c68480b733d7095ed2e223a1cc852cd97261a962f7485db3d386cbb028d5b44`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/subresultant.rs` `739a364a3f2316d14203e00fae1055fdee37dc33a0f78b6f950e1cb2af99be7b`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/determinant.rs` `f65962c9fa346d912de6388893b78cad4d8887491f42436db1a27098d61ef789`
+- Whole-file SHA-256 `crates/hypersolve/src/modular_gcd.rs` `a34f75acee8e4160f7dab04eff8b8a12b870fc5f8e524203d044c072d9af04e9`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/integer_polynomial.rs` `f203d7868ac0ba402d9561ed861ab71665fdca7487f8e8f747fb3b50a40783bf`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/bracket_sign.rs` `f264a273481eb4ab97379c9713e1e9e512ce32a1c6131f5ac077276a3fbc09f4`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/bracket_sign/rational_bernstein_sign_regression.rs` `e9cd4a7e16fd7e2cba4af5be122db0b57a7abdada70a9c190b32c0f40ec5e8c2`
