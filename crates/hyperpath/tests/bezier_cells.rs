@@ -3562,3 +3562,127 @@ fn horizontal_bezier_edges_preserve_loop_roles() {
         }
     }
 }
+
+/// 16t(1−t) reaches 3 twice and misses 5. A tiny shift at zero or
+/// at the peak can leave isolation undecided. An identically zero residual selects the
+/// entire domain. Preserve these outcomes through the overlap index.
+#[test]
+fn inverse_boundaries_distinguish_empty_unresolved_and_continuous() {
+    use hyperpath::{
+        LineRationalQuadraticBezierArrangementError::UndecidablePointEquality,
+        intersect_line_rational_quadratic_bezier,
+    };
+    use hypersolve::AlgebraicRootRepresentationStatus as Status;
+    for policy in POLICIES {
+        let conic = RationalQuadraticBezier::new(p(0, 0), p(8, 0), p(0, 0), r(1), policy).unwrap();
+        for (x, status, n, unresolved_origin) in [
+            (r(3), Status::Represented, 2, false),
+            (r(5), Status::NoRealRoots, 0, false),
+            (
+                hidden_positive(),
+                Status::UnsupportedIsolationStatus,
+                0,
+                true,
+            ),
+            (
+                r(4) + hidden_positive(),
+                Status::UnsupportedIsolationStatus,
+                0,
+                false,
+            ),
+        ] {
+            for reverse in [false, true] {
+                let mut ends = [Point2::new(x.clone(), r(0)), p(6, 0)];
+                if reverse {
+                    ends.reverse();
+                }
+                let [a, b] = ends;
+                let line = LinePathSegment::new(a, b, policy).unwrap();
+                let direct = intersect_line_rational_quadratic_bezier(&line, &conic, policy);
+                let overlap = direct.support_overlap.unwrap();
+                let rows = &overlap.inverse_boundary_roots;
+                let report = arrange_line_segments_with_rational_quadratic_beziers(
+                    &[line],
+                    std::slice::from_ref(&conic),
+                    policy,
+                );
+                assert_eq!(rows.len(), 2);
+                let i = usize::from(reverse);
+                assert_eq!(rows[i].value, x);
+                assert_eq!(rows[i].status, status);
+                assert_eq!(rows[i].roots.len(), n);
+                assert_eq!(rows[1 - i].status, Status::NoRealRoots);
+                assert!(rows[1 - i].roots.is_empty());
+                if unresolved_origin {
+                    // The graph must distinguish the line endpoint from the
+                    // conic origin before it can publish even incidence.
+                    assert_eq!(report.unwrap_err(), UndecidablePointEquality);
+                    continue;
+                }
+                let report = report.unwrap();
+                assert_eq!(
+                    &overlap,
+                    report.events[0]
+                        .intersection
+                        .support_overlap
+                        .as_ref()
+                        .unwrap()
+                );
+                assert_eq!(overlap, report.support_overlaps[0].overlap);
+                assert_eq!(report.exact_algebraic_breakpoint_promotions.len(), n);
+                if n == 2 {
+                    for (root, t) in rows[i].roots.iter().zip([rq(1, 4), rq(3, 4)]) {
+                        assert_eq!(root.parameter.exact_point_witness(), Some(&t));
+                    }
+                }
+            }
+        }
+        let constant =
+            RationalQuadraticBezier::new(p(0, 0), p(0, 0), p(0, 0), r(1), policy).unwrap();
+        let line = LinePathSegment::new(p(0, 0), p(6, 0), policy).unwrap();
+        let rows = intersect_line_rational_quadratic_bezier(&line, &constant, policy)
+            .support_overlap
+            .unwrap()
+            .inverse_boundary_roots;
+        assert_eq!(rows[0].status, Status::IdenticallyZero);
+        assert_eq!(rows[1].status, Status::NoRealRoots);
+        assert!(rows.iter().all(|r| r.roots.is_empty()));
+    }
+}
+
+/// For x=8t³ the axial boundary x=1 selects t=1/2. For y=8t³ the
+/// horizontal line selects the same parameter as an isolated contact.
+#[test]
+fn cubic_support_and_inverse_rows_retain_their_status() {
+    use hyperpath::arrange_line_segments_with_cubic_beziers;
+    use hypersolve::AlgebraicRootRepresentationStatus as Status;
+    for policy in POLICIES {
+        let axial = CubicBezier::new(p(0, 0), p(0, 0), p(0, 0), p(8, 0));
+        let line = LinePathSegment::new(p(1, 0), p(2, 0), policy).unwrap();
+        let report = arrange_line_segments_with_cubic_beziers(&[line], &[axial], policy).unwrap();
+        let event = &report.events[0].intersection;
+        assert_eq!(event.algebraic_support_status, None);
+        let overlap = event.support_overlap.as_ref().unwrap();
+        assert_eq!(overlap, &report.support_overlaps[0].overlap);
+        assert_eq!(overlap.inverse_boundary_roots.len(), 2);
+        for row in &overlap.inverse_boundary_roots {
+            assert_eq!(row.status, Status::Represented);
+            assert_eq!(row.roots.len(), 1);
+        }
+        assert_eq!(
+            report.exact_algebraic_overlap_breakpoint_promotions.len(),
+            1
+        );
+        assert_eq!(report.cubic_breakpoints[0][1].parameter, rq(1, 2));
+        let cubic = CubicBezier::new(p(0, 0), p(1, 0), p(2, 0), p(3, 8));
+        let line = LinePathSegment::new(p(0, 1), p(3, 1), policy).unwrap();
+        let report = arrange_line_segments_with_cubic_beziers(&[line], &[cubic], policy).unwrap();
+        let event = &report.events[0].intersection;
+        assert_eq!(event.algebraic_support_status, Some(Status::Represented));
+        assert_eq!(event.algebraic_support_roots.len(), 1);
+        assert_eq!(report.exact_algebraic_breakpoint_promotions.len(), 1);
+        assert_eq!(report.cubic_breakpoints[0][1].parameter, rq(1, 2));
+        assert_eq!(report.cubic_fragments.len(), 2);
+        assert_eq!(report.line_fragments.len(), 2);
+    }
+}

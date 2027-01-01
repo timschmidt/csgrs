@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Contact root evidence (31 December 2026)
+
+Keep [the equation status and selection check](rustdoc-audit.part-6.md#contact-root-evidence-31-december-2026).
+Each represented equation now checks the validation flags of up to
+three roots before mapping any visit. The cubic report, cubic and
+conic inverse rows and respective cubic and conic events stayed at
+280, 80, 80, 304 and 280 bytes on Linux x86-64. Three debug processes
+each checked 88 schedules in 134.33–135.85 ms with peak RSS 6,536 KiB.
+
+A cubic crossing, an axial cubic overlap and a conic with two visits
+kept their dispatch counts under both policies. Four alternating
+process pairs for ten repetitions per policy took 82.53–85.12 ms on
+`66945987d` and 82.98–84.55 ms after. Peak RSS was 7,784 KiB on both.
+The five library files grew by 163 lines including tests. The development
+executable grew by 7,256 bytes, its `.text` by 3,440 bytes and the
+disassembly by 676 lines. These concurrent measurements establish
+neither a general speed change nor a shipped binary size.
+
 ### Curve departures and loop witnesses (31 December 2026)
 
 Keep [the direction and containment proofs](rustdoc-audit.part-6.md#curve-departures-and-loop-witnesses-31-december-2026).

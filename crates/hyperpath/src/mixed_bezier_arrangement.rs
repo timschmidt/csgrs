@@ -42,7 +42,8 @@ pub enum LineQuadraticBezierArrangementError {
         /// Input curve whose source parameters could not be ordered.
         curve: usize,
     },
-    /// The same geometric point could not be de-duplicated exactly.
+    /// A point comparison failed, or the endpoints of a new line
+    /// fragment could not be ordered to construct its bounds.
     UndecidablePointEquality,
     /// Exact tangent ordering of incident mixed line/quadratic fragments was undecidable.
     UndecidableCellOrder {
@@ -149,7 +150,11 @@ pub struct LineQuadraticBezierArrangementFacts {
 /// Uncertain line/Bézier relations remain explicit `Unknown` events
 /// and suppress the graph for the entire schedule. Certified
 /// events are replayed into ordered line and curve parameters before fragments
-/// are emitted.
+/// are emitted. On a proposed overlap the scheduler stages both
+/// breakpoint rows. It checks point comparisons across those rows,
+/// orders the contact parameters and verifies the candidate images.
+/// If any check is undecided the pair contributes no cuts, even when
+/// one side could have accepted them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineQuadraticBezierArrangementReport {
     /// Retained input line segments.

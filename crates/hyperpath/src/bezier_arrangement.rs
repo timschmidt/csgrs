@@ -20,7 +20,7 @@ use hyperlimit::{Point2, PredicatePolicy, compare_reals, point2_equal};
 use hyperreal::{Real, RealExactSetFacts};
 use hypersolve::{
     AlgebraicRootPolynomialImageReport, AlgebraicRootPolynomialImageStatus,
-    AlgebraicRootRepresentation, Constraint, Expr, Problem,
+    AlgebraicRootRepresentation, AlgebraicRootRepresentationStatus, Constraint, Expr, Problem,
     transform_algebraic_root_polynomial_image,
 };
 
@@ -273,6 +273,10 @@ pub struct LineCubicBezierInverseBoundaryRoots {
     pub source: LineCubicBezierInverseBoundarySource,
     /// Exact varying-coordinate value on the retained line support.
     pub value: Real,
+    /// Outcome of the entire inverse equation before domain clipping.
+    /// Only `Represented` supplies visits. Distinguish `NoRealRoots`
+    /// from an identity, an undecided isolation or rejected evidence.
+    pub status: AlgebraicRootRepresentationStatus,
     /// Represented roots of `B_v(t) - value == 0`.
     pub roots: Vec<LineCubicBezierAlgebraicInverseRoot>,
 }
@@ -301,7 +305,7 @@ pub struct LineCubicBezierSupportOverlap {
     /// Certified monotonicity status of the cubic line image.
     pub monotonicity: LineCubicBezierSupportOverlapMonotonicity,
     /// Both endpoint equations in segment order, even for a resolved overlap.
-    /// A root list may be empty when isolation fails.
+    /// Check each equation’s status before interpreting an empty list.
     pub inverse_boundary_roots: Vec<LineCubicBezierInverseBoundaryRoots>,
 }
 
@@ -318,7 +322,12 @@ pub struct LineCubicBezierIntersectionReport {
     /// Witnesses in increasing cubic-parameter order, including separate
     /// visits to a single point.
     pub intersections: Vec<LineCubicBezierIntersection>,
-    /// Represented algebraic support roots for true cubic equations.
+    /// Outcome of isolating the genuine cubic support equation, when
+    /// available. Direct contacts and same-support inverses use separate
+    /// evidence. A failure before a row is available leaves this absent.
+    pub algebraic_support_status: Option<AlgebraicRootRepresentationStatus>,
+    /// Only a complete `Represented` row can supply support roots.
+    /// Check the class and each parameter and image domain before use.
     pub algebraic_support_roots: Vec<LineCubicBezierAlgebraicSupportRoot>,
     /// Optional evidence for a shared axial support, including unresolved traversal.
     pub support_overlap: Option<LineCubicBezierSupportOverlap>,
@@ -403,6 +412,11 @@ pub struct LineRationalQuadraticBezierInverseBoundaryRoots {
     pub source: LineRationalQuadraticBezierInverseBoundarySource,
     /// Exact varying-coordinate value on the retained line support.
     pub value: Real,
+    /// Outcome of the homogeneous equation before clipping. Only
+    /// `Represented` supplies visits. `UnsupportedIsolationStatus`
+    /// includes an undecided coefficient check before isolation.
+    /// `IdenticallyZero` means every admitted parameter solves it.
+    pub status: AlgebraicRootRepresentationStatus,
     /// Represented roots of `N_v(t) - value * W(t) == 0`.
     pub roots: Vec<LineRationalQuadraticBezierAlgebraicInverseRoot>,
 }
@@ -956,6 +970,7 @@ pub fn intersect_line_cubic_bezier(
     LineCubicBezierIntersectionReport {
         class,
         intersections,
+        algebraic_support_status: None,
         algebraic_support_roots: Vec::new(),
         support_overlap: None,
     }
@@ -1040,6 +1055,7 @@ fn intersect_axis_aligned_line_cubic_bezier_with_axis(
     LineCubicBezierIntersectionReport {
         class,
         intersections,
+        algebraic_support_status: None,
         algebraic_support_roots: Vec::new(),
         support_overlap: None,
     }
@@ -1872,7 +1888,7 @@ fn true_cubic_algebraic_support_report_from_polynomial(
             point_image,
         })
     });
-    let roots = match roots {
+    let (status, roots) = match roots {
         Ok(roots) => roots,
         Err(reason) => {
             return LineCubicBezierIntersectionReport {
@@ -1884,6 +1900,7 @@ fn true_cubic_algebraic_support_report_from_polynomial(
     LineCubicBezierIntersectionReport {
         class,
         intersections: Vec::new(),
+        algebraic_support_status: Some(status),
         algebraic_support_roots: roots,
         support_overlap: None,
     }
@@ -2307,6 +2324,7 @@ fn cubic_general_line_overlap_report(
         return Some(LineCubicBezierIntersectionReport {
             class: LineCubicBezierIntersectionClass::Unknown,
             intersections: Vec::new(),
+            algebraic_support_status: None,
             algebraic_support_roots: Vec::new(),
             support_overlap: None,
         });
@@ -2324,6 +2342,7 @@ fn cubic_general_line_overlap_report(
         Ordering::Greater => Some(LineCubicBezierIntersectionReport {
             class: LineCubicBezierIntersectionClass::Disjoint,
             intersections: Vec::new(),
+            algebraic_support_status: None,
             algebraic_support_roots: Vec::new(),
             support_overlap: None,
         }),
@@ -2333,6 +2352,7 @@ fn cubic_general_line_overlap_report(
             Some(LineCubicBezierIntersectionReport {
                 class: LineCubicBezierIntersectionClass::OnePoint,
                 intersections: vec![LineCubicBezierIntersection { parameter, point }],
+                algebraic_support_status: None,
                 algebraic_support_roots: Vec::new(),
                 support_overlap: None,
             })
@@ -2360,6 +2380,7 @@ fn cubic_general_line_overlap_report(
             Some(LineCubicBezierIntersectionReport {
                 class: LineCubicBezierIntersectionClass::Overlap,
                 intersections,
+                algebraic_support_status: None,
                 algebraic_support_roots: Vec::new(),
                 support_overlap: None,
             })
@@ -2496,6 +2517,7 @@ fn cubic_line_overlap_report(
         Ordering::Greater => Some(LineCubicBezierIntersectionReport {
             class: LineCubicBezierIntersectionClass::Disjoint,
             intersections: Vec::new(),
+            algebraic_support_status: None,
             algebraic_support_roots: Vec::new(),
             support_overlap: Some(support_overlap),
         }),
@@ -2505,6 +2527,7 @@ fn cubic_line_overlap_report(
                 return Some(LineCubicBezierIntersectionReport {
                     class: LineCubicBezierIntersectionClass::Unknown,
                     intersections: Vec::new(),
+                    algebraic_support_status: None,
                     algebraic_support_roots: Vec::new(),
                     support_overlap: Some(support_overlap),
                 });
@@ -2513,6 +2536,7 @@ fn cubic_line_overlap_report(
             Some(LineCubicBezierIntersectionReport {
                 class: LineCubicBezierIntersectionClass::OnePoint,
                 intersections: vec![LineCubicBezierIntersection { parameter, point }],
+                algebraic_support_status: None,
                 algebraic_support_roots: Vec::new(),
                 support_overlap: Some(support_overlap),
             })
@@ -2524,6 +2548,7 @@ fn cubic_line_overlap_report(
                 return Some(LineCubicBezierIntersectionReport {
                     class: LineCubicBezierIntersectionClass::Unknown,
                     intersections: Vec::new(),
+                    algebraic_support_status: None,
                     algebraic_support_roots: Vec::new(),
                     support_overlap: Some(support_overlap),
                 });
@@ -2534,6 +2559,7 @@ fn cubic_line_overlap_report(
                 return Some(LineCubicBezierIntersectionReport {
                     class: LineCubicBezierIntersectionClass::Unknown,
                     intersections: Vec::new(),
+                    algebraic_support_status: None,
                     algebraic_support_roots: Vec::new(),
                     support_overlap: Some(support_overlap),
                 });
@@ -2552,6 +2578,7 @@ fn cubic_line_overlap_report(
             Some(LineCubicBezierIntersectionReport {
                 class: LineCubicBezierIntersectionClass::Overlap,
                 intersections,
+                algebraic_support_status: None,
                 algebraic_support_roots: Vec::new(),
                 support_overlap: Some(support_overlap),
             })
@@ -3063,9 +3090,11 @@ fn cubic_inverse_boundary_roots(
     let mut retained = arrangement_buffer(boundaries.len())
         .map_err(|_| BezierContactFailure::StorageUnavailable)?;
     for (source, value) in boundaries {
+        let (status, roots) = represent_cubic_varying_roots(curve, axis, value.clone(), policy)?;
         retained.push(LineCubicBezierInverseBoundaryRoots {
             source,
-            roots: represent_cubic_varying_roots(curve, axis, value.clone(), policy)?,
+            status,
+            roots,
             value,
         });
     }
@@ -3080,7 +3109,13 @@ fn represent_cubic_varying_roots(
     axis: Axis,
     value: Real,
     policy: PredicatePolicy,
-) -> Result<Vec<LineCubicBezierAlgebraicInverseRoot>, BezierContactFailure> {
+) -> Result<
+    (
+        AlgebraicRootRepresentationStatus,
+        Vec<LineCubicBezierAlgebraicInverseRoot>,
+    ),
+    BezierContactFailure,
+> {
     let (a, b, c, d) = cubic_varying_coordinate_polynomial(curve, axis, value);
     let mut problem = contact_problem()?;
     let parameter = problem.add_variable("cubic_inverse_parameter", Real::zero());
@@ -3482,9 +3517,12 @@ fn rational_quadratic_inverse_boundary_roots(
         ) {
             continue;
         }
+        let (status, roots) =
+            represent_rational_quadratic_inverse_roots(curve, axis, value.clone(), policy)?;
         retained.push(LineRationalQuadraticBezierInverseBoundaryRoots {
             source,
-            roots: represent_rational_quadratic_inverse_roots(curve, axis, value.clone(), policy)?,
+            status,
+            roots,
             value,
         });
     }
@@ -3492,14 +3530,21 @@ fn rational_quadratic_inverse_boundary_roots(
 }
 
 /// Isolate N(t)−value·W(t) on the axial support and label each selected parameter
-/// separately. An identity or uncertain coefficient gives an empty list.
+/// separately. Keep identity and uncertain coefficients distinct even
+/// though neither can supply a finite list.
 /// A resource refusal aborts both boundary equations.
 fn represent_rational_quadratic_inverse_roots(
     curve: &RationalQuadraticBezier,
     axis: Axis,
     fixed: Real,
     policy: PredicatePolicy,
-) -> Result<Vec<LineRationalQuadraticBezierAlgebraicInverseRoot>, BezierContactFailure> {
+) -> Result<
+    (
+        AlgebraicRootRepresentationStatus,
+        Vec<LineRationalQuadraticBezierAlgebraicInverseRoot>,
+    ),
+    BezierContactFailure,
+> {
     // The inverse equation is formed in homogeneous coordinates:
     // `N_v(t) - value * W(t) == 0`. We retain represented algebraic roots even
     // when there are two branch candidates for the same segment boundary. That
@@ -3520,10 +3565,16 @@ fn represent_rational_quadratic_inverse_roots(
         && matches!(b_zero, Some(Ordering::Equal))
         && matches!(c_zero, Some(Ordering::Equal))
     {
-        return Ok(Vec::new());
+        return Ok((
+            AlgebraicRootRepresentationStatus::IdenticallyZero,
+            Vec::new(),
+        ));
     }
     if a_zero.is_none() || b_zero.is_none() || c_zero.is_none() {
-        return Ok(Vec::new());
+        return Ok((
+            AlgebraicRootRepresentationStatus::UnsupportedIsolationStatus,
+            Vec::new(),
+        ));
     }
 
     let mut problem = contact_problem()?;
@@ -4268,6 +4319,7 @@ fn line_cubic_unknown_report() -> LineCubicBezierIntersectionReport {
     LineCubicBezierIntersectionReport {
         class: LineCubicBezierIntersectionClass::Unknown,
         intersections: Vec::new(),
+        algebraic_support_status: None,
         algebraic_support_roots: Vec::new(),
         support_overlap: None,
     }

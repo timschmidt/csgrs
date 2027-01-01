@@ -24268,3 +24268,81 @@ digest `8ed8c1d59a25788388948b7194f12f353abc1e92c3045db23e872d7bfeabca33`).
 - Whole-file SHA-256 `crates/hyperpath/src/tangent.rs` `95437ae3d29eb03f11dc59067979195661dac950c99794b0a9720387b6bfd47c`
 - Whole-file SHA-256 `crates/hyperpath/tests/tangent_certification.rs` `912a1a0afcd47456f1481df870e6cc51005bfe1ed041b06e5ef55a5b3a7f2e05`
 - Whole-file SHA-256 `crates/hyperpath/tests/line_arc_contact.rs` `e75cdfb86e93dd7e746e322a48ff221a14086e82a56a3189bb613de9f08a77f3`
+
+## Contact root evidence (31 December 2026)
+
+Reviewed Hyperpath’s Bézier contact root helper and the line schedulers
+for quadratic Béziers, cubics and rational quadratics. Traced the solver
+and the mixed graph consumers. The full Bézier predicate, mixed curve
+scheduler, cell tests and path primitive tests remain pending.
+Hypersolve owns the equation and selection evidence. Hyperpath owns
+admission of those selections as visits, clipping, order, promotion
+and walk eligibility (P4, P6, P8–P11, P18–P19, P30, P35–P37).
+
+On `66945987d` two injected rejection tests failed. After isolation,
+set the distinct root count to two in a single-root bracket, revalidate
+the selection and mark the equation invalid. The cubic (3t, 8t³)
+against y=1 still published one rejected selection. On x=8t³, the
+inverse boundaries x=1 and x=2 supplied two rejected selections and
+the first split the cubic at 1/2. No ordinary input was found that
+caused Hypersolve to produce this failure. The defect was in consuming
+a possible diagnostic row.
+
+Require a single represented equation with nonempty, validated roots
+before mapping any of them. This uses the fresh solver’s validation
+results. It does not authenticate arbitrary mutated or imported rows.
+Preserve work and storage failures. Both injected cases now yield no
+visits and no cuts under either policy. A unit test for t²−1 also
+checks a valid sibling, missing, repeated and inconsistent reports,
+failure propagation and a successful retry. See the [status fields](../MIGRATIONS.md#hyperpath-contact-root-evidence-2026-12-31).
+
+For the conic x=16t(1−t), x=3 selects 1/4 and 3/4, x=5 has no real
+preimage and a tiny perturbation near the peak can leave isolation
+undecided. Near zero, even endpoint equality can remain undecided,
+preventing graph construction. A constant conic can give an identity.
+Tests check both line directions, both policies, the retained overlap
+index and cubic support versus inverse evidence. An external caller
+checked 88 schedules with known rational parameters and images.
+
+Reviewed the rational witness grid in a right-closed bracket, bounded
+refinement and validation, Bernstein derivative bounds, projection
+onto the directed line and inverse chart selection. Compared discovery
+order with pairwise source order, including ties and extrapolated
+visits. A strict parameter sequence alone cannot settle traversal.
+For an unknown cubic event, linking requires a represented support
+row and promotions for every possible visit. Ordinary dispatch counts
+matched under both policies with no approximation events. See the
+[measurements](feature-tradeoffs.md#contact-root-evidence-31-december-2026).
+Short axial segments with positive endpoint order retained one fragment
+across five schedules at the three scales probed on the parent.
+
+Passed 833 all-feature Hyperpath tests including doctests, 284 selected
+default tests and 338 each on Rust 1.95 and WASI. Passed formatting,
+all-target Hyperpath Clippy, private docs, README tests, basic and
+schedule examples and 196 benchmark smoke cases. Passed 181 Hypercircuit
+tests, affected Clippy and private docs, and 42 HyperDRC tests.
+Four arrangement fuzz drivers passed Clippy and replayed 256 fixed
+inputs each without sanitizer or coverage guidance. MSRV, WASI,
+downstream and fuzz jobs began before the final Rustdoc wording edits.
+Full workflows were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived observations. No new upstream run or finding.
+
+Nightly checks covered 1,395 private and 602 public Hyperpath pages,
+1,325 fields, 1,270 private and 1,095 public derived methods, 787
+expanded unit and integration tests, five atlas tests, the benchmark,
+schedule example and 22 fuzz binaries. The hidden unit build still has
+69 generated Eq methods without direct prose. Verified their supplementary
+notes separately. Of 107,033 parsed declarations, 105,024 had literal
+docs, 2,006 resolved to inner modules and three to included READMEs.
+All 1,303 block-local declarations and 115 integration digests passed.
+Whole-file records cover 116 of 120 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-selection-20261231` at
+`c65432a8aa15b61a8776e22a8add46165ae7a39c` retains
+`docs/evidence/2026-12-31-selection` (123 files, 614,024 bytes,
+digest `64a84af5fc59c4bc0c8315480712f6ba9e06a8d57f51ed5a90a9f3014dc52283`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/bezier_arrangement/roots.rs` `e9d4e721c02b2d1acd8c772d1aabd293ffd9fd400e13c171f4372fe4ac44c228`
+- Whole-file SHA-256 `crates/hyperpath/src/mixed_bezier_arrangement.rs` `77e5c4633470887502b71885099594a4a153df99828c7a1ba7c0480772c86388`
+- Whole-file SHA-256 `crates/hyperpath/src/mixed_conic_arrangement.rs` `0024c40bb9a77e86efc5dccadd9ebfc11b537af23cd55664251a14c19ddba47c`
+- Whole-file SHA-256 `crates/hyperpath/src/mixed_cubic_arrangement.rs` `87f56dba68b34dad0e6a767ee177a4c7779d13ad856f4b0d37436379f85941d9`

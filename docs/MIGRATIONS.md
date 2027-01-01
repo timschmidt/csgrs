@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath contact root evidence (2026-12-31)
+
+Read `LineCubicBezierIntersectionReport::algebraic_support_status` for
+the genuine cubic support equation. Direct contacts and axial inverses
+leave this field empty. Check `LineCubicBezierInverseBoundaryRoots::status`
+or `LineRationalQuadraticBezierInverseBoundaryRoots::status` for each
+axial boundary equation. Include the new fields in struct literals.
+
+These fields use Hypersolve’s `AlgebraicRootRepresentationStatus`.
+Only `Represented` supplies isolated visits for domain checks.
+`InvalidEvidence` withholds the whole equation, including any plausible
+point witnesses. An empty list alone cannot prove a miss. A conic with
+undecided coefficient signs can report `UnsupportedIsolationStatus`
+before isolation. Storage or work refusals still produce `ContactFailure`.
+
 ## Hyperpath loop role blockers (2026-12-31)
 
 Remove `CurveArrangementLoopRoleBlocker::UnsupportedEdge` from exhaustive

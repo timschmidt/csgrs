@@ -60,7 +60,8 @@ pub enum LineCubicBezierArrangementError {
         /// Input curve index.
         curve: usize,
     },
-    /// The same geometric point could not be de-duplicated exactly.
+    /// A point comparison failed, or the endpoints of a new line
+    /// fragment could not be ordered to construct its bounds.
     UndecidablePointEquality,
     /// Exact tangent ordering of incident mixed line/cubic fragments was undecidable.
     UndecidableCellOrder {
@@ -86,7 +87,8 @@ pub struct LineCubicBezierArrangementEvent {
     pub line: usize,
     /// Cubic Bezier index.
     pub curve: usize,
-    /// Certified intersection class.
+    /// Direct predicate outcome. A genuine cubic can retain
+    /// `Unknown` here even after all needed visits have been promoted.
     pub class: LineCubicBezierIntersectionClass,
     /// Raw exact line/cubic-Bezier predicate report.
     pub intersection: LineCubicBezierIntersectionReport,
@@ -406,9 +408,9 @@ pub enum LineCubicBezierAlgebraicBreakpointSequenceSource {
 /// Sequence readiness for represented algebraic line/cubic breakpoints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineCubicBezierAlgebraicBreakpointSequenceClass {
-    /// All pairwise comparisons for this source were certified, so `breakpoints` is sorted.
+    /// Every pair has certified strict order on this source, so `breakpoints` is sorted.
     Ordered,
-    /// At least one pair was equal, missing, or undecidable; insertion order is retained.
+    /// A tie, missing comparison or undecided order preserves discovery order.
     Ambiguous,
 }
 
@@ -570,7 +572,11 @@ pub struct LineCubicBezierArrangementFacts {
 /// Line and cubic restrictions split at direct contacts and successful promotions. The
 /// event retains the initial classification. Isolated support roots must pass both domain
 /// tests and the line parameter check before entering the breakpoint list. Overlap
-/// evidence also retains roots outside the cubic domain.
+/// evidence also retains roots outside the cubic domain. The
+/// [support status](LineCubicBezierIntersectionReport::algebraic_support_status)
+/// describes the equation before clipping. A rejected row contributes
+/// no cuts. On a shared axial support each endpoint instead has its own
+/// [inverse status](LineCubicBezierInverseBoundaryRoots::status).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineCubicBezierArrangementReport {
     /// Retained input line segments.
@@ -845,7 +851,10 @@ pub(crate) fn cubic_events_allow_walks(
             continue;
         }
         let roots = &event.intersection.algebraic_support_roots;
-        if roots.is_empty() {
+        if event.intersection.algebraic_support_status
+            != Some(hypersolve::AlgebraicRootRepresentationStatus::Represented)
+            || roots.is_empty()
+        {
             return false;
         }
         for root in roots {
@@ -973,7 +982,7 @@ fn retain_algebraic_breakpoints(
 }
 
 /// Copy the event's boundary and inverse-root rows into the support
-/// index, preserving empty equations and the solver's root order. The
+/// index, preserving each status and the solver’s root order. The
 /// individual root clones still own their coefficient allocations.
 fn retain_support_overlap(
     overlap: &LineCubicBezierSupportOverlap,
@@ -983,6 +992,7 @@ fn retain_support_overlap(
         inverse_boundary_roots.push(LineCubicBezierInverseBoundaryRoots {
             source: boundary.source,
             value: boundary.value.clone(),
+            status: boundary.status.clone(),
             roots: retain_sources(&boundary.roots)?,
         });
     }

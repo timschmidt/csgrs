@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,609 Rust files match explicit versions and 2,071
+At this checkpoint 1,613 Rust files match explicit versions and 2,067
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66849,13 +66849,14 @@ continue Hypertri shape and certainty handling through location, flips
 and edits. Trace the proofs supplied to the collinearity index from
 surface arrangement. Check closest-point constructions, SDF cell
 composition and how predicate-only reports project scalar failures.
-After [curve departures and loop witnesses](rustdoc-audit.part-6.md#curve-departures-and-loop-witnesses-31-december-2026),
+After [contact root evidence](rustdoc-audit.part-6.md#contact-root-evidence-31-december-2026),
 check where missing input signs hide independent rejection proofs in
 feed and schedule APIs. Trace any other deep, input-sized expression
 sums through the end of their lifetimes. Follow remaining sweep length,
 tangency and secant arithmetic failures through the arrangement reports. Check point segments in
 the line and circle classifiers against certified endpoint orders.
-Check how contact lists handle a solver row marked InvalidEvidence.
+Follow line fragment construction errors through the mixed schedulers.
+Check projected cubic storage and optional conic extremum decisions.
 Review homogeneous projection errors, cubic ray storage and solver limits,
 the mixed curve and Bézier arrangement callers, and the remaining
 segment bound refusals and the evidence available for unknown PCB spacing.

@@ -8,9 +8,9 @@ use hyperlimit::{PredicatePolicy, compare_reals};
 use hyperreal::{Rational, Real};
 use hypersolve::{
     AlgebraicRootComparisonStatus, AlgebraicRootRefinementComparisonConfig,
-    AlgebraicRootRepresentation, AlgebraicRootRepresentationStatus, IsolatedRootRefinementStatus,
-    Problem, ProblemAnalysis, RootIsolationConfig,
-    compare_algebraic_root_representations_by_difference,
+    AlgebraicRootRepresentation, AlgebraicRootRepresentationReport,
+    AlgebraicRootRepresentationStatus, IsolatedRootRefinementStatus, Problem, ProblemAnalysis,
+    RootIsolationConfig, compare_algebraic_root_representations_by_difference,
     refine_isolated_univariate_polynomial_interval, represent_univariate_algebraic_roots,
     validate_algebraic_root_representation,
 };
@@ -28,15 +28,15 @@ fn check_work() -> Result<(), BezierContactFailure> {
     }
 }
 
-/// Isolate one line equation. Recover each rational parameter before
-/// mapping that visit, preserving solver order. A refused analysis table,
-/// selection or boundary comparison aborts the list. Empty evidence alone still
-/// cannot certify exclusion.
+/// Solve the single active equality for a support or inverse boundary.
+/// Request isolators of width at most 1/1024 with up to 64 refinement
+/// steps. Neither a point witness nor the requested width is guaranteed.
+/// Keep the equation outcome distinct from the clipped visits.
 pub(super) fn contact_roots<T>(
     problem: &Problem,
     policy: PredicatePolicy,
-    mut visit: impl FnMut(AlgebraicRootRepresentation) -> Result<T, BezierContactFailure>,
-) -> Result<Vec<T>, BezierContactFailure> {
+    visit: impl FnMut(AlgebraicRootRepresentation) -> Result<T, BezierContactFailure>,
+) -> Result<(AlgebraicRootRepresentationStatus, Vec<T>), BezierContactFailure> {
     let analysis =
         ProblemAnalysis::try_from(problem).map_err(|_| BezierContactFailure::StorageUnavailable)?;
     let reports = represent_univariate_algebraic_roots(
@@ -47,23 +47,43 @@ pub(super) fn contact_roots<T>(
             max_refinement_steps: 64,
         },
     );
-    let mut visits = Vec::new();
-    for report in reports {
-        if report.status == AlgebraicRootRepresentationStatus::BudgetExhausted {
-            return Err(BezierContactFailure::WorkDenied);
-        }
-        if report.status == AlgebraicRootRepresentationStatus::StorageUnavailable {
-            return Err(BezierContactFailure::StorageUnavailable);
-        }
-        check_work()?;
-        visits
-            .try_reserve_exact(report.roots.len())
-            .map_err(|_| BezierContactFailure::StorageUnavailable)?;
-        for root in report.roots {
-            visits.push(visit(with_rational_witness(root, policy)?)?);
-        }
+    map_contact_roots(reports, policy, visit)
+}
+
+/// Admit only a complete row from the immediately preceding isolation.
+/// Hypersolve can retain diagnostic roots when validation failed. Even
+/// a valid sibling or an exact witness then lacks a complete census.
+/// Reject the row before constructing images, assigning domains or
+/// promoting cuts. Keep the original order of admitted roots. A denied
+/// reservation or work request interrupts the contact.
+fn map_contact_roots<T>(
+    reports: Vec<AlgebraicRootRepresentationReport>,
+    policy: PredicatePolicy,
+    mut visit: impl FnMut(AlgebraicRootRepresentation) -> Result<T, BezierContactFailure>,
+) -> Result<(AlgebraicRootRepresentationStatus, Vec<T>), BezierContactFailure> {
+    use AlgebraicRootRepresentationStatus as Status;
+    let Ok([report]) = <[_; 1]>::try_from(reports) else {
+        return Ok((Status::InvalidEvidence, Vec::new()));
+    };
+    match report.status {
+        Status::BudgetExhausted => return Err(BezierContactFailure::WorkDenied),
+        Status::StorageUnavailable => return Err(BezierContactFailure::StorageUnavailable),
+        _ => check_work()?,
     }
-    Ok(visits)
+    if report.status != Status::Represented {
+        return Ok((report.status, Vec::new()));
+    }
+    if report.roots.is_empty() || report.roots.iter().any(|root| !root.is_valid()) {
+        return Ok((Status::InvalidEvidence, Vec::new()));
+    }
+    let mut visits = Vec::new();
+    visits
+        .try_reserve_exact(report.roots.len())
+        .map_err(|_| BezierContactFailure::StorageUnavailable)?;
+    for root in report.roots {
+        visits.push(visit(with_rational_witness(root, policy)?)?);
+    }
+    Ok((Status::Represented, visits))
 }
 
 /// Keep the source equation, symbol, constraint and root index. Replace
@@ -423,5 +443,76 @@ fn root_isolation_rational_contact_retry() {
             selected.polynomial_coefficients,
             root.polynomial_coefficients
         );
+    }
+}
+
+/// A failed unit count invalidates the whole row. Neither the valid
+/// sibling nor the bad selection may reach an image constructor. An
+/// independent retry keeps both roots of t²−1 in increasing order.
+#[test]
+fn failed_selection_prevents_every_contact_visit() {
+    use AlgebraicRootRepresentationStatus as Status;
+    use hypersolve::{Constraint, Expr};
+    let mut problem = super::contact_problem().unwrap();
+    let variable = problem.add_variable("t", Real::zero());
+    let t = Expr::symbol(variable.into(), "t");
+    problem.add_constraint(Constraint::equality(
+        "two visits",
+        t.powi(2) - Expr::real(Real::one()),
+    ));
+    let analysis = ProblemAnalysis::try_from(&problem).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let original = represent_univariate_algebraic_roots(
+            &analysis,
+            RootIsolationConfig {
+                policy,
+                ..Default::default()
+            },
+        );
+        assert_eq!(original.len(), 1);
+        assert_eq!(original[0].status, Status::Represented);
+        assert_eq!(original[0].roots.len(), 2);
+        let reject =
+            |reports| map_contact_roots::<()>(reports, policy, |_| panic!("rejected root visited"));
+        let invalid = Ok((Status::InvalidEvidence, Vec::new()));
+        assert_eq!(reject(Vec::new()), invalid);
+        assert_eq!(reject(vec![original[0].clone(); 2]), invalid);
+        let mut bad = original.clone();
+        let root = &mut bad[0].roots[1];
+        root.interval.distinct_root_count = 2;
+        root.validation = validate_algebraic_root_representation(root, policy);
+        assert!(!root.is_valid());
+        assert_eq!(reject(bad.clone()), invalid);
+        bad[0].status = Status::InvalidEvidence;
+        assert_eq!(reject(bad), invalid);
+        let mut row = original[0].clone();
+        row.roots.clear();
+        assert_eq!(reject(vec![row.clone()]), invalid);
+        for status in [
+            Status::NoRealRoots,
+            Status::IdenticallyZero,
+            Status::UnsupportedIsolationStatus,
+            Status::MissingSymbol,
+            Status::MissingPolynomial,
+        ] {
+            row.status = status.clone();
+            assert_eq!(reject(vec![row.clone()]), Ok((status, Vec::new())));
+        }
+        row.status = Status::BudgetExhausted;
+        assert_eq!(
+            reject(vec![row.clone()]),
+            Err(BezierContactFailure::WorkDenied)
+        );
+        row.status = Status::StorageUnavailable;
+        assert_eq!(
+            reject(vec![row]),
+            Err(BezierContactFailure::StorageUnavailable)
+        );
+        let (status, values) = map_contact_roots(original, policy, |root| {
+            Ok(root.exact_point_witness().unwrap().clone())
+        })
+        .unwrap();
+        assert_eq!(status, Status::Represented);
+        assert_eq!(values, [Real::from(-1), Real::one()]);
     }
 }

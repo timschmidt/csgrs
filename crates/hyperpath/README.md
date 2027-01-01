@@ -148,7 +148,12 @@ them carry no import provenance.
   when segment bounds or an arc cannot be reconstructed.
 - Line/Bézier intersection functions cover quadratic, cubic, and rational
   quadratic carriers, including axis-aligned specialized routes and algebraic
-  breakpoint evidence.
+  breakpoint evidence. For genuine cubic equations inspect
+  `algebraic_support_status`. For an axial overlap check each inverse
+  boundary’s `status`. Only `Represented` supplies isolated visits.
+  `NoRealRoots` excludes a boundary value. `IdenticallyZero` means
+  the entire parameter domain maps to it. An unresolved or rejected
+  equation supplies no cuts.
 - Mixed arrangement entry points combine lines with quadratic, rational
   quadratic, cubic, or all supported Bézier families. For complete
   subdivisions of simple, nested or disjoint loops, inspect `loop_roles`

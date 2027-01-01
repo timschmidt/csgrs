@@ -52,7 +52,8 @@ pub enum LineRationalQuadraticBezierArrangementError {
         /// Input curve index.
         curve: usize,
     },
-    /// The same geometric point could not be de-duplicated exactly.
+    /// A point comparison failed, or the endpoints of a new line
+    /// fragment could not be ordered to construct its bounds.
     UndecidablePointEquality,
     /// Exact tangent ordering around a retained cell vertex was undecidable.
     UndecidableCellOrder {
@@ -91,9 +92,10 @@ pub struct LineRationalQuadraticBezierArrangementEvent {
 /// are retained even when monotonicity is non-certified and the event remains
 /// [`LineRationalQuadraticBezierIntersectionClass::Unknown`]. This keeps the
 /// exact homogeneous support and hodograph-numerator evidence available to
-/// later algebraic ordering work, following Yap, "Towards Exact Geometric
-/// Computation" (1997), instead of collapsing nonmonotone conic overlaps into
-/// a lossy sampled approximation.
+/// later algebraic ordering work. Inspect each inverse boundary's
+/// [status](LineRationalQuadraticBezierInverseBoundaryRoots::status).
+/// An empty visit list can reflect failed isolation. An independent
+/// range proof can still certify separation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineRationalQuadraticBezierSupportOverlapCandidate {
     /// Line segment index.
@@ -379,7 +381,9 @@ pub struct LineRationalQuadraticBezierArrangementReport {
     pub events: Vec<LineRationalQuadraticBezierArrangementEvent>,
     /// Retained same-support conic overlap candidates.
     pub support_overlaps: Vec<LineRationalQuadraticBezierSupportOverlapCandidate>,
-    /// Algebraic conic breakpoint candidates retained from nonmonotone overlap boundaries.
+    /// All represented inverse visits when strict monotonicity was
+    /// not certified, including extrapolations and undecided domains.
+    /// The overlap index retains statuses even for equations without visits.
     pub algebraic_breakpoints: Vec<LineRationalQuadraticBezierAlgebraicBreakpoint>,
     /// Pairwise exact order evidence for retained algebraic conic breakpoints.
     pub algebraic_breakpoint_orders: Vec<LineRationalQuadraticBezierAlgebraicBreakpointOrder>,
@@ -659,7 +663,7 @@ fn seed_conic_breakpoints(
 }
 
 /// Copy the event's boundary and inverse-root rows into the support
-/// index, preserving empty equations and the solver's root order. The
+/// index, preserving each status and the solver’s root order. The
 /// individual root clones still own their coefficient allocations.
 fn retain_support_overlap(
     overlap: &LineRationalQuadraticBezierSupportOverlap,
@@ -669,6 +673,7 @@ fn retain_support_overlap(
         inverse_boundary_roots.push(LineRationalQuadraticBezierInverseBoundaryRoots {
             source: boundary.source,
             value: boundary.value.clone(),
+            status: boundary.status.clone(),
             roots: retain_sources(&boundary.roots)?,
         });
     }
@@ -1429,7 +1434,7 @@ fn insert_line_breakpoint(
         .map_err(line_rational_quadratic_error_from_curve_cell_error)
 }
 
-/// Replay the parameter and affine image of a direct contact on its curve.
+/// Insert the parameter and affine image already certified by the direct predicate.
 fn insert_conic_breakpoint(
     breakpoints: &mut Vec<RationalQuadraticBezierRealBreakpoint>,
     curve_index: usize,
