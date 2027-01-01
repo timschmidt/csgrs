@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+Rectangular rest-material graphs release their area sums iteratively.
+Long sequences of cuts could previously overflow the stack while
+releasing the total area constraint.
+
 `BoardContourError` implements `Display` and `std::error::Error`. Board and
 pad construction failures can propagate through `?` into a boxed error
 while retaining the original variant.

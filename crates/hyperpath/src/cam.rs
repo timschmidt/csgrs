@@ -414,10 +414,10 @@ impl RectangularPocket {
 /// The first ring is inset by `tool_radius`; each next ring is inset by one
 /// additional `stepover`. The radius must be nonnegative and the stepover
 /// strictly positive. Closed insets include a final point or segment when the
-/// tool fits exactly. The function stops before emitting a ring whose
-/// bounds cannot be certified as ordered. This is only the pocket/rest graph
-/// skeleton: no path linking, cutter engagement, corner cleanup, or rest
-/// material decision is accepted here.
+/// tool fits exactly. A zero ring cap is invalid. A positive cap stops the
+/// schedule before the next inset is tested. Inspect [`PocketRingReport::stop`]
+/// to distinguish a capped prefix, exhausted geometry and an undecided inset.
+/// [`rectangular_pocket_link_graph`] requires positive area for every ring.
 pub fn rectangular_pocket_rings(
     pocket: &RectangularPocket,
     tool_radius: Real,
@@ -478,6 +478,8 @@ pub fn rectangular_pocket_rings(
 /// side is included. Each line spans the full orthogonal extent, which
 /// may be zero. This checks the pitch axis only and does not account
 /// for deposition beyond the ends of a centerline.
+/// Reaching the cap takes precedence over testing the next pitch, even
+/// when the last accepted line lies exactly at the far-side limit.
 pub fn rectangular_beads(
     region: &RectangularPocket,
     axis: BeadFillAxis,

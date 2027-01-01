@@ -202,15 +202,23 @@ pub enum RectangularRestMaterialError {
 
 /// Create an exact retained rest-material graph for rectangular stock.
 ///
-/// Stock with zero area starts with an empty active cover. The source and all
-/// cutter stages are retained. The function applies cutters in deterministic input order. Each cutter is
-/// subtracted from every active positive-area rest piece; all positive-area
-/// remainders are retained for the next stage. Every stage and the final graph
-/// then receive exact area-conservation replay rows. Storage includes the before
-/// and after covers and the cut reports for every stage. This gives CAM and
-/// `hypermesh` callers a material-source graph without pretending that
-/// `hyperpath` has already performed general polygon booleans, cutter
-/// engagement validation, or linking.
+/// Supply a finite, nonempty sequence of cutters in application order.
+/// Each stage subtracts one cutter from every active rectangle and passes
+/// the positive-area remainders to the next stage. Zero-area stock starts
+/// with an empty cover. Even an empty cover produces a stage for each
+/// remaining cutter.
+///
+/// The graph retains both covers and one cut record per incoming piece at
+/// every stage. Storage therefore grows with the sum of the cover sizes.
+/// Area replay checks one equality per stage and one for the whole graph.
+/// These receipts establish area balance only. Cutter engagement and path
+/// linking require separate checks.
+///
+/// # Errors
+///
+/// Returns [`RectangularRestMaterialError`] for an empty cutter sequence,
+/// a failed rectangle decision or an uncertified area balance. No partial
+/// graph is returned on error.
 pub fn rectangular_rest_material_graph(
     stock: RectangularPocket,
     cutters: impl IntoIterator<Item = RectangularPocket>,
@@ -302,7 +310,27 @@ fn certify_area_balance<'a>(
     problem.add_constraint(Constraint::equality(name, residual));
     let analysis = problem.analyze();
     let context = context_from_problem(&problem);
-    certify_candidate(&analysis, &context)
+    let report = certify_candidate(&analysis, &context);
+    // Each subtraction has a whole cover sum on its right. Release those
+    // sums separately before releasing the incoming cover on the left.
+    for row in problem.constraints {
+        let mut residual = row.residual;
+        while let Expr::Sub(left, right) = residual {
+            release_area_sum(*right);
+            residual = *left;
+        }
+        release_area_sum(residual);
+    }
+    report
+}
+
+/// Dismantle the left-associated additions built by [`sum_area_expr`].
+/// Each right operand is one fixed-depth rectangle product. Dropping the
+/// left operands iteratively keeps stack use independent of the piece count.
+fn release_area_sum(mut sum: Expr) {
+    while let Expr::Add(left, _) = sum {
+        sum = *left;
+    }
 }
 
 /// Accumulate solver area expressions, using an exact zero for an empty cover.

@@ -274,3 +274,40 @@ fn reversed_axis_decides_invalidity_despite_an_unresolved_width() {
         }
     }
 }
+
+/// Each unit cut leaves at most one active rectangle. The total balance
+/// still includes all 32,768 removals. Dropping that sum recursively used
+/// to abort the process before the graph could reach its caller.
+#[test]
+fn long_strip_removal_returns_every_certified_stage() {
+    let count = 32_768;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let graph = rectangular_rest_material_graph(
+            rect(0, 0, count, 1),
+            (0..count).map(|x| rect(x, 0, x + 1, 1)),
+            policy,
+        )
+        .unwrap();
+        assert_eq!(graph.stages().len(), count as usize);
+        assert!(graph.all_area_certified());
+        for (i, stage) in graph.stages().iter().enumerate() {
+            assert_eq!(stage.cutter_index(), i);
+            assert_eq!(stage.cuts().len(), 1);
+            assert_eq!(stage.cuts()[0].subject_index, 0);
+            assert_eq!(stage.cuts()[0].removed.as_ref(), Some(&graph.cutters()[i]));
+            assert_eq!(stage.area_certification().certified_satisfied_rows, 1);
+            assert_eq!(
+                stage.area_certification().rows[0].signed_residual,
+                Some(Real::zero())
+            );
+        }
+        assert_eq!(graph.total_area_certification().certified_satisfied_rows, 1);
+        assert_eq!(
+            graph.total_area_certification().rows[0].signed_residual,
+            Some(Real::zero())
+        );
+        assert!(graph.remaining().is_empty());
+        assert_eq!(graph.removed_area(), Real::from(count));
+        assert_eq!(graph.remaining_area(), Real::zero());
+    }
+}

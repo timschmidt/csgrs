@@ -24857,3 +24857,89 @@ digest `2f73863c135436fd1351aafa431d54c2fc1c0bae1ebca087f80a10f74aa991d3`).
 - Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/boards.rs` `c13c76b5859f23063ef247966cefa228afa84c604f1464e88d75d0eeb43aa444`
 - Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/margins.rs` `192090fab4d18d759dc2eab4d402ef149ea408ffc47c251f35b3f1a4001085ca`
 - Whole-file SHA-256 `crates/hyperpath/src/pcb.rs` `e3003fd0af4b5fc72e89c94f6669cb9b2c529a8fed445f800ea9cffe662b2a11`
+
+## Rectangular schedules and area replay (31 December 2026)
+
+Reviewed lines 213–872 of `crates/hyperpath/tests/path_primitives.rs`
+on `7e40ec2c4`, the four resulting modules, CAM scheduling, ring linking,
+rest material and the rectangle integration tests. Checked the changelog
+addition against its previous reviewed version. Hyperpath owns the cover,
+cut order and lifetime of its solver rows. Hyperlimit supplies certified
+comparisons and Hypersolve checks the replay. The acceptance witnesses
+cover P6, P8–P11 and P35–P37 for these rectangular inputs.
+
+For stock [0, n] × [0, 1], remove successive unit strips from left to
+right. Every cutter consumes one piece and leaves at most one. The
+original graph returned for 2,048 cuts but aborted with a stack overflow
+at 32,768. Reproduced with the permanent test. In a disposable copy
+the final row was satisfied immediately before dropping the problem
+overflowed the stack. Solver replay itself had completed.
+
+Release the two subtracted sums and the incoming sum iteratively after
+certification. Each addition has a single fixed-depth rectangle product
+on the right. This bounds call depth for releasing these additions
+regardless of the number of pieces. The same guarantee does not extend
+to arbitrary scalar payloads, caller-owned expressions or allocation
+failures. The graph still stores all stages and intermediate covers.
+
+- The new case checks all cut indices, consumed rectangles, stage and
+  total residuals, area totals and the empty final cover under both
+  policies. All 12 rectangle tests passed on 512 KiB test threads in
+  10.93 s. An initial attempt to restrict the compiler itself to that
+  stack crashed rustc. Compiling normally and limiting only the test
+  executable isolates the intended check.
+- On a three-cut case the before and after debug output for the full
+  graph and dispatch trace matched under both policies. Kept an assertion
+  for 118 exact comparisons and no terminal sign call. Checked each
+  intermediate cover against explicit rectangles. An independent count
+  of disjoint unit cells gave removals of 36, 4 and 20 and 40 remaining.
+- Check signed offsets on a curved quadratic with derivative (6, 8).
+  Check a ring prefix followed by a point or segment that cannot be
+  linked. Check that vertical infill with caps three and four has the
+  same directed segments but different stop reasons. Updated both
+  schedulers' Rustdoc and the link failure contract.
+
+Moved 20 tests within the same Cargo target. Exact libtest filters
+need module prefixes. The split preserved 348 ordinary function bodies,
+457 test names after prefix removal, fixture macros, generated cases and
+seeds. Strengthened one original body and added three path cases.
+All 460 path tests passed with default and all features. The 460 path
+and 12 rectangle tests also passed on Rust 1.95 and WASI. Passed all
+854 Hyperpath all-feature tests including doctests, all-target Clippy,
+private docs, formatting and the Rustdoc test inventory suite.
+The development path executable grew from 31,864,152 to 31,927,856
+bytes and its text section from 14,257,559 to 14,287,671. No claim
+about shipped size or throughput. Full workflows were waived.
+
+Compared public and private CAM pages with the parent. Checked 1,393
+private and 602 public pages, 1,325 fields, 1,268 private and 1,095
+public derived methods and 818 expanded tests in 26 targets. Verified
+supplementary notes for 69 hidden Eq methods in the library test build
+and two in the path target. Matched both nightly listings and all 23
+child test descriptions to the expansion and a separate Markdown render.
+Of 107,072 parsed declarations, 105,041 had literal docs, 2,028 module
+declarations resolved to inner docs and three included READMEs. Checked
+1,303 block-local declarations and 115 integration digests. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) matched
+archived observations. No new upstream run or finding.
+
+Whole-file records cover 140 of 141 Hyperpath Rust files. Resume the
+8,070-line integration root at line 221 with length constraints.
+Generated properties begin at line 3949. Inspect caller-owned sums in
+`rectangular_difference_area_equation` separately and investigate lost
+diagnostics on failed area certification.
+
+Local evidence branch `rustdoc-insets-20261231` at
+`f6b381491671c35d8b3b4a573e40cec26861d839` retains
+`docs/evidence/2026-12-31-insets` (111 files, 819,420 bytes,
+digest `46783d04cc112a6eaef119eecc4210ba84dce3b962ac36f6f6cfb64302095957`).
+
+- Whole-file SHA-256 `crates/hyperpath/CHANGELOG.md` `f4406e82d847ab4f028e3d13a86eec0e6e55cf4e996caab0143f4894c4426c49`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/displacements.rs` `b698d78bab6b7f128a546d45cf085f50b001b697a36a3853db4536c83128227e`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/pockets.rs` `2fc21a04205c3c9edb4cf142aed43ae106014818558f63238180b8ff4c098db2`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/infill.rs` `7d0fb31fef127c198e7dfc889b6e155adb8f16621eb6d77fbde88182b9bf845c`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/stock.rs` `5a3c2edfeac307639f62c914006298d68d3782b9815a743474aceb346aa631f9`
+- Whole-file SHA-256 `crates/hyperpath/src/cam.rs` `c20a348045511427af5ab8c49a4bbff0dfc414dd5e0714a92ff66004d2c5d836`
+- Whole-file SHA-256 `crates/hyperpath/src/cam/rest.rs` `47175ad750164560acbadd27002229e622751792383b8c504734f71f57c34656`
+- Whole-file SHA-256 `crates/hyperpath/src/cam/pocket_link.rs` `8530cb4ad991e6d4be83ec71d2e6bfc74652223153d0db4f52acd8d4f0990c4e`
+- Whole-file SHA-256 `crates/hyperpath/tests/cam_rectangles.rs` `39cf03b4699432738a9f1791adea9639c501bf092f8de46903acefdde2300b3a`

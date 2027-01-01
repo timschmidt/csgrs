@@ -121,7 +121,8 @@ pub enum PocketLinkGraphError {
 /// adjacent rings. Each positive stepover moves the seam in both axes.
 /// The two legs advance first in X and then in Y. An exhausted first
 /// inset gives [`PocketLinkGraphError::EmptyRings`]. A collapsed scheduled
-/// ring gives [`PocketLinkGraphError::DegenerateRing`].
+/// ring gives [`PocketLinkGraphError::DegenerateRing`] even if earlier
+/// rings could be linked. No partial graph is returned in that case.
 /// If the first inset is unresolved, the graph returns [`PocketLinkGraphError::UnknownComparison`].
 /// A nonempty certified prefix retains its schedule stop reason.
 ///
