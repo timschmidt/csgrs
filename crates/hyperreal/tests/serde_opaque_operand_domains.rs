@@ -308,3 +308,34 @@ fn zero_weight_cannot_admit_an_undefined_dot_product_coefficient() {
         }
     }
 }
+
+/// The principal sum atan(1/2) + atan(1/3) equals π/4. Its
+/// difference from π/4 is a valid square-root argument and an
+/// invalid divisor, even if the outer scale would hide the pole.
+/// Adding a full turn makes the divisor positive.
+#[test]
+fn arctangent_sum_controls_imported_domains() {
+    let angles = add(node("AtanRational", q(1, 2)), node("AtanRational", q(1, 3)));
+    let zero = add(angles, multiply(leaf(-1, 4), pi()));
+    for scale in [0, 1, -3] {
+        let reciprocal = wire(scale, &node("Inverse", zero.clone()));
+        for outcome in import_outcomes(&reciprocal) {
+            assert_eq!(outcome.unwrap_err(), Problem::ParseError);
+        }
+    }
+    let root = wire(1, &node("Sqrt", zero.clone()));
+    for outcome in import_outcomes(&root) {
+        assert_eq!(
+            outcome.unwrap().refine_sign_until(0),
+            Some(hyperreal::RealSign::Zero)
+        );
+    }
+    let positive = add(zero, multiply(leaf(2, 1), pi()));
+    let reciprocal = wire(1, &node("Inverse", positive));
+    for outcome in import_outcomes(&reciprocal) {
+        assert_eq!(
+            outcome.unwrap().refine_sign_until(0),
+            Some(hyperreal::RealSign::Positive)
+        );
+    }
+}

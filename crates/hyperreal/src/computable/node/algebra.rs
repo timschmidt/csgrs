@@ -355,6 +355,186 @@ mod quarter_turn_atan_tests {
         assert_eq!(angle.retained_pi_rational_multiple(2), Some(weight));
     }
 
+    /// Machin's identity gives 4 atan(1/5) − atan(1/239) = π/4.
+    /// Preserve signs under non-dyadic scaling and full turns. The
+    /// integer rotations must also carry through the vertical axis.
+    #[test]
+    fn direct_angle_machin_winding() {
+        let atan = |d| {
+            raw(Approximation::AtanRational(
+                Rational::fraction(1, d).unwrap(),
+            ))
+        };
+        for denominator in [1, 7, 101] {
+            for (pi, expected) in [
+                (-1, RealSign::Zero),
+                (-9, RealSign::Negative),
+                (7, RealSign::Positive),
+            ] {
+                let sum = Computable::linear_combination3(
+                    [atan(5), atan(239), Computable::pi()],
+                    [16, -4, pi].map(|n| Rational::fraction(n, denominator).unwrap()),
+                );
+                assert!(sum.inverse_trig_linear_sign().is_some());
+                assert_eq!(sum.sign_until(0), Some(expected));
+                assert!(sum.cached().is_none());
+            }
+        }
+    }
+
+    /// The positive principal angles for 1/2 and 1/3 sum to π/4
+    /// by the tangent addition formula. Monotonicity orders perturbations
+    /// of the second operand even when below the refinement floor.
+    #[test]
+    fn direct_angle_rational_sum_order() {
+        let atan = |q| raw(Approximation::AtanRational(q));
+        for (side, sign) in [
+            (0, RealSign::Zero),
+            (1, RealSign::Positive),
+            (-1, RealSign::Negative),
+        ] {
+            let delta = Rational::new(side) * Rational::new(2).powi((-600).into()).unwrap();
+            let sum = raw(Approximation::Add(
+                atan(HALF_RATIONAL.clone()),
+                atan(Rational::fraction(1, 3).unwrap() + delta),
+            ));
+            let pi = Computable::pi().multiply_rational(Rational::fraction(-1, 4).unwrap());
+            let angle = raw(Approximation::Add(sum, pi));
+            assert!(angle.inverse_trig_linear_sign().is_some());
+            assert_eq!(angle.sign_until(0), Some(sign));
+            assert!(angle.cached().is_none());
+        }
+    }
+
+    /// Keep the original left-associated failure at the depth limit.
+    /// Balanced pairs atan(x) + atan(−x) give zero for 256 distinct
+    /// rational arguments. One more argument exceeds the rotation limit.
+    #[test]
+    fn direct_angle_distinct_width_and_depth() {
+        let atan = |n, d| {
+            raw(Approximation::AtanRational(
+                Rational::fraction(n, d).unwrap(),
+            ))
+        };
+        let plus = |a, b| raw(Approximation::Add(a, b));
+        let deep = (3..34).fold(atan(1, 2), |sum, d| plus(sum, atan(1, d)));
+        let deep = plus(deep, Computable::pi());
+        assert!(deep.pi_atan_terms_form(32).is_none());
+        assert_eq!(deep.pi_atan_terms_form(33).unwrap().terms.len(), 32);
+        let mut row: Vec<_> = (2..130).map(|d| plus(atan(1, d), atan(-1, d))).collect();
+        while row.len() > 1 {
+            let (pairs, tail) = row.as_chunks::<2>();
+            assert!(tail.is_empty());
+            row = pairs
+                .iter()
+                .map(|p| plus(p[0].clone(), p[1].clone()))
+                .collect();
+        }
+        let sum = row.pop().unwrap();
+        let over = plus(sum.clone(), atan(1, 130));
+        let projection = over.pi_atan_terms_form(32).unwrap();
+        assert_eq!(projection.terms.len(), 257);
+        assert_eq!(AtanRotation::linear_sign(projection), None);
+        assert!(over.cached().is_none());
+        assert_eq!(sum.inverse_trig_linear_sign(), Some(Sign::NoSign));
+        assert_eq!(sum.sign_until(0), Some(RealSign::Zero));
+        assert!(sum.cached().is_none());
+    }
+
+    /// Limit weight clearing independently of the rotation's weight
+    /// and tangent limits. A refused form cannot hide a constant, an
+    /// unrecognized operand or the sign of a later valid query.
+    #[test]
+    fn direct_angle_rotation_limits() {
+        let form = |q, argument| PiAtanTermsForm {
+            constant: Rational::zero(),
+            pi: Rational::new(-1),
+            terms: vec![(argument, q)],
+        };
+        let pow = |n: i32| Rational::new(2).powi(n.into()).unwrap();
+        for q in [pow(257), pow(4096), pow(-4096)] {
+            assert_eq!(AtanRotation::linear_sign(form(q, Computable::one())), None);
+        }
+        for argument in [
+            Computable::sqrt_constant(2).unwrap(),
+            Computable::rational(pow(4096)),
+        ] {
+            assert_eq!(
+                AtanRotation::linear_sign(form(Rational::one(), argument)),
+                None
+            );
+        }
+        let valid = form(Rational::new(4), Computable::one());
+        let mut shifted = valid.clone();
+        shifted.constant = Rational::one();
+        assert_eq!(AtanRotation::linear_sign(shifted), None);
+        assert_eq!(AtanRotation::linear_sign(valid), Some(Sign::NoSign));
+    }
+
+    /// A cold π/4 identity requires one unwrapped rotation. A warm
+    /// sign query uses its certificate without a second integer row.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn direct_angle_rotation_dispatch() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        let atan = |d| {
+            raw(Approximation::AtanRational(
+                Rational::fraction(1, d).unwrap(),
+            ))
+        };
+        let dot = Computable::linear_combination3(
+            [atan(2), atan(3), Computable::pi()],
+            [Rational::new(4), Rational::new(4), Rational::new(-1)],
+        );
+        for count in [1, 0] {
+            reset();
+            assert_eq!(with_recording(|| dot.sign_until(0)), Some(RealSign::Zero));
+            let trace = take_trace();
+            assert_eq!(
+                trace.path_count("computable", "inverse_trig_linear_sign", "atan-rotation"),
+                count
+            );
+            assert_eq!(
+                trace.path_count("rational", "common-scale", "primitive-bigint-ratio"),
+                count
+            );
+            assert_eq!(
+                trace.path_count("computable", "sign_until", "precision-refinement"),
+                0
+            );
+            assert!(dot.cached().is_none());
+        }
+    }
+
+    /// The trig reader still needs an atan term, rational π weight
+    /// and bounded halving depth. Sign queries can clear a common
+    /// positive denominator without constructing any half angles.
+    #[test]
+    fn direct_angle_rotation_proof_boundaries() {
+        let atan = raw(Approximation::AtanRational(Rational::one()));
+        let pi = Computable::pi();
+        let mixed = raw(Approximation::Multiply(
+            pi.clone(),
+            Computable::sqrt_constant(2).unwrap(),
+        ));
+        let product = raw(Approximation::Multiply(pi.clone(), pi.clone()));
+        for other in [Computable::one(), pi.square(), product, mixed] {
+            assert!(AtanRotation::from_angle(&other).is_none());
+        }
+        let mut deep = atan.clone();
+        for _ in 0..AtanRotation::MAX_DEPTH {
+            deep = raw(Approximation::Negate(deep));
+        }
+        assert!(AtanRotation::bounded_argument(&deep).is_none());
+        let depth = RADICAL_TOWER_MAX_GENERATORS as i32 + 1;
+        let small = raw(Approximation::Offset(atan, -depth));
+        assert!(AtanRotation::from_angle(&small).is_none());
+        let quarter = raw(Approximation::Offset(Computable::pi(), -depth - 2));
+        let sum = raw(Approximation::Add(small, quarter.negate()));
+        assert_eq!(sum.sign_until(0), Some(RealSign::Zero));
+        assert!(sum.cached().is_none());
+    }
+
     /// Native arcsine retains rational arguments at half and one. Prove
     /// the principal identities before sampling and reuse them for checked
     /// reciprocal admission, including after serialization strips the cache.
@@ -2319,12 +2499,15 @@ impl Computable {
     /// magnitude 256 or more. The sign is homogeneous in all coefficients,
     /// including the constant. Never use periodic reduction for ordering.
     /// Deferred shifts at least 256 bits apart under the dot guard decline.
-    /// For zero-offset forms, try the atan-term list, a single atan basis, then direct
-    /// or Laurent acos bases, using depth 32. Atan cases include exact cancellation,
+    /// For zero-offset forms, try the atan-term list, a single atan basis,
+    /// an unwrapped rational rotation, then direct or Laurent acos bases at
+    /// depth 32. Atan cases include exact cancellation,
     /// monotonicity for opposite equal coefficients, aligned signs, and pi dominance.
     /// For one opposing atan and π term, compare the argument against a
     /// recognized principal tangent when the difference projects to a
     /// rational plus at most one radical. The atan multiplier orients the sign.
+    /// For rational arguments, [rotation](AtanRotation::linear_sign) also
+    /// recognizes weighted sums, including equality across distinct operands.
     /// For a nonzero pi coefficient,
     /// 2*abs(pi_coefficient)>=sum(abs(atan_coefficients)) gives a strict sign because
     /// abs(atan(x))<pi/2 for every finite x. Acos cases use its nonnegative principal
@@ -2359,9 +2542,10 @@ impl Computable {
             }
         };
 
-        if let Some(form) = self.pi_atan_terms_form(32)
-            && form.constant.sign() == Sign::NoSign
-        {
+        let terms = self
+            .pi_atan_terms_form(32)
+            .filter(|form| form.constant.is_zero());
+        if let Some(form) = &terms {
             if form.pi.sign() == Sign::NoSign && form.terms.is_empty() {
                 return Some(Sign::NoSign);
             }
@@ -2440,6 +2624,11 @@ impl Computable {
                 crate::trace_dispatch!("computable", "inverse_trig_linear_sign", "atan-tangent");
                 return Some(product_sign(form.atan.sign(), side));
             }
+        }
+
+        if let Some(sign) = terms.and_then(AtanRotation::linear_sign) {
+            crate::trace_dispatch!("computable", "inverse_trig_linear_sign", "atan-rotation");
+            return Some(sign);
         }
 
         if let Some(form) = self

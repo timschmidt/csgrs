@@ -5,6 +5,15 @@
 `Real::sum_results` streams fallible terms in order and propagates the
 first error. Long and unknown-length streams use balanced addition.
 
+### Exact order for weighted arctangents
+
+[Sign queries](src/real/arithmetic/facts.rs) can prove more rational
+combinations of principal arctangents and π without sampling. For
+example, atan(1/2) + atan(1/3) − π/4 is exactly zero. This also lets
+checked replay reject its reciprocal as undefined. The proof counts
+full turns and limits the sizes of the weights and tangents. When it
+declines, other sign methods remain available.
+
 ### Exact signs across wide binary shifts
 
 [Sign queries](src/real/arithmetic/facts.rs) can now certify some

@@ -1,7 +1,8 @@
 /// An unwrapped angle `pi_multiple * π + atan(tangent)` with an integral
 /// number of quarter turns and a principal arctangent. Full turns matter
 /// because subsequent halvings can make them visible in either coordinate.
-/// This is a temporary proof for a trig leaf, never a replacement recipe.
+/// A temporary proof for a trig leaf or a sign query. Only the sign
+/// path requires the original angle without any periodic reduction.
 #[derive(Clone)]
 struct AtanRotation {
     /// Half the signed number of quarter turns, including every carry.
@@ -15,7 +16,7 @@ struct AtanRotation {
 /// polled and the local limits below do not bound total arithmetic cost.
 impl AtanRotation {
     /// Aggregate bit lengths of the unsigned integer weights admitted
-    /// after clearing powers of two. Each bit takes at most one doubling
+    /// after clearing denominators. Each bit takes at most one doubling
     /// and one addition. Laurent recognition has its own depth/node caps.
     const MAX_WEIGHT_BITS: u64 = 256;
 
@@ -143,15 +144,57 @@ impl AtanRotation {
                 terms.insert_atom(atom.atan_argument()?, weight);
             }
         }
-        Self::from_terms(pi, terms)
+        Self::from_terms(pi, terms.atoms)
     }
 
-    /// Compose grouped atan operands after either Laurent or sparse
-    /// linear projection. The π coefficient may differ by an even integer
-    /// in the original angle, before clearing its dyadic denominator.
-    fn from_terms(pi: Rational, terms: RadicalCoefficient) -> Option<(Self, u64)> {
+    /// Determine the sign of a direct rational linear combination of
+    /// π and principal arctangents. Reject any rational offset. Clearing
+    /// denominators and removing content applies one positive scale to
+    /// every coefficient, preserving the sign even for negative weights.
+    /// Count π in half units so a quarter turn needs no extra doubling
+    /// of the atan weights. The π coefficient must include every turn.
+    ///
+    /// Check the term count and combined width of the reduced weights
+    /// before building the integer row. Normalization itself can allocate.
+    /// The rotation also limits integer weight bits and tangent widths.
+    /// A refusal proves nothing about equality or the cost of other paths.
+    fn linear_sign(mut form: PiAtanTermsForm) -> Option<Sign> {
+        if !form.constant.is_zero() || form.terms.len() > Self::MAX_WEIGHT_BITS as usize {
+            return None;
+        }
+        let mut remaining = RADICAL_TOWER_MAX_COEFFICIENT_BITS;
+        let mut weights = Vec::with_capacity(form.terms.len() + 1);
+        let quarters = form.pi * Rational::new(2);
+        for value in form.terms.iter().map(|(_, q)| q).chain([&quarters]) {
+            let q = value.canonicalized_ref();
+            remaining = remaining.checked_sub(q.numerator().bits())?;
+            remaining = remaining.checked_sub(q.denominator().bits())?;
+            weights.push(q);
+        }
+        let mut integers = Rational::primitive_bigint_ratio(&weights);
+        let pi = Rational::from_bigint(integers.pop()?) * &*HALF_RATIONAL;
+        for ((_, weight), integer) in form.terms.iter_mut().zip(integers) {
+            *weight = Rational::from_bigint(integer);
+        }
+        let (rotation, _) = Self::from_terms(pi, form.terms)?;
+        // A nonzero multiple of π/2 strictly dominates the principal
+        // residual. At zero turns atan has the sign of its argument.
+        Some(if rotation.pi_multiple.is_zero() {
+            rotation.tangent.sign()
+        } else {
+            rotation.pi_multiple.sign()
+        })
+    }
+
+    /// Compose grouped principal atan operands with dyadic weights.
+    /// Return a rotation for the positively scaled angle and the number
+    /// of halvings to undo. Trig callers may supply a π coefficient
+    /// reduced modulo two. Ordering requires the unreduced coefficient.
+    /// Decline nonrational operands, excess depth, an empty contribution
+    /// or exhausted weight or tangent limits.
+    fn from_terms(pi: Rational, terms: Vec<(Computable, Rational)>) -> Option<(Self, u64)> {
         let mut depth = pi.dyadic_denominator_shift()?.saturating_sub(1);
-        for (_, weight) in &terms.atoms {
+        for (_, weight) in &terms {
             depth = depth.max(weight.dyadic_denominator_shift()?);
         }
         if depth > RADICAL_TOWER_MAX_GENERATORS as u64 {
@@ -160,7 +203,7 @@ impl AtanRotation {
         let scale = Rational::new(1 << depth);
         let mut remaining = Self::MAX_WEIGHT_BITS;
         let mut sum: Option<Self> = None;
-        for (operand, weight) in terms.atoms {
+        for (operand, weight) in terms {
             let weight = weight * &scale;
             let magnitude = weight.integer_magnitude()?;
             remaining = remaining.checked_sub(magnitude.bits())?;

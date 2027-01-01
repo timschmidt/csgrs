@@ -322,3 +322,40 @@ fn retained_angle_dot_product_orders_points() {
         }
     }
 }
+
+/// The tangent sum of the two acute angles is one. A perturbation
+/// of the second tangent by ±2⁻⁶⁰⁰ fixes the order before a later
+/// coordinate can break ties. No approximate terminal is needed.
+#[test]
+fn principal_arctangent_sums_order_points() {
+    use core::cmp::Ordering;
+    let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
+    let a = q(1_i32, 2_i32).atan().unwrap();
+    let tiny = Real::from(2).powi_i64(-600).unwrap();
+    let origin = Point2::new(Real::zero(), Real::zero());
+    let lower = Point2::new(Real::zero(), -Real::one());
+    for side in [-1, 0, 1] {
+        let b = (q(1, 3) + Real::from(side) * &tiny).atan().unwrap();
+        let x = Real::active_dot3_refs(
+            [&a, &b, &Real::pi()],
+            [&Real::one(), &Real::one(), &q(-1, 4)],
+        );
+        let point = Point2::new(x, Real::zero());
+        for policy in [
+            PredicatePolicy::STRICT,
+            PredicatePolicy::APPROXIMATE_512,
+            PredicatePolicy::STRICT,
+        ] {
+            let equal = hyperlimit::point2_equal(&point, &origin, policy);
+            assert!(
+                matches!(equal, PredicateOutcome::Decided { value, certainty: Certainty::Exact, .. } if value == (side == 0)),
+                "{equal:?}"
+            );
+            let order = hyperlimit::compare_point2_lexicographic(&point, &lower, policy);
+            assert!(
+                matches!(order, PredicateOutcome::Decided { value, certainty: Certainty::Exact, .. } if value == side.cmp(&0).then(Ordering::Greater)),
+                "{order:?}"
+            );
+        }
+    }
+}

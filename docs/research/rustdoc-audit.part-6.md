@@ -27760,3 +27760,130 @@ digest `d9e1638811ff03feb48d673c36f253cb80e37c75d9bbdd9de7edffcf9c8ce8f1`).
 - Whole-file SHA-256 `crates/hyperreal/verification/computable_cache.rs` `f54dc9f906c6a81815619ca4fe2a66126e5131ec1f51f0367121a5957d1cf829`
 - Whole-file SHA-256 `crates/hyperreal/verification/computable_bounds.rs` `3a8deceb0904194c657fc29a3e4c3b244d50c8278ab3bf4f5628cbf3defb6787`
 - Whole-file SHA-256 `crates/hyperreal/src/verified/mod.rs` `cd61c3b8a43fe76ca04dcf2359641e32f472c2c990e40849065b9cc49a2942f7`
+
+## Weighted arctangent order (1 January 2027)
+
+Reviewed the sign projection, rotation and radical consumers, the public
+scalar facts and replay boundary, point comparison, and the remaining
+Hyperreal serialization integration suites. This completes the current
+`serde_*.rs` group. Whole-file versions below include rereads.
+
+### Principal angles and exact domains
+
+On `298bc6780`, a zero refinement floor left atan(1/2) + atan(1/3) − π/4
+and a retained Machin combination undecided. The acute sum has tangent
+one. For the second identity, doubling atan(1/5) twice gives an acute
+angle with tangent 120/119. Subtracting atan(1/239) gives π/4.
+Checked import of the first zero as a divisor returned
+`UnknownCertificate` where an exact domain refutation was available.
+
+Hyperreal owns the proof (P2–P6, P35–P37). After the cheaper list
+checks, a direct depth-32 projection with zero rational offset can
+now use the same rotation as the trigonometric reader. The sign path
+keeps every turn. Form a primitive integer row from the arctangent
+weights and twice the π coefficient. Its common positive scale
+preserves order. The last integer counts quarter turns. Using whole
+half turns in the first attempt cost an extra doubling and exceeded
+the tangent limit on a 2⁻⁶⁰⁰ perturbation.
+
+Signed binary composition retains a multiple of π/2 and a principal
+residual strictly between −π/2 and π/2. A nonzero turn count decides
+the sign. At zero turns the rational tangent decides it. The periodic
+consumer can still reduce its input modulo 2π and undo up to ten
+halvings. Both callers now pass the operand and weight pairs directly.
+
+The new proof admits at most 256 terms, 4,096 combined numerator and
+denominator bits of canonical weights including the quarter turns,
+256 total magnitude bits in the resulting integer arctangent weights,
+and 4,096 combined bits per retained tangent. A refusal leaves later
+methods available. Projection, normalization, intermediate products,
+other sign routes and total allocation remain outside these bounds.
+Distinct terms can still take quadratic structural matching work.
+
+The unit controls retain the depth refusal on a left fold of 32
+angles followed by π, successful projection at depth 33, a balanced
+256-term exact zero, a 257-term refusal, width and operand failures,
+retry, signed non-dyadic scales and full turns. A cold retained query
+takes one rotation and one primitive integer conversion. The warm
+query takes neither. Both avoid precision refinement. All 16 direct
+angle controls passed with a four-second timeout and 240,000 KiB
+virtual address limit. LLVM recorded all 119 executable lines across
+the six rotation functions. See the [matched controls](feature-tradeoffs.md#weighted-arctangent-order-1-january-2027)
+for development size and earlier shortcut costs.
+
+### Replay and consumers
+
+The parent and candidate wrote byte-identical JSON for the zero and
+both flanks. Fresh readers changed from three unknown signs to three
+structural proofs. The zero rejects inversion. Checked JSON, CBOR
+bytes and borrowed CBOR values now reject the invalid reciprocal even
+under a zero outer scale, admit the square root at zero and preserve
+a positive reciprocal after a full turn. Point equality and ordering
+use exact receipts through strict, approximate-512 and strict policy
+transitions. A separate consumer checked 39 replayed combinations
+using atan(1/n) + atan(2/n) = atan(3n/(n²−2)) for 4 ≤ n ≤ 16, with
+positive, zero and negative perturbations of the final tangent.
+All sums are acute since 2/n² < 1.
+
+JSON consumes one complete input. The byte decoder reads the first
+CBOR value and allows trailing bytes. The value adapter accepts i64
+numeric integers and wider text integers in rational pairs, normalizes
+negative denominators and rejects zero denominators. Validation checks
+children before accepting an outer identity. Local sign floors of
+−2048 and −256 for selected positivity checks leave room for undecided
+domains. Optional named certificates and mandatory opaque definitions
+have different admission rules.
+
+The borrowed and consuming suites now share 21 named fixtures at three
+scales with both omission choices, retaining the tighter logarithm
+bound. The representation inventory uses different exponents. Reviewed
+the 44 invalid and 17 valid graph recipes, the balanced 128-copy
+division, arithmetic and symbolic domain spellings, cotangent flanks,
+extreme shifts, log translations, cancellation and retry. Coarse
+range comparisons alone cannot certify equality of definitions.
+
+### Checks
+
+Hyperreal passed 123 and 111 focused unit checks, 24 and 18 integration
+checks and 28 and 19 further unit checks with all features and with
+defaults disabled respectively. All 73 tests in 18 serialization
+suites passed with all features, alongside 53 doctests and six
+compile-fail examples. Point equality passed both runs (7 and 8).
+Downstream checks passed 63 Hyperlimit cases and one Hyperbrep angle
+case. Focused Clippy with denied warnings, private documentation,
+workspace formatting and changed-file formatting passed.
+
+The nightly inventory counted 3,901 library items including 320
+derived members and checked 557 fields. Link checks passed on 813
+private and 141 public pages. All 1,336 expanded unit tests had docs.
+Raw unit pages still lack 30 generated `Eq::assert_fields_are_eq`
+descriptions. Separate annotations were generated and verified.
+Expanded checks also covered 15 Hyperreal integration targets and
+point equality. Of 107,314 parsed declarations, 105,260 had literal
+documentation, 2,050 used inner docs and four included READMEs.
+All 1,298 block-local declarations and 115 integration digests checked
+out. Full CI was waived by the owner.
+
+Local evidence branch `rustdoc-atanlists-20270101` at
+`ad973d9a73621ddd39073201d13c8ae3fd139c3c` retains
+`docs/evidence/2027-01-01-atanlists` (109 files, 366,161 bytes,
+digest `2a87b1af06fea409b6bc7c8356d429d78a637d579f7b539d6bdb62967dc24341`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/algebra.rs` `3d845ac5067a59db30926a79b144bb9aefe58a3d77a32fb56d9f539741dd136e`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/facts.rs` `bc39801bf7b83baaf8d6ae81494436be99d2e70035d7c8e083280ce04ed084e2`
+- Whole-file SHA-256 `crates/hyperreal/tests/torus_angles.rs` `8e7d3ddb3a93300f9ecdc047762488da7d75e556b6c0aef6116aa99821d4cf8f`
+- Whole-file SHA-256 `crates/hyperlimit/tests/point_equality.rs` `2f54fb2e38b29ca86d110ee7e10ac2984b3357f05f38044b86cf74b520586f6a`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/atan_rotation.rs` `91e576735d29e866dc5f14ca073cdb9578fbedf3a0c35a3567dcf6061966011f`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/radical_tower.rs` `ffd831af82d2976cc323c36aa07c7655dbe4d47557de0a40f39944758ea1fc51`
+- Whole-file SHA-256 `crates/hyperreal/src/serde.rs` `1b859ae90b33d4502eb8ee08eb1ae7fcb86e8db809efadd2108ffd570d70d06d`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_arithmetic_domains.rs` `11e94625c8f803e45d9b56ea9f58c3e8b28806be08447a20496936816ed4ea99`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_cotangent_continuation.rs` `8dc1fc0f49fd4b6b0171136eacab03fc14a5eda767d9e3a8028b68178d1fb1d2`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_graph_domains.rs` `8c29b0b898121a3fa4d7ed5722959d50a31b7dcc448e4564652859e04a80e543`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_kernel_invariants.rs` `7cb50fd782784000607de5d773f050a3246ab9fe1b0a67999d0266dea85c28f5`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_lazy_certificates.rs` `b29ca5880df18e9c081bbe18551dfc01124350a7b4dd85c970cbe1db0c130a7b`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_log_rational_ranges.rs` `a1de7f6a194b11345ccd1a130f2a850e18bc0e9c0b7eb048aa3f211196081cd5`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_named_certificates.rs` `6a2125fb1c5fa80d9f1ec945f1807408210de33ef59ffcd701ff72016f90d121`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_opaque_operand_domains.rs` `16d1042ddab5072c7a512363391209e20d788cd87794ca8ebe3a343fe83d8495`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_owned_folding.rs` `b05fada740555fa0f407266b06367f6a9d008641e5c45175084fece45b448b64`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_symbolic_domains.rs` `bc2290a0d9bbf889fb7923e37077e65b212b22ded32708530583155089892748`
+- Whole-file SHA-256 `crates/hyperreal/tests/support/serde_certificates.rs` `a80edcfcb3ff249bd75df1ef5dbcb88e1096295bafc696b111ca0055bb42bd3c`

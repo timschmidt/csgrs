@@ -519,7 +519,7 @@ fn radical_tower_sign_of(value: &Computable) -> Option<RealSign> {
                     tower.square_root(radicand)?
                 } else {
                     let rotation = match scaled {
-                        Some((pi, terms)) => AtanRotation::from_terms(pi, terms)?,
+                        Some((pi, terms)) => AtanRotation::from_terms(pi, terms.atoms)?,
                         None => AtanRotation::from_angle(&argument)?,
                     };
                     tower.divided_atan_coordinate(rotation, sine)?

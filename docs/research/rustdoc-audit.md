@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,824 Rust files match explicit versions and 1,903
+At this checkpoint 1,836 Rust files match explicit versions and 1,892
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66908,8 +66908,11 @@ hyperbolic kernels. The [direct projection review](rustdoc-audit.part-6.md#direc
 covers shared π, atan and acos subgraphs and sign proofs for retained
 three-term sums. The [binary scale review](rustdoc-audit.part-6.md#binary-scales-in-angle-order-1-january-2027)
 covers sign projections with extreme common shifts and the local
-quick start. Check distinct atan lists, widely separated powers,
-failed walks, shallow query costs and the shadowed single-atan returns. Check the unreachable large exact
+quick start. The [weighted arctangent review](rustdoc-audit.part-6.md#weighted-arctangent-order-1-january-2027)
+covers distinct terms, replay and the remaining Hyperreal serialization
+suites. Check quadratic list matching, widely separated powers, failed
+projections, shallow query costs, the shadowed single-atan returns
+and repeated graph fixture helpers. Check the unreachable large exact
 acosh route under the refactoring gates. Retain the recorded atan
 surd dispatch counts. Measure repeated work on unresolved coordinates.
 Continue with represented-root suites and the tensor storage corpus.

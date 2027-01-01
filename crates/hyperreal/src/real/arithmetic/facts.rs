@@ -1608,6 +1608,11 @@ impl Real {
     /// the sum. It defers shifts of magnitude 256 or more and, after
     /// reaching a dot product, declines to align deferred exponents
     /// separated by 256 bits or more. Full turns still count for order.
+    /// For rational arguments, selected weighted sums of principal
+    /// arctangents can also be certified by composing exact rotations.
+    /// For example, atan(1/2) + atan(1/3) equals π/4. This proof keeps
+    /// every turn and admits up to 256 atan weight bits after removing
+    /// common factors. It also limits coefficient and tangent widths.
     /// Other sign routes and rational arithmetic can still require
     /// large allocations.
     ///

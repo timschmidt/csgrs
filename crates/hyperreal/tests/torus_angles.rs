@@ -134,3 +134,39 @@ fn retained_dot_product_preserves_complementary_angles() {
         }
     }
 }
+
+/// The acute principal angles with tangents 1/2 and 1/3 sum to π/4.
+/// Require both addition and a retained dot product to distinguish
+/// the exact equality from opposite perturbations of the second input.
+/// Replaying the defining recipe must preserve order and zero rejection.
+#[test]
+fn arctangent_addition_certifies_subfloor_order() {
+    use hyperreal::{Problem, RealSign};
+    let a = q(1, 2).atan().unwrap();
+    let tiny = Real::from(2).powi_i64(-600).unwrap();
+    for (side, expected) in [
+        (0, RealSign::Zero),
+        (1, RealSign::Positive),
+        (-1, RealSign::Negative),
+    ] {
+        let b = (q(1, 3) + Real::from(side) * &tiny).atan().unwrap();
+        let quarter = q(-1, 4);
+        let dot = Real::active_dot3_refs(
+            [&a, &b, &Real::pi()],
+            [&Real::one(), &Real::one(), &quarter],
+        );
+        for delta in [dot, &a + &b + quarter * Real::pi()] {
+            assert_eq!(delta.refine_sign_until(0), Some(expected));
+            if side == 0 {
+                assert_eq!(delta.inverse_ref().unwrap_err(), Problem::DivideByZero);
+            }
+            #[cfg(feature = "serde")]
+            {
+                let wire = delta.to_json();
+                let replay = Real::from_json(&wire).unwrap();
+                assert_eq!(replay.refine_sign_until(0), Some(expected));
+                assert_eq!(replay.to_json(), wire);
+            }
+        }
+    }
+}

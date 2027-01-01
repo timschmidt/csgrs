@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Weighted arctangent order (1 January 2027)
+
+Keep [unwrapped angle order](rustdoc-audit.part-6.md#weighted-arctangent-order-1-january-2027)
+for new exact signs and import decisions. Clearing the π weight as
+a whole number of half turns consumed extra tangent bits and missed
+a signed perturbation of 2⁻⁶⁰⁰. Clearing in quarter turns solved the
+same case within the existing width limits.
+
+Eight release batches per version compared the earlier aligned-sign
+shortcut on balanced sums of 1, 2, 8, 32 and 128 distinct rational
+arctangents plus π. Allocation counts and requested bytes matched
+at each width. For 128 terms ten positive decisions took 5.337–5.362 ms
+against 5.333–5.361 ms, requesting 675,840 bytes per batch. For 32,
+100 decisions took 4.017–5.812 ms against 4.014–4.042 ms. Builds ran
+concurrently. These probes exclude input construction and do not
+measure throughput of newly decided inputs. The matched test
+executable gained 3,388 text bytes. Shipped size and peak memory
+remain unmeasured. Revisit the structural search cost on wide sums.
+
 ### Binary scales in angle order (1 January 2027)
 
 Keep the [factored sign projection](rustdoc-audit.part-6.md#binary-scales-in-angle-order-1-january-2027)
