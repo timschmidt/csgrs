@@ -16,27 +16,26 @@ use hypersolve::{
     ExactAffineRankStatus, ExactBranchStatus, Expr, ExprDegree, FailedConstraintRemovalStatus,
     FailedConstraintStatus, IntervalBoxCertificationPackage, IntervalBoxCertificationStatus,
     LinearAdapterKind, LinearAdapterPrecision, LinearBackend, MultivariateQuadraticKrawczykStatus,
-    Problem, ProposalEngineKind, ProposalEnginePrecision, RootIsolationStatus,
-    RootMultiplicityStatus, SketchArcEndpoint, SketchArcLengthSweep, SketchArcPointSweep,
-    SketchArcTangencyBranch, SketchCircleTangencyBranch, SketchConstraintKind,
-    SketchConstructionCertificateStatus, SketchDegeneracyKind, SketchDegeneracyStatus,
-    SketchEntityDomain, SketchEntityDomainKind, SketchEntityDomainStatus, SketchEntityHandle,
-    SketchEntityKind, SketchFailedConstraintStatus, SketchGeneratedRowStatus, SketchLineEndpoint,
-    SketchParameterDomain, SketchParameterDomainKind, SketchParameterDomainStatus,
-    SketchResidualFormKind, SketchResidualFormRole, SketchResidualFormsStatus,
-    SketchResidualStrategy, SketchRoundTripMetadata, SketchRoundTripRole, SketchSolveProblem,
-    SketchTangentOrientation, SketchUnitToleranceStatus, SketchWorkplaneFrameStatus, SolverBlock,
-    SolverBlockRowKind, SolverConfig, SolverPoint2, SolverState, SparseLinearSystem,
-    SparseResidualBatchStatus, SparseResidualTerm, SymbolId, VariableBall,
-    analyze_exact_affine_rank, apply_equality_substitution_classes, apply_ordered_substitutions,
-    audit_sketch_unit_tolerances, certify_affine_interval_candidate, certify_affine_krawczyk_box,
-    certify_candidate, certify_candidate_batch, certify_candidate_domains,
-    certify_candidate_with_config, certify_candidate_with_residual_balls,
-    certify_direct_univariate_quadratic_roots, certify_interval_box_candidate,
-    certify_multivariate_quadratic_interval_candidate, certify_multivariate_quadratic_krawczyk_box,
-    certify_quadratic_interval_candidate, certify_sketch_construction,
-    certify_univariate_quadratic_alpha, certify_univariate_quadratic_krawczyk_box,
-    context_from_problem, diagnose_failed_constraints,
+    Problem, ProposalEngineKind, RootIsolationStatus, RootMultiplicityStatus, SketchArcEndpoint,
+    SketchArcLengthSweep, SketchArcPointSweep, SketchArcTangencyBranch, SketchCircleTangencyBranch,
+    SketchConstraintKind, SketchConstructionCertificateStatus, SketchDegeneracyKind,
+    SketchDegeneracyStatus, SketchEntityDomain, SketchEntityDomainKind, SketchEntityDomainStatus,
+    SketchEntityHandle, SketchEntityKind, SketchFailedConstraintStatus, SketchGeneratedRowStatus,
+    SketchLineEndpoint, SketchParameterDomain, SketchParameterDomainKind,
+    SketchParameterDomainStatus, SketchResidualFormKind, SketchResidualFormRole,
+    SketchResidualFormsStatus, SketchResidualStrategy, SketchRoundTripMetadata,
+    SketchRoundTripRole, SketchSolveProblem, SketchTangentOrientation, SketchUnitToleranceStatus,
+    SketchWorkplaneFrameStatus, SolverBlock, SolverBlockRowKind, SolverConfig, SolverPoint2,
+    SolverState, SparseLinearSystem, SparseResidualBatchStatus, SparseResidualTerm, SymbolId,
+    VariableBall, analyze_exact_affine_rank, apply_equality_substitution_classes,
+    apply_ordered_substitutions, audit_sketch_unit_tolerances, certify_affine_interval_candidate,
+    certify_affine_krawczyk_box, certify_candidate, certify_candidate_batch,
+    certify_candidate_domains, certify_candidate_with_config,
+    certify_candidate_with_residual_balls, certify_direct_univariate_quadratic_roots,
+    certify_interval_box_candidate, certify_multivariate_quadratic_interval_candidate,
+    certify_multivariate_quadratic_krawczyk_box, certify_quadratic_interval_candidate,
+    certify_sketch_construction, certify_univariate_quadratic_alpha,
+    certify_univariate_quadratic_krawczyk_box, context_from_problem, diagnose_failed_constraints,
     diagnose_failed_constraints_from_certification, diagnose_sketch_failed_constraints,
     eliminate_affine_rows_with_substitution_classes,
     enumerate_direct_univariate_quadratic_branches, equality_substitution_classes,
@@ -45,16 +44,16 @@ use hypersolve::{
     point_coincidence_equations, preflight_sketch_degeneracies, preflight_sketch_entity_domains,
     preflight_sketch_parameter_domains, project_sketch_point3_to_workplane2,
     regenerate_active_set_affine_candidate, replay_sketch_compatibility_fixture,
-    replay_sparse_linear_residual_batch, report_lossy_adapter_only_candidate,
+    replay_sparse_linear_residual_batch, report_lossy_adapter_only_candidate, run_proposal,
     schedule_candidate_batch_predicates, search_failed_constraint_minimal_removals,
     search_failed_constraint_pair_removals, search_failed_constraint_set_removals,
     search_failed_constraint_single_removals, sketch_angle_builders, sketch_compatibility_fixtures,
     sketch_distance_builders, sketch_incidence_builders, sketch_objective_builders,
     sketch_orientation_builders, sketch_range_builders, sketch_symmetry_builders,
-    sketch_tangency_builders, sketch_workplane_frame, solve_damped_least_squares,
-    solve_direct_affine_equalities, solve_direct_affine_system,
-    solve_direct_univariate_quadratic_equalities, squared_distance_equation,
-    tangent_nonnegative_dot_constraint, tangent_parallel_equation, validate_equality_substitutions,
+    sketch_tangency_builders, sketch_workplane_frame, solve_direct_affine_equalities,
+    solve_direct_affine_system, solve_direct_univariate_quadratic_equalities,
+    squared_distance_equation, tangent_nonnegative_dot_constraint, tangent_parallel_equation,
+    validate_equality_substitutions,
 };
 
 /// Embed an integer fixture coordinate or coefficient as an exact rational scalar.
@@ -9294,7 +9293,7 @@ fn symbolic_derivative_solves_one_variable_linear_equation() {
     problem.add_variable("x", real(0));
     problem.add_constraint(Constraint::equality("x minus two", x - Expr::int(2)));
 
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
             max_iterations: 8,
@@ -9316,16 +9315,12 @@ fn symbolic_derivative_solves_one_variable_linear_equation() {
     );
     assert!(report.linear_reports.iter().all(|row| row.is_lossy()));
     assert_eq!(
-        report.proposal_engine.requested,
+        report.proposal_engine,
         ProposalEngineKind::DampedLeastSquares
     );
     assert_eq!(
-        report.proposal_engine.used,
-        Some(ProposalEngineKind::DampedLeastSquares)
-    );
-    assert_eq!(
-        report.proposal_engine.precision,
-        ProposalEnginePrecision::LossyF64
+        report.proposal_engine.precision(),
+        LinearAdapterPrecision::LossyF64
     );
     assert!(
         report
@@ -9350,50 +9345,13 @@ fn dogleg_proposal_route_reports_named_lossy_adapter() {
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
-    assert_ne!(report.reason, ConvergenceReason::UnsupportedProposalEngine);
-    assert_eq!(report.proposal_engine.requested, ProposalEngineKind::Dogleg);
+    assert_eq!(report.reason, ConvergenceReason::Converged);
+    assert_eq!(report.proposal_engine, ProposalEngineKind::Dogleg);
     assert_eq!(
-        report.proposal_engine.used,
-        Some(ProposalEngineKind::Dogleg)
-    );
-    assert_eq!(
-        report.proposal_engine.precision,
-        ProposalEnginePrecision::LossyF64
-    );
-    assert!(!report.linear_reports.is_empty());
-}
-
-/// Request Powell hybrid for x − 2 and check that the engine receipt retains that choice
-/// when producing a dense step.
-#[test]
-fn powell_hybrid_proposal_route_reports_named_lossy_adapter() {
-    let x = Expr::symbol(SymbolId(0), "x");
-    let mut problem = Problem::default();
-    problem.add_variable("x", real(0));
-    problem.add_constraint(Constraint::equality("x minus two", x - Expr::int(2)));
-    let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::PowellHybrid,
-        damping: real(1),
-        max_iterations: 4,
-        ..SolverConfig::default()
-    };
-
-    let report = solve_damped_least_squares(SolverState { problem, config });
-
-    assert_ne!(report.reason, ConvergenceReason::UnsupportedProposalEngine);
-    assert_eq!(
-        report.proposal_engine.requested,
-        ProposalEngineKind::PowellHybrid
-    );
-    assert_eq!(
-        report.proposal_engine.used,
-        Some(ProposalEngineKind::PowellHybrid)
-    );
-    assert_eq!(
-        report.proposal_engine.precision,
-        ProposalEnginePrecision::LossyF64
+        report.proposal_engine.precision(),
+        LinearAdapterPrecision::LossyF64
     );
     assert!(!report.linear_reports.is_empty());
 }
@@ -9412,116 +9370,74 @@ fn bfgs_proposal_route_reports_named_lossy_adapter() {
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
-    assert_ne!(report.reason, ConvergenceReason::UnsupportedProposalEngine);
-    assert_eq!(report.proposal_engine.requested, ProposalEngineKind::Bfgs);
-    assert_eq!(report.proposal_engine.used, Some(ProposalEngineKind::Bfgs));
+    assert_eq!(report.reason, ConvergenceReason::Converged);
+    assert_eq!(report.proposal_engine, ProposalEngineKind::Bfgs);
     assert_eq!(
-        report.proposal_engine.precision,
-        ProposalEnginePrecision::LossyF64
+        report.proposal_engine.precision(),
+        LinearAdapterPrecision::LossyF64
     );
     assert!(!report.linear_reports.is_empty());
     assert!(report.linear_reports.iter().all(|row| row.is_lossy()));
 }
 
-/// Exercise the SQP proposal for a single affine equality and check the selected engine and
-/// precision alongside its linear report.
+/// With damping one the first normal step halves the error on x − 2.
+/// The final evaluation precedes the fourth update.
 #[test]
-fn sqp_proposal_route_reports_named_lossy_adapter() {
+fn damped_proposal_reports_last_evaluation_before_exhaustion() {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
     problem.add_variable("x", real(0));
     problem.add_constraint(Constraint::equality("x minus two", x - Expr::int(2)));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::Sqp,
+        proposal_engine: ProposalEngineKind::DampedLeastSquares,
         damping: real(1),
         max_iterations: 4,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
-    assert_ne!(report.reason, ConvergenceReason::UnsupportedProposalEngine);
-    assert_eq!(report.proposal_engine.requested, ProposalEngineKind::Sqp);
-    assert_eq!(report.proposal_engine.used, Some(ProposalEngineKind::Sqp));
+    assert_eq!(report.reason, ConvergenceReason::MaxIterations);
+    assert_eq!(report.iterations, 4);
+    assert_eq!(report.linear_reports.len(), 4);
+    assert_eq!(report.residuals[0].value, edge_real(-0.25));
     assert_eq!(
-        report.proposal_engine.precision,
-        ProposalEnginePrecision::LossyF64
+        report.proposal_engine,
+        ProposalEngineKind::DampedLeastSquares
+    );
+    assert_eq!(
+        report.proposal_engine.precision(),
+        LinearAdapterPrecision::LossyF64
     );
     assert!(!report.linear_reports.is_empty());
 }
 
-/// Run Levenberg–Marquardt with positive damping and explicit stopping tolerances. Check its
-/// numerical stop and lossy dense-step receipts.
-#[test]
-fn levenberg_marquardt_proposal_route_reports_named_lossy_adapter() {
-    let x = Expr::symbol(SymbolId(0), "x");
-    let mut problem = Problem::default();
-    problem.add_variable("x", real(0));
-    problem.add_constraint(Constraint::equality("x minus two", x - Expr::int(2)));
-    let config = SolverConfig {
-        max_iterations: 8,
-        residual_tolerance: edge_real(1.0e-6),
-        step_tolerance: edge_real(1.0e-12),
-        damping: edge_real(1.0e-9),
-        proposal_engine: ProposalEngineKind::LevenbergMarquardt,
-        dragged_parameters: Vec::new(),
-    };
-
-    let report = solve_damped_least_squares(SolverState { problem, config });
-
-    assert!(matches!(
-        report.reason,
-        ConvergenceReason::Converged | ConvergenceReason::StepTooSmall
-    ));
-    assert_eq!(
-        report.proposal_engine.requested,
-        ProposalEngineKind::LevenbergMarquardt
-    );
-    assert_eq!(
-        report.proposal_engine.used,
-        Some(ProposalEngineKind::LevenbergMarquardt)
-    );
-    assert_eq!(
-        report.proposal_engine.precision,
-        ProposalEnginePrecision::LossyF64
-    );
-    assert!(
-        !report.linear_reports.is_empty(),
-        "Levenberg-Marquardt still crosses the dense f64 adapter boundary"
-    );
-    assert!(report.linear_reports.iter().all(|row| row.is_lossy()));
-}
-
-/// Give modified Newton a directly solvable affine row. The engine reports binary64 proposal
+/// Give the seeded solver a directly solvable affine row. The engine reports binary64 proposal
 /// precision while its exact preprocessing seed avoids a linear step.
 #[test]
-fn modified_newton_least_squares_route_reports_named_lossy_adapter() {
+fn seeded_least_squares_route_reports_named_lossy_adapter() {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
     problem.add_variable("x", real(0));
     problem.add_constraint(Constraint::equality("x minus two", x - Expr::int(2)));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 4,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
-    assert_ne!(report.reason, ConvergenceReason::UnsupportedProposalEngine);
+    assert_eq!(report.reason, ConvergenceReason::Converged);
     assert_eq!(
-        report.proposal_engine.requested,
-        ProposalEngineKind::ModifiedNewtonLeastSquares
+        report.proposal_engine,
+        ProposalEngineKind::SeededDampedLeastSquares
     );
     assert_eq!(
-        report.proposal_engine.used,
-        Some(ProposalEngineKind::ModifiedNewtonLeastSquares)
-    );
-    assert_eq!(
-        report.proposal_engine.precision,
-        ProposalEnginePrecision::LossyF64
+        report.proposal_engine.precision(),
+        LinearAdapterPrecision::LossyF64
     );
     assert!(report.preprocessing.requested);
     assert!(report.preprocessing.completed);
@@ -9532,7 +9448,7 @@ fn modified_newton_least_squares_route_reports_named_lossy_adapter() {
 /// Disable iteration and inspect preprocessing for x − y = 3, y = 2 and z² = 9. The last
 /// equation has two admissible roots.
 #[test]
-fn modified_newton_preprocessing_reports_substitution_and_soluble_alone_rows() {
+fn seeded_preprocessing_reports_substitution_and_soluble_alone_rows() {
     let x = Expr::symbol(SymbolId(0), "x");
     let y = Expr::symbol(SymbolId(1), "y");
     let z = Expr::symbol(SymbolId(2), "z");
@@ -9550,12 +9466,12 @@ fn modified_newton_preprocessing_reports_substitution_and_soluble_alone_rows() {
         z.clone() * z - Expr::int(9),
     ));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 0,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::MaxIterations);
     assert!(report.preprocessing.requested);
@@ -9577,7 +9493,7 @@ fn modified_newton_preprocessing_reports_substitution_and_soluble_alone_rows() {
 /// Anchor y at two. Propagate the offset of three to x and require convergence at the seeded
 /// candidate before iteration.
 #[test]
-fn modified_newton_substitution_classes_seed_from_affine_anchor() {
+fn substitution_classes_seed_from_affine_anchor() {
     let x = Expr::symbol(SymbolId(0), "x");
     let y = Expr::symbol(SymbolId(1), "y");
     let mut problem = Problem::default();
@@ -9589,12 +9505,12 @@ fn modified_newton_substitution_classes_seed_from_affine_anchor() {
     ));
     problem.add_constraint(Constraint::equality("solve y alone", y - Expr::int(2)));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 1,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::Converged);
     assert_eq!(report.iterations, 0);
@@ -9609,7 +9525,7 @@ fn modified_newton_substitution_classes_seed_from_affine_anchor() {
 /// Give x an upper bound of four when the y anchor would place x at five. The substitution
 /// class must report a rejected seed.
 #[test]
-fn modified_newton_substitution_seed_rejects_out_of_bounds_class() {
+fn substitution_seed_rejects_out_of_bounds_class() {
     let x = Expr::symbol(SymbolId(0), "x");
     let y = Expr::symbol(SymbolId(1), "y");
     let mut problem = Problem::default();
@@ -9622,12 +9538,12 @@ fn modified_newton_substitution_seed_rejects_out_of_bounds_class() {
     ));
     problem.add_constraint(Constraint::equality("solve y alone", y - Expr::int(2)));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 0,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::MaxIterations);
     assert_eq!(report.preprocessing.equality_substitutions, 1);
@@ -9640,7 +9556,7 @@ fn modified_newton_substitution_seed_rejects_out_of_bounds_class() {
 /// Intersect x ≤ 4 and y ≥ 0 under x − y = 3. Verify that an unanchored class can seed both
 /// coordinates despite initial values outside the feasible range.
 #[test]
-fn modified_newton_unanchored_substitution_seed_uses_exact_bound_intersection() {
+fn unanchored_substitution_seed_uses_exact_bound_intersection() {
     let x = Expr::symbol(SymbolId(0), "x");
     let y = Expr::symbol(SymbolId(1), "y");
     let mut problem = Problem::default();
@@ -9653,12 +9569,12 @@ fn modified_newton_unanchored_substitution_seed_uses_exact_bound_intersection() 
         x - y - Expr::int(3),
     ));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 1,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::Converged);
     assert_eq!(report.iterations, 0);
@@ -9673,7 +9589,7 @@ fn modified_newton_unanchored_substitution_seed_uses_exact_bound_intersection() 
 /// Tighten the upper bound to x ≤ 2 with y ≥ 0 and x − y = 3. Check rejection of the empty
 /// class interval.
 #[test]
-fn modified_newton_unanchored_substitution_seed_rejects_empty_bound_intersection() {
+fn unanchored_substitution_seed_rejects_empty_bound_intersection() {
     let x = Expr::symbol(SymbolId(0), "x");
     let y = Expr::symbol(SymbolId(1), "y");
     let mut problem = Problem::default();
@@ -9686,12 +9602,12 @@ fn modified_newton_unanchored_substitution_seed_rejects_empty_bound_intersection
         x - y - Expr::int(3),
     ));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 0,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::MaxIterations);
     assert_eq!(report.preprocessing.equality_substitutions, 1);
@@ -9702,18 +9618,18 @@ fn modified_newton_unanchored_substitution_seed_rejects_empty_bound_intersection
 
 /// Seed x = 7 from its affine equality and check zero proposal iterations.
 #[test]
-fn modified_newton_affine_soluble_alone_rows_seed_initial_candidate() {
+fn affine_soluble_alone_rows_seed_initial_candidate() {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
     problem.add_variable("x", real(0));
     problem.add_constraint(Constraint::equality("solve x alone", x - Expr::int(7)));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 1,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::Converged);
     assert_eq!(report.iterations, 0);
@@ -9725,19 +9641,19 @@ fn modified_newton_affine_soluble_alone_rows_seed_initial_candidate() {
 
 /// Set x ≤ 3 before preprocessing the equality x = 7. Count the rejected affine assignment.
 #[test]
-fn modified_newton_affine_seed_rejects_out_of_bounds_assignments() {
+fn affine_seed_rejects_out_of_bounds_assignments() {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
     let variable = problem.add_variable("x", real(0));
     problem.variables[variable.0 as usize].upper = Some(real(3));
     problem.add_constraint(Constraint::equality("solve x alone", x - Expr::int(7)));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 0,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::MaxIterations);
     assert_eq!(report.preprocessing.affine_soluble_alone_rows, 1);
@@ -9747,7 +9663,7 @@ fn modified_newton_affine_seed_rejects_out_of_bounds_assignments() {
 
 /// For (x − 3)² = 0, accept the repeated root as a single preprocessing assignment.
 #[test]
-fn modified_newton_unique_quadratic_root_seeds_initial_candidate() {
+fn unique_quadratic_root_seeds_initial_candidate() {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
     problem.add_variable("x", real(0));
@@ -9756,12 +9672,12 @@ fn modified_newton_unique_quadratic_root_seeds_initial_candidate() {
         x.clone() * x.clone() - Expr::int(6) * x + Expr::int(9),
     ));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 1,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::Converged);
     assert_eq!(report.iterations, 0);
@@ -9773,7 +9689,7 @@ fn modified_newton_unique_quadratic_root_seeds_initial_candidate() {
 /// Leave the two roots of x² − 5x + 6 admissible. Check that preprocessing declines to
 /// choose either.
 #[test]
-fn modified_newton_quadratic_seed_rejects_ambiguous_roots() {
+fn quadratic_seed_rejects_ambiguous_roots() {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
     problem.add_variable("x", real(0));
@@ -9782,12 +9698,12 @@ fn modified_newton_quadratic_seed_rejects_ambiguous_roots() {
         x.clone() * x.clone() - Expr::int(5) * x + Expr::int(6),
     ));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 0,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::MaxIterations);
     assert_eq!(report.preprocessing.quadratic_soluble_alone_rows, 1);
@@ -9798,7 +9714,7 @@ fn modified_newton_quadratic_seed_rejects_ambiguous_roots() {
 /// Use x ≥ 3 to select the larger root of x² − 5x + 6 and check that preprocessing reaches
 /// convergence.
 #[test]
-fn modified_newton_quadratic_seed_uses_bounds_to_choose_branch() {
+fn quadratic_seed_uses_bounds_to_choose_branch() {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
     let variable = problem.add_variable("x", real(0));
@@ -9808,12 +9724,12 @@ fn modified_newton_quadratic_seed_uses_bounds_to_choose_branch() {
         x.clone() * x.clone() - Expr::int(5) * x + Expr::int(6),
     ));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 1,
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::Converged);
     assert_eq!(report.iterations, 0);
@@ -9825,7 +9741,7 @@ fn modified_newton_quadratic_seed_uses_bounds_to_choose_branch() {
 /// Exercise bounds admitting both roots and bounds admitting neither. Each case must report
 /// one rejected quadratic assignment.
 #[test]
-fn modified_newton_quadratic_seed_rejects_bounds_that_do_not_choose_one_branch() {
+fn quadratic_seed_rejects_bounds_that_do_not_choose_one_branch() {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut both_in_bounds = Problem::default();
     let both_variable = both_in_bounds.add_variable("x", real(0));
@@ -9836,12 +9752,12 @@ fn modified_newton_quadratic_seed_rejects_bounds_that_do_not_choose_one_branch()
         x.clone() * x.clone() - Expr::int(5) * x.clone() + Expr::int(6),
     ));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 0,
         ..SolverConfig::default()
     };
 
-    let both_report = solve_damped_least_squares(SolverState {
+    let both_report = run_proposal(SolverState {
         problem: both_in_bounds,
         config: config.clone(),
     });
@@ -9863,7 +9779,7 @@ fn modified_newton_quadratic_seed_rejects_bounds_that_do_not_choose_one_branch()
         x.clone() * x.clone() - Expr::int(5) * x + Expr::int(6),
     ));
 
-    let neither_report = solve_damped_least_squares(SolverState {
+    let neither_report = run_proposal(SolverState {
         problem: neither_in_bounds,
         config,
     });
@@ -9881,11 +9797,11 @@ fn modified_newton_quadratic_seed_rejects_bounds_that_do_not_choose_one_branch()
 /// Drag a free coordinate toward ten with unit weight and zero damping. A successful
 /// numerical step leaves the hard-constraint residual list empty.
 #[test]
-fn modified_newton_dragged_parameter_weights_bias_proposal_only() {
+fn seeded_dragged_parameter_weights_bias_proposal_only() {
     let mut problem = Problem::default();
     let x = problem.add_variable("x", real(0));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 4,
         damping: real(0),
         dragged_parameters: vec![DraggedParameterWeight {
@@ -9896,7 +9812,7 @@ fn modified_newton_dragged_parameter_weights_bias_proposal_only() {
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::Converged);
     assert!(report.preprocessing.requested);
@@ -9909,13 +9825,13 @@ fn modified_newton_dragged_parameter_weights_bias_proposal_only() {
 /// Count invalid requests for a fixed coordinate, an absent variable and nonpositive
 /// weights. Exercise the weight check separately on a free coordinate.
 #[test]
-fn modified_newton_dragged_parameter_weights_report_invalid_inputs() {
+fn seeded_dragged_parameter_weights_report_invalid_inputs() {
     let mut problem = Problem::default();
     let fixed = problem.add_variable("fixed", real(0));
     problem.variables[fixed.0 as usize].fixed = true;
     let free = problem.add_variable("free", real(0));
     let config = SolverConfig {
-        proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+        proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
         max_iterations: 0,
         dragged_parameters: vec![
             DraggedParameterWeight {
@@ -9947,7 +9863,7 @@ fn modified_newton_dragged_parameter_weights_report_invalid_inputs() {
         ..SolverConfig::default()
     };
 
-    let report = solve_damped_least_squares(SolverState { problem, config });
+    let report = run_proposal(SolverState { problem, config });
 
     assert_eq!(report.reason, ConvergenceReason::MaxIterations);
     assert!(report.preprocessing.requested);
@@ -9970,15 +9886,8 @@ fn lossy_adapter_only_report_preserves_proposal_boundary_without_exact_replay() 
     problem.constraints[1].active = false;
     let prepared = problem.analyze();
 
-    let report = report_lossy_adapter_only_candidate(
-        &prepared,
-        hypersolve::ProposalEngineReport {
-            requested: ProposalEngineKind::DampedLeastSquares,
-            used: Some(ProposalEngineKind::DampedLeastSquares),
-            precision: ProposalEnginePrecision::LossyF64,
-            supported: true,
-        },
-    );
+    let report =
+        report_lossy_adapter_only_candidate(&prepared, ProposalEngineKind::DampedLeastSquares);
 
     assert_eq!(report.rows.len(), 1);
     assert_eq!(report.certified_satisfied_rows, 0);
@@ -9989,9 +9898,7 @@ fn lossy_adapter_only_report_preserves_proposal_boundary_without_exact_replay() 
     assert!(matches!(
         report.rows[0].status,
         CertifiedCandidateStatus::LossyAdapterOnly {
-            requested: ProposalEngineKind::DampedLeastSquares,
-            used: Some(ProposalEngineKind::DampedLeastSquares),
-            precision: ProposalEnginePrecision::LossyF64,
+            engine: ProposalEngineKind::DampedLeastSquares,
         }
     ));
 }
@@ -10059,12 +9966,7 @@ fn failed_constraint_diagnostics_preserve_lossy_proposal_only_rows() {
     let prepared = problem.analyze();
     let proposal_only = report_lossy_adapter_only_candidate(
         &prepared,
-        hypersolve::ProposalEngineReport {
-            requested: ProposalEngineKind::ModifiedNewtonLeastSquares,
-            used: Some(ProposalEngineKind::ModifiedNewtonLeastSquares),
-            precision: ProposalEnginePrecision::LossyF64,
-            supported: true,
-        },
+        ProposalEngineKind::SeededDampedLeastSquares,
     );
 
     let diagnostics = diagnose_failed_constraints_from_certification(&prepared, proposal_only, -64);

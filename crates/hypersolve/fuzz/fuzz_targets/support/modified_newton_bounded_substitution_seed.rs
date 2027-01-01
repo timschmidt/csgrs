@@ -4,7 +4,7 @@
 use hyperreal::Real;
 use hypersolve::{
     Constraint, ConvergenceReason, Expr, Problem, ProposalEngineKind, SolverConfig, SolverState,
-    SymbolId, solve_damped_least_squares,
+    SymbolId, run_proposal,
 };
 
 /// Combine x − y = offset with bounds that meet at one feasible pair. Check
@@ -26,17 +26,24 @@ pub(super) fn check(data: [i16; 4]) {
         x - y - Expr::int(offset),
     ));
 
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
             max_iterations: 1,
-            proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+            proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
             ..SolverConfig::default()
         },
     });
 
     assert_eq!(report.reason, ConvergenceReason::Converged);
     assert_eq!(report.iterations, 0);
+    assert_eq!(
+        report.proposal_engine,
+        ProposalEngineKind::SeededDampedLeastSquares
+    );
+    assert!(report.linear_reports.is_empty());
+    assert_eq!(report.residuals.len(), 1);
+    assert_eq!(report.residuals[0].value, Real::zero());
     assert!(report.preprocessing.requested);
     assert!(report.preprocessing.completed);
     assert_eq!(report.preprocessing.equality_substitutions, 1);

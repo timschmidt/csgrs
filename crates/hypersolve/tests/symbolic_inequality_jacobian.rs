@@ -3,7 +3,7 @@ use hyperreal::Real;
 use hypersolve::jacobian::{symbolic_jacobian, symbolic_jacobian_with_analysis};
 use hypersolve::{
     Constraint, ConstraintKind, ConvergenceReason, Expr, Problem, SolverConfig, SolverState,
-    SymbolId, context_from_problem, solve_damped_least_squares,
+    SymbolId, context_from_problem, run_proposal,
 };
 
 /// Compare both symbolic APIs with exact signed slopes for every constraint kind and weight sign.
@@ -70,7 +70,7 @@ fn equivalent_inequalities_converge_at_the_same_boundary() {
         row.kind = kind;
         row.weight = Real::from(2);
         problem.add_constraint(row);
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 damping: Real::zero(),

@@ -5,6 +5,40 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve proposal methods (2027-01-01)
+
+Call `run_proposal(state)` in place of `solve_damped_least_squares(state)`.
+It consumes the same initial problem and configuration and reports the
+last evaluated residuals. Recovering updated coordinates from the report
+is unsupported. On iteration exhaustion the final update can follow
+the last evaluation.
+
+Use these `ProposalEngineKind` values for the same operations.
+
+| Previous selection | Current selection | Meaning of `SolverConfig::damping` |
+| --- | --- | --- |
+| `DampedLeastSquares`, `LevenbergMarquardt`, `Sqp` | `DampedLeastSquares` | Fixed diagonal addition |
+| `ModifiedNewtonLeastSquares` | `SeededDampedLeastSquares` | Same addition after exact seed attempts, with optional drag rows |
+| `PowellHybrid`, `Dogleg` | `Dogleg` | Fixed trust radius |
+| `Bfgs` | `Bfgs` | Direction length limit |
+
+The former SQP selection never solved a separate constrained subproblem.
+Both length limits have a binary64 epsilon floor. The two existing
+bounded-seed fuzz target names still identify their original corpora.
+
+Read `SolveReport::proposal_engine` directly for the configured method.
+The former `ProposalEngineReport::used` echoed the request even on a
+zero iteration budget. Check `linear_reports` for completed directions
+and `preprocessing` for seed work. All selectable methods have an
+implementation. Remove checks for `is_implemented()`, `supported`,
+`ProposalEnginePrecision::Unsupported` and
+`ConvergenceReason::UnsupportedProposalEngine`.
+
+Use `engine.precision()` for the method's `LinearAdapterPrecision`.
+Pass the selected method to `report_lossy_adapter_only_candidate` and
+match `CertifiedCandidateStatus::LossyAdapterOnly { engine }`.
+Every such row is unknown until independent replay supplies evidence.
+
 ## Hypersolve tangent inequality (2027-01-01)
 
 Replace `tangent_same_direction_constraint` with

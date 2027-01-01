@@ -36,10 +36,9 @@ use hypersolve::{
     CurveResultantParameter, DenseTensorPolynomial, DraggedParameterWeight, EqualitySubstitution,
     Expr, IntervalBoxCertificationPackage, IsolatedRootInterval, IsolatedRootRefinementStatus,
     PolynomialCurvePoint2, PolynomialParametricCurve2, Problem, ProposalEngineKind,
-    ProposalEnginePrecision, ProposalEngineReport, RationalCurveControlPoint2,
-    RationalParametricCurve2, RootIsolationConfig, SolverBlock, SolverConfig, SolverPoint2,
-    SolverState, SparseLinearSystem, SparseResidualTerm, SymbolId, TrivariatePolynomial,
-    TrivariatePolynomialAxis, UnivariateResultantPairInput, VariableBall,
+    RationalCurveControlPoint2, RationalParametricCurve2, RootIsolationConfig, SolverBlock,
+    SolverConfig, SolverPoint2, SolverState, SparseLinearSystem, SparseResidualTerm, SymbolId,
+    TrivariatePolynomial, TrivariatePolynomialAxis, UnivariateResultantPairInput, VariableBall,
     analyze_exact_affine_rank, analyze_sparse_bareiss_elimination_pattern,
     apply_equality_substitution_classes, arithmetic_algebraic_root_representations,
     audit_active_set, audit_sketch_unit_tolerances, certify_affine_krawczyk_box, certify_candidate,
@@ -76,11 +75,11 @@ use hypersolve::{
     resultant_parametric_curve_intersection, resultant_rational_parametric_curve_intersection,
     resultant_tensor_polynomial_univariate_constraint,
     resultant_trivariate_polynomial_univariate_constraint, resultant_univariate_polynomials,
-    run_active_set_update_loop, schedule_candidate_batch_predicates,
+    run_active_set_update_loop, run_proposal, schedule_candidate_batch_predicates,
     schedule_univariate_resultant_pairs, search_failed_constraint_minimal_removals,
     search_failed_constraint_pair_removals, search_failed_constraint_set_removals,
     search_failed_constraint_single_removals, sketch_compatibility_fixtures,
-    sketch_workplane_frame, solve_damped_least_squares, solve_dense_linear_system_bareiss,
+    sketch_workplane_frame, solve_dense_linear_system_bareiss,
     solve_dense_linear_system_bareiss_multi_rhs, solve_direct_affine_system,
     solve_direct_univariate_quadratic_equalities, solve_sparse_linear_system_bareiss,
     solve_sparse_linear_system_bareiss_minimum_degree,
@@ -415,11 +414,11 @@ fn bench_tagged_half(
     c.bench_function(name, |b| b.iter(evaluate));
 }
 
-/// Bind x = 2 and repeat the same satisfied affine equality with successive positive integer scales.
-fn affine_problem(row_count: usize) -> Problem {
+/// Repeat k(x − 2) = 0 for successive positive integer scales, starting at the given x.
+fn affine_problem(row_count: usize, start: i64) -> Problem {
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
-    problem.add_variable("x", r(2));
+    problem.add_variable("x", r(start));
     for index in 0..row_count {
         problem.add_constraint(Constraint::equality(
             format!("row {index}"),
@@ -427,6 +426,82 @@ fn affine_problem(row_count: usize) -> Problem {
         ));
     }
     problem
+}
+
+/// Keep the already satisfied workloads distinct from runs starting at zero.
+/// From zero the undamped normal step reaches two immediately. Dogleg and
+/// BFGS need two unit steps. Exact affine seeding bypasses the linear solve.
+/// Check the complete report once before timing construction and iteration.
+fn bench_affine_proposals(c: &mut Criterion) {
+    use ProposalEngineKind::{Bfgs, DampedLeastSquares, Dogleg, SeededDampedLeastSquares};
+    for (name, engine, start, control, steps) in [
+        ("solve_damped_initial", DampedLeastSquares, 2, None, 0),
+        (
+            "solve_damped_initial_unit_damping",
+            DampedLeastSquares,
+            2,
+            Some(1),
+            0,
+        ),
+        ("solve_seeded_initial", SeededDampedLeastSquares, 2, None, 0),
+        ("solve_dogleg_initial", Dogleg, 2, Some(1), 0),
+        ("solve_bfgs_initial", Bfgs, 2, Some(1), 0),
+        (
+            "solve_damped_affine_undamped_step",
+            DampedLeastSquares,
+            0,
+            Some(0),
+            1,
+        ),
+        (
+            "solve_seeded_affine_rows",
+            SeededDampedLeastSquares,
+            0,
+            None,
+            0,
+        ),
+        ("solve_dogleg_affine_steps", Dogleg, 0, Some(1), 2),
+        ("solve_bfgs_affine_steps", Bfgs, 0, Some(1), 2),
+    ] {
+        let run = || {
+            let mut config = SolverConfig {
+                max_iterations: 4,
+                proposal_engine: engine,
+                ..SolverConfig::default()
+            };
+            if let Some(value) = control {
+                config.damping = r(value);
+            }
+            run_proposal(SolverState {
+                problem: affine_problem(4, start),
+                config,
+            })
+        };
+        let report = run();
+        assert_eq!(report.proposal_engine, engine, "{name}");
+        assert_eq!(
+            report.reason,
+            hypersolve::ConvergenceReason::Converged,
+            "{name}"
+        );
+        assert_eq!(report.iterations, steps, "{name}");
+        assert_eq!(report.linear_reports.len(), steps, "{name}");
+        assert_eq!(
+            report.preprocessing.affine_seed_assignments,
+            if engine == SeededDampedLeastSquares {
+                4
+            } else {
+                0
+            },
+            "{name}"
+        );
+        assert_eq!(report.residuals.len(), 4, "{name}");
+        assert!(
+            report.residuals.iter().all(|row| row.value == Real::zero()),
+            "{name}"
+        );
+        c.bench_function(name, |b| b.iter(run));
+    }
 }
 
 /// Start the two-equation system x + y = 5, x − y = 1 at (2, 2). Its unique root is (3, 2).
@@ -3089,7 +3164,7 @@ fn bench_residual_forms(
 fn certification(c: &mut Criterion) {
     components::benchmarks(c);
     parameter_lifts::benchmarks(c);
-    let problem = affine_problem(16);
+    let problem = affine_problem(16, 2);
     let analysis = problem.analyze();
     let context = context_from_problem(&problem);
 
@@ -8104,42 +8179,11 @@ fn certification(c: &mut Criterion) {
     });
     c.bench_function("report_lossy_adapter_only_candidate", |b| {
         b.iter(|| {
-            report_lossy_adapter_only_candidate(
-                &analysis,
-                ProposalEngineReport {
-                    requested: ProposalEngineKind::DampedLeastSquares,
-                    used: Some(ProposalEngineKind::DampedLeastSquares),
-                    precision: ProposalEnginePrecision::LossyF64,
-                    supported: true,
-                },
-            )
+            report_lossy_adapter_only_candidate(&analysis, ProposalEngineKind::DampedLeastSquares)
         })
     });
-    c.bench_function("solve_levenberg_marquardt_affine", |b| {
-        b.iter(|| {
-            solve_damped_least_squares(SolverState {
-                problem: affine_problem(4),
-                config: SolverConfig {
-                    max_iterations: 4,
-                    proposal_engine: ProposalEngineKind::LevenbergMarquardt,
-                    ..SolverConfig::default()
-                },
-            })
-        })
-    });
-    c.bench_function("solve_modified_newton_least_squares_affine", |b| {
-        b.iter(|| {
-            solve_damped_least_squares(SolverState {
-                problem: affine_problem(4),
-                config: SolverConfig {
-                    max_iterations: 4,
-                    proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
-                    ..SolverConfig::default()
-                },
-            })
-        })
-    });
-    c.bench_function("solve_modified_newton_preprocessing", |b| {
+    bench_affine_proposals(c);
+    c.bench_function("solve_seeded_preprocessing", |b| {
         b.iter(|| {
             let x = hypersolve::Expr::symbol(hypersolve::SymbolId(0), "x");
             let y = hypersolve::Expr::symbol(hypersolve::SymbolId(1), "y");
@@ -8160,33 +8204,33 @@ fn certification(c: &mut Criterion) {
                 "bench quadratic soluble alone",
                 z.clone() * z - hypersolve::Expr::int(9),
             ));
-            solve_damped_least_squares(SolverState {
+            run_proposal(SolverState {
                 problem,
                 config: SolverConfig {
                     max_iterations: 0,
-                    proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                    proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                     ..SolverConfig::default()
                 },
             })
         })
     });
-    c.bench_function("solve_modified_newton_affine_seed", |b| {
+    c.bench_function("solve_seeded_affine", |b| {
         b.iter(|| {
             let x = Expr::symbol(SymbolId(0), "x");
             let mut problem = Problem::default();
             problem.add_variable("x", r(0));
             problem.add_constraint(Constraint::equality("bench affine seed", x - Expr::int(7)));
-            solve_damped_least_squares(SolverState {
+            run_proposal(SolverState {
                 problem,
                 config: SolverConfig {
                     max_iterations: 1,
-                    proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                    proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                     ..SolverConfig::default()
                 },
             })
         })
     });
-    c.bench_function("solve_modified_newton_substitution_seed", |b| {
+    c.bench_function("solve_seeded_substitution", |b| {
         b.iter(|| {
             let x = Expr::symbol(SymbolId(0), "x");
             let y = Expr::symbol(SymbolId(1), "y");
@@ -8201,17 +8245,17 @@ fn certification(c: &mut Criterion) {
                 "bench affine anchor",
                 y - Expr::int(2),
             ));
-            solve_damped_least_squares(SolverState {
+            run_proposal(SolverState {
                 problem,
                 config: SolverConfig {
                     max_iterations: 1,
-                    proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                    proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                     ..SolverConfig::default()
                 },
             })
         })
     });
-    c.bench_function("solve_modified_newton_bounded_substitution_seed", |b| {
+    c.bench_function("solve_seeded_bounded_substitution", |b| {
         b.iter(|| {
             let x = Expr::symbol(SymbolId(0), "x");
             let y = Expr::symbol(SymbolId(1), "y");
@@ -8224,17 +8268,17 @@ fn certification(c: &mut Criterion) {
                 "bench bounded substitution seed",
                 x - y - Expr::int(3),
             ));
-            solve_damped_least_squares(SolverState {
+            run_proposal(SolverState {
                 problem,
                 config: SolverConfig {
                     max_iterations: 1,
-                    proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                    proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                     ..SolverConfig::default()
                 },
             })
         })
     });
-    c.bench_function("solve_modified_newton_quadratic_seed", |b| {
+    c.bench_function("solve_seeded_quadratic", |b| {
         b.iter(|| {
             let x = Expr::symbol(SymbolId(0), "x");
             let mut problem = Problem::default();
@@ -8243,17 +8287,17 @@ fn certification(c: &mut Criterion) {
                 "bench quadratic seed",
                 x.clone() * x.clone() - Expr::int(6) * x + Expr::int(9),
             ));
-            solve_damped_least_squares(SolverState {
+            run_proposal(SolverState {
                 problem,
                 config: SolverConfig {
                     max_iterations: 1,
-                    proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                    proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                     ..SolverConfig::default()
                 },
             })
         })
     });
-    c.bench_function("solve_modified_newton_bounded_quadratic_seed", |b| {
+    c.bench_function("solve_seeded_bounded_quadratic", |b| {
         b.iter(|| {
             let x = Expr::symbol(SymbolId(0), "x");
             let mut problem = Problem::default();
@@ -8263,83 +8307,31 @@ fn certification(c: &mut Criterion) {
                 "bench bounded quadratic seed",
                 x.clone() * x.clone() - Expr::int(5) * x + Expr::int(6),
             ));
-            solve_damped_least_squares(SolverState {
+            run_proposal(SolverState {
                 problem,
                 config: SolverConfig {
                     max_iterations: 1,
-                    proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                    proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                     ..SolverConfig::default()
                 },
             })
         })
     });
-    c.bench_function("solve_modified_newton_dragged_parameter", |b| {
+    c.bench_function("solve_seeded_dragged_parameter", |b| {
         b.iter(|| {
             let mut problem = Problem::default();
             let x = problem.add_variable("x", r(0));
-            solve_damped_least_squares(SolverState {
+            run_proposal(SolverState {
                 problem,
                 config: SolverConfig {
                     max_iterations: 4,
                     damping: r(0),
-                    proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                    proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                     dragged_parameters: vec![DraggedParameterWeight {
                         variable: x,
                         target: r(10),
                         weight: r(1),
                     }],
-                    ..SolverConfig::default()
-                },
-            })
-        })
-    });
-    c.bench_function("solve_dogleg_affine", |b| {
-        b.iter(|| {
-            solve_damped_least_squares(SolverState {
-                problem: affine_problem(4),
-                config: SolverConfig {
-                    max_iterations: 4,
-                    damping: r(1),
-                    proposal_engine: ProposalEngineKind::Dogleg,
-                    ..SolverConfig::default()
-                },
-            })
-        })
-    });
-    c.bench_function("solve_powell_hybrid_affine", |b| {
-        b.iter(|| {
-            solve_damped_least_squares(SolverState {
-                problem: affine_problem(4),
-                config: SolverConfig {
-                    max_iterations: 4,
-                    damping: r(1),
-                    proposal_engine: ProposalEngineKind::PowellHybrid,
-                    ..SolverConfig::default()
-                },
-            })
-        })
-    });
-    c.bench_function("solve_bfgs_affine", |b| {
-        b.iter(|| {
-            solve_damped_least_squares(SolverState {
-                problem: affine_problem(4),
-                config: SolverConfig {
-                    max_iterations: 4,
-                    damping: r(1),
-                    proposal_engine: ProposalEngineKind::Bfgs,
-                    ..SolverConfig::default()
-                },
-            })
-        })
-    });
-    c.bench_function("solve_sqp_affine", |b| {
-        b.iter(|| {
-            solve_damped_least_squares(SolverState {
-                problem: affine_problem(4),
-                config: SolverConfig {
-                    max_iterations: 4,
-                    damping: r(1),
-                    proposal_engine: ProposalEngineKind::Sqp,
                     ..SolverConfig::default()
                 },
             })

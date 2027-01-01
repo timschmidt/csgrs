@@ -10,7 +10,7 @@ use hyperlimit::{Certainty, PredicatePolicy, Sign, classify_ball_sign};
 use hyperreal::{CertifiedRealSign, Real, RealSign, RealSignCertificate};
 
 use crate::analysis::ProblemAnalysis;
-use crate::diagnostics::{ProposalEngineKind, ProposalEnginePrecision, ProposalEngineReport};
+use crate::diagnostics::ProposalEngineKind;
 use crate::eval::{EvalError, EvaluationContext};
 use crate::model::ConstraintKind;
 
@@ -88,18 +88,12 @@ pub enum CertifiedCandidateStatus {
         /// and unavailable traversal storage. No sign was established.
         error: EvalError,
     },
-    /// A proposal engine produced candidate data, but no exact replay proof was
-    /// requested for this row.
-    ///
-    /// This is an explicit non-certificate. It records the selected numerical
-    /// adapter and contributes to the proposal-only and unknown counts.
+    /// The caller supplied a numerical method without replaying this row.
+    /// This counts as unknown even when the method used an exact seed.
     LossyAdapterOnly {
-        /// Proposal engine requested by the caller.
-        requested: ProposalEngineKind,
-        /// Proposal engine actually used, if any.
-        used: Option<ProposalEngineKind>,
-        /// Precision boundary crossed by the proposal route.
-        precision: ProposalEnginePrecision,
+        /// Selected method. [`ProposalEngineKind::precision`] describes
+        /// its numerical boundary. No step or convergence is implied.
+        engine: ProposalEngineKind,
     },
 }
 
@@ -332,15 +326,12 @@ fn replay_rows(
 
 /// Build an explicit non-certificate for a numerical proposal-only candidate.
 ///
-/// Some callers need to preserve a solver result even when they have not yet
-/// replayed exact residuals. This helper emits one row per active constraint
-/// with [`CertifiedCandidateStatus::LossyAdapterOnly`], carrying the selected
-/// proposal-engine report. It is intentionally not an acceptance API: exact
-/// replay through [`certify_candidate`] or a stronger interval/alpha proof
-/// remains mandatory before trusting the candidate.
+/// Record the selected method on each active constraint in source order.
+/// Every such row remains unknown. No iteration, projection or residual
+/// evaluation is performed. Use [`certify_candidate`] to replay bindings.
 pub fn report_lossy_adapter_only_candidate(
     analysis: &ProblemAnalysis<'_>,
-    proposal_engine: ProposalEngineReport,
+    engine: ProposalEngineKind,
 ) -> CandidateCertificationReport {
     let rows = analysis
         .problem()
@@ -353,11 +344,7 @@ pub fn report_lossy_adapter_only_candidate(
             name: constraint.name.as_str().into(),
             kind: constraint.kind,
             signed_residual: None,
-            status: CertifiedCandidateStatus::LossyAdapterOnly {
-                requested: proposal_engine.requested,
-                used: proposal_engine.used,
-                precision: proposal_engine.precision,
-            },
+            status: CertifiedCandidateStatus::LossyAdapterOnly { engine },
         })
         .collect::<Vec<_>>();
     let lossy_adapter_only_rows = rows.len();

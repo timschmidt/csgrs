@@ -1,4 +1,4 @@
-//! Numerical proposal iteration, exact modified-Newton seeds and solver-local history.
+//! Numerical proposal iteration, exact seeds and solver-local history.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -6,8 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use hyperreal::Real;
 
 use crate::diagnostics::{
-    ConvergenceReason, ProposalEngineKind, ProposalEnginePrecision, ProposalEngineReport,
-    ProposalPreprocessingReport, SolveReport,
+    ConvergenceReason, ProposalEngineKind, ProposalPreprocessingReport, SolveReport,
 };
 use crate::direct::{
     equality_substitution_classes, find_equality_substitutions, solve_direct_affine_equalities,
@@ -37,13 +36,11 @@ pub struct SolverConfig {
     pub step_tolerance: Real,
     /// Normal-equation damping, dogleg trust radius or BFGS step-length limit, depending on the engine.
     pub damping: Real,
-    /// Numerical engine used to propose coordinates. Damped least squares,
-    /// Levenberg–Marquardt, modified Newton and the equality-SQP relaxation
-    /// share a damped normal step. Powell hybrid and dogleg use the dogleg
-    /// trust-region step. BFGS maintains a dense inverse Hessian across steps.
+    /// Select the dense numerical method. The seeded method alone uses
+    /// exact preprocessing and the supplied drag targets.
     pub proposal_engine: ProposalEngineKind,
     /// Dragged-parameter proposal weights for
-    /// [`ProposalEngineKind::ModifiedNewtonLeastSquares`].
+    /// [`ProposalEngineKind::SeededDampedLeastSquares`].
     ///
     /// These rows model the SolveSpace-style "prefer this edited parameter
     /// target" behavior as lossy proposal-only soft rows. They never become
@@ -68,7 +65,7 @@ impl Default for SolverConfig {
 
 /// Proposal-only weight pulling one variable toward a dragged target.
 ///
-/// The row added to the dense modified-Newton proposal is
+/// The row added to the seeded proposal is
 /// `weight * (variable - target)`. It is intentionally not inserted into the
 /// exact [`Problem`]: this mirrors SolveSpace-style interactive dragging while
 /// preserving the exact-decision rule that approximate proposal aids are not topology or
@@ -101,8 +98,17 @@ fn evaluation_stop(error: EvalError) -> ConvergenceReason {
     }
 }
 
-/// Run the configured numerical engine from the supplied state. The convergence
-/// reason describes the proposal loop. Exact feasibility requires candidate replay.
+/// Run the configured numerical method and return its stopping diagnostics.
+/// This consumes the starting problem. The report retains the most recent
+/// evaluated residuals, which can precede the last update when the iteration
+/// budget runs out. It does not return updated coordinates. Exact feasibility
+/// requires independent replay at the candidate bindings.
+///
+/// A zero iteration budget still allows preprocessing and control checks.
+/// [`SolveReport::proposal_engine`] identifies the configuration even when
+/// no direction is computed. Inspect [`SolveReport::linear_reports`] for
+/// completed directions.
+///
 /// If an active weighted residual cannot be projected, the report retains the
 /// evaluated exact rows and stops before testing convergence or solving a step.
 ///
@@ -119,11 +125,11 @@ fn evaluation_stop(error: EvalError) -> ConvergenceReason {
 /// binary64 estimate for further iteration. Unresolved bound comparisons stop
 /// the update with the last evaluated residuals. Bounds apply to updates, so
 /// an initial point that meets the numerical stopping test still needs validation.
-pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
+pub fn run_proposal(mut state: SolverState) -> SolveReport {
     let backend = DenseLinearBackend;
     let mut last_residuals = Vec::new();
     let mut linear_reports = Vec::new();
-    let proposal_engine = proposal_engine_report(state.config.proposal_engine);
+    let proposal_engine = state.config.proposal_engine;
     let mut preprocessing = {
         let rows = dragged_parameter_dense_rows(&state.problem, &state.config);
         if rows.cancelled {
@@ -145,29 +151,19 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
         proposal_preprocessing_report(&state.problem, &state.config, &rows)
     };
     let mut seeded_symbols =
-        apply_modified_newton_affine_seeds(&mut state.problem, &state.config, &mut preprocessing);
-    apply_modified_newton_quadratic_seeds(
+        apply_affine_seeds(&mut state.problem, &state.config, &mut preprocessing);
+    apply_quadratic_seeds(
         &mut state.problem,
         &state.config,
         &mut preprocessing,
         &mut seeded_symbols,
     );
-    apply_modified_newton_substitution_seeds(
+    apply_substitution_seeds(
         &mut state.problem,
         &state.config,
         &mut preprocessing,
         &mut seeded_symbols,
     );
-    if !proposal_engine.supported {
-        return SolveReport {
-            reason: ConvergenceReason::UnsupportedProposalEngine,
-            iterations: 0,
-            proposal_engine,
-            residuals: last_residuals,
-            linear_reports,
-            preprocessing,
-        };
-    }
     let controls = [
         &state.config.residual_tolerance,
         &state.config.step_tolerance,
@@ -262,15 +258,13 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
                 row.truncate(free_count);
             }
         }
-        let step_result = match state.config.proposal_engine {
-            ProposalEngineKind::PowellHybrid | ProposalEngineKind::Dogleg => {
-                backend.solve_dogleg(&jacobian, &numeric, damping)
-            }
+        let step_result = match proposal_engine {
+            ProposalEngineKind::Dogleg => backend.solve_dogleg(&jacobian, &numeric, damping),
             ProposalEngineKind::Bfgs => bfgs.propose(&backend, &jacobian, &numeric, damping),
             ProposalEngineKind::DampedLeastSquares
-            | ProposalEngineKind::LevenbergMarquardt
-            | ProposalEngineKind::ModifiedNewtonLeastSquares
-            | ProposalEngineKind::Sqp => backend.solve_damped_normal(&jacobian, &numeric, damping),
+            | ProposalEngineKind::SeededDampedLeastSquares => {
+                backend.solve_damped_normal(&jacobian, &numeric, damping)
+            }
         };
         let (step, linear_report) = match step_result {
             Ok(result) => result,
@@ -338,25 +332,6 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
     }
 }
 
-/// Record the requested engine and the precision of its available proposal adapter.
-fn proposal_engine_report(requested: ProposalEngineKind) -> ProposalEngineReport {
-    if requested.is_implemented() {
-        ProposalEngineReport {
-            requested,
-            used: Some(requested),
-            precision: ProposalEnginePrecision::LossyF64,
-            supported: true,
-        }
-    } else {
-        ProposalEngineReport {
-            requested,
-            used: None,
-            precision: ProposalEnginePrecision::Unsupported,
-            supported: false,
-        }
-    }
-}
-
 /// Count substitution, affine and quadratic candidates on the initial model. A failed
 /// inspection retains the counts completed before it.
 fn proposal_preprocessing_report(
@@ -365,7 +340,7 @@ fn proposal_preprocessing_report(
     dragged_rows: &DraggedParameterDenseRows,
 ) -> ProposalPreprocessingReport {
     let requested = config.proposal_engine;
-    if requested != ProposalEngineKind::ModifiedNewtonLeastSquares {
+    if requested != ProposalEngineKind::SeededDampedLeastSquares {
         return ProposalPreprocessingReport::not_requested();
     }
     let analysis = problem.analyze();
@@ -452,13 +427,13 @@ fn proposal_preprocessing_report(
 
 /// Assign direct affine roots to free variables with certified admissible bounds and
 /// remember their symbols for later seed stages.
-fn apply_modified_newton_affine_seeds(
+fn apply_affine_seeds(
     problem: &mut Problem,
     config: &SolverConfig,
     preprocessing: &mut ProposalPreprocessingReport,
 ) -> BTreeSet<SymbolId> {
     let mut seeded = BTreeSet::new();
-    if config.proposal_engine != ProposalEngineKind::ModifiedNewtonLeastSquares {
+    if config.proposal_engine != ProposalEngineKind::SeededDampedLeastSquares {
         return seeded;
     }
     let solutions = {
@@ -497,13 +472,13 @@ fn apply_modified_newton_affine_seeds(
 
 /// Apply a uniquely admitted quadratic root only to an unseeded free variable. Record
 /// skipped candidates in the preprocessing report.
-fn apply_modified_newton_quadratic_seeds(
+fn apply_quadratic_seeds(
     problem: &mut Problem,
     config: &SolverConfig,
     preprocessing: &mut ProposalPreprocessingReport,
     seeded_symbols: &mut BTreeSet<SymbolId>,
 ) {
-    if config.proposal_engine != ProposalEngineKind::ModifiedNewtonLeastSquares {
+    if config.proposal_engine != ProposalEngineKind::SeededDampedLeastSquares {
         return;
     }
     let solutions = {
@@ -569,13 +544,13 @@ fn branch_safe_quadratic_seed_root(roots: &[Real], variable: &Variable) -> Optio
 /// Retain their expressions and cancellation signals, check every member's
 /// bounds, then install any missing free coordinates. A rejected class leaves
 /// the proposal and its earlier seeds intact.
-fn apply_modified_newton_substitution_seeds(
+fn apply_substitution_seeds(
     problem: &mut Problem,
     config: &SolverConfig,
     preprocessing: &mut ProposalPreprocessingReport,
     seeded_symbols: &mut BTreeSet<SymbolId>,
 ) {
-    if config.proposal_engine != ProposalEngineKind::ModifiedNewtonLeastSquares {
+    if config.proposal_engine != ProposalEngineKind::SeededDampedLeastSquares {
         return;
     }
     let classes = {
@@ -835,7 +810,7 @@ impl DraggedParameterDenseRows {
     }
 }
 
-/// Build modified-Newton soft rows for free variables with a certified positive weight
+/// Build drag rows for free variables with a certified positive weight
 /// and a positive binary64 weight estimate. Retain missing residual projections for the
 /// convergence check.
 /// A stop on an applicable drag retains the completed prefix for diagnostics
@@ -844,7 +819,7 @@ fn dragged_parameter_dense_rows(
     problem: &Problem,
     config: &SolverConfig,
 ) -> DraggedParameterDenseRows {
-    if config.proposal_engine != ProposalEngineKind::ModifiedNewtonLeastSquares {
+    if config.proposal_engine != ProposalEngineKind::SeededDampedLeastSquares {
         return DraggedParameterDenseRows::default();
     }
     let mut rows = DraggedParameterDenseRows::default();
@@ -1133,10 +1108,10 @@ fn substitution_preserves_prior_seed_and_requires_anchor_proof() {
 
         let mut seeded = BTreeSet::from([SymbolId(1)]);
         let mut report = ProposalPreprocessingReport::not_requested();
-        apply_modified_newton_substitution_seeds(
+        apply_substitution_seeds(
             &mut problem,
             &SolverConfig {
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 ..Default::default()
             },
             &mut report,

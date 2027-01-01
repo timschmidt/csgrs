@@ -133,7 +133,7 @@ fn an_unprojectable_row_cannot_disappear_from_the_proposal() {
         ),
         Err(EvalError::DenseSolverEstimateUnavailable(_))
     ));
-    let report = crate::solve_damped_least_squares(crate::SolverState {
+    let report = crate::run_proposal(crate::SolverState {
         problem,
         config: Default::default(),
     });

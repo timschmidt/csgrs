@@ -25,10 +25,10 @@ use hypersolve::{
     polynomial_has_one_distinct_root_in_open_interval, preflight_sketch_degeneracies,
     preflight_sketch_entity_domains, preflight_sketch_parameter_domains,
     represent_univariate_algebraic_roots, represented_root_sign,
-    resultant_parametric_curve_intersection, resultant_univariate_polynomials,
-    schedule_candidate_batch_predicates, solve_damped_least_squares,
-    solve_dense_linear_system_bareiss, solve_dense_linear_system_bareiss_multi_rhs,
-    solve_direct_affine_system, solve_sparse_linear_system_bareiss, substitute_bezier_power_basis,
+    resultant_parametric_curve_intersection, resultant_univariate_polynomials, run_proposal,
+    schedule_candidate_batch_predicates, solve_dense_linear_system_bareiss,
+    solve_dense_linear_system_bareiss_multi_rhs, solve_direct_affine_system,
+    solve_sparse_linear_system_bareiss, substitute_bezier_power_basis,
     transform_algebraic_root_rational_image, transform_algebraic_root_rational_images,
 };
 
@@ -595,15 +595,15 @@ fn trace_domain_certification() -> TraceRow {
     })
 }
 
-/// Keep the historical row for modified-Newton preprocessing of four satisfied
+/// Keep the historical row for seeded preprocessing of four satisfied
 /// affine constraints. Convergence at iteration zero issues no linear proposal.
 fn trace_lossy_proposal_boundary() -> TraceRow {
     trace_case("lossy_proposal_exact_replay_boundary", || {
-        let report = black_box(solve_damped_least_squares(SolverState {
+        let report = black_box(run_proposal(SolverState {
             problem: affine_problem(4),
             config: SolverConfig {
                 max_iterations: 2,
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 ..SolverConfig::default()
             },
         }));
@@ -632,7 +632,7 @@ fn trace_rounded_affine_proposal() -> TraceRow {
             "3x = 1",
             Expr::int(3) * x - Expr::int(1),
         ));
-        let report = black_box(solve_damped_least_squares(SolverState {
+        let report = black_box(run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 2,
@@ -644,8 +644,8 @@ fn trace_rounded_affine_proposal() -> TraceRow {
         assert_eq!(report.reason, hypersolve::ConvergenceReason::Converged);
         assert_eq!(report.iterations, 1);
         assert_eq!(
-            report.proposal_engine.precision,
-            hypersolve::ProposalEnginePrecision::LossyF64
+            report.proposal_engine.precision(),
+            hypersolve::LinearAdapterPrecision::LossyF64
         );
         assert_eq!(report.linear_reports.len(), 1);
         assert!(report.linear_reports[0].is_lossy());

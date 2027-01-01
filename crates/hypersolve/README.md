@@ -723,13 +723,19 @@ comparison.
 
 ### Proposal engines and active sets
 
-- `solve_damped_least_squares` runs the configured dense proposal engine and
-  returns `SolveReport`.
-- `SolverConfig` selects the iteration limit, tolerances, damping, proposal
-  engine and optional dragged parameters. Each numerical control must have
-  a binary64 projection. Exact modified-Newton seeds require certified
-  bounds, including exclusion of the other roots when choosing a quadratic
-  branch. In an equality class, subtract each fixed or previously seeded
+- `run_proposal` consumes a `SolverState` and returns a `SolveReport`.
+  Read `proposal_engine` for the configured method and
+  `proposal_engine.precision()` for its numerical precision. Check
+  `linear_reports` for completed directions and `preprocessing` for
+  seed and substitution counts. The report contains the last evaluated
+  residuals, which can precede the final update on exhaustion. It does
+  not return new coordinates.
+- `SolverConfig` selects the iteration limit, tolerances and method.
+  Each numerical control must have a binary64 projection. Only
+  `SeededDampedLeastSquares` attempts exact seeding and uses drag
+  targets. Seeds require certified bounds, including exclusion of
+  the other roots when choosing a quadratic branch. In an equality
+  class, subtract each fixed or previously seeded
   member's offset to recover the common representative. If those expressions
   differ, strict comparison must prove them equal. An undecided comparison
   skips the class and leaves earlier seeds intact.
@@ -738,12 +744,11 @@ comparison.
   derivative failures trigger forward differences. The solver uses the
   same free-coordinate order to compute and measure the step, apply drag
   weights and update BFGS history.
-  `SolverState` supplies the initial problem and configuration.
-- Dense linear, Levenberg–Marquardt, Powell hybrid/dogleg, BFGS, and SQP routes
-  are proposal generators. BFGS starts with the identity inverse Hessian and
-  updates it using the actual displacement after bounds and rounding. Its
-  damping option caps the direction length. The solve report records engine precision in
-  `proposal_engine` and exact seed and substitution counts in `preprocessing`.
+- Both damped least-squares methods add `damping` to the diagonal
+  of the normal matrix. Dogleg uses it as a fixed trust radius. BFGS
+  uses it as a direction length limit, starts with the identity inverse
+  Hessian and updates it using the displacement after bounds and rounding.
+  Both length limits have a floor of binary64 epsilon.
 - `audit_active_set`, `propose_active_set_update`,
   `regenerate_active_set_affine_candidate`,
   `regenerate_active_set_quadratic_candidates`, and

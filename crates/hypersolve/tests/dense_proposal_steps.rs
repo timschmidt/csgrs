@@ -7,7 +7,7 @@ use fixture_order::real_order;
 use hyperreal::Real;
 use hypersolve::{
     Constraint, ConvergenceReason, Expr, Problem, ProposalEngineKind, SolverConfig, SolverState,
-    SymbolId, solve_damped_least_squares,
+    SymbolId, run_proposal,
 };
 
 /// A coupled affine objective distinguishes inverse BFGS from inverse DFP.
@@ -23,7 +23,7 @@ fn bfgs_takes_the_coupled_second_step() {
     let y = Expr::symbol(SymbolId(1), "y");
     problem.add_constraint(Constraint::equality("x+y-1", x + y.clone() - Expr::int(1)));
     problem.add_constraint(Constraint::equality("y+1", y + Expr::int(1)));
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
             proposal_engine: ProposalEngineKind::Bfgs,
@@ -58,7 +58,7 @@ fn stopping_tests_handle_squares_outside_binary64_range() {
         } else {
             Real::zero()
         };
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 damping: Real::zero(),
@@ -99,7 +99,7 @@ fn unprojectable_configuration_is_reported() {
             ..Default::default()
         },
     ] {
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem: Problem::default(),
             config,
         });
@@ -126,7 +126,7 @@ fn projected_update_fails_without_losing_the_last_evaluated_rows() {
             "x-start-1",
             x - Expr::real(start) - Expr::int(1),
         ));
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 damping: Real::zero(),
@@ -160,11 +160,11 @@ fn exact_preprocessing_requires_decided_bound_membership() {
             x
         };
         problem.add_constraint(Constraint::equality("seed", row));
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 0,
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 ..Default::default()
             },
         });
@@ -201,7 +201,7 @@ fn nonbinding_bounds_and_unchanged_variables_preserve_the_step() {
             "unchanged-start",
             unused - Expr::real(huge.clone()),
         ));
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 proposal_engine: ProposalEngineKind::Bfgs,
@@ -227,7 +227,7 @@ fn nonfinite_coordinate_sum_stops_the_proposal() {
         "x-2*start",
         x - Expr::real(large.clone()) - Expr::real(large.clone()),
     ));
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
             damping: Real::zero(),
@@ -246,10 +246,10 @@ fn drag_evaluates_the_difference_before_projecting() {
     let start = Real::from(2).powi_i64(60).unwrap();
     let mut problem = Problem::default();
     let variable = problem.add_variable("x", start.clone());
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
-            proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+            proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
             max_iterations: 1,
             damping: Real::zero(),
             dragged_parameters: vec![hypersolve::DraggedParameterWeight {
@@ -273,10 +273,10 @@ fn overflowing_drag_row_stops_before_the_linear_step() {
     let mut problem = Problem::default();
     let variable = problem.add_variable("x", Real::zero());
     problem.add_constraint(Constraint::equality("zero", Expr::int(0)));
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
-            proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+            proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
             dragged_parameters: vec![hypersolve::DraggedParameterWeight {
                 variable,
                 target: Real::from(2).powi_i64(1023).unwrap(),
@@ -311,7 +311,7 @@ fn dense_updates_respect_bounds_beyond_binary64_resolution() {
             "x minus one",
             Expr::symbol(SymbolId(0), "x") - Expr::int(1),
         ));
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 2,
@@ -350,7 +350,7 @@ fn overflowing_trial_can_reach_a_finite_exact_bound() {
             "x minus target",
             Expr::symbol(SymbolId(0), "x") - Expr::real(target),
         ));
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 2,
@@ -373,7 +373,7 @@ fn undecided_dense_bound_stops_before_publishing_the_trial() {
     problem.add_variable("x", Real::one());
     problem.variables[0].lower = Some(lower);
     problem.add_constraint(Constraint::equality("x", Expr::symbol(SymbolId(0), "x")));
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
             damping: Real::zero(),
@@ -386,22 +386,23 @@ fn undecided_dense_bound_stops_before_publishing_the_trial() {
     assert_eq!(report.linear_reports.len(), 1);
 }
 
-/// Both trust-region routes need two small dyadic displacements to reach
+/// The dogleg route needs two small dyadic displacements to reach
 /// the exact zero. A spurious zero first step would stop at the origin.
 #[test]
 fn small_dogleg_steps_reach_the_next_residual_evaluation() {
     let radius = Real::from(2).powi_i64(-31).unwrap();
-    for engine in [ProposalEngineKind::Dogleg, ProposalEngineKind::PowellHybrid] {
+    for direction in [-1, 1] {
         let mut problem = Problem::default();
         problem.add_variable("x", Real::zero());
         problem.add_constraint(Constraint::equality(
             "small displacement",
-            Expr::symbol(SymbolId(0), "x") - Expr::real(&radius + &radius),
+            Expr::symbol(SymbolId(0), "x")
+                - Expr::real((&radius + &radius) * Real::from(direction)),
         ));
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
-                proposal_engine: engine,
+                proposal_engine: ProposalEngineKind::Dogleg,
                 damping: radius.clone(),
                 max_iterations: 3,
                 residual_tolerance: Real::zero(),
@@ -441,13 +442,10 @@ fn fixed_columns_do_not_consume_pivots_or_the_trust_radius() {
     );
     for (engine, limit) in [
         (ProposalEngineKind::DampedLeastSquares, 0),
-        (ProposalEngineKind::LevenbergMarquardt, 0),
-        (ProposalEngineKind::Sqp, 0),
-        (ProposalEngineKind::PowellHybrid, 1),
         (ProposalEngineKind::Dogleg, 1),
         (ProposalEngineKind::Bfgs, 1),
     ] {
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem: problem.clone(),
             config: SolverConfig {
                 proposal_engine: engine,
@@ -481,7 +479,7 @@ fn fixed_columns_keep_secant_displacements_in_free_variable_order() {
     let y = Expr::symbol(SymbolId(2), "y");
     problem.add_constraint(Constraint::equality("x+y-k", x + y.clone() - k.clone()));
     problem.add_constraint(Constraint::equality("y+k", y + k));
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
             proposal_engine: ProposalEngineKind::Bfgs,
@@ -524,7 +522,7 @@ fn fixed_columns_do_not_force_a_lossy_difference_fallback() {
         hypersolve::jacobian::symbolic_jacobian_with_analysis(&problem.analyze(), &context),
         Err(hypersolve::EvalError::DenseSolverEstimateUnavailable(_))
     ));
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
             damping: Real::zero(),
@@ -544,10 +542,10 @@ fn fixed_columns_preserve_the_drag_target_index() {
     problem.add_variable("fixed", Real::from(4));
     problem.variables[0].fixed = true;
     let x = problem.add_variable("x", Real::zero());
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
-            proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+            proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
             max_iterations: 2,
             damping: Real::zero(),
             dragged_parameters: vec![hypersolve::DraggedParameterWeight {
@@ -574,7 +572,7 @@ fn fixed_columns_cannot_move_a_fully_locked_problem() {
         "locked",
         Expr::symbol(SymbolId(0), "k"),
     ));
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
             damping: Real::zero(),
@@ -601,7 +599,7 @@ fn fixed_columns_preserve_the_free_difference_fallback() {
     problem.add_constraint(Constraint::equality("root", k + x.sqrt() - Expr::int(2)));
     let context = hypersolve::context_from_problem(&problem);
     assert!(hypersolve::jacobian::symbolic_jacobian(&problem, &context).is_err());
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
             damping: Real::zero(),
@@ -635,7 +633,7 @@ fn interrupted_binding_cannot_satisfy_a_dense_constraint() {
     problem.add_variable("x", value);
     problem.add_constraint(Constraint::equality("x", Expr::symbol(SymbolId(0), "x")));
     let solve = || {
-        solve_damped_least_squares(SolverState {
+        run_proposal(SolverState {
             problem: problem.clone(),
             config: SolverConfig {
                 max_iterations: 1,
@@ -740,7 +738,7 @@ fn interrupted_controls_stop_before_iteration() {
             ..Default::default()
         },
     ] {
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem: Problem::default(),
             config,
         });
@@ -762,10 +760,10 @@ fn interrupted_drag_stops_before_preprocessing_completes() {
     let variable = problem.add_variable("x", Real::zero());
     flag.store(true, Ordering::Relaxed);
     for (target, weight) in [(value.clone(), Real::one()), (Real::one(), value)] {
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem: problem.clone(),
             config: SolverConfig {
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 dragged_parameters: vec![hypersolve::DraggedParameterWeight {
                     variable,
                     target,
@@ -861,7 +859,7 @@ fn source_signals_survive_affine_quadratic_and_nonlinear_replay() {
         ] {
             assert_eq!(matrix, Err(EvalError::Cancelled), "{label}");
         }
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem: problem.clone(),
             config: SolverConfig {
                 residual_tolerance: Real::from(10),
@@ -1070,10 +1068,10 @@ fn substitution_seeds_from_provably_equal_anchors() {
                 .ordering(),
             Some(std::cmp::Ordering::Equal)
         );
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem: anchored_chain(left, right),
             config: SolverConfig {
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 max_iterations: 1,
                 residual_tolerance: Real::zero(),
                 ..Default::default()
@@ -1106,10 +1104,10 @@ fn substitution_rejects_distinct_anchors_and_infeasible_members() {
     let mut bounded = anchored_chain(Real::one(), Real::one());
     bounded.variables[2].upper = Some(Real::zero());
     for problem in [unequal, bounded] {
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 max_iterations: 0,
                 ..Default::default()
             },

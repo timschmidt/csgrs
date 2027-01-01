@@ -8,11 +8,11 @@ use hypersolve::{
     BatchCandidateStatus, CertifiedCandidateStatus, Constraint, ConvergenceReason, DomainCheckKind,
     DraggedParameterWeight, EqualitySubstitution, EqualitySubstitutionProblem, Expr,
     FailedConstraintRemovalStatus, FailedConstraintStatus, IntervalBoxCertificationPackage,
-    IntervalBoxCertificationStatus, MultivariateQuadraticKrawczykStatus, Problem,
-    ProposalEngineKind, ProposalEnginePrecision, ProposalEngineReport, RootIsolationStatus,
-    SketchArcEndpoint, SketchArcLengthSweep, SketchArcPointSweep, SketchArcTangencyBranch,
-    SketchCircleTangencyBranch, SketchConstructionCertificateStatus, SketchDegeneracyKind,
-    SketchDegeneracyStatus, SketchEntityDomain, SketchEntityDomainKind, SketchEntityDomainStatus,
+    IntervalBoxCertificationStatus, LinearAdapterPrecision, MultivariateQuadraticKrawczykStatus,
+    Problem, ProposalEngineKind, RootIsolationStatus, SketchArcEndpoint, SketchArcLengthSweep,
+    SketchArcPointSweep, SketchArcTangencyBranch, SketchCircleTangencyBranch,
+    SketchConstructionCertificateStatus, SketchDegeneracyKind, SketchDegeneracyStatus,
+    SketchEntityDomain, SketchEntityDomainKind, SketchEntityDomainStatus,
     SketchFailedConstraintStatus, SketchGeneratedRowStatus, SketchLineEndpoint,
     SketchParameterDomain, SketchParameterDomainStatus, SketchResidualFormKind,
     SketchResidualFormRole, SketchResidualFormsStatus, SketchResidualStrategy,
@@ -30,13 +30,12 @@ use hypersolve::{
     enumerate_direct_univariate_quadratic_branches, isolate_univariate_polynomial_roots,
     lift_sketch_point2_to_workplane3, preflight_sketch_degeneracies,
     preflight_sketch_entity_domains, preflight_sketch_parameter_domains,
-    report_lossy_adapter_only_candidate, resultant_univariate_polynomials,
+    report_lossy_adapter_only_candidate, resultant_univariate_polynomials, run_proposal,
     search_failed_constraint_minimal_removals, search_failed_constraint_pair_removals,
     search_failed_constraint_set_removals, search_failed_constraint_single_removals,
-    sketch_range_builders, solve_damped_least_squares, solve_dense_linear_system_bareiss,
-    solve_direct_affine_system, solve_direct_univariate_quadratic_equalities,
-    squared_distance_equation, subresultant_chain_univariate_polynomials,
-    validate_equality_substitutions,
+    sketch_range_builders, solve_dense_linear_system_bareiss, solve_direct_affine_system,
+    solve_direct_univariate_quadratic_equalities, squared_distance_equation,
+    subresultant_chain_univariate_polynomials, validate_equality_substitutions,
 };
 use proptest::prelude::*;
 
@@ -5930,12 +5929,7 @@ proptest! {
         let prepared = problem.analyze();
         let report = report_lossy_adapter_only_candidate(
             &prepared,
-            ProposalEngineReport {
-                requested: ProposalEngineKind::DampedLeastSquares,
-                used: Some(ProposalEngineKind::DampedLeastSquares),
-                precision: ProposalEnginePrecision::LossyF64,
-                supported: true,
-            },
+            ProposalEngineKind::DampedLeastSquares,
         );
         let active_count = active_flags.iter().filter(|active| **active).count();
 
@@ -5946,15 +5940,15 @@ proptest! {
         prop_assert_eq!(report.certified_violation_rows, 0);
         let all_lossy_only = report.rows.iter().all(|row| matches!(
             row.status,
-            CertifiedCandidateStatus::LossyAdapterOnly { .. }
+            CertifiedCandidateStatus::LossyAdapterOnly { engine: ProposalEngineKind::DampedLeastSquares }
         ));
         prop_assert!(all_lossy_only);
     }
 
-    /// Start at zero with a nonzero affine target. Check that Levenberg–Marquardt records a
+    /// Start at zero with a nonzero affine target. Check that damped least squares records a
     /// binary64 proposal and labels every reported linear step as lossy.
     #[test]
-    fn levenberg_marquardt_generated_affine_targets_report_lossy_route(
+    fn damped_least_squares_generated_affine_targets_report_lossy_route(
         target in (-24_i16..=24).prop_filter("nonzero target exercises dense step", |value| *value != 0),
     ) {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -5964,27 +5958,22 @@ proptest! {
             "generated affine target",
             x - Expr::int(i64::from(target)),
         ));
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 8,
-                proposal_engine: ProposalEngineKind::LevenbergMarquardt,
+                proposal_engine: ProposalEngineKind::DampedLeastSquares,
                 ..SolverConfig::default()
             },
         });
 
-        prop_assert!(report.proposal_engine.supported);
         prop_assert_eq!(
-            report.proposal_engine.requested,
-            ProposalEngineKind::LevenbergMarquardt
+            report.proposal_engine,
+            ProposalEngineKind::DampedLeastSquares
         );
         prop_assert_eq!(
-            report.proposal_engine.used,
-            Some(ProposalEngineKind::LevenbergMarquardt)
-        );
-        prop_assert_eq!(
-            report.proposal_engine.precision,
-            ProposalEnginePrecision::LossyF64
+            report.proposal_engine.precision(),
+            LinearAdapterPrecision::LossyF64
         );
         prop_assert!(!report.linear_reports.is_empty());
         prop_assert!(report.linear_reports.iter().all(|row| row.is_lossy()));
@@ -5993,7 +5982,7 @@ proptest! {
     /// Disable iteration and count exact preprocessing for x − y = offset, an affine y anchor and a
     /// quadratic in z. Only a double root supplies an unambiguous z seed.
     #[test]
-    fn modified_newton_generated_preprocessing_counts_exact_rows(
+    fn generated_preprocessing_counts_exact_rows(
         offset in -12_i16..=12,
         target in -12_i16..=12,
         root in -8_i16..=8,
@@ -6019,11 +6008,11 @@ proptest! {
             z.clone() * z - Expr::int(root * root),
         ));
 
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 0,
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 ..SolverConfig::default()
             },
         });
@@ -6053,7 +6042,7 @@ proptest! {
     /// Anchor y at its target and couple x to y by an integer offset. Both variables receive
     /// substitution seeds before the first proposal iteration.
     #[test]
-    fn modified_newton_generated_substitution_classes_seed_from_affine_anchor(
+    fn generated_substitution_classes_seed_from_affine_anchor(
         start_x in -12_i16..=12,
         start_y in -12_i16..=12,
         offset in -12_i16..=12,
@@ -6073,11 +6062,11 @@ proptest! {
             y - Expr::int(i64::from(target)),
         ));
 
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 1,
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 ..SolverConfig::default()
             },
         });
@@ -6094,7 +6083,7 @@ proptest! {
     /// Impose an upper bound on x and a lower bound on y whose intersection under x − y = offset is
     /// a singleton. Check both substitution seed assignments.
     #[test]
-    fn modified_newton_generated_unanchored_substitution_seeds_from_bounds(
+    fn generated_unanchored_substitution_seeds_from_bounds(
         start_x in -24_i16..=24,
         start_y in -24_i16..=24,
         offset in -12_i16..=12,
@@ -6114,11 +6103,11 @@ proptest! {
             x - y - Expr::int(offset),
         ));
 
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 1,
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 ..SolverConfig::default()
             },
         });
@@ -6135,7 +6124,7 @@ proptest! {
     /// For x − target = 0, require one accepted affine seed and convergence before iteration for
     /// every generated starting value.
     #[test]
-    fn modified_newton_generated_affine_seeds_converge_without_iteration(
+    fn generated_affine_seeds_converge_without_iteration(
         start in -12_i16..=12,
         target in -12_i16..=12,
     ) {
@@ -6147,11 +6136,11 @@ proptest! {
             x - Expr::int(i64::from(target)),
         ));
 
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 1,
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 ..SolverConfig::default()
             },
         });
@@ -6166,7 +6155,7 @@ proptest! {
     /// Generate a perfect-square residual with a double integer root. Preprocessing must assign its
     /// unique quadratic seed before iteration.
     #[test]
-    fn modified_newton_generated_unique_quadratic_seeds_converge_without_iteration(
+    fn generated_unique_quadratic_seeds_converge_without_iteration(
         start in -12_i16..=12,
         root in -8_i16..=8,
     ) {
@@ -6179,11 +6168,11 @@ proptest! {
             x.clone() * x.clone() - Expr::int(2 * root) * x + Expr::int(root * root),
         ));
 
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 1,
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 ..SolverConfig::default()
             },
         });
@@ -6198,7 +6187,7 @@ proptest! {
     /// Set a lower bound strictly above the smaller of two integer roots. Require one accepted
     /// quadratic seed and convergence before iteration.
     #[test]
-    fn modified_newton_generated_bounded_quadratic_seeds_choose_exact_branch(
+    fn generated_bounded_quadratic_seeds_choose_exact_branch(
         start in -12_i16..=12,
         lower_root in -12_i16..=8,
         gap in 1_i16..=8,
@@ -6216,11 +6205,11 @@ proptest! {
                 + Expr::int(lower_root * upper_root),
         ));
 
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 1,
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 ..SolverConfig::default()
             },
         });
@@ -6235,7 +6224,7 @@ proptest! {
     /// Give an unconstrained variable a positive drag weight and zero damping. Check proposal
     /// convergence and the accepted weight count.
     #[test]
-    fn modified_newton_generated_dragged_weights_report_and_converge(
+    fn generated_dragged_weights_report_and_converge(
         start in -12_i16..=12,
         target in -12_i16..=12,
         weight in 1_i16..=8,
@@ -6243,12 +6232,12 @@ proptest! {
         let mut problem = Problem::default();
         let x = problem.add_variable("x", Real::from(i64::from(start)));
 
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 4,
                 damping: Real::zero(),
-                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
                 dragged_parameters: vec![DraggedParameterWeight {
                     variable: x,
                     target: Real::from(i64::from(target)),

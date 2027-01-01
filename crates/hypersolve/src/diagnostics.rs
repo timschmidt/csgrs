@@ -1,95 +1,44 @@
 //! Route selection, preprocessing evidence and termination of numerical proposals.
 
 use crate::eval::ResidualEvaluation;
-use crate::linalg::LinearSolveReport;
+use crate::linalg::{LinearAdapterKind, LinearAdapterPrecision, LinearSolveReport};
 
-/// Numerical proposal engine requested for candidate generation.
-///
-/// Use the selected family to generate trial coordinates. Candidate certification
-/// independently checks their exact constraint and domain claims.
+/// Method selected for a numerical proposal. Selection alone says nothing
+/// about how far the attempt progressed. See [`SolveReport::linear_reports`]
+/// for the directions computed and [`SolveReport::preprocessing`] for seeds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProposalEngineKind {
-    /// Current dense damped least-squares implementation.
+    /// Solve the dense damped normal equations with fixed diagonal damping.
     DampedLeastSquares,
-    /// MINPACK-style Powell hybrid proposal engine.
-    ///
-    /// The first implementation uses the same dense dogleg trust-region step
-    /// as [`Self::Dogleg`], surfaced under the Powell-hybrid name so callers
-    /// can audit the requested lossy proposal policy.
-    PowellHybrid,
-    /// Levenberg-Marquardt proposal route.
-    ///
-    /// This is implemented by the same dense damped normal-equation step as
-    /// [`Self::DampedLeastSquares`], surfaced under the Levenberg-Marquardt
-    /// name so callers can audit which lossy proposal policy they requested.
-    LevenbergMarquardt,
-    /// SolveSpace-style modified Newton least-squares proposal route.
-    ///
-    /// The first route uses hypersolve's existing symbolic Jacobian,
-    /// soluble-alone preprocessing surfaces, fixed-parameter masking, and
-    /// damped normal-equation least-squares step under a named report. It is a
-    /// compatibility proposal engine, not a convergence or proof certificate.
-    ModifiedNewtonLeastSquares,
-    /// Trust-region dogleg proposal engine.
+    /// Try exact affine, quadratic and substitution seeds before damped
+    /// least squares. Only this method adds valid drag rows to the proposal.
+    /// Replay the original constraints independently to check a candidate.
+    SeededDampedLeastSquares,
+    /// Follow the steepest descent and Gauss–Newton dogleg within a fixed radius.
+    /// The undamped normal solve must succeed even for a clipped step.
     Dogleg,
-    /// Quasi-Newton BFGS proposal engine.
-    ///
-    /// This route retains a dense inverse-Hessian approximation across
-    /// iterations. It remains a lossy proposal engine, not an exact Hessian
-    /// certificate.
+    /// Apply a dense inverse BFGS approximation to the negative gradient.
+    /// Start at the identity and limit the length of each proposed step.
     Bfgs,
-    /// Sequential quadratic programming proposal engine.
-    ///
-    /// The first implementation uses the equality least-squares QP relaxation
-    /// already exposed by the dense damped normal-equation adapter.
-    Sqp,
 }
 
 impl ProposalEngineKind {
-    /// Returns whether this engine is implemented in this crate today.
-    pub const fn is_implemented(self) -> bool {
-        matches!(
-            self,
-            Self::DampedLeastSquares
-                | Self::PowellHybrid
-                | Self::LevenbergMarquardt
-                | Self::ModifiedNewtonLeastSquares
-                | Self::Dogleg
-                | Self::Bfgs
-                | Self::Sqp
-        )
+    /// Precision of the selected method's numerical directions, even if
+    /// the attempt stops before computing one. Exact seeds and independent
+    /// candidate replay retain their own evidence.
+    pub const fn precision(self) -> LinearAdapterPrecision {
+        match self {
+            Self::DampedLeastSquares | Self::SeededDampedLeastSquares | Self::Dogleg => {
+                LinearAdapterKind::DenseF64NormalEquations.precision()
+            }
+            Self::Bfgs => LinearAdapterKind::DenseF64BfgsDirection.precision(),
+        }
     }
 }
 
-/// Precision boundary crossed by a proposal engine.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProposalEnginePrecision {
-    /// The proposal engine crosses a primitive-float boundary.
-    LossyF64,
-    /// The requested proposal engine is declared but not implemented.
-    Unsupported,
-}
-
-/// Report describing the proposal engine selected for a solve attempt.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProposalEngineReport {
-    /// Engine requested by the caller.
-    pub requested: ProposalEngineKind,
-    /// Engine selected for this attempt. Configuration or evaluation can fail before the first step.
-    pub used: Option<ProposalEngineKind>,
-    /// Precision boundary for the selected route.
-    pub precision: ProposalEnginePrecision,
-    /// Whether this proposal route is implemented.
-    pub supported: bool,
-}
-
-/// Exact preprocessing surfaced before a numerical proposal step.
-///
-/// SolveSpace-style solvers perform substitution and "soluble alone" passes
-/// before Newton iteration. In Hyper these passes are exact proposal
-/// diagnostics: they may explain or seed a candidate route, but the exact
-/// construction/proof boundary still requires ordinary exact residual replay
-/// before any candidate is accepted.
+/// Exact seed discovery and initial drag checks for a proposal.
+/// An assignment supplies a starting value. Replay the complete problem
+/// to check whether the assignments satisfy the source constraints.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProposalPreprocessingReport {
     /// Whether the requested proposal route asked for this preprocessing.
@@ -121,19 +70,19 @@ pub struct ProposalPreprocessingReport {
     pub quadratic_seed_assignments: usize,
     /// Number of quadratic-root candidates rejected before seeding.
     pub rejected_quadratic_seed_assignments: usize,
-    /// Number of dragged-parameter proposal weights accepted for the named
-    /// modified-Newton route.
+    /// Number of drag requests accepted at the initial point before seeding.
     pub dragged_parameter_weights: usize,
     /// Number of dragged-parameter proposal weights rejected before numerical
     /// iteration.
     pub invalid_dragged_parameter_weights: usize,
-    /// Whether preprocessing finished without an unsupported branch or a cancelled drag projection.
+    /// Whether initial drag projection avoided cancellation and all three
+    /// discovery passes returned counts. Also true if no work was requested.
+    /// Individual seed assignments can still be rejected.
     pub completed: bool,
 }
 
 impl ProposalPreprocessingReport {
-    /// Return an empty report for proposal engines that do not request this
-    /// SolveSpace-style preprocessing route.
+    /// Return zero counts for a method that skips preprocessing.
     pub const fn not_requested() -> Self {
         Self {
             requested: false,
@@ -157,7 +106,7 @@ impl ProposalPreprocessingReport {
 /// Event that ended a proposal attempt, including numerical stops and typed failures.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConvergenceReason {
-    /// The norm of the projected weighted residual vector met the residual tolerance.
+    /// The projected weighted norm, including accepted drag rows, met the tolerance.
     Converged,
     /// A computed direction met the step tolerance before the solver applied it.
     StepTooSmall,
@@ -174,8 +123,6 @@ pub enum ConvergenceReason {
     Cancelled,
     /// Expression replay, a required projection or bound handling failed.
     EvaluationFailed,
-    /// The selected engine has no implementation.
-    UnsupportedProposalEngine,
 }
 
 /// Last evaluation and numerical diagnostics available when proposal iteration ended.
@@ -185,25 +132,20 @@ pub struct SolveReport {
     pub reason: ConvergenceReason,
     /// Index of the stopping iteration, or the configured limit on exhaustion.
     pub iterations: usize,
-    /// Proposal engine selected for candidate generation.
-    ///
-    /// This makes the construction/proof boundary explicit. The current dense
-    /// step supports the default damped least-squares route, named
-    /// Levenberg-Marquardt and modified-Newton least-squares routes, dense
-    /// Powell-hybrid/dogleg routes, BFGS, and an equality-SQP relaxation.
-    /// Accepted coordinates still require exact candidate certification; see
-    /// the exact-geometric-computation model.
-    pub proposal_engine: ProposalEngineReport,
-    /// Last completed active-constraint replay, in declaration order. Drag rows are proposal-only.
+    /// Configured method, including when projection fails or the initial
+    /// point meets the stopping test. Only completed directions appear
+    /// in [`Self::linear_reports`]. Convergence still requires independent
+    /// candidate replay before it can be used as evidence of feasibility.
+    pub proposal_engine: ProposalEngineKind,
+    /// Last completed active-constraint replay, in declaration order, without
+    /// drag rows. On exhaustion this precedes the last coordinate update.
+    /// Empty when no evaluation finished or no constraint was active.
     pub residuals: Vec<ResidualEvaluation>,
     /// One diagnostic per direction successfully computed, including a
     /// direction subsequently rejected during coordinate update.
     pub linear_reports: Vec<LinearSolveReport>,
-    /// Exact proposal preprocessing found before lossy iteration.
-    ///
-    /// This is currently populated for
-    /// [`ProposalEngineKind::ModifiedNewtonLeastSquares`] to expose
-    /// SolveSpace-like equality substitution and soluble-alone discovery
-    /// without letting those proposal facts bypass exact replay.
+    /// Initial discovery and assignments for
+    /// [`ProposalEngineKind::SeededDampedLeastSquares`]. Other methods
+    /// report [`ProposalPreprocessingReport::not_requested`].
     pub preprocessing: ProposalPreprocessingReport,
 }

@@ -2,7 +2,7 @@
 //!
 //! Build a [`Problem`] from [`Expr`] residuals and inspect its structure with
 //! [`ProblemAnalysis`]. The [`direct`] solvers recognize particular equation
-//! families. [`solve_damped_least_squares`] produces numerical proposals.
+//! families. [`run_proposal`] reports numerical proposal diagnostics.
 //! Convergence alone cannot establish feasibility. Check a candidate against
 //! the original constraints and their domains with [`certification`] and
 //! [`domain_certification`], retaining unresolved decisions and their reasons.
@@ -788,12 +788,6 @@ pub use diagnostics::ConvergenceReason;
 /// Selects the method used to propose candidate coordinates.
 ///
 pub use diagnostics::ProposalEngineKind;
-/// Records the numerical representation used at the proposal boundary.
-///
-pub use diagnostics::ProposalEnginePrecision;
-/// Identifies the chosen proposal engine and the precision of its work.
-///
-pub use diagnostics::ProposalEngineReport;
 /// Surfaces exact reductions performed before proposing a numerical step.
 ///
 pub use diagnostics::ProposalPreprocessingReport;
@@ -1793,9 +1787,9 @@ pub use solver::SolverConfig;
 /// Pairs a starting problem with its proposal configuration.
 ///
 pub use solver::SolverState;
-/// Runs the configured proposal loop and returns diagnostics for independent replay.
+/// Runs the configured proposal loop and reports its last evaluation and stop.
 ///
-pub use solver::solve_damped_least_squares;
+pub use solver::run_proposal;
 
 /// Organizes analyzed rows by the solver work they require.
 ///

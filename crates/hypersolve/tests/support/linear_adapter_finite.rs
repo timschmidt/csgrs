@@ -3,7 +3,7 @@
 use hyperreal::Real;
 use hypersolve::{
     Constraint, ConvergenceReason, DenseLinearBackend, Expr, LinearBackend, LinearSolveError,
-    Problem, ProposalEngineKind, SolverConfig, SolverState, SymbolId, solve_damped_least_squares,
+    Problem, ProposalEngineKind, SolverConfig, SolverState, SymbolId, run_proposal,
 };
 
 /// Check each input position for NaN and both infinities, including empty systems.
@@ -128,7 +128,7 @@ fn nonlinear_reports_preserve_new_linear_failure_diagnostics() {
             "large affine row",
             Expr::real(large.clone()) * Expr::symbol(SymbolId(0), "x") + Expr::real(offset),
         ));
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 1,

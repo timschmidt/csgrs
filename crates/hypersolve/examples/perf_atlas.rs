@@ -54,7 +54,7 @@ use hypersolve::{
     refine_source_bounds, replay_sparse_linear_residuals, represent_univariate_algebraic_roots,
     resultant_bivariate_polynomial_system, resultant_parametric_curve_intersection,
     resultant_trivariate_polynomial_univariate_constraint, resultant_univariate_polynomials,
-    sign_at_selected_root, solve_damped_least_squares, solve_dense_linear_system_bareiss,
+    run_proposal, sign_at_selected_root, solve_dense_linear_system_bareiss,
     solve_sparse_linear_system_bareiss, solve_sparse_linear_system_bareiss_minimum_degree,
     solve_sparse_linear_system_bareiss_pattern_preserving, square_free_part,
     square_root_algebraic_root_representation,
@@ -2326,8 +2326,8 @@ fn certification(atlas: &mut Atlas) {
         ("dogleg", ProposalEngineKind::Dogleg),
         ("BFGS", ProposalEngineKind::Bfgs),
         (
-            "modified Newton",
-            ProposalEngineKind::ModifiedNewtonLeastSquares,
+            "seeded damped least squares",
+            ProposalEngineKind::SeededDampedLeastSquares,
         ),
     ] {
         atlas.sweep(
@@ -2344,7 +2344,7 @@ fn nonlinear_proposal(
     problem: &Problem,
     engine: ProposalEngineKind,
 ) -> Result<(), ConvergenceReason> {
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem: problem.clone(),
         config: SolverConfig {
             max_iterations: 64,

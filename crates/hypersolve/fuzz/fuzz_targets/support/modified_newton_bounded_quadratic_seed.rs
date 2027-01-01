@@ -4,7 +4,7 @@
 use hyperreal::Real;
 use hypersolve::{
     Constraint, ConvergenceReason, Expr, Problem, ProposalEngineKind, SolverConfig, SolverState,
-    SymbolId, solve_damped_least_squares,
+    SymbolId, run_proposal,
 };
 
 /// Exclude the lower of two distinct integer quadratic roots with a variable
@@ -24,17 +24,24 @@ pub(super) fn check(data: [i16; 3]) {
             + Expr::int(lower_root * upper_root),
     ));
 
-    let report = solve_damped_least_squares(SolverState {
+    let report = run_proposal(SolverState {
         problem,
         config: SolverConfig {
             max_iterations: 1,
-            proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+            proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
             ..SolverConfig::default()
         },
     });
 
     assert_eq!(report.reason, ConvergenceReason::Converged);
     assert_eq!(report.iterations, 0);
+    assert_eq!(
+        report.proposal_engine,
+        ProposalEngineKind::SeededDampedLeastSquares
+    );
+    assert!(report.linear_reports.is_empty());
+    assert_eq!(report.residuals.len(), 1);
+    assert_eq!(report.residuals[0].value, Real::zero());
     assert!(report.preprocessing.requested);
     assert!(report.preprocessing.completed);
     assert_eq!(report.preprocessing.quadratic_soluble_alone_rows, 1);

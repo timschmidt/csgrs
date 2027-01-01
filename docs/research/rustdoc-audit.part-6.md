@@ -28628,3 +28628,120 @@ digest `abb0547ecd584346140c41840bd1320af4069b0760c31b5b097fb7d9169733b7`).
 - Whole-file SHA-256 `crates/hypersolve/src/linalg.rs` `7939b22965743e4d7eb55a968b18c7384e0822c41938f033daf05ce85b7c2f4d`
 - Whole-file SHA-256 `crates/hypersolve/tests/support/linear_adapter_finite.rs` `6eaa2f9fd830eb5170d7070ae047b2a6cfdf2e954985599aecd0ce9bb7b962bf`
 - Whole-file SHA-256 `crates/hypersolve/src/diagnostics.rs` `abc93cd5be3bbc219e8a9752474d0b896226dc8f8773618ef220eb8855b837f0`
+
+## Proposal method selection (1 January 2027)
+
+Hypersolve owns the method selection, numerical stopping report and
+proposal-only evidence for active constraints. P3, P6, P8–P11, P19 and
+P35–P37 apply. Reviewed solver.rs, the dense proposal regressions
+and the dispatch benchmark in full. Reviewed the new and changed
+contracts against the previous versions of the diagnostics, solver
+contract tests, candidate replay, Jacobian tests, atlas, inequality
+and adapter tests and the bounded seed fuzz workloads. The root
+exports, certification benchmark, smoke and generated residual
+suites received a partial review.
+
+On 7d13a7053 all seven requests reported an engine used even with
+zero iterations and no linear reports. Fourteen baseline checks
+passed despite that ambiguity. PowellHybrid and Dogleg used the
+same fixed-radius step. LevenbergMarquardt and Sqp dispatched the
+same fixed-damping normal solve as DampedLeastSquares. The seeded
+method also uses that solve but first attempts exact assignments
+and can add drag rows. BFGS uses a separate dense direction and
+retains secant history across updates.
+
+The [migration](../MIGRATIONS.md#hypersolve-proposal-methods-2027-01-01)
+records the four methods, their controls and the direct caller
+changes. The configured method identifies the available precision.
+Completed directions have individual reports even if the update
+later failed. The selected method alone supplies no evidence of
+iteration, convergence or feasibility. A proposal-only row retains
+the method and stays unknown. The report has no updated coordinate
+vector. On iteration exhaustion the latest evaluation may precede
+the final update. Preprocessing completion records discovery and
+initial drag checks. Check assignment and rejection counts separately.
+
+The regression starts x − 4 at zero, with zero or two iterations.
+The last evaluated residual with two iterations is −2 for unit
+damping, −3 for either unit direction limit and zero with the
+affine seed. Checked each against independent bindings. The seeded
+zero-budget case still assigns the seed. No zero-budget case
+evaluates a residual or yields a linear report. Pinned multiply,
+add, structural facts and Hyperlimit counts for all eight cases.
+
+For the seven original selections, compared the same positions
+before and after migration. The 14 numerical records with full
+traces and 14 zero-radius replays under STRICT and APPROXIMATE_512
+matched. Different positions in one process can differ in rational
+reuse counts. Fresh processes also gave identical records between
+each former alias and its replacement. All twelve dispatch workload
+summaries matched.
+
+### Affine benchmark inputs
+
+The four proportional rows k(x − 2) started at two. That measures
+initial convergence. Retained those inputs and added runs starting
+at zero. Before timing, check all four exact residuals, the selected
+method, convergence, iterations, completed directions and seed count.
+The undamped normal solve takes one step, dogleg and BFGS two, and
+the seeded run applies four assignments without a linear direction.
+Restoring the old starting value in a disposable copy failed the
+one-step assertion with zero. All 17 selected Criterion cases passed
+in test mode under each feature selection.
+
+A separate release example on x − 4 retained the same residuals,
+termination, seed counts and linear diagnostics. Six interleaved
+batches per build ran 2,000 calls per method on CPU 17. Each call
+included cloning the input and dropping the result. Median times
+in microseconds went from 41.30 to 41.02 for eight damped steps,
+24.72 to 24.94 for dogleg, 24.03 to 23.84 for BFGS and 11.19 to
+10.97 for seeding. All ranges overlapped during concurrent builds.
+The example gained 172 text bytes and lost 24 data and 152 BSS
+bytes. Configuration, solve report, candidate status and candidate
+row retained their respective sizes of 184, 168, 32 and 112 bytes.
+These observations do not establish a speedup or a shipped size bound.
+
+### Verification
+
+The targeted runs passed 951 test executions including both feature
+selections, doctests, the retained fuzz registry and atlas. An initial
+uninstrumented smoke run reached only four bytes, below both seed
+input minima. Starting each target with ten bytes and enabling LLVM
+coverage and AddressSanitizer completed 1,024 runs per target. Checked
+exact zero residuals and empty direction histories on the seeded
+cases. Workspace formatting, focused Clippy with warnings denied,
+release lockfile checks and 115 integration digests passed.
+
+Of 107,391 parsed declarations, 105,336 had literal documentation,
+2,051 used inner module documentation and four included READMEs.
+All 1,298 block-local items had literal docs. Stable private builds
+passed with both feature selections and for both targets in the fuzz
+manifest. Nightly checked 9,798 library items including 1,529
+derived members and 2,349 fields. The 2,480 private and 1,095 public
+pages passed link checks, with 1,669 private and 1,357 public derived
+method occurrences. Checked rendered method selection, residual
+semantics, precision and private seed helpers.
+
+The expanded checks documented 759 unit cases, 405 cases across
+eight integration suites and 16 atlas tests. Checked the two bench
+inventories and rendered links. The raw unit pages lacked prose
+for 100 compiler-generated Eq checks. Separate annotations matched
+their signatures. The owner's full-check waiver applies.
+
+Local evidence branch `rustdoc-proposal-20270101` at
+`bbe434ad010b03cf6213196d7b6d8111d1a35020` retains
+`docs/evidence/2027-01-01-proposal` (88 files, 358,967 bytes,
+digest `ac1d5218519935a0b2239ba983713921e326ccaa7b8e6ee31a4995011c765343`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/solver.rs` `5ada3db27b70e475c52aab06fa37d26388a98ad074b0c9b50297e67f1760c2b1`
+- Whole-file SHA-256 `crates/hypersolve/src/solver_contract_tests.rs` `7f09c0f846530dc663d77562e4750edc24425ec37889177d94b376dfa0198b5a`
+- Whole-file SHA-256 `crates/hypersolve/src/diagnostics.rs` `050a351eb5821c94f45290305185761ad46a81a171b84369ab9a3dda01bb1bd7`
+- Whole-file SHA-256 `crates/hypersolve/src/certification.rs` `01ca385c5a082383a31c48a3746c83f0818ec3abee190663eacc98bae973a2e6`
+- Whole-file SHA-256 `crates/hypersolve/src/jacobian_tests.rs` `604246c8c6f3881a14b89a44d032a7e9f9bf7e8a5925f142afe6837c2bf7e8ab`
+- Whole-file SHA-256 `crates/hypersolve/tests/dense_proposal_steps.rs` `4d9759b467c78622e98a93d000ed4586010c62bf5a623c0b83f1e2545f2022b0`
+- Whole-file SHA-256 `crates/hypersolve/tests/symbolic_inequality_jacobian.rs` `5420904ae528fcab2467710c5b8c1768ff1de1d2f46c95865f8179c15776daea`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/linear_adapter_finite.rs` `2f6ec30acf17a5b91a75dea8013d5737109fc56aeda42d39c6b63ab3a074a6bb`
+- Whole-file SHA-256 `crates/hypersolve/benches/dispatch_trace.rs` `ff44041cb1c59f6154e4dd0865c52e449318ddb66bcef4e82168569298f223ef`
+- Whole-file SHA-256 `crates/hypersolve/examples/perf_atlas.rs` `46981746a8a5080537880a80ac7c99fb4dc7a34a7a18b5afb356953d4614a43f`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_quadratic_seed.rs` `3b9526b71acc9f95b8634ca734f340aa82a18feec040598f3fd11310b1a79a1e`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_substitution_seed.rs` `c6af38e89f2cc14e8c15d52715e966a237ed55785e827616bed615763c7f9b73`

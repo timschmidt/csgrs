@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Use `run_proposal` and select one of four numerical methods.
+  The report distinguishes the configured method from completed
+  directions. See the [proposal migration](../../docs/MIGRATIONS.md#hypersolve-proposal-methods-2027-01-01).
 - Symbolic Jacobians now propagate cancellation of an active row's
   weight even when a satisfied inequality, structural sparsity or
   fixed variables let the solver skip every derivative.

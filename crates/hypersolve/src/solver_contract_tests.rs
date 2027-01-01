@@ -223,13 +223,10 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
 }
 
 /// At either rounded third, numerical convergence retains the nonzero dyadic
-/// residual of the published coordinate and the receipt for the lossy step.
+/// residual at the last evaluated coordinate and the receipt for the lossy step.
 #[test]
 fn converged_binary64_thirds_replay_signed_exact_residuals() {
-    use crate::{
-        ConvergenceReason, ProposalEngineKind, ProposalEnginePrecision, SolverConfig, SolverState,
-        solve_damped_least_squares,
-    };
+    use crate::{ConvergenceReason, ProposalEngineKind, SolverConfig, SolverState, run_proposal};
     use hyperreal::Rational;
 
     for rhs in [-1_i64, 1] {
@@ -240,7 +237,7 @@ fn converged_binary64_thirds_replay_signed_exact_residuals() {
             "third",
             Expr::int(3) * x - Expr::int(rhs),
         ));
-        let report = solve_damped_least_squares(SolverState {
+        let report = run_proposal(SolverState {
             problem,
             config: SolverConfig {
                 max_iterations: 2,
@@ -252,8 +249,8 @@ fn converged_binary64_thirds_replay_signed_exact_residuals() {
         assert_eq!(report.reason, ConvergenceReason::Converged);
         assert_eq!(report.iterations, 1);
         assert_eq!(
-            report.proposal_engine.precision,
-            ProposalEnginePrecision::LossyF64
+            report.proposal_engine.precision(),
+            LinearAdapterPrecision::LossyF64
         );
         assert_eq!(report.linear_reports.len(), 1);
         assert!(report.linear_reports[0].is_lossy());
@@ -261,5 +258,110 @@ fn converged_binary64_thirds_replay_signed_exact_residuals() {
         // Nearest binary64 to 1/3 is (2^54 − 1)/(3 * 2^54).
         let expected = Real::new(Rational::fraction(-rhs, 1_u64 << 54).unwrap());
         assert_eq!(report.residuals[0].value, expected);
+    }
+}
+
+/// For x − 4 at zero, unit damping halves the error. A unit dogleg
+/// radius or BFGS limit allows a displacement of one. The seeded
+/// route starts at four without computing a direction.
+#[test]
+fn selected_method_does_not_imply_a_completed_step_or_a_certificate() {
+    use crate::{
+        CertifiedCandidateStatus, ConvergenceReason, LinearAdapterKind,
+        ProposalEngineKind::{Bfgs, DampedLeastSquares, Dogleg, SeededDampedLeastSquares},
+        SolverConfig, SolverState, report_lossy_adapter_only_candidate, run_proposal,
+    };
+    for (engine, expected) in [
+        (DampedLeastSquares, -2),
+        (Dogleg, -3),
+        (Bfgs, -3),
+        (SeededDampedLeastSquares, 0),
+    ] {
+        for limit in [0, 2] {
+            let mut problem = Problem::default();
+            problem.add_variable("x", Real::zero());
+            problem.add_constraint(Constraint::equality(
+                "x-4",
+                Expr::symbol(SymbolId(0), "x") - Expr::int(4),
+            ));
+            let state = SolverState {
+                problem: problem.clone(),
+                config: SolverConfig {
+                    proposal_engine: engine,
+                    max_iterations: limit,
+                    damping: Real::one(),
+                    ..SolverConfig::default()
+                },
+            };
+            let seeded = engine == SeededDampedLeastSquares;
+            #[cfg(feature = "dispatch-trace")]
+            let report = {
+                use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+                reset();
+                let report = with_recording(|| run_proposal(state));
+                let trace = take_trace();
+                let counts = match (seeded, limit == 0) {
+                    (false, true) => [0, 0, 0],
+                    (false, false) => [6, 4, 12],
+                    (true, true) => [4, 8, 20],
+                    (true, false) => [6, 10, 26],
+                };
+                assert_eq!(
+                    ["mul", "add", "structural_facts"].map(|op| trace.operation_count("real", op)),
+                    counts
+                );
+                assert_eq!(trace.layer_count("hyperlimit"), 0);
+                report
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let report = run_proposal(state);
+            assert_eq!(report.proposal_engine, engine);
+            assert_eq!(engine.precision(), LinearAdapterPrecision::LossyF64);
+            assert_eq!(report.preprocessing.requested, seeded);
+            assert_eq!(
+                report.preprocessing.affine_seed_assignments,
+                usize::from(seeded)
+            );
+            assert_eq!(report.iterations, if seeded { 0 } else { limit });
+            assert_eq!(report.linear_reports.len(), if seeded { 0 } else { limit });
+            for step in &report.linear_reports {
+                assert_eq!(step.precision(), engine.precision());
+                assert_eq!(
+                    step.adapter,
+                    if engine == Bfgs {
+                        LinearAdapterKind::DenseF64BfgsDirection
+                    } else {
+                        LinearAdapterKind::DenseF64NormalEquations
+                    }
+                );
+            }
+            if limit == 0 {
+                assert_eq!(report.reason, ConvergenceReason::MaxIterations);
+                assert!(report.residuals.is_empty());
+                continue;
+            }
+            assert_eq!(
+                report.reason,
+                if seeded {
+                    ConvergenceReason::Converged
+                } else {
+                    ConvergenceReason::MaxIterations
+                }
+            );
+            assert_eq!(report.residuals[0].value, Real::from(expected));
+            let analysis = problem.analyze();
+            let pending = report_lossy_adapter_only_candidate(&analysis, report.proposal_engine);
+            assert!(pending.has_only_uncertainty());
+            assert_eq!(
+                pending.rows[0].status,
+                CertifiedCandidateStatus::LossyAdapterOnly { engine }
+            );
+            assert!(pending.rows[0].signed_residual.is_none());
+            let mut context = context_from_problem(&problem);
+            context.bind(SymbolId(0), Real::from(4 + expected));
+            let replay = certify_candidate(&analysis, &context);
+            assert_eq!(replay.all_satisfied(), seeded);
+            assert_eq!(replay.has_certified_violation(), !seeded);
+        }
     }
 }
