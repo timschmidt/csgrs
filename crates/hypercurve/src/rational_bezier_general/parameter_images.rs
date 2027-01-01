@@ -196,15 +196,7 @@ pub(super) fn overlap_parameter_on_curve(
     if let Some(reason) = unresolved.filter(|reason| reason.is_resource_failure()) {
         return Ok(Classification::Uncertain(reason));
     }
-    let has_conic_parameter_frame = target.degree() == 2
-        || target
-            .data
-            .lineage
-            .root
-            .quadratic_conic_parameter_frame
-            .get()
-            .is_some();
-    let target_is_conic = if has_conic_parameter_frame {
+    let target_is_conic = if quadratic_conic_parameter_frame(target).is_some() {
         match target.implicit_quadratic_conic(policy) {
             Classification::Decided(Some(_)) => true,
             Classification::Decided(None) => false,
@@ -264,15 +256,7 @@ pub(super) fn overlap_parameter_on_curve(
             }
         };
         let basis = source.homogeneous_power_basis()?;
-        let coordinate = match axis {
-            Axis2::X => &basis.x_numerator,
-            Axis2::Y => &basis.y_numerator,
-        };
-        let numerator = subtract_power_polynomials(
-            coordinate,
-            &scale_power_polynomial(&basis.weight, &graph.origin),
-        );
-        let denominator = scale_power_polynomial(&basis.weight, &graph.scale);
+        let (numerator, denominator) = decided!(graph.parameter_map(basis), Ok);
         let root = parameter_root_representation(source_parameter, policy)?;
         let candidate = match conic_parameter_candidate(
             &root.polynomial_coefficients,
@@ -507,52 +491,68 @@ fn chart_proof_slot<'a, T>(shared: &'a OnceLock<T>, local: &'a OnceLock<T>) -> &
 
 /// Use the nondegenerate homogeneous control triangle to express the source curve in conic
 /// coordinates. Retained source controls require the original chart origin and width.
+/// Decline an absent, singular or undecided frame. Withhold the entire map if any
+/// coordinate, intermediate or localized row cannot be reserved.
 pub(super) fn conic_parameter_map(
     conic: &RationalBezier2,
     curve: &RationalBezier2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<ConicParameterMap2>> {
-    let (controls, uses_source_parameters) = quadratic_conic_parameter_frame(conic);
-    let first = homogeneous_control_vector(&controls[0]);
-    let middle = homogeneous_control_vector(&controls[1]);
-    let last = homogeneous_control_vector(&controls[2]);
-    let lambda_0 = cross3(&middle, &last);
-    if is_zero(&dot3(&first, &lambda_0), policy) != Some(false) {
-        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-    }
-    let lambda_1 = cross3(&last, &first);
-    let lambda_2 = cross3(&first, &middle);
-    let basis = curve.homogeneous_power_basis()?;
-    let coordinate_0 = homogeneous_linear_form(basis, &lambda_0);
-    let coordinate_1 = homogeneous_linear_form(basis, &lambda_1);
-    let coordinate_2 = homogeneous_linear_form(basis, &lambda_2);
-    let two = Real::from(2_i8);
-    let twice_coordinate_2 = scale_power_polynomial(&coordinate_2, &two);
-    let coordinate_sum = add_power_polynomials(
-        &add_power_polynomials(&coordinate_0, &coordinate_1),
-        &coordinate_2,
-    );
-    let right_numerator = add_power_polynomials(&coordinate_1, &twice_coordinate_2);
-    let (range_start, span) = if uses_source_parameters {
-        let range = conic.source_parameter_range();
-        (range.start().clone(), range.end() - range.start())
-    } else {
-        // The current controls already use local parameters, including after
-        // reversal or subdivision. Keep both primary and fallback maps local.
-        (Real::zero(), Real::one())
-    };
-    let primary = localize_conic_parameter_candidate(
-        right_numerator,
-        scale_power_polynomial(&coordinate_sum, &two),
-        &range_start,
-        &span,
-    );
-    Ok(Classification::Decided(ConicParameterMap2 {
-        primary,
-        coordinates: [coordinate_0, coordinate_1, coordinate_2],
-        range_start,
-        range_span: span,
-    }))
+    crate::policy::classify_result_with_work(|| {
+        let Some((controls, uses_source_parameters)) = quadratic_conic_parameter_frame(conic)
+        else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        };
+        let first = homogeneous_control_vector(&controls[0]);
+        let middle = homogeneous_control_vector(&controls[1]);
+        let last = homogeneous_control_vector(&controls[2]);
+        let lambda_0 = cross3(&middle, &last);
+        if is_zero(&dot3(&first, &lambda_0), policy) != Some(false) {
+            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+        }
+        let lambda_1 = cross3(&last, &first);
+        let lambda_2 = cross3(&first, &middle);
+        let basis = curve.homogeneous_power_basis()?;
+        let coordinate_0 = decided!(homogeneous_linear_form(basis, &lambda_0), Ok);
+        let coordinate_1 = decided!(homogeneous_linear_form(basis, &lambda_1), Ok);
+        let coordinate_2 = decided!(homogeneous_linear_form(basis, &lambda_2), Ok);
+        let two = Real::from(2_i8);
+        let twice_coordinate_2 = decided!(scale_power_polynomial(&coordinate_2, &two), Ok);
+        let coordinate_sum = decided!(
+            add_power_polynomials(
+                &decided!(add_power_polynomials(&coordinate_0, &coordinate_1), Ok),
+                &coordinate_2,
+            ),
+            Ok
+        );
+        let right_numerator = decided!(
+            add_power_polynomials(&coordinate_1, &twice_coordinate_2),
+            Ok
+        );
+        let (range_start, span) = if uses_source_parameters {
+            let range = conic.source_parameter_range();
+            (range.start().clone(), range.end() - range.start())
+        } else {
+            // The current controls already use local parameters, including after
+            // reversal or subdivision. Keep both primary and fallback maps local.
+            (Real::zero(), Real::one())
+        };
+        let primary = decided!(
+            local_parameter_map(
+                &right_numerator,
+                &decided!(scale_power_polynomial(&coordinate_sum, &two), Ok),
+                &range_start,
+                &span,
+            ),
+            Ok
+        );
+        Ok(Classification::Decided(ConicParameterMap2 {
+            primary,
+            coordinates: [coordinate_0, coordinate_1, coordinate_2],
+            range_start,
+            range_span: span,
+        }))
+    })
 }
 
 /// Try the primary conic chart, then localize two alternative charts when needed. A certified
@@ -605,20 +605,26 @@ pub(super) fn conic_parameter_from_curve_parameter(
 
     let [coordinate_0, coordinate_1, coordinate_2] = &parameter_map.coordinates;
     let two = Real::from(2_i8);
-    let twice_coordinate_0 = scale_power_polynomial(coordinate_0, &two);
-    let twice_coordinate_2 = scale_power_polynomial(coordinate_2, &two);
+    let twice_coordinate_0 = decided!(scale_power_polynomial(coordinate_0, &two), Ok);
+    let twice_coordinate_2 = decided!(scale_power_polynomial(coordinate_2, &two), Ok);
     let fallback_candidate_polynomials = [
-        localize_conic_parameter_candidate(
-            coordinate_1.clone(),
-            add_power_polynomials(&twice_coordinate_0, coordinate_1),
-            &parameter_map.range_start,
-            &parameter_map.range_span,
+        decided!(
+            local_parameter_map(
+                coordinate_1,
+                &decided!(add_power_polynomials(&twice_coordinate_0, coordinate_1), Ok),
+                &parameter_map.range_start,
+                &parameter_map.range_span,
+            ),
+            Ok
         ),
-        localize_conic_parameter_candidate(
-            twice_coordinate_2.clone(),
-            add_power_polynomials(coordinate_1, &twice_coordinate_2),
-            &parameter_map.range_start,
-            &parameter_map.range_span,
+        decided!(
+            local_parameter_map(
+                &twice_coordinate_2,
+                &decided!(add_power_polynomials(coordinate_1, &twice_coordinate_2), Ok),
+                &parameter_map.range_start,
+                &parameter_map.range_span,
+            ),
+            Ok
         ),
     ];
     let mut fallback_candidates = decided!(
@@ -641,22 +647,6 @@ pub(super) fn conic_parameter_from_curve_parameter(
         }
         Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
     }
-}
-
-/// Express the parameter in local coordinates by replacing N/D with (N−start·D)/(span·D).
-pub(super) fn localize_conic_parameter_candidate(
-    numerator: Vec<Real>,
-    denominator: Vec<Real>,
-    range_start: &Real,
-    range_span: &Real,
-) -> (Vec<Real>, Vec<Real>) {
-    (
-        subtract_power_polynomials(
-            &numerator,
-            &scale_power_polynomial(&denominator, range_start),
-        ),
-        scale_power_polynomial(&denominator, range_span),
-    )
 }
 
 /// Search strict chart images for a finite unit parameter. Exact-source poles leave other
@@ -1303,9 +1293,12 @@ fn select_chart_image(
                     let coefficients = if endpoint == 0 {
                         map.numerator_coefficients()
                     } else {
-                        difference = subtract_power_polynomials(
-                            map.numerator_coefficients(),
-                            map.denominator_coefficients(),
+                        difference = decided!(
+                            subtract_power_polynomials(
+                                map.numerator_coefficients(),
+                                map.denominator_coefficients(),
+                            ),
+                            Ok
                         );
                         &difference
                     };

@@ -743,10 +743,7 @@ impl RationalBezier2 {
         denominator: [Real; 2],
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
-        let correspondence = BivariatePolynomial::new(vec![
-            vec![-&numerator[0], denominator[0].clone()],
-            vec![-&numerator[1], denominator[1].clone()],
-        ]);
+        let correspondence = decided!(correspondence_grid(&numerator, &denominator), Ok);
         let equations = decided!(
             rational_correspondence_residual_system(self, other, &correspondence)?,
             Ok
@@ -935,6 +932,8 @@ impl RationalBezier2 {
 
     /// Substitute the other chart into a nonsingular quadratic support,
     /// discard poles, and map each selected root back into the conic domain.
+    /// Without a quadratic inverse frame, leave the opposite orientation
+    /// and general elimination available to recover all visits.
     /// A simple substitution root certifies transversality. A vanishing
     /// polynomial needs a different shared-component proof.
     pub(super) fn implicit_conic_intersection_contacts(
@@ -942,6 +941,9 @@ impl RationalBezier2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Option<Classification<RationalBezierIntersectionContacts2>>> {
+        if quadratic_conic_parameter_frame(self).is_none() {
+            return Ok(None);
+        }
         let conic = match self.implicit_quadratic_conic(policy) {
             Classification::Decided(Some(conic)) => conic,
             Classification::Decided(None) => return Ok(None),
@@ -1188,28 +1190,43 @@ impl RationalBezier2 {
                 })
             };
             let point_on_curve = |point: &Point2| {
-                matches_curve_endpoint(point)
-                    || matches!(
-                        self.point_incidence_on_range(point, &crate::CurveParameterRange2::unit(), policy),
-                        Ok(Classification::Decided(
-                            RationalBezierPointIncidence2::Parameters(parameters)
-                        )) if !parameters.is_empty()
-                    )
+                if matches_curve_endpoint(point) {
+                    return Classification::Decided(true);
+                }
+                let result = decided!(crate::policy::optional_coordinate_proof(
+                    self.point_incidence_on_range(
+                        point,
+                        &crate::CurveParameterRange2::unit(),
+                        policy
+                    ),
+                ));
+                Classification::Decided(matches!(
+                    result,
+                    Some(RationalBezierPointIncidence2::Parameters(parameters)) if !parameters.is_empty()
+                ))
             };
-            let start_matches_curve_endpoint = point_on_curve(line.line().start());
-            let end_matches_curve_endpoint = point_on_curve(line.line().end());
-            let start_value =
-                if start_matches_curve_endpoint || is_zero(&start_residual, policy) == Some(true) {
-                    Real::zero()
-                } else {
-                    start_residual.clone()
-                };
-            let end_value =
-                if end_matches_curve_endpoint || is_zero(&end_residual, policy) == Some(true) {
-                    Real::zero()
-                } else {
-                    end_residual
-                };
+            let start_on_curve = match point_on_curve(line.line().start()) {
+                Classification::Decided(found) => found,
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(Classification::Uncertain(reason)));
+                }
+            };
+            let end_on_curve = match point_on_curve(line.line().end()) {
+                Classification::Decided(found) => found,
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(Classification::Uncertain(reason)));
+                }
+            };
+            let start_value = if start_on_curve || is_zero(&start_residual, policy) == Some(true) {
+                Real::zero()
+            } else {
+                start_residual.clone()
+            };
+            let end_value = if end_on_curve || is_zero(&end_residual, policy) == Some(true) {
+                Real::zero()
+            } else {
+                end_residual
+            };
             for (point, line_parameter, radius_x, radius_y, residual, at_start) in [
                 (
                     line.line().start(),
@@ -1313,18 +1330,25 @@ impl RationalBezier2 {
                         )));
                     }
                     if point_is_on_full_circle && certified_orthogonal {
-                        let hull = self.certified_bounds_classified();
-                        if matches!(
-                            hull,
-                            Classification::Decided(bounds)
-                                if matches!(
-                                    bounds.contains_point_with_policy(point, policy),
-                                    Classification::Decided(false)
-                                )
-                        ) {
-                            return Ok(Some(Classification::Decided(
-                                RationalBezierIntersectionContacts2::NoIntersection,
-                            )));
+                        let outside = || {
+                            let Some(bounds) =
+                                decided!(optional_predicate(self.certified_bounds_classified()))
+                            else {
+                                return Classification::Decided(false);
+                            };
+                            optional_predicate(bounds.contains_point_with_policy(point, policy))
+                                .map(|inside| inside == Some(false))
+                        };
+                        match outside() {
+                            Classification::Uncertain(reason) => {
+                                return Ok(Some(Classification::Uncertain(reason)));
+                            }
+                            Classification::Decided(false) => {}
+                            Classification::Decided(true) => {
+                                return Ok(Some(Classification::Decided(
+                                    RationalBezierIntersectionContacts2::NoIntersection,
+                                )));
+                            }
                         }
                     }
                 }
@@ -1438,15 +1462,13 @@ impl RationalBezier2 {
             return Ok(None);
         };
         let basis = self.homogeneous_power_basis()?;
-        let axis_numerator = match parameter_graph.axis {
-            Axis2::X => &basis.x_numerator,
-            Axis2::Y => &basis.y_numerator,
-        };
-        let parameter_numerator = subtract_power_polynomials(
-            axis_numerator,
-            &scale_power_polynomial(&basis.weight, &parameter_graph.origin),
-        );
-        let parameter_denominator = scale_power_polynomial(&basis.weight, &parameter_graph.scale);
+        let (parameter_numerator, parameter_denominator) =
+            match parameter_graph.parameter_map(basis) {
+                Classification::Decided(rows) => rows,
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(Classification::Uncertain(reason)));
+                }
+            };
         let mut replayed = match crate::storage::workspace(contacts.len()) {
             Classification::Decided(buffer) => buffer,
             Classification::Uncertain(reason) => {

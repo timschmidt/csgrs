@@ -10069,8 +10069,7 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc"
+        "Line"
       ],
       "policies": [
         "STRICT"
@@ -10230,8 +10229,7 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc"
+        "Line"
       ],
       "policies": [
         "STRICT",
@@ -10278,8 +10276,7 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc"
+        "Line"
       ],
       "policies": [
         "STRICT"
@@ -10325,8 +10322,7 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc"
+        "Line"
       ],
       "policies": [
         "STRICT"
@@ -10362,8 +10358,7 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc"
+        "Line"
       ],
       "policies": [
         "STRICT"
@@ -10405,18 +10400,18 @@
       ],
       "families": [
         "Line",
-        "CircularArc"
+        "QuadraticBezier"
       ],
       "policies": [
         "STRICT",
         "APPROXIMATE_512"
       ],
-      "semantics": "Version5 retains checked definitions and selected dependencies across compound paths. Strict import validates each definition and rebuilds region fill through the existing arrangement; drawing data is a display projection. Versions3/4 remain readable and single-path output retains its format. Declared byte/depth limits are not total work or memory bounds.",
+      "semantics": "The exporter writes the rectangular region as a compound path (version 5) and the authored quadratic stroke as a single path (version 3). Both records must replay together without using an approximate predicate.",
       "timeout_seconds": 300,
       "id": "native_region_mixed_versions",
       "target": "svg_region_replay",
-      "test": "compound_fill_and_legacy_strokes_replay_without_consuming_approximation",
-      "domain": "A version5 filled rectangle and a version3 quadratic stroke in one document.",
+      "test": "compound_fill_and_quadratic_stroke_replay_without_consuming_approximation",
+      "domain": "A filled rectangle and a separate open quadratic Bézier stroke in one SVG document.",
       "claims": [
         {
           "stage": "exact_replay",
@@ -10442,8 +10437,7 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc"
+        "Line"
       ],
       "policies": [
         "STRICT",
@@ -11541,9 +11535,7 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc",
-        "QuadraticBezier"
+        "Line"
       ],
       "policies": [
         "STRICT",
@@ -11585,8 +11577,6 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc",
         "QuadraticBezier"
       ],
       "policies": [
@@ -11624,8 +11614,6 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc",
         "QuadraticBezier"
       ],
       "policies": [
@@ -11668,8 +11656,6 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc",
         "QuadraticBezier"
       ],
       "policies": [
@@ -11712,8 +11698,6 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc",
         "QuadraticBezier"
       ],
       "policies": [
@@ -11757,7 +11741,6 @@
       ],
       "families": [
         "Line",
-        "CircularArc",
         "QuadraticBezier"
       ],
       "policies": [
@@ -11800,8 +11783,6 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc",
         "QuadraticBezier"
       ],
       "policies": [
@@ -11844,8 +11825,6 @@
         "generated"
       ],
       "families": [
-        "Line",
-        "CircularArc",
         "QuadraticBezier"
       ],
       "policies": [
@@ -11889,7 +11868,6 @@
       ],
       "families": [
         "Line",
-        "CircularArc",
         "QuadraticBezier"
       ],
       "policies": [

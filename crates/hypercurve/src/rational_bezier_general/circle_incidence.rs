@@ -13,39 +13,28 @@ impl RationalBezier2 {
         center: Point2,
         radius_squared: Real,
     ) -> CurveResult<Classification<Option<crate::rational_bezier::CircularConic>>> {
-        let policy = &CurveContext::STRICT;
-        match real_sign(&radius_squared, policy) {
-            Some(RealSign::Positive) => {}
-            Some(_) => return Ok(Classification::Decided(None)),
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        }
-        let (implicit, circle) =
-            crate::rational_bezier::RationalQuadraticCircle2::support(center, radius_squared)?;
-        let residual = decided!(
-            substitute_implicit_conic(&implicit, self.homogeneous_power_basis()?,),
-            Ok
-        );
-        for coefficient in residual {
-            match is_zero(&coefficient, policy) {
-                Some(true) => {}
-                Some(false) => return Ok(Classification::Decided(None)),
+        classify_result_with_work(|| {
+            let policy = &CurveContext::STRICT;
+            match real_sign(&radius_squared, policy) {
+                Some(RealSign::Positive) => {}
+                Some(_) => return Ok(Classification::Decided(None)),
                 None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
-        }
-        Ok(Classification::Decided(Some((implicit, circle))))
-    }
-
-    /// A local quadratic or the original quadratic of an elevated chart
-    /// supplies a candidate frame. A circle equation alone allows retracing.
-    fn has_circle_parameter_frame(&self) -> bool {
-        self.degree() == 2
-            || self
-                .data
-                .lineage
-                .root
-                .quadratic_conic_parameter_frame
-                .get()
-                .is_some()
+            let (implicit, circle) =
+                crate::rational_bezier::RationalQuadraticCircle2::support(center, radius_squared)?;
+            let residual = decided!(
+                substitute_implicit_conic(&implicit, self.homogeneous_power_basis()?,),
+                Ok
+            );
+            for coefficient in residual {
+                match is_zero(&coefficient, policy) {
+                    Some(true) => {}
+                    Some(false) => return Ok(Classification::Decided(None)),
+                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+                }
+            }
+            Ok(Classification::Decided(Some((implicit, circle))))
+        })
     }
 
     /// A nonconstant quadratic on a positive-radius circle has a nondegenerate
@@ -94,7 +83,7 @@ impl RationalBezier2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<BezierParameter2>>> {
         classify_result_with_work(|| {
-            if self.has_circle_parameter_frame()
+            if quadratic_conic_parameter_frame(self).is_some()
                 && (self.circle_endpoints_immediately_distinct()
                     || self.circle_endpoints_are_distinct(&policy.strict_counterpart()))
             {
@@ -146,7 +135,7 @@ impl RationalBezier2 {
         let Some(circle) = self.retained_circular_conic() else {
             return Ok(Classification::Decided(None));
         };
-        if !self.has_circle_parameter_frame() {
+        if quadratic_conic_parameter_frame(self).is_none() {
             return Ok(Classification::Decided(None));
         }
         let strict = policy.strict_counterpart();

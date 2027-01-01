@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Keep both visits when a retracing quartic on a circle meets a
+  parabola. The conic solver previously panicked when the circle
+  equation had no corresponding quadratic parameter frame.
+- Report work and storage failures during conic and graph parameter
+  mapping, circle validation and endpoint checks. A failed endpoint
+  lookup can no longer turn into a successful crossing on retry
+  inside the same request.
 - Stop rational image selection on denied work, including exact scalar
   shortcuts. Reuse completed chart proofs in scoped requests and keep
   newly computed evidence local. Report refused storage for the unit

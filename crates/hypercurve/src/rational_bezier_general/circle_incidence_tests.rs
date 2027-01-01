@@ -929,3 +929,103 @@ fn circle_chart_storage() {
         }
     }
 }
+
+/// The ray from (3/5,4/5) outward along its radius intersects this
+/// quadrant only at t=1/2. A refused initial visit cannot be retried
+/// internally and replaced by the same geometric answer.
+#[test]
+fn circle_line_endpoint_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let arc = circle_source(&pt!(0, 0), 1);
+        let point = oracle_point(&pt!(0, 0), &r!(1 / 2));
+        let line = RationalBezier2::try_new(vec![point, pt!(3, 4)], vec![r!(1); 2]).unwrap();
+        let query = || {
+            arc.intersection_contacts_classified(&line, &policy)
+                .unwrap()
+        };
+        let answer = query();
+        let Classification::Decided(RationalBezierIntersectionContacts2::Contacts(contacts)) =
+            &answer
+        else {
+            panic!("expected one crossing")
+        };
+        assert_eq!(contacts.len(), 1);
+        assert_eq!(contacts[0].first_parameter().scalar(), Some(&r!(1 / 2)));
+        assert_eq!(contacts[0].second_parameter().scalar(), Some(&r!(0)));
+        assert!(contacts[0].is_certified_transverse());
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<BezierParameter2, _>(1, query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(query(), answer);
+    }
+}
+
+/// A rejected radius still requires permission to classify a proposed
+/// support. Retry the same decoded coordinates outside the denied scope.
+#[cfg(feature = "svg")]
+#[test]
+fn decoded_circle_denial() {
+    let arc = circle_source(&pt!(0, 0), 1);
+    let query = || arc.checked_circle_support(pt!(0, 0), r!(0)).unwrap();
+    crate::test_support::after_denial(|| {
+        assert!(matches!(
+            query(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        ))
+    });
+    assert!(matches!(query(), Classification::Decided(None)));
+}
+
+/// A retained support equation does not supply an inverse for a
+/// retracing quartic. The parabola (7/25+s,24/25+s²) starts on
+/// the unit circle and stays strictly outside for positive s.
+/// Its unique endpoint pairs with both visits to the same point.
+#[test]
+fn retraced_circle_meets_parabola_twice() {
+    let circle = retracing_quarter();
+    let p = Point2::new(q(7, 25), q(24, 25));
+    let parabola = RationalBezier2::try_new(
+        vec![
+            p.clone(),
+            p.translated(q(1, 2), r!(0)),
+            p.translated(r!(1), r!(1)),
+        ],
+        vec![r!(1); 3],
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (first, second, swapped) in [(&circle, &parabola, false), (&parabola, &circle, true)] {
+            let result = first.intersection_contacts(second, &policy).unwrap();
+            let context =
+                RationalBezierIntersectionContext::try_new(first, second, &policy).unwrap();
+            assert_eq!(context.try_contacts().unwrap().as_ref(), &result);
+            let RationalBezierIntersectionContacts2::Contacts(contacts) = result else {
+                panic!("expected isolated contacts")
+            };
+            assert_eq!(contacts.len(), 2);
+            for t in [q(1, 4), q(3, 4)] {
+                let contact = contacts
+                    .iter()
+                    .find(|contact| {
+                        let visit = if swapped {
+                            contact.second_parameter()
+                        } else {
+                            contact.first_parameter()
+                        };
+                        crate::test_support::decided_ok(
+                            visit.same_value(&BezierParameter2::Exact(t.clone()), &policy),
+                        )
+                    })
+                    .expect("each quartic visit");
+                let other = if swapped {
+                    contact.first_parameter()
+                } else {
+                    contact.second_parameter()
+                };
+                parameter_equals(other, &r!(0));
+                assert!(contact.is_certified_transverse());
+            }
+        }
+    }
+}

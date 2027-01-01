@@ -395,9 +395,11 @@ fn compound_fill_replay_applies_svg_transforms_to_exact_boundaries() {
     assert_same_set(replay.region(), expected.region());
 }
 
-/// Loads legacy stroke and compound fill records together across policy transitions.
+/// Replay a version-five rectangular fill and version-three quadratic
+/// stroke together. Check both carriers, certified results and stable
+/// export bytes across strict, approximate and strict requests.
 #[test]
-fn compound_fill_and_legacy_strokes_replay_without_consuming_approximation() {
+fn compound_fill_and_quadratic_stroke_replay_without_consuming_approximation() {
     let filled = geometry(&[rectangle(0, 0, 2, 2)]);
     let path = CurvePath2::try_new(vec![
         QuadraticBezier2::new(point(3, 0), point(4, 2), point(5, 0))

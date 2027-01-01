@@ -14,6 +14,42 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Conic chart storage and retraced contacts (1 January 2027)
+
+Keep the [frame check and fallible chart operations](rustdoc-audit.part-6.md#conic-chart-storage-and-retraced-contacts-1-january-2027).
+They prevent a panic on a retraced circle and stop denied work
+or storage from publishing a map or a crossing. Sizing the three
+dual forms once each and borrowing alternate numerators saves 288
+requested bytes per call in each of the first two probes.
+
+| Completed operation | Allocations | Requested bytes | Release ns, strict | Release ns, approximate requested | Debug ns, strict | Debug ns, approximate requested |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Primary conic map | 14 → 11 | 1,872 → 1,584 | 5,644 → 6,024 | 5,590 → 5,956 | 55,262 → 64,385 | 55,220 → 64,312 |
+| Alternate endpoint at a pole | 19 → 17 | 3,520 → 3,232 | 4,694 → 4,850 | 4,708 → 4,826 | 51,102 → 56,026 | 51,057 → 56,015 |
+| Implicit substitution | 8 | 1,728 | 7,570 → 7,572 | 7,510 → 7,552 | 64,231 → 63,882 | 64,120 → 64,116 |
+| Polynomial graph containment | 18 | 3,120 | 9,718 → 9,126 | 9,708 → 9,089 | 75,358 → 76,418 | 75,489 → 76,182 |
+
+Arrows compare `9fceb4801` with the checked implementation.
+The first three queries use X = 2t−t², Y = t² and W = 1.
+The alternate query starts with an excluded parameter at t = 1.
+The graph query uses X = 2t, Y = 2t² and W = 1. Each run
+checks the exact result. Both policies have the same dispatch
+counts and consume no approximation in these fixtures.
+
+Times include dropping the result. Medians use ten samples of 128
+warm calls per build, alternating in pairs on CPU 17 during other
+checks. The debug primary and alternate medians rose by about
+17% and 10%. In release the corresponding increases were about
+7% and 3%, while graph containment took about 6% less time.
+Revisit the cost of repeated checks on short rows while preserving
+interruption points and predicate order.
+
+Instrumented unit test binaries including the fixtures changed
+from 136,163,872 to 136,287,664 bytes in debug and from
+73,318,528 to 73,392,920 bytes in release. The probes exclude shipped
+binary size, stack, peak memory, full intersections and downstream
+reconstruction. They establish no general speedup.
+
 ### Quotient matrices and scoped rational images (1 January 2027)
 
 [Quotient proofs](rustdoc-audit.part-6.md#quotient-matrices-and-scoped-rational-images-1-january-2027)

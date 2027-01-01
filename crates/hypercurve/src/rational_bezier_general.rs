@@ -1731,9 +1731,13 @@ impl TryFrom<&RationalQuadraticBezier2> for RationalBezier2 {
     }
 }
 
+mod chart_polynomials;
+#[cfg(test)]
+mod chart_tests;
 mod circle_incidence;
 mod intersections;
 mod parameter_images;
+use chart_polynomials::*;
 use parameter_images::*;
 pub(crate) use parameter_images::{
     RationalParameterImageMap2, exact_contact_point_evidence, rational_parameter_image_matches,
@@ -4279,15 +4283,7 @@ impl RationalBezier2 {
         // rational image. A real mapped value in `[0, 1]` is the resultant's
         // finite contact; an out-of-range value is a certified non-contact.
         let basis = self.homogeneous_power_basis()?;
-        let coordinate = match graph.axis {
-            Axis2::X => &basis.x_numerator,
-            Axis2::Y => &basis.y_numerator,
-        };
-        let numerator = subtract_power_polynomials(
-            coordinate,
-            &scale_power_polynomial(&basis.weight, &graph.origin),
-        );
-        let denominator = scale_power_polynomial(&basis.weight, &graph.scale);
+        let (numerator, denominator) = decided!(graph.parameter_map(basis), Ok);
         let mut contacts = decided!(crate::storage::workspace(first_parameters.len()), Ok);
         for first_parameter in first_parameters {
             let root = parameter_root_representation(first_parameter, policy)?;
@@ -5652,7 +5648,9 @@ impl RationalBezier2 {
         if let Err(error) = self.retain_quadratic_conic_parameter_frame(policy) {
             return crate::policy::projection_failure(error);
         }
-        let (controls, _) = quadratic_conic_parameter_frame(self);
+        let Some((controls, _)) = quadratic_conic_parameter_frame(self) else {
+            return Classification::Decided(None);
+        };
         let first = homogeneous_control_vector(&controls[0]);
         let middle = homogeneous_control_vector(&controls[1]);
         let last = homogeneous_control_vector(&controls[2]);
@@ -6073,15 +6071,11 @@ impl PolynomialGraph2 {
         crate::policy::classify_result_with_work(|| {
             decided!(curve.denominator_sign(&CurveParameterRange2::unit()), Ok);
             let basis = curve.homogeneous_power_basis()?;
-            let (axis_numerator, dependent_numerator) = match self.axis {
-                Axis2::X => (&basis.x_numerator, &basis.y_numerator),
-                Axis2::Y => (&basis.y_numerator, &basis.x_numerator),
+            let dependent_numerator = match self.axis {
+                Axis2::X => &basis.y_numerator,
+                Axis2::Y => &basis.x_numerator,
             };
-            let axis_offset = subtract_power_polynomials(
-                axis_numerator,
-                &scale_power_polynomial(&basis.weight, &self.origin),
-            );
-            let scaled_weight = scale_power_polynomial(&basis.weight, &self.scale);
+            let (axis_offset, scaled_weight) = decided!(self.parameter_map(basis), Ok);
             let (substituted, weight_power) = decided!(
                 rational_map_preimage_polynomial(&self.dependent, &axis_offset, &scaled_weight),
                 Ok
@@ -6116,7 +6110,10 @@ fn shared_conic_endpoint_parameter(
         return Classification::Decided(None);
     }
 
-    let (source_controls, uses_source_parameters) = quadratic_conic_parameter_frame(source);
+    let Some((source_controls, uses_source_parameters)) = quadratic_conic_parameter_frame(source)
+    else {
+        return Classification::Decided(None);
+    };
     let frame_parameter = if uses_source_parameters {
         source
             .data
@@ -6168,7 +6165,9 @@ fn quadratic_conic_homogeneous_point_parameter(
     target: &RationalBezier2,
     policy: &CurveContext,
 ) -> Classification<Option<Real>> {
-    let (controls, uses_source_parameters) = quadratic_conic_parameter_frame(target);
+    let Some((controls, uses_source_parameters)) = quadratic_conic_parameter_frame(target) else {
+        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    };
     let first = homogeneous_control_vector(&controls[0]);
     let middle = homogeneous_control_vector(&controls[1]);
     let last = homogeneous_control_vector(&controls[2]);
@@ -6225,10 +6224,13 @@ fn quadratic_conic_homogeneous_point_parameter(
     }
 }
 
-/// Returns the controls and whether their parameter belongs to the source
-/// chart. Keep this identity with the selected frame: another thread may
-/// publish a root frame while the current local-frame query is in progress.
-fn quadratic_conic_parameter_frame(curve: &RationalBezier2) -> (&[HomogeneousControl2; 3], bool) {
+/// Borrow the root frame with its source-coordinate flag, or the three
+/// local controls with a local-coordinate flag. Keep that choice together
+/// even if a concurrent query installs a root frame. A higher-degree
+/// chart can retain a conic equation without a quadratic inverse.
+fn quadratic_conic_parameter_frame(
+    curve: &RationalBezier2,
+) -> Option<(&[HomogeneousControl2; 3], bool)> {
     if let Some(frame) = curve
         .data
         .lineage
@@ -6236,15 +6238,9 @@ fn quadratic_conic_parameter_frame(curve: &RationalBezier2) -> (&[HomogeneousCon
         .quadratic_conic_parameter_frame
         .get()
     {
-        (frame.as_ref(), true)
+        Some((frame.as_ref(), true))
     } else {
-        (
-            curve
-                .homogeneous_controls()
-                .try_into()
-                .expect("quadratic curve has three homogeneous controls"),
-            false,
-        )
+        Some((curve.homogeneous_controls().try_into().ok()?, false))
     }
 }
 
@@ -6370,7 +6366,8 @@ fn substitute_implicit_conic(
         (&curve.y_numerator, &curve.weight, &conic[4]),
         (&curve.weight, &curve.weight, &conic[5]),
     ];
-    let mut substituted = vec![Real::zero()];
+    decided!(crate::policy::poll_work());
+    let mut substituted = decided!(crate::storage::singleton(Real::zero()));
     for (left, right, scale) in terms {
         decided!(decided_after_work(()));
         let product = decided!(quotient::product(left, right));
@@ -6378,30 +6375,6 @@ fn substitute_implicit_conic(
         add_scaled_power_polynomial(&mut substituted, &product, scale);
     }
     decided_after_work(substituted)
-}
-
-/// Evaluate a projective line on all three power polynomials, retaining every high-degree
-/// slot.
-fn homogeneous_linear_form(
-    curve: &RationalParametricCurve2,
-    coefficients: &[Real; 3],
-) -> Vec<Real> {
-    let mut form = vec![Real::zero()];
-    for (coordinate, scale) in [
-        (&curve.x_numerator, &coefficients[0]),
-        (&curve.y_numerator, &coefficients[1]),
-        (&curve.weight, &coefficients[2]),
-    ] {
-        add_scaled_power_polynomial(&mut form, coordinate, scale);
-    }
-    form
-}
-
-/// Add ascending power coefficients, extending the shorter operand by zeros.
-fn add_power_polynomials(left: &[Real], right: &[Real]) -> Vec<Real> {
-    let mut sum = left.to_vec();
-    add_scaled_power_polynomial(&mut sum, right, &Real::one());
-    sum
 }
 
 /// Use a direct scalar representation for a known value or retain the polynomial and
@@ -6468,7 +6441,8 @@ pub(crate) const fn negated_real_sign(sign: RealSign) -> RealSign {
 }
 
 /// Remove certified zero leading terms, retaining a zero constant for
-/// the zero polynomial. An undecided leading sign stops the reduction.
+/// the zero polynomial. An undecided leading sign or refused constant
+/// slot stops the reduction.
 fn trim_power_polynomial(
     mut coefficients: Vec<Real>,
     policy: &CurveContext,
@@ -6483,39 +6457,9 @@ fn trim_power_polynomial(
         }
     }
     if coefficients.is_empty() {
-        coefficients.push(Real::zero());
+        return crate::policy::classify_with_work(|| crate::storage::singleton(Real::zero()));
     }
-    Classification::Decided(coefficients)
-}
-
-/// Multiply every coefficient by the same scalar, retaining the degree slots.
-fn scale_power_polynomial(coefficients: &[Real], scale: &Real) -> Vec<Real> {
-    coefficients
-        .iter()
-        .map(|coefficient| coefficient * scale)
-        .collect()
-}
-
-/// Subtract ascending coefficients, padding the shorter input with zeros.
-fn subtract_power_polynomials(left: &[Real], right: &[Real]) -> Vec<Real> {
-    let coefficient_count = left.len().max(right.len());
-    (0..coefficient_count)
-        .map(|index| {
-            left.get(index).cloned().unwrap_or_else(Real::zero)
-                - right.get(index).cloned().unwrap_or_else(Real::zero)
-        })
-        .collect()
-}
-
-/// Accumulate a scaled polynomial in place, extending the target with
-/// zero high powers when the source is longer.
-fn add_scaled_power_polynomial(target: &mut Vec<Real>, source: &[Real], scale: &Real) {
-    if target.len() < source.len() {
-        target.resize_with(source.len(), Real::zero);
-    }
-    for (target, source) in target.iter_mut().zip(source) {
-        *target = &*target + source * scale;
-    }
+    decided_after_work(coefficients)
 }
 
 /// Accumulate a signed convolution in ascending power order. The caller
@@ -12627,10 +12571,7 @@ mod tests {
 
         for sample in 0..=3 {
             let value = Real::from(sample);
-            let relation = subtract_power_polynomials(
-                &numerator,
-                &scale_power_polynomial(&denominator, &value),
-            );
+            let relation = [Real::one() - &value * Real::from(2), -&value, Real::one()];
             let sampled = resultant_univariate_polynomials(
                 &source,
                 &relation,

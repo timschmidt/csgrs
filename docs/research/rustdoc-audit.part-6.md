@@ -30609,3 +30609,145 @@ digest `8c0fe484b20b3eec11f1f2c988c01747c51cd137a0a4d9461761d10ec78b9ab7`).
 - Whole-file SHA-256 `crates/hypersolve/src/exact_factor.rs` `193703fd0ead12a5bfa6f21b73fcdc5bc65924211549c55e885d8f52fcfe84f9`
 - Whole-file SHA-256 `crates/hypersolve/src/curve_resultant.rs` `97369090f72b769256332beb2400bb78e08f4edfe885f2671e0024c6541b8eb4`
 - Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/component.rs` `f43fa133e7dcbff3999a1095a5136151efb65299a1ad343682fc650f20a8e35e`
+
+## Conic chart storage and retraced contacts (1 January 2027)
+
+Read the [chart operations](../../crates/hypercurve/src/rational_bezier_general/chart_polynomials.rs),
+[chart tests](../../crates/hypercurve/src/rational_bezier_general/chart_tests.rs),
+[circle incidence](../../crates/hypercurve/src/rational_bezier_general/circle_incidence.rs),
+[circle fixtures](../../crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs)
+and [intersection selection](../../crates/hypercurve/src/rational_bezier_general/intersections.rs).
+Reviewed the [image selection changes](../../crates/hypercurve/src/rational_bezier_general/parameter_images.rs)
+against the preceding whole-file digest. Read the public
+[rational Bézier](../../crates/hypercurve/tests/hypercurve_rational_bezier.rs),
+[image location](../../crates/hypercurve/tests/rational_image_locations.rs) and
+[polynomial section](../../crates/hypercurve/tests/polynomial_rational_sections.rs)
+tests. The [parent module](../../crates/hypercurve/src/rational_bezier_general.rs)
+has only a partial review of the affected paths.
+
+### A circle equation does not identify a unique visit
+
+P6, P8, P9, P11, P15 and P18–P20 apply to intersections of
+rational spans with implicit quadratic supports. On `9fceb4801`,
+the unit quarter-circle at u = 4t(1−t) against
+(7/25+s,24/25+s²) panicked converting five homogeneous controls
+to three. The implicit circle was known, but the quartic had no
+quadratic inverse frame. Require a retained source frame or local
+quadratic controls before choosing this inversion. Otherwise leave
+the opposite direction and general solver available. The frame
+and its choice of parameter domain travel together.
+
+At u = 3/4 the circle gives (7/25,24/25). The squared norm of the
+parabola increases strictly from one on [0,1]. Its only contact
+is at s = 0, with two transverse visits at t = 1/4 and 3/4.
+The regression checks both parameters in both orders under both
+policies, directly and with prepared data. The panic was also
+reproduced after fixing chart storage alone.
+
+### Resource failures during chart construction
+
+P4, P6, P11, P20 and P35–P37 apply to finite power rows and
+the optional proofs used to choose a chart. On the parent a warm
+basis could supply a fresh map after work denial. The primary
+and alternate maps and the constant rows for substitution and
+empty normalization missed storage refusals. A refused endpoint
+preimage still produced the transverse contact at (3/5,4/5)
+through a fallback. Under denied work a decoded zero radius
+still yielded an ordinary rejection.
+
+Reserve rows at their full aligned lengths and retain all high
+zeros. Share (N−start·D)/(span·D) across conic and graph charts.
+Borrow the fallback numerators. Keep the original denominator
+guard, including when the selected parameter is a removable pole.
+Admit both rows and the outer grid for D(t)u−N(t) before using
+the correspondence to remove paired visits. Propagate resource
+failures through endpoint, optional bounds and SVG support
+checks. Scalar payload storage remains separately governed.
+
+The tests interrupt eleven primary, fourteen alternate and three
+graph row reservations, distinguish cancellation from a storage
+refusal and retry. They also exercise empty and unequal rows,
+reversal, substitution and the correspondence grid. The public
+elevation test checks five rational parameters against the cubic
+(X,Y,W) = (6t+15t²−5t³,18t−9t²−9t³,1+3t) with certified results.
+The location tests inspect both one-sided images at a repeated
+knot before squaring and compare the retried selection with the
+unit root of t⁵+t−1 and its exact point.
+
+### SVG replay witnesses
+
+Read the [arc decomposition tests](../../crates/hypercurve/tests/hypercurve_arc_bezier.rs)
+and [region replay tests](../../crates/hypercurve/tests/svg_region_replay.rs).
+The former distinguish chart parameters from angular fractions and
+sweep membership from radius equality. The latter exercise native
+graph limits, changed display paths, topology receipts and further
+operations, including repeated offsets through hole collapse.
+
+Under P37, sixteen [catalog rows](../../crates/hypercurve/qualification/capabilities.json)
+credited circular arcs without a corresponding witness. The new
+[catalog regression](../../crates/hypercurve/scripts/test_capability_matrix.py)
+failed on all sixteen. Seven use straight boundaries, six use the
+quadratic that produces a qualified empty region, and three use both
+families. The mixed document carries an authored version-three
+quadratic stroke and a version-five rectangular fill. Both formats
+are emitted by the current exporter. Updated the test name and its
+catalog reference together. No wire format or predicate changed.
+
+### Evidence
+
+The four [cost probes](feature-tradeoffs.md#conic-chart-storage-and-retraced-contacts-1-january-2027)
+compare a warmed primary map, alternate endpoint, implicit
+substitution and graph containment against the parent. Dispatch
+summaries agree in debug and release under both policies. The
+fixtures pin zero exact-rational comparisons and respectively
+69, 24, 84 and 94 exact-rational multiplications. Total dispatch
+events were 258, 142, 352 and 416, with no approximation events.
+The probes measure the successful common cases. The new quartic
+case could not complete on the parent.
+
+Focused Hypercurve tests passed with all features and without
+defaults. They cover rational intersections, charts, images,
+bounds, guard handling, contact reuse and degree-37 replay.
+The release integration runs covered 136 and 134 tests respectively
+across arcs, curve intersections, polynomial sections, rational
+boxes and image locations. Debug and release counts overlap.
+The serial downstream log includes a stopped duplicate invocation
+after all five all-feature targets passed. The native, lean and
+consumer logs cover the remaining targets separately. The first
+parent panic log also includes an error from searching the same
+file used for output. The independent reproduction checked both
+the named failure and the panic message.
+All 22 registered SVG region witnesses passed individually in
+release with stable evidence inputs. The catalog driver passed
+23 tests. HyperBrep passed 16 face chart, nine reflected chart
+and five spatial component tests. Node ran 23 unit and eight
+integration tests on wasm32-wasip1 without default features.
+
+Workspace formatting, Hypercurve library and test Clippy with
+warnings denied, and private docs passed for the affected native
+configurations. WASI private docs also passed. Nightly inventories
+checked 3,447 fields and 671 public and 2,319 private derived
+methods. Link checks covered 603 public and 4,206 private pages.
+Expanded docs covered 3,971 unit and 135 integration tests in nine
+targets. Literal documentation covered all 1,296 local declarations
+and 105,703 of 107,791 parsed items. The other items resolved to
+2,084 inner module docs and four README inclusions. All 115
+integration digests matched. These are focused checks under the
+owner's workflow waiver. Only the versions below receive credit.
+
+Local evidence branch `rustdoc-conic-20270101` at
+`06ddea5493f9def7224b2cecd274917000e2dd43` retains
+`docs/evidence/2027-01-01-conic` (104 files, 694,644 bytes,
+digest `ea292c9ffc7f826b00b2e704d50bd00c70ad380a0b427e2fcefdf5779174768c`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/chart_polynomials.rs` `98b70d93e62f8172be11a890277690dba1dcba7a7b4c912d2bbd1a163c3b8470`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/chart_tests.rs` `5486ac2f88b8d3807e52e264d0e2e6574301851478e474d30942cfea9d935144`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/circle_incidence.rs` `8341c675874fe8b1cba806e326298892f1e77989fdecdb1baac44661aa8db7c2`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs` `1cb0ff1fe83c791f60b7e49ae4e2769d95c2120bba67d11d49fc092818b48958`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/intersections.rs` `a8ad90ef378ec4fe67f7d74bd2535c97e905347f0822727b48666084848e0691`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/parameter_images.rs` `438fc4a87a3bf33b1a0ff6cbf2bd0e010ed2abd510160c8c752347238c5cc991`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_rational_bezier.rs` `a717790eb8673c67c42f67f760ec81081f01b06b3ef84b6de79357d1fd57140b`
+- Whole-file SHA-256 `crates/hypercurve/tests/rational_image_locations.rs` `db09d51c2c576fbf98f3083322a6761351de15f2d52206de4d391f2b5bb238c1`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_rational_sections.rs` `eff72f5c1fe976d4162baaa544c28c79825e62074b2cd6c5bf15062e4f31b931`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_arc_bezier.rs` `305d3c5ad5f80bdcc3e0bc95ccaa74f0c91b04c7b2d3f43618162d8aa212856a`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_region_replay.rs` `afa39e200ded96b60e1fbefbd29456adbb6d2b8bed365b82096786196e194e2d`

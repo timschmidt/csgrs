@@ -373,6 +373,19 @@ fn constant_and_punctured_images_and_budget_retry_stay_explicit() {
             panic!("finite")
         };
         assert_eq!(found.len(), 1);
+        // The square map is injective on this unit line. The single visit
+        // must select the same root of t⁵+t−1 after the refused attempt.
+        let parameter = found[0].parameter().unwrap();
+        assert_eq!(parameter.compare(&alpha()).unwrap(), Ordering::Equal);
+        assert!(
+            fresh
+                .point_at(&parameter)
+                .unwrap()
+                .rational_image(&map)
+                .unwrap()
+                .coincides_with(&query)
+                .unwrap()
+        );
     }
 }
 /// Reject the canceled denominator root on a selected parabola and accept a regular algebraic visit.
@@ -497,6 +510,10 @@ fn discontinuous_spline_map_contacts_keep_both_source_charts_at_one_knot() {
             Ordering::Equal
         );
         let uv = source.point_at_side(&Real::one().into(), side).unwrap();
+        // Squaring erases the sign. Check each original one-sided value
+        // before mapping, even though both occur at the same knot.
+        let expected = Point2::from_values([1, -1][index], 0);
+        assert!(uv.coincides_with(&expected.into()).unwrap());
         assert!(
             uv.rational_image(&map)
                 .unwrap()

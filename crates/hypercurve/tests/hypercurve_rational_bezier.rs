@@ -33,7 +33,7 @@ fn tiny_positive_weight() -> Real {
     (Real::pi() + tiny) - Real::pi()
 }
 
-use crate::support::decided;
+use crate::support::{IntoCertified, decided};
 
 /// Local parameters locating `point`, or `None` when the whole curve maps to it.
 /// `None` entries are selected parameters without a scalar payload. These
@@ -49,7 +49,7 @@ fn point_parameters(
             .point_locations(&CurvePoint2::from(point.clone()))
     })
     .unwrap()
-    .value
+    .into_certified()
     {
         hypercurve::CurvePointLocations2::EntireCurve => None,
         hypercurve::CurvePointLocations2::Components(_) => {
@@ -522,11 +522,23 @@ fn rational_bezier_degree_elevation_preserves_exact_parameterized_image_and_line
             .weights()
             .eq(&[r(1), q(8, 5), q(11, 5), q(14, 5), q(17, 5), r(4)])
     );
-    for parameter in [r(0), q(1, 4), q(1, 2), q(3, 4), r(1)] {
-        assert_eq!(
-            crate::support::under_value(&PredicatePolicy::STRICT, || elevated.point_at(&parameter)),
-            crate::support::under_value(&PredicatePolicy::STRICT, || curve.point_at(&parameter))
-        );
+    // Weighted controls give X=6t+15t²−5t³, Y=18t−9t²−9t³ and W=1+3t.
+    // Check both charts independently so two failed evaluations cannot agree.
+    for (parameter, expected) in [
+        (r(0), p(0, 0)),
+        (q(1, 4), Point2::new(q(151, 112), q(243, 112))),
+        (q(1, 2), Point2::new(q(49, 20), q(9, 4))),
+        (q(3, 4), Point2::new(q(693, 208), q(297, 208))),
+        (r(1), p(4, 0)),
+    ] {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for chart in [&curve, &elevated] {
+                let point = support::under(&policy, || chart.point_at(&parameter))
+                    .unwrap()
+                    .into_certified();
+                assert_eq!(point, expected);
+            }
+        }
     }
     assert_eq!(clone.elevated_to_degree(5).unwrap(), elevated);
     assert_eq!(

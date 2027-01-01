@@ -54,6 +54,41 @@ class MatrixEvidenceTests(unittest.TestCase):
     def test_catalog_rejects_ambiguous_witnesses(self):
         self.reject(lambda c: c["fixtures"].append(copy.deepcopy(c["fixtures"][0])))
 
+    def test_svg_replay_families_match_the_witness_geometry(self):
+        """Keep the rectangle, stroke and qualified empty fixtures distinct."""
+        rows = {row["id"]: row for row in matrix.load_catalog(matrix.DEFAULT_CATALOG)["fixtures"]}
+        # The qualified empty region comes from a single quadratic with
+        # a symbolic join. Only the Boolean tests add a square operand.
+        groups = {
+            ("Line",): (
+                "native_region_nested_components",
+                "native_region_invalid_graphs",
+                "native_region_empty_operand",
+                "native_region_byte_retry",
+                "native_region_exact_transform",
+                "native_region_qualified_join",
+                "generated_empty_document_replays_with_valid_options_and_policy",
+            ),
+            ("QuadraticBezier",): (
+                "empty_region_export_keeps_inherited_topology_qualification_with_a_stroke",
+                "empty_region_projection_keeps_inherited_topology_qualification",
+                "empty_region_topology_replay_observes_inherited_approximation",
+                "empty_region_exact_projection_keeps_inherited_topology_qualification",
+                "qualified_empty_affine_images_keep_topology_receipt",
+                "qualified_empty_offsets_keep_topology_receipt",
+            ),
+            ("Line", "QuadraticBezier"): (
+                "native_region_mixed_versions",
+                "qualified_empty_boolean_inputs_and_results_keep_topology_receipt",
+                "qualified_empty_boolean_batches_keep_each_result_receipt",
+            ),
+        }
+        for families, witnesses in groups.items():
+            for witness in witnesses:
+                with self.subTest(witness=witness):
+                    self.assertEqual(rows[witness]["target"], "svg_region_replay")
+                    self.assertCountEqual(rows[witness]["families"], families)
+
     def test_catalog_rejects_missing_scope_and_bad_limits(self):
         for key, value in [("domain", ""), ("timeout_seconds", True), ("timeout_seconds", 0),
                            ("policies", ["DEFAULT"]), ("families", ["AllCurves"])]:
