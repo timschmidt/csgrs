@@ -40,6 +40,13 @@ pub(crate) fn share<T>(value: T) -> crate::CurveResult<triomphe::Arc<T>> {
     triomphe::Arc::try_new(value).map_err(|_| crate::CurveError::StorageUnavailable)
 }
 
+/// Share a completed proof component only while work is permitted.
+/// Preserve cancellation and allocation refusal on the proof's reason
+/// channel. Dropping an unpublished owner releases its contents.
+pub(crate) fn proof_owner<T>(value: T) -> Result<triomphe::Arc<T>, UncertaintyReason> {
+    crate::policy::curve_result_with_work(|| share(value)).map_err(crate::policy::projection_reason)
+}
+
 /// Allocate one standard box without invoking the allocation error handler.
 /// Stable Rust lacks `Box::try_new`. The owner uses the global allocator,
 /// including when the caller later drops the box through the public API.

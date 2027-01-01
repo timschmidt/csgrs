@@ -2840,7 +2840,7 @@ impl BezierParallel2 {
             };
             let field = scalar.numerator.field();
             let zero = decided!(Classification::from(field.constant(Real::zero())), Ok);
-            let radical = vec![zero];
+            let radical = decided!(crate::storage::singleton(zero), Ok);
             let (base, projection) = decided!(
                 Classification::from(recursive_quadratic_polynomial_projection(&rational)),
                 Ok
@@ -2862,10 +2862,13 @@ impl BezierParallel2 {
                     field,
                     base,
                     projection,
-                    incidence: BezierRecursiveQuadraticParallelExpression2::new(
-                        rational,
-                        radical,
-                        speed_squared.into(),
+                    incidence: decided!(
+                        Classification::from(BezierRecursiveQuadraticParallelExpression2::new(
+                            rational,
+                            radical,
+                            decided!(crate::storage::share_slice(speed_squared), Ok),
+                        )),
+                        Ok
                     ),
                     source_weight,
                     unit_target_speed: true,
@@ -2981,11 +2984,13 @@ impl BezierParallel2 {
                     &candidate,
                     false,
                 )?;
-                Ok(BezierRecursiveQuadraticParallelExpression2::new(
+                BezierRecursiveQuadraticParallelExpression2::new(
                     rational,
                     radical,
-                    candidate_speed_squared.into(),
-                ))
+                    crate::storage::proof_slots(crate::storage::share_slice(
+                        candidate_speed_squared,
+                    ))?,
+                )
             })()),
             Ok
         );

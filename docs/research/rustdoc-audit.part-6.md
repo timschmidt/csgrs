@@ -30897,3 +30897,157 @@ digest `ce51fe27ea7bddde7c312e71c809a6b3c1588979e196e5d76bb1fe6833068069`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs` `2697ac5075ee36cb142fc7975fd44ba98551c7888d07f961cf1f43f0e84e666d`
 - Whole-file SHA-256 `crates/hyperbrep/tests/face_charts.rs` `282446e3bd3ae0deb53951d368c32e95bb04d4a2376c6cf4bc2902b8e495e495`
 - Whole-file SHA-256 `crates/hyperbrep/tests/face_charts/folds.rs` `5267bb4aa87e329f6953a00f8937bd6d31679bf4797546aa75d814abead542af`
+
+## Recursive parallel expression storage (1 January 2027)
+
+### Review and contract
+
+On `eb7002397` the Hypercurve chord, selected circle and fixed-distance
+systems all used the same form A + B√S over a recursive quadratic
+field. Review covered shared proofs, resources, selected sheets and
+replay under P4, P6, P8–P11, P15, P18–P20 and P35–P37. The
+[admission protocol](../admission.md) applies to the affected paths.
+Verification used the targeted checks below under the session waiver.
+
+- Read the expression implementation and the recursive target builder
+  in their new modules, including unit-speed rational targets, optional
+  incidence projection, tangent evidence, positive-speed replay and
+  policy-sensitive equation reuse. Read the new tests and the pair
+  radial, pair contact, tangent, point identity, projective gauge and
+  circular incidence test modules.
+  Checked their constructions against their consumers.
+  The selected upper contact has x = 1/2 and positive y with y² = 3/4.
+  The quarter-circle parameter at that point has square 1/3.
+  In the gauge cases the weight g t can have either sign at the
+  positive root of 2t² = 1. The affine point (t + k, y), the side of
+  a directed chord and the intersection of two reversed supports
+  are independent of the chosen nonzero g.
+- Read the dense sign context and multivariate sign tests. Checked the
+  selected finite chart import, strict and bounded passes, rank checks
+  before a zero shortcut, ragged tensor padding and refusal during
+  refinement. The sign of 2 − x at √5 illustrates why a unit-cube
+  certificate cannot cover every selected box.
+- Rechecked changed lines against the reviewed versions of
+  `storage.rs` and `algebraic_chord/parallel_kernel.rs` (previous
+  digests starting `0e6547fa` and `2697ac50`). Inspected affected
+  declarations and callers in the larger offset, parallel,
+  recursive field, conversion test and cusp semicircle files.
+  Those partial reads receive no whole-file credit.
+
+### Reproduction and repair
+
+The parent passed 18 targeted tests. Adding the regression patch
+produced six failures. The chord, circle and fixed-distance builders
+missed the shared-slice refusal. A denied sign request invoked its
+callback. Cancellation during lazy target key allocation escaped as
+a completed query. Projecting the cached five-coefficient norm made
+six matching allocation requests versus five with the borrowed row.
+
+The speed slice has one checked owner per system. Each expression
+shares its own initially empty norm cache with its clones. A refused
+owner prevents completion, including for a direct pair specialization.
+A cancelled target key cannot replace the previous equation entry.
+The key still reports allocation refusal as a curve storage error.
+The direct pair now uses the checked power-row helpers for the target
+weight and squared speed. A zero-distance setback also checks the
+one-element zero row.
+
+For the diagonal Q(t) = (t, t−1), the horizontal chord on y = 0
+meets Q at t = 1. The selected unit circle has both endpoint visits
+since |Q|² − 1 = 2t(t−1). The five signed expressions share S but
+retain distinct norm caches. The analytic projection borrows
+A² − B²S. A projected root alone cannot select the authored sheet.
+The rational specialization uses A + B directly when S is fixed to
+one. Replay checks the strict speed sign before component signs and
+only uses the norm when needed. Work checks now surround each sign
+callback. The tests interrupt all four callbacks, refuse and cancel
+owner reservations, check cache identity and consume successful
+retries, including the nonlinear setback and mapped contact cases.
+
+### Measurements and limits
+
+The [allocation and timing comparison](feature-tradeoffs.md#recursive-parallel-expression-storage-1-january-2027)
+uses the same all-feature release probe on the parent and changed
+Rust sources. The probe runs in an isolated copy. It checks the
+chord sign and repeated projection before timing. All six dispatch
+summaries matched across twelve processes, with zero approximation
+events. The rational comparison and multiplication counts are
+(0, 3) for the chord, (202, 5092) for the circle and (4, 331)
+for repeated projection under either policy. The regression checks
+those counts with tracing enabled. Repeat projection now has five
+matching requests. The first strict circle sample requested 105
+more bytes per call than the median in both builds.
+
+This change checks the named owners and rows. Scalar payloads,
+nested frame arithmetic and unrelated workspace allocations need
+separate evidence. The tangent and secant point vectors and sorted
+contact insertion in `parallel/circular_incidence.rs` still use
+infallible storage. Exercise those boundaries directly in the next
+review. No public API or wire change, toolchain update or new CORE
+finding resulted from this review.
+
+### Validation
+
+On stable Rust 1.100.0 the 27-test retry passed. The focused
+Hypercurve debug run passed 75 tests in each native configuration
+(all features and no defaults), including the six regressions.
+Six additional projective gauge and similarity tests passed per
+configuration. The optimized all-feature unit run passed 78 tests
+in the probe build. The separate 12 circular incidence tests passed
+on both release builds in 58.51 and 60.33 seconds respectively.
+A single run per build gives no reliable timing comparison.
+Node ran 32 no-default tests on wasm32-wasip1. The test selections
+overlap. Counts refer to individual runs.
+
+The repository source check found literal documentation on 1,296
+of 1,296 block-local declarations and 105,726 of 107,821 parsed
+items. The remaining 2,091 module declarations resolve to inner
+documentation and four modules include README files. All 115
+tracked integration digests matched. Thirteen whole-file records
+cover 7,105 lines, including two updated versions. The current
+inventory matches 2,023 of 3,787 Rust files, leaving 1,764 for
+further review. A matching inventory alone cannot establish
+coverage of every item under every configuration.
+
+Nightly Hypercurve inventories covered these two feature selections.
+All field, rendered-link and derived-method checks passed. The
+expanded integration sources also covered 123 documented tests
+with all features.
+
+| Configuration | Fields | Public pages | Private pages | Public derived methods | Private derived methods | Documented expanded unit tests |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| All features | 3,447 | 603 | 4,212 | 671 | 2,319 | 3,985 |
+| No default features | 3,313 | 494 | 3,858 | 638 | 2,269 | 3,863 |
+
+Release Hypercurve integration checks covered analytic regions,
+curve intersections, parallel fidelity, polynomial chords and SVG
+chord and parallel replay. All 123 all-feature and 93 no-default
+tests passed. Both SVG targets were empty without defaults.
+Formatting, release lockfile checks, private documentation and
+Hypercurve library and test Clippy with warnings denied passed.
+The WASI private library docs also built with warnings denied.
+
+Both debug configurations passed another 54 replay, tensor and
+circle tests apiece. The no-default release build passed 86 tests
+including those cases and the recursive parallel regressions.
+HyperBrep passed 16 face chart and nine reflected chart tests
+in release with all features.
+
+Local evidence branch `rustdoc-speed-20270101` at
+`efe48b2f6ef7d3ea9cb4dea9d49043ffade3a262` retains
+`docs/evidence/2027-01-01-speed` (72 files, 220,777 bytes,
+digest `fd1777264be05e4900b0bdd0b4a6b562f8f97bee9ba2cd9be0c6fddd034e50e6`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/recursive_field/parallel_expression.rs` `05603a61069b212a3ddab04cb98a6748a83ab326c980a37024f714c0a9f7f82e`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/parallel_expression.rs` `eadf3a97934daca97a259f310ff071df6a84516a1528c9608b0fbb07cc1cef00`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/target_system.rs` `292dd37824911b686176d3c565d0f644c6da6d12e7fab8a31ff083436230dabb`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/pair_radial_replay.rs` `64c26cbccc80fce8018b816aca404087965b223136b775587a43d96a4c743fcd`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs` `3426881042c51aa15677174c11cad864fb9377e8f7898dbfce169ef129570129`
+- Whole-file SHA-256 `crates/hypercurve/src/storage.rs` `82327e9bb08648d65b58a88284d4f447af3726472eb93b7b18497ddc6f6997e9`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/dense_sign.rs` `cbb1ef77c51fa9aa054e699c16e47e73d711b7979355fbc800410338f8e7d547`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/multivariate_sign/tests.rs` `de550b9739c057fa4f8fd15da46791ffc3f75326995b9cd59259cde634fc0e4b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/pair_contact_replay.rs` `db976ffd6d64e44c12539e352aacb0030d6c52df5604322ea167a0b5cac78c52`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/tangent_replay.rs` `b4bab37050503e5fbea42c374f17dfee347b1e34db5bc08deffda434c1915bdd`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/identity_replay.rs` `23efaaf722a7d2d3239146ba42643b3c50283d1acf4b4c896679d39c225897a7`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/circular_incidence_tests.rs` `576d5a0e4332b869a232f1715ef27578d38c942ba4ada10b5a5699c4a1305b03`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/projective_gauge_tests.rs` `984eb910db605b5677d82e70a9a9dac15263b8f6e6e46723b5a59fa0a5ee2984`

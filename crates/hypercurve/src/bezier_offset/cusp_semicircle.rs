@@ -17,6 +17,7 @@ mod rational_frame;
 mod rational_kernel;
 #[cfg(feature = "svg")]
 mod replay;
+mod target_system;
 
 #[cfg(feature = "svg")]
 pub(crate) use replay::{
@@ -5057,7 +5058,7 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
                     system: second,
                 },
             ) => {
-                Arc::ptr_eq(first, second)
+                triomphe::Arc::ptr_eq(first, second)
                     || (self.data.semicircle == other.data.semicircle
                         && self.data.parallel == other.data.parallel)
             }
@@ -5975,7 +5976,7 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
                 BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Recursive {
                     system: second,
                 },
-            ) => self.data.curve == other.data.curve && Arc::ptr_eq(first, second),
+            ) => self.data.curve == other.data.curve && triomphe::Arc::ptr_eq(first, second),
             (BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Recursive { .. }, _)
             | (_, BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Recursive { .. }) => {
                 false

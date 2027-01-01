@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 /// Q(t)=(t,t−1) meets the unit circle at t=0 and t=1. Both
 /// points are on the counterclockwise half starting at (−a,−a)
 /// with a²=1/2 and a positive. The tangent at Q(0) is (1,0).
-fn diagonal() -> BezierParallel2 {
+pub(super) fn diagonal() -> BezierParallel2 {
     QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, -1), pt!(1, 0)).unwrap())
         .unwrap()
         .parallel_left(Real::zero())
@@ -17,13 +17,18 @@ fn diagonal() -> BezierParallel2 {
 
 /// Keep the same recursive equations while varying whether the
 /// two-root specialization is available.
-fn system(policy: &CurveContext, direct: bool) -> Arc<BezierRecursiveCircleTargetSystem2> {
+fn system(
+    policy: &CurveContext,
+    direct: bool,
+) -> triomphe::Arc<BezierRecursiveCircleTargetSystem2> {
     let circle = independent_pair_radial_unit_circle(policy);
     let mut system =
         decided_ok(circle.recursive_circle_target_system(&diagonal(), false, false, policy));
     assert!(system.direct_pair_fast_path.is_some());
     if !direct {
-        Arc::get_mut(&mut system).unwrap().direct_pair_fast_path = None;
+        triomphe::Arc::get_mut(&mut system)
+            .unwrap()
+            .direct_pair_fast_path = None;
     }
     system
 }
@@ -503,7 +508,7 @@ fn qualified_equations() {
     let query = || circle.recursive_circle_parallel_system(&other, &policy);
     let warm =
         decided_ok(evaluate_under(PredicatePolicy::APPROXIMATE_512, query).into_unverified());
-    assert!(Arc::ptr_eq(&warm, &qualified_replay(query)));
+    assert!(triomphe::Arc::ptr_eq(&warm, &qualified_replay(query)));
 }
 
 /// The projection can be cached independently of target regularity.
@@ -523,7 +528,7 @@ fn warm_equations() {
             ))
         ))
     });
-    assert!(Arc::ptr_eq(&warm, &decided_ok(query())));
+    assert!(triomphe::Arc::ptr_eq(&warm, &decided_ok(query())));
 }
 
 /// For the reversed start direction the first inverse candidate is
@@ -670,15 +675,18 @@ fn parallel_equation_key_retry() {
         Err(CurveError::StorageUnavailable)
     ));
     assert!(second.data.equation_key.get().is_none());
-    assert!(Arc::ptr_eq(&warm, &decided_ok(query(&first.clone()))));
+    assert!(triomphe::Arc::ptr_eq(
+        &warm,
+        &decided_ok(query(&first.clone()))
+    ));
     let next = decided_ok(query(&second));
-    assert!(!Arc::ptr_eq(&warm, &next));
-    assert!(Arc::ptr_eq(&next, &decided_ok(query(&second))));
+    assert!(!triomphe::Arc::ptr_eq(&warm, &next));
+    assert!(triomphe::Arc::ptr_eq(&next, &decided_ok(query(&second))));
     assert_eq!(triomphe::Arc::strong_count(&second.data), owners);
     let key = second.data.equation_key.get().unwrap().clone();
     drop(second);
     assert_eq!(triomphe::Arc::strong_count(&key), 2);
     let third = diagonal();
-    assert!(!Arc::ptr_eq(&next, &decided_ok(query(&third))));
+    assert!(!triomphe::Arc::ptr_eq(&next, &decided_ok(query(&third))));
     assert_eq!(triomphe::Arc::strong_count(&key), 1);
 }

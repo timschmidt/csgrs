@@ -5,6 +5,7 @@ use super::*;
 mod monotone;
 #[cfg(test)]
 mod monotone_tests;
+mod parallel_expression;
 
 /// Consume an optional gcd or selected-root sign proof. A geometric decline
 /// permits the next proof. A resource refusal retains its cause, including
@@ -97,19 +98,6 @@ impl BezierRecursiveCircleFrame2 {
 }
 
 impl BezierRecursiveCircleTargetSystem2 {
-    /// Return the sum of the two coefficient polynomials for unit speed, or their squared
-    /// magnitude difference for radical elimination. Roots of the latter require sheet replay.
-    pub(super) fn expression_polynomial(
-        &self,
-        expression: &BezierRecursiveQuadraticParallelExpression2,
-    ) -> Result<Vec<RecursiveQuadraticValue>, UncertaintyReason> {
-        if self.unit_target_speed {
-            recursive_quadratic_polynomial_combine(&expression.rational, &expression.radical, false)
-        } else {
-            expression.squared_magnitude_difference().map(<[_]>::to_vec)
-        }
-    }
-
     /// Project the recursive coefficients to a dense polynomial and require its selected base
     /// roots and both base radicands to agree with this system.
     pub(super) fn projected_polynomial(
@@ -129,7 +117,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         &self,
         expression: &BezierRecursiveQuadraticParallelExpression2,
     ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
-        let coefficients = self.expression_polynomial(expression)?;
+        let coefficients = expression.elimination_row(self.unit_target_speed)?;
         self.projected_polynomial(&coefficients)
     }
 
@@ -145,7 +133,7 @@ impl BezierRecursiveCircleTargetSystem2 {
             let radius = recursive_quadratic_polynomial_scale_real(radius, radial_coefficient)?;
             recursive_quadratic_polynomial_combine(&diameter, &radius, true)
         };
-        Ok(BezierRecursiveQuadraticParallelExpression2::new(
+        BezierRecursiveQuadraticParallelExpression2::new(
             combine(
                 &self.diameter.rational,
                 &self.radius_squared_denominator.rational,
@@ -155,7 +143,7 @@ impl BezierRecursiveCircleTargetSystem2 {
                 &self.radius_squared_denominator.radical,
             )?,
             self.circle.speed_squared.clone(),
-        ))
+        )
     }
 
     /// Project the cleared diameter-coordinate comparison for candidate enumeration.
@@ -384,10 +372,7 @@ impl BezierRecursiveCircleTargetSystem2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
         if self.unit_target_speed {
-            let polynomial = decided!(
-                Classification::from(self.expression_polynomial(expression)),
-                Ok
-            );
+            let polynomial = decided!(Classification::from(expression.unit_speed_polynomial()), Ok);
             return self.polynomial_sign_at_region_parameter(&polynomial, target_parameter, policy);
         }
         if let Some(parameter) = target_parameter.as_bezier_parameter() {
@@ -587,7 +572,7 @@ impl BezierRecursiveCircleTargetSystem2 {
     ) -> Result<BezierRecursiveQuadraticParallelExpression2, UncertaintyReason> {
         // The stored dot expression includes one positive target-speed
         // factor. Apply that same factor to cross before combining them.
-        Ok(BezierRecursiveQuadraticParallelExpression2::new(
+        BezierRecursiveQuadraticParallelExpression2::new(
             recursive_quadratic_polynomial_scale_real(
                 &self.tangent_dot_source.rational,
                 dot_scale,
@@ -604,7 +589,7 @@ impl BezierRecursiveCircleTargetSystem2 {
                 false,
             )?,
             self.circle.speed_squared.clone(),
-        ))
+        )
     }
 
     /// Sign the scaled tangent relation using the direct pair when applicable, then interval
@@ -5150,100 +5135,6 @@ impl BezierRecursiveQuadraticParallelEvaluation2 {
         };
         *slot = decided!(hypersolve::refine_source_bounds(&certificate.candidate, 0));
         Classification::Decided(Some(sources))
-    }
-}
-
-impl BezierRecursiveQuadraticParallelExpression2 {
-    /// Store the rational and radical coefficient polynomials for R + Q√S with the shared
-    /// squared-speed polynomial S. Initialize an empty norm cache. The caller supplies
-    /// compatible field coefficients and selects the positive-speed sheet during evaluation.
-    pub(super) fn new(
-        rational: Vec<RecursiveQuadraticValue>,
-        radical: Vec<RecursiveQuadraticValue>,
-        speed_squared: Arc<[RecursiveQuadraticValue]>,
-    ) -> Self {
-        Self {
-            rational,
-            radical,
-            speed_squared,
-            squared_magnitude: Arc::new(OnceLock::new()),
-        }
-    }
-
-    /// Compute and share the coefficients of R² − Q²S. A zero of this polynomial still
-    /// requires a sheet test for R + Q√S. Check the work scope even for a cache hit.
-    /// Failed arithmetic keeps its reason and leaves a cold cache available for retry.
-    pub(super) fn squared_magnitude_difference(
-        &self,
-    ) -> Result<&[RecursiveQuadraticValue], UncertaintyReason> {
-        if hypersolve::work_budget::exhaustion().is_some() {
-            return Err(UncertaintyReason::BudgetExhausted);
-        }
-        if self.squared_magnitude.get().is_none() {
-            let rational_squared =
-                recursive_quadratic_polynomial_multiply(&self.rational, &self.rational)?;
-            let radical_squared =
-                recursive_quadratic_polynomial_multiply(&self.radical, &self.radical)?;
-            let radical_speed =
-                recursive_quadratic_polynomial_multiply(&radical_squared, &self.speed_squared)?;
-            let magnitude =
-                recursive_quadratic_polynomial_combine(&rational_squared, &radical_speed, true)?;
-            let _ = self.squared_magnitude.set(magnitude);
-        }
-        self.squared_magnitude
-            .get()
-            .map(Vec::as_slice)
-            .ok_or(UncertaintyReason::Unsupported)
-    }
-
-    /// Signs A+B*sqrt(S) through the retained parameter's polynomial
-    /// authority. Strict positive speed and component signs select the
-    /// authored sheet; a squared magnitude alone cannot certify cancellation.
-    pub(super) fn sign_with_positive_speed(
-        &self,
-        policy: &CurveContext,
-        mut polynomial_sign: impl FnMut(
-            &[RecursiveQuadraticValue],
-        ) -> CurveResult<Classification<RealSign>>,
-    ) -> CurveResult<Classification<RealSign>> {
-        match policy.strict_predicate_pass(|| polynomial_sign(&self.speed_squared))? {
-            Classification::Decided(RealSign::Positive) => {}
-            Classification::Decided(RealSign::Zero) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-            }
-            Classification::Decided(RealSign::Negative) => {
-                return Err(CurveError::Topology(
-                    "a recursive parallel target had negative speed squared".into(),
-                ));
-            }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        }
-        let rational_sign = polynomial_sign(&self.rational)?;
-        if rational_sign.is_resource_failure() {
-            return Ok(rational_sign);
-        }
-        let radical_sign = polynomial_sign(&self.radical)?;
-        if radical_sign.is_resource_failure() {
-            return Ok(radical_sign);
-        }
-        if let (Classification::Decided(rational), Classification::Decided(radical)) =
-            (&rational_sign, &radical_sign)
-            && let Some(sign) = same_positive_root_sheet_signs(*rational, *radical)
-        {
-            return Ok(Classification::Decided(sign));
-        }
-        let magnitude = decided!(
-            Classification::from(self.squared_magnitude_difference()),
-            Ok
-        );
-        let magnitude_sign = polynomial_sign(magnitude)?;
-        Ok(positive_root_sum_sign_from_components(
-            rational_sign,
-            radical_sign,
-            magnitude_sign,
-        ))
     }
 }
 

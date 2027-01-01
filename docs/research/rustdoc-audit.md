@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,012 Rust files match explicit versions and 1,772
+At this checkpoint 2,023 Rust files match explicit versions and 1,764
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66996,6 +66996,9 @@ and the family labels for SVG region replay.
 The [contact review](rustdoc-audit.part-6.md#monotone-contact-identity-and-rational-graph-clipping-1-january-2027)
 covers independent roots of one equation, mapped comparisons,
 finite chord clipping and rational graph boundaries.
+The [recursive parallel review](rustdoc-audit.part-6.md#recursive-parallel-expression-storage-1-january-2027)
+covers shared speed coefficients, circle projection, cache publication
+and signed replay.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
@@ -67855,11 +67858,15 @@ under both policies.
 Separate scalar payload allocation from the checked Cramer columns
 and dense and sparse solve workspaces. Follow the original denominator
 guard into endpoint subtraction.
-Check temporary polynomial arithmetic in nested projections and
-the shared squared-speed rows in recursive parallel expressions.
-The incidence system and the prepared interval table now have
-fallible owners. Their nested scalar and coefficient storage needs
-separate review.
+Check the tangent and secant point lists and sorted contact growth in
+`bezier_offset/parallel/circular_incidence.rs`, including refusal and
+retry on a clipped chart. Follow temporary polynomial arithmetic
+in nested projections and frame construction. The shared speed
+and norm owners are checked separately from nested scalar payloads
+and the storage used by the prepared interval table. Check whether
+a refused polynomial coordinate proof in
+`bezier_offset/similarity_point.rs` can reach the refinement fallback
+and whether public image validation already guards each policy use.
 Preserve the actual reduction error from Hypersolve products over
 symbolic leading coefficients through optional side predicates and
 projective Horner products. Check repeated speed reduction in joint bases.

@@ -278,21 +278,22 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// avoids independently eliminating center and radial coordinates.
     /// Reduce both selected axes before taking each norm. A failed
     /// reduction blocks the candidate even if the raw equations fit.
+    /// Preserve refusals when copying target weights, forming squared
+    /// speed or sharing the completed system.
     pub(in crate::bezier_offset) fn direct_pair_radial_parallel_fast_path(
         &self,
         other: &BezierParallel2,
         policy: &CurveContext,
-    ) -> CurveResult<Classification<Arc<BezierDirectPairRadialParallelFastPath2>>> {
+    ) -> CurveResult<Classification<triomphe::Arc<BezierDirectPairRadialParallelFastPath2>>> {
         let frame = decided!(self.selected_radial_frame_system(policy)?, Ok);
         let source = other.source_power_basis()?;
         let differential = other.differential()?;
-        let target_weight = source
-            .weight
-            .map_or_else(|| vec![Real::one()], <[Real]>::to_vec);
-        let target_speed_squared = polynomial_add(
-            &polynomial_multiply(&differential.tangent_x, &differential.tangent_x),
-            &polynomial_multiply(&differential.tangent_y, &differential.tangent_y),
+        let target_weight = decided!(
+            crate::storage::copy(source.weight.unwrap_or(&[Real::one()])),
+            Ok
         );
+        let target_speed_squared =
+            crate::bezier_power::squared_norm(&differential.tangent_x, &differential.tangent_y)?;
         let radial_distance = self.radial_distance().clone();
         let turn = self.turn_sign();
         let BezierSelectedRadialCircleFrameSystem2 {
@@ -500,7 +501,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             Ok
         );
         let incidence_projection = decided!(reduce(projection), Ok);
-        Ok(Classification::Decided(Arc::new(
+        Ok(Classification::from(crate::storage::proof_owner(
             BezierDirectPairRadialParallelFastPath2 {
                 pair_map,
                 branch,

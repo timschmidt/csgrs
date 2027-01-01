@@ -1443,15 +1443,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     parallel.distance(),
                 )?;
                 let zero_distance = parallel.distance().zero_status() == ZeroKnowledge::Zero;
-                let speed_squared: Arc<[_]> = if zero_distance {
+                let speed_squared = if zero_distance {
                     real(&[Real::one()])?
                 } else {
                     add(
                         &multiply(&tangent_x, &tangent_x)?,
                         &multiply(&tangent_y, &tangent_y)?,
                     )?
-                }
-                .into();
+                };
+                let speed_squared =
+                    crate::storage::proof_slots(crate::storage::share_slice(speed_squared))?;
                 let tangent_cross = subtract(
                     &scale(&tangent_y, &direction_x)?,
                     &scale(&tangent_x, &direction_y)?,
@@ -1480,7 +1481,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             )?,
                             parallel.distance(),
                         )?;
-                        Ok::<_, UncertaintyReason>(if zero_distance {
+                        if zero_distance {
                             BezierRecursiveQuadraticParallelExpression2::new(
                                 radical,
                                 real(&[Real::zero()])?,
@@ -1492,7 +1493,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                                 radical,
                                 speed_squared.clone(),
                             )
-                        })
+                        }
                     };
                 // A finite system needs both endpoint comparisons. A failed
                 // lift must decline the entire system, just like incidence.
@@ -1517,7 +1518,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             source_incidence,
                             speed_squared.clone(),
                         )
-                    },
+                    }?,
                     source_weight,
                     tangent_cross,
                     tangent_dot,

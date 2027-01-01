@@ -3851,8 +3851,9 @@ fn recursive_parallel_norm_refusal_and_cache() {
     let expression = BezierRecursiveQuadraticParallelExpression2::new(
         vec![c(0), c(1)],
         vec![c(1)],
-        vec![c(2)].into(),
-    );
+        crate::test_support::decided(crate::storage::share_slice([c(2)])),
+    )
+    .unwrap();
     let norm = || expression.squared_magnitude_difference();
     assert_eq!(
         refuse_matching_row::<RecursiveQuadraticValue, _>(3, 0, norm).unwrap_err(),
@@ -26101,7 +26102,9 @@ fn recursive_circle_queries_preserve_tangent_scale_and_local_roots() {
                     panic!("the exact circle and parallel retain their recursive field")
                 };
                 if !retain_pair_accelerator {
-                    Arc::get_mut(&mut system).unwrap().direct_pair_fast_path = None;
+                    triomphe::Arc::get_mut(&mut system)
+                        .unwrap()
+                        .direct_pair_fast_path = None;
                 }
                 let parameter = if local_parameter {
                     let defining =
@@ -26544,7 +26547,8 @@ fn recursive_parallel_expression_signs_keep_the_selected_speed_sheet() {
                         polynomial(&[shift, Real::zero(), Real::from(orientation)]),
                         polynomial(&[Real::from(-orientation)]),
                         system.circle.speed_squared.clone(),
-                    );
+                    )
+                    .unwrap();
                     let retained_expression = expression.clone();
                     assert!(expression.squared_magnitude.get().is_none());
                     let result = crate::policy::resolve_certified_value(&policy, |attempt| {
@@ -26574,7 +26578,8 @@ fn recursive_parallel_expression_signs_keep_the_selected_speed_sheet() {
                     polynomial(&[Real::zero(), Real::zero(), Real::from(orientation)]),
                     polynomial(&[Real::from(orientation)]),
                     system.circle.speed_squared.clone(),
-                );
+                )
+                .unwrap();
                 let result = crate::policy::resolve_certified_value(&policy, |attempt| {
                     attempt.bounded_exact_predicate_pass(|| {
                         system
@@ -26611,8 +26616,12 @@ fn recursive_parallel_expression_signs_stop_on_component_resource_failure() {
     ))
     .unwrap();
     let one = vec![field.constant(Real::one()).unwrap()];
-    let expression =
-        BezierRecursiveQuadraticParallelExpression2::new(one.clone(), one.clone(), one.into());
+    let expression = BezierRecursiveQuadraticParallelExpression2::new(
+        one.clone(),
+        one.clone(),
+        crate::test_support::decided(crate::storage::share_slice(one)),
+    )
+    .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for reason in [
             UncertaintyReason::StorageUnavailable,
@@ -26742,7 +26751,8 @@ fn recursive_parallel_expression_signs_reject_poles_and_zero_speed() {
                 zero.clone(),
                 zero,
                 system.circle.speed_squared.clone(),
-            );
+            )
+            .unwrap();
             let result = crate::policy::resolve_certified_value(&policy, |attempt| {
                 attempt.bounded_exact_predicate_pass(|| {
                     system
@@ -45937,7 +45947,7 @@ fn chord_normal_parallel_contacts_reuse_the_retained_center_field() {
             else {
                 panic!("a retained center must preserve its coefficient field");
             };
-            assert!(Arc::ptr_eq(first_system, second_system));
+            assert!(triomphe::Arc::ptr_eq(first_system, second_system));
             let mapped = first.contact_parameter(contact);
             for (endpoint, expected) in [
                 (Real::zero(), std::cmp::Ordering::Greater),
@@ -53224,7 +53234,13 @@ fn recursive_projective_center_projects_complete_nonlinear_fixed_distance() {
             } else {
                 (3, 0)
             };
-            for (len, skip) in [(1, 0), speed] {
+            parallel_expression::owner::<[RecursiveQuadraticValue], _>(0, || Ok(system()));
+            parallel_expression::owner::<parallel_expression::Norm, _>(0, || Ok(system()));
+            let mut rows = vec![(1, 0), speed];
+            if parallel.distance() == &Real::zero() {
+                rows.push((1, 2));
+            }
+            for (len, skip) in rows {
                 assert!(
                     matches!(
                         crate::storage::interrupt_workspace_for::<RecursiveQuadraticValue, _>(
@@ -64274,6 +64290,7 @@ mod circle_residual;
 
 /// Selected radial equations and their analytic parallel contact maps.
 mod pair_radial_replay;
+mod parallel_expression;
 
 /// Reuse of native normals, mapped visits and represented circle contacts.
 mod normal_location;

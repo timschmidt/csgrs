@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Recursive parallel expression storage (1 January 2027)
+
+Keep the [checked equation storage](rustdoc-audit.part-6.md#recursive-parallel-expression-storage-1-january-2027).
+The speed polynomial and the individual norm caches can report
+allocation failure. Projecting a cached norm now borrows the row.
+The comparison uses the diagonal (t, t−1) at zero offset against
+a horizontal chord and a selected unit half circle.
+
+| Completed query | Allocation requests | Requested bytes | Strict µs | Approximate terminal permitted µs |
+| --- | ---: | ---: | ---: | ---: |
+| Chord equations with endpoint comparisons | 231 → 231 | 16,208 → 16,176 | 26.78 → 26.96 | 27.39 → 27.07 |
+| Circle equations including projection | 13,011 → 13,010 | 1,443,080 → 1,442,976 | 3,486.86 → 3,404.95 | 3,479.21 → 3,405.13 |
+| Repeat projection of the cached norm | 1,500 → 1,499 | 193,904 → 193,864 | 471.84 → 467.57 | 470.70 → 464.37 |
+
+Arrows compare `eb7002397` with this change. Values are per-call
+medians of 36 eight-call release samples per policy and build,
+including drops. The probe warmed the inputs, ran on CPU 17 and
+alternated builds in groups of four processes during other checks.
+Both policies completed without approximation. Strict chord time
+rose by 0.7%. The ranges overlap for every comparison. Recheck the
+cost of polling with longer target charts before generalizing.
+Requested bytes measure allocation traffic. Peak and retained
+memory remain unmeasured. The instrumented test executable grew
+by 98,040 bytes including the new tests. This comparison excludes
+shipped binary size and the rest of the modeling workload.
+
 ### Monotone contact identity and rational graph clipping (1 January 2027)
 
 Keep the [contact and clipping changes](rustdoc-audit.part-6.md#monotone-contact-identity-and-rational-graph-clipping-1-january-2027).

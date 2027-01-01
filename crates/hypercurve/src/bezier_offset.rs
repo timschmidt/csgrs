@@ -644,7 +644,7 @@ struct BezierCircleParallelSystemCacheEntry2 {
     /// Effective terminal permission, which can change inside a strict predicate pass.
     permits_approximate_512: bool,
     /// Pair-owned equations shared across incidence, ordering and tangent queries.
-    system: Arc<BezierRecursiveCircleTargetSystem2>,
+    system: triomphe::Arc<BezierRecursiveCircleTargetSystem2>,
 }
 
 /// Original radial circle retained when a similarity transports its dependent coordinate field.
@@ -1041,7 +1041,7 @@ enum BezierAlgebraicCuspSemicircleRationalParameterMapSystem2 {
     /// remain valid contacts rather than becoming spurious speed roots.
     Recursive {
         /// Shared tower and target equations used to replay the selected branch.
-        system: Arc<BezierRecursiveCircleTargetSystem2>,
+        system: triomphe::Arc<BezierRecursiveCircleTargetSystem2>,
     },
     /// Direct homogeneous chord-pair center with two retained positive speed
     /// radicals. Its rank-independent tensor is the sole angular authority;
@@ -1410,7 +1410,7 @@ enum BezierAlgebraicCuspSemicircleParallelParameterMapSystem2 {
     /// Extend an existing selected circle tower with the parallel target.
     Recursive {
         /// Shared tower preserving the selected roots and radical dependencies.
-        system: Arc<BezierRecursiveCircleTargetSystem2>,
+        system: triomphe::Arc<BezierRecursiveCircleTargetSystem2>,
     },
     /// Evaluate against a frame with represented Cartesian coordinates.
     Represented {
@@ -3320,9 +3320,9 @@ struct BezierRecursiveQuadraticParallelExpression2 {
     radical: Vec<RecursiveQuadraticValue>,
     /// The radicand belongs to the expression. Related predicates share it,
     /// so a caller cannot replay the expression with another speed sheet.
-    speed_squared: Arc<[RecursiveQuadraticValue]>,
+    speed_squared: triomphe::Arc<[RecursiveQuadraticValue]>,
     /// Successful exact arithmetic only; no policy-dependent sign is cached.
-    squared_magnitude: Arc<OnceLock<Vec<RecursiveQuadraticValue>>>,
+    squared_magnitude: triomphe::Arc<OnceLock<Vec<RecursiveQuadraticValue>>>,
 }
 
 /// Arbitrary-depth retained circle/analytic-parallel authority.
@@ -3339,7 +3339,7 @@ struct BezierRecursiveCircleTargetSystem2 {
     /// Dense base whose selected source axes interpret the last-axis projection.
     base: triomphe::Arc<RecursiveQuadraticBaseField>,
     /// Specialized projection and replay data when the radial comes from a supported pair.
-    direct_pair_fast_path: Option<Arc<BezierDirectPairRadialParallelFastPath2>>,
+    direct_pair_fast_path: Option<triomphe::Arc<BezierDirectPairRadialParallelFastPath2>>,
     /// Rational-curve incidence is the zero-distance specialization with an
     /// exact unit procedural speed. It neither adjoins nor divides by the
     /// target derivative norm, preserving singular rational contacts.

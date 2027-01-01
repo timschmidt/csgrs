@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Report refused storage for shared speed polynomials, norm caches
+  and recursive circle equations. Cancellation during target key
+  creation leaves the previous equations usable. Signed replay
+  stops when a component exhausts work, even if it returns a sign.
+  Circle projection reuses the cached norm without copying its row.
 - Compare selected chord contacts independently when one equation
   has several roots. Different parameter maps can still give the
   same value. The regression used the internal contact constructor.
