@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Direct solver evidence (1 January 2027)
+
+Keep the [direct solver checks](rustdoc-audit.part-6.md#direct-solver-evidence-1-january-2027).
+They recover empty real root sets from a scalar sign decision and
+preserve the cause of a failed construction. Keeping a complete
+`DirectSolveError` in each branch increased the two-root replay's
+allocation requests by 64 bytes. Store the source index and symbol on
+the branch and retain the scalar cause in its status. This restores
+the original heap totals for these five workloads.
+
+| Prepared operation | Median ns before → after | Requested bytes | Peak live bytes |
+| --- | ---: | ---: | ---: |
+| Solve and check x = 2 | 434.2 → 454.4 | 472 | 416 |
+| No real roots | 335.2 → 351.6 | 40 | 40 |
+| Repeated root | 483.0 → 503.5 | 88 | 88 |
+| Two roots | 826.1 → 848.9 | 136 | 136 |
+| Enumerate, replay and check both branches | 2,110.8 → 2,137.6 | 1,418 | 1,174 |
+
+The quadratic rows use `(x − 1)² + d` with d equal to 1, 0 or −1.
+The release client ran without default features on one pinned CPU
+with six alternating samples per revision. Samples include checks
+and report destruction over 30,000 linear, 20,000 quadratic or 6,000
+branch calls. Separate runs counted 32 calls each. The development
+executable grew from 7,679,416 to 7,683,104 bytes, including 2,956
+more text bytes. No shipped executable was measured. Revisit the
+observed latency increase if these small solves dominate a workload.
+The reordered-symbol fallback in `solved()` can allocate a temporary
+set and lies outside this ordered workload.
+
 ### Candidate replay evidence (1 January 2027)
 
 Keep the [row checks](rustdoc-audit.part-6.md#candidate-replay-evidence-1-january-2027).

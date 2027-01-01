@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Direct solver evidence (2027-01-01)
+
+Handle an empty real root set even when the radicand initially lacks a
+structural sign. A negative sign proved by scalar square root has the same
+meaning as a structural negative sign. Active-set regeneration reports
+`NoRealRoots` for this case.
+
+| Former match | Current match |
+| --- | --- |
+| `DirectSolveError::UnsupportedSquareRoot` | `SquareRootFailed { constraint_index, source }` for remaining errors |
+| `DirectSolveError::UnsupportedDivision` | `DivisionFailed { constraint_index, source }` |
+| `DirectAffineSystemStatus::UnsupportedDivision` | `DivisionFailed { pivot, source }` |
+| `ExactBranchStatus::UnsupportedCoefficientSign` | `UnknownCoefficientSign` on the branch with the retained symbol |
+| `ExactBranchStatus::UnsupportedDivision` | `DivisionFailed(source)` |
+| `ExactBranchStatus::UnsupportedSquareRoot` | `SquareRootFailed(source)` for remaining errors |
+
+In `ExactBranchEnumerationReport`, count `construction_failures` separately
+from `unsupported_rows`. The latter counts absent forms and zero leading
+coefficients. A failed radical with `hyperreal::Problem::Exhausted` leaves
+the real root count undecided. The branch enumerator can still process
+later rows. Batch extraction returns the first error without partial results.
+
 ## Sketch residual form coverage (2027-01-01)
 
 Remove matches on `SketchResidualFormsStatus::UnsupportedConstraint`.

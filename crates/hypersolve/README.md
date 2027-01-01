@@ -453,7 +453,15 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   count makes no claim about consistency.
 - `solve_direct_univariate_quadratic_equalities` and
   `certify_direct_univariate_quadratic_roots` enumerate and replay supported
-  quadratic candidates.
+  quadratic candidates. The square root can prove a radicand negative
+  even if its structural sign was unknown. This yields a proved empty
+  root set. A scalar failure such as exhausted sign refinement stops
+  the batch and preserves the source error.
+- `enumerate_direct_univariate_quadratic_branches` keeps a separate
+  record for each construction failure and continues to later rows.
+  Each candidate replaces one symbol in the initial bindings and must
+  satisfy every active constraint. This search does not combine roots
+  of independent equations.
 
 ### Polynomial and algebraic roots
 

@@ -29323,3 +29323,69 @@ digest `56539b9720b1e2ddf2c5adcc030096d4903e23997c7319dfe7707d571f44e000`).
 - Whole-file SHA-256 `crates/hypersolve/src/sketch_fixtures.rs` `919ef1a2239ec9ea68ebd1fed265a34e3c52a453cb876a33784f9e70e95b0661`
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_diagnostics.rs` `a08312ad65582f9e4c173c1664faabbe5811568ea1128c2e684a4c6a59ce6723`
 - Whole-file SHA-256 `crates/hypersolve/tests/substitution_consistency.rs` `c3808106d3b6e9632e6462fc115c75abe523432c4fc82034b451b9c6bcec2352`
+
+## Direct solver evidence (1 January 2027)
+
+Read [direct reductions](../../crates/hypersolve/src/direct.rs),
+[branch enumeration](../../crates/hypersolve/src/branches.rs) and
+[their regression tests](../../crates/hypersolve/src/direct/tests.rs)
+in full. P6, P8–P11, P19 and P30 apply to checked scalar construction
+and to verdicts consumed after replay.
+
+On `d57cd615a`, use the sine addition identity to construct
+`z = sin(e+1) − sin(e)cos(1) − cos(e)sin(1)`. For
+`(x − s)² + z + 1 = 0` with s equal to zero or one, the radicand's
+structural sign was initially absent. Scalar square root proved it
+negative. Both direct formulas discarded that proof as an unsupported
+operation. Repeating the unshifted case could recover the sign from
+the cache. Both now report an empty real root set on the first and
+repeated attempts, through direct extraction, candidate replay, branch
+enumeration and active-set regeneration.
+
+With the unit shift in the constant removed, the same expression for
+zero exhausted the scalar sign refinement. The direct batch returns
+the original error and source row. Branch enumeration records the
+failure and visits the next row. The
+[migration](../MIGRATIONS.md#direct-solver-evidence-2027-01-01)
+describes the new match arms and counts. A separate release client
+confirmed that a proved empty set yields no seed. For the positive
+radicand π − 3, both candidates remained unresolved in residual
+replay, with no certified violations. Follow up on that identity.
+Also review the proposal preprocessor's `completed` flag, which
+does not retain the direct error, and its rejected seed count, which
+includes a row with no real roots.
+
+The other three original failing tests removed evidence from solved
+affine reports, class applications and branch reports. Queries now
+inspect the relevant rows. A complete square assignment checks shape,
+source order and distinct symbols. Unanchored classes can be skipped.
+A certified branch needs a root and a satisfied replay that includes
+its own equality. These structural checks cannot revalidate changed
+scalar values or source bindings.
+
+The two feature configurations passed 2,188 test executions including
+doctests and filtered properties, plus 71 filtered Criterion cases
+each. All twelve dispatch summaries matched the parent. The six
+rational quadratic cases had identical dispatch rows and rational
+counters. Three active-set and seeded solver fuzz targets compiled.
+No fuzz campaign ran. The [release measurements](feature-tradeoffs.md#direct-solver-evidence-1-january-2027)
+record the latency and development size increase and the rejected
+branch layout.
+
+Formatting, library and test Clippy, lockfile checks and private docs
+passed. Paired library checks covered 2,359 fields, 1,095 public and
+2,487 private pages. The expanded test harness had 769 documented
+tests. With hidden items visible, 101 compiler-generated
+`Eq::assert_fields_are_eq` methods lacked prose. Verified supplementary
+annotations on a separate copy. The source scan found all 1,299 local
+declarations documented and resolved 2,066 module declarations and
+four README inclusions separately.
+
+Local evidence branch `rustdoc-direct-20270101` at
+`906a79c0e2cc83ab1b1d21708a1c8e7f39a9604f` retains
+`docs/evidence/2027-01-01-direct` (72 files, 283,476 bytes,
+digest `7a028e2cfb777e6199521c161588a3ac1da4445eeb458eb90757bd9c2f609c73`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/direct.rs` `816a3056990e5fc44687a1ccda154df033bfdc0c93188386a2ccc7a20733223a`
+- Whole-file SHA-256 `crates/hypersolve/src/branches.rs` `8fdcca011a01151d77ea6a0a9e9225bc36471f06226c52c532220350f9909482`
+- Whole-file SHA-256 `crates/hypersolve/src/direct/tests.rs` `90f826b4f3d3f3de94e41f67d08523e40d592083151b4c4c0d19dccda9bfa622`

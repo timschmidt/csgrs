@@ -1,15 +1,16 @@
-//! Direct exact reductions for simple solver rows.
+//! Direct reductions for active affine and univariate quadratic equalities.
 //!
-//! SolveSpace performs substitution and "soluble alone" passes before Newton
-//! iteration. This module adds the exact-stack version for affine residual
-//! equality rows with one active variable and square affine equality systems.
-//! The result is a candidate assignment produced by exact `hyperreal::Real`
-//! arithmetic; callers still replay and certify the full problem before
-//! trusting it. This keeps the optimization in the exact expression/object layer
-//! instead of making a lossy nonlinear backend responsible for obvious exact
-//! algebra.
+//! Single rows propose values for a symbol. A square affine system proposes
+//! one assignment per variable. Substitution classes propagate exact offsets
+//! through connected equations. These constructions can disagree with other
+//! rows or with variable metadata. Replay candidates with [`crate::certify_candidate`]
+//! and check fixed coordinates and bounds separately.
+//!
+//! Precision limits on scalar decisions do not bound matrix or graph size.
+//! These routines use ordinary allocating collections and provide no aggregate
+//! storage or work budget.
 
-use hyperreal::{Real, RealSign};
+use hyperreal::{Problem as ScalarError, Real, RealSign};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::analysis::ProblemAnalysis;
@@ -69,9 +70,11 @@ pub enum DirectAffineSystemStatus {
         pivot: usize,
     },
     /// The exact pivot division failed.
-    UnsupportedDivision {
+    DivisionFailed {
         /// Pivot column whose division failed.
         pivot: usize,
+        /// Error returned by the scalar quotient.
+        source: ScalarError,
     },
 }
 
@@ -100,9 +103,26 @@ pub struct DirectAffineSystemReport {
 }
 
 impl DirectAffineSystemReport {
-    /// Returns true when this report carries a complete exact assignment.
+    /// Check the solved status, square shape, increasing source indices and one
+    /// assignment per distinct symbol. The empty system qualifies. The common
+    /// symbol order needs one scan. Reordered symbols use a temporary set.
+    /// Replay against the source to check the identities and values themselves.
     pub fn solved(&self) -> bool {
-        self.status == DirectAffineSystemStatus::Solved
+        if self.status != DirectAffineSystemStatus::Solved
+            || self.equality_rows != self.variable_count
+            || self.constraint_indices.len() != self.equality_rows
+            || self.assignments.len() != self.variable_count
+            || !self.constraint_indices.is_sorted_by(|a, b| a < b)
+        {
+            return false;
+        }
+        if self.assignments.is_sorted_by(|a, b| a.symbol < b.symbol) {
+            return true;
+        }
+        let mut seen = BTreeSet::new();
+        self.assignments
+            .iter()
+            .all(|assignment| seen.insert(assignment.symbol))
     }
 }
 
@@ -119,9 +139,9 @@ pub struct DirectQuadraticSolution {
 
 /// Replay status for one direct univariate quadratic root candidate.
 ///
-/// Direct quadratic solving is still proposal machinery. The exact
-/// computation model requires the candidate object to be replayed through the
-/// full residual set before it becomes a decision; see the exact-geometric-computation model.
+/// Each root changes just one symbol. A rejection may indicate a violated
+/// constraint, a missing binding or an undecided sign. Inspect the retained
+/// replay before concluding that a candidate violates the problem.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DirectQuadraticCandidateStatus {
     /// The source quadratic row has no real roots.
@@ -337,9 +357,36 @@ pub struct EqualitySubstitutionClassApplicationReport {
 }
 
 impl EqualitySubstitutionClassApplicationReport {
-    /// Returns true when every comparison of bound members succeeded. Unanchored classes are skipped.
+    /// Require consistent totals and successful comparisons in every anchored
+    /// class. An unanchored class must have no writes. An empty report passes.
+    /// This checks retained outcomes and counts without rechecking scalar values.
     pub fn all_consistent(&self) -> bool {
-        self.inconsistent_classes == 0 && self.undecided_classes == 0
+        if self.inconsistent_classes != 0 || self.undecided_classes != 0 {
+            return false;
+        }
+        let mut remaining = self.applied_bindings;
+        let mut skipped = 0;
+        for row in &self.rows {
+            match row.status {
+                EqualitySubstitutionClassApplicationStatus::Applied { anchor_symbol } => {
+                    if row.applied_symbols.first() != Some(&row.representative)
+                        || !row.applied_symbols.is_sorted_by(|a, b| a < b)
+                        || !row.applied_symbols.contains(&anchor_symbol)
+                        || row.applied_symbols.len() > remaining
+                    {
+                        return false;
+                    }
+                    remaining -= row.applied_symbols.len();
+                }
+                EqualitySubstitutionClassApplicationStatus::MissingBoundMember
+                    if row.applied_symbols.is_empty() =>
+                {
+                    skipped += 1
+                }
+                _ => return false,
+            }
+        }
+        remaining == 0 && skipped == self.skipped_classes
     }
 }
 
@@ -463,7 +510,7 @@ impl EqualitySubstitutionProblem {
     }
 }
 
-/// Failure modes for direct affine reduction.
+/// First failed scalar decision or construction in a batch of direct reductions.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DirectSolveError {
     /// The row scan could not establish a coefficient sign. Single-variable
@@ -476,87 +523,165 @@ pub enum DirectSolveError {
         variable_column: usize,
     },
     /// The exact division needed to isolate a variable failed.
-    UnsupportedDivision {
+    DivisionFailed {
         /// Source constraint index.
         constraint_index: usize,
+        /// Scalar error from the quotient.
+        source: ScalarError,
     },
-    /// The exact square root needed for a quadratic root was unsupported.
-    UnsupportedSquareRoot {
+    /// The square root failed without establishing a negative radicand.
+    /// Exhausting sign refinement leaves the number of real roots open.
+    SquareRootFailed {
         /// Source constraint index.
         constraint_index: usize,
+        /// Scalar error from the radical construction.
+        source: ScalarError,
     },
 }
 
-/// Construction failures for a proposed univariate quadratic root.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum DirectQuadraticRootError {
-    /// The leading coefficient is structurally zero, so the quadratic formula does not apply.
-    ZeroQuadratic,
-    /// Structural facts do not establish a nonzero leading coefficient.
-    UnknownQuadraticSign,
-    /// Scalar division could not form a required quotient.
-    UnsupportedDivision,
-    /// Scalar square root could not construct the required real radical.
-    UnsupportedSquareRoot,
+impl std::fmt::Display for DirectSolveError {
+    /// Locate the failed reduction in the original constraint order.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownCoefficientSign {
+                constraint_index,
+                variable_column,
+            } => write!(
+                f,
+                "undecided coefficient sign at row {constraint_index}, column {variable_column}"
+            ),
+            Self::DivisionFailed {
+                constraint_index,
+                source,
+            } => write!(f, "division failed at row {constraint_index} ({source})"),
+            Self::SquareRootFailed {
+                constraint_index,
+                source,
+            } => write!(f, "square root failed at row {constraint_index} ({source})"),
+        }
+    }
 }
 
-/// Construct real candidates for `a*x² + b*x + c = 0` in plus/minus formula order.
-/// A structurally negative radicand gives an empty list and a known zero gives one
-/// candidate. Other radicands go through scalar square root. Candidates need replay.
+impl std::error::Error for DirectSolveError {
+    /// Expose the original scalar error when a checked construction failed.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::UnknownCoefficientSign { .. } => None,
+            Self::DivisionFailed { source, .. } | Self::SquareRootFailed { source, .. } => {
+                Some(source)
+            }
+        }
+    }
+}
+
+/// Real-root cases for the radicand of either quadratic formula.
+enum QuadraticRadical {
+    /// A negative radicand excludes every real root.
+    Negative,
+    /// A zero radicand gives a repeated root, emitted once.
+    Zero,
+    /// Principal square root used for the two signs of the formula.
+    Positive(
+        /// Exact positive magnitude before applying the two formula signs.
+        Real,
+    ),
+}
+
+/// Try a structural sign first. Scalar square root may settle a previously
+/// unknown sign, returning a canonical zero or a proved negative-domain error.
+/// Preserve every other failure, including exhausted sign refinement.
+fn quadratic_radical(
+    value: Real,
+    constraint_index: usize,
+) -> Result<QuadraticRadical, DirectSolveError> {
+    let sign = value.structural_facts().sign;
+    match sign {
+        Some(RealSign::Negative) => return Ok(QuadraticRadical::Negative),
+        Some(RealSign::Zero) => return Ok(QuadraticRadical::Zero),
+        _ => {}
+    }
+    match value.sqrt() {
+        Ok(root) if sign.is_none() && root.definitely_zero() => Ok(QuadraticRadical::Zero),
+        Ok(root) => Ok(QuadraticRadical::Positive(root)),
+        Err(ScalarError::SqrtNegative) => Ok(QuadraticRadical::Negative),
+        Err(source) => Err(DirectSolveError::SquareRootFailed {
+            constraint_index,
+            source,
+        }),
+    }
+}
+
+/// Construct real candidates for a retained row in plus/minus formula order.
+/// Call with the index of an active equality. A missing form or a zero
+/// leading coefficient returns `None`. A negative discriminant gives a
+/// solution with no roots. Callers must replay all candidates.
 pub(crate) fn direct_quadratic_roots(
-    quadratic: &Real,
-    linear: &Real,
-    constant: &Real,
-) -> Result<Vec<Real>, DirectQuadraticRootError> {
-    let quadratic_sign = match quadratic.structural_facts().sign {
-        Some(RealSign::Zero) => return Err(DirectQuadraticRootError::ZeroQuadratic),
-        Some(sign @ (RealSign::Negative | RealSign::Positive)) => sign,
-        None => return Err(DirectQuadraticRootError::UnknownQuadraticSign),
+    analysis: &ProblemAnalysis<'_>,
+    constraint_index: usize,
+) -> Result<Option<DirectQuadraticSolution>, DirectSolveError> {
+    let Some(form) = &analysis.univariate_quadratic_residuals()[constraint_index] else {
+        return Ok(None);
     };
-
+    let solution = |roots| {
+        Ok(Some(DirectQuadraticSolution {
+            constraint_index,
+            symbol: form.symbol(),
+            roots,
+        }))
+    };
+    let (quadratic, linear, constant) = (form.quadratic(), form.linear(), form.constant());
+    let quadratic_sign = match quadratic.structural_facts().sign {
+        Some(RealSign::Zero) => return Ok(None),
+        Some(sign @ (RealSign::Negative | RealSign::Positive)) => sign,
+        None => {
+            return Err(DirectSolveError::UnknownCoefficientSign {
+                constraint_index,
+                variable_column: analysis
+                    .problem()
+                    .variables
+                    .iter()
+                    .position(|variable| variable.symbol == form.symbol())
+                    .expect("retained univariate forms require a declared symbol"),
+            });
+        }
+    };
+    let division_failed = |source| DirectSolveError::DivisionFailed {
+        constraint_index,
+        source,
+    };
     if linear.structural_facts().sign == Some(RealSign::Zero) {
-        let radicand = (-constant.clone() / quadratic.clone())
-            .map_err(|_| DirectQuadraticRootError::UnsupportedDivision)?;
-        return match radicand.structural_facts().sign {
-            Some(RealSign::Negative) => Ok(Vec::new()),
-            Some(RealSign::Zero) => Ok(vec![Real::zero()]),
-            Some(RealSign::Positive) | None => {
-                let root = radicand
-                    .sqrt()
-                    .map_err(|_| DirectQuadraticRootError::UnsupportedSquareRoot)?;
+        let radicand = (-constant.clone() / quadratic.clone()).map_err(division_failed)?;
+        return solution(match quadratic_radical(radicand, constraint_index)? {
+            QuadraticRadical::Negative => Vec::new(),
+            QuadraticRadical::Zero => vec![Real::zero()],
+            QuadraticRadical::Positive(root) => {
                 let negative_root = -root.clone();
                 if quadratic_sign == RealSign::Positive {
-                    Ok(vec![root, negative_root])
+                    vec![root, negative_root]
                 } else {
-                    Ok(vec![negative_root, root])
+                    vec![negative_root, root]
                 }
             }
-        };
+        });
     }
 
     let discriminant =
         linear.clone() * linear.clone() - Real::from(4) * quadratic.clone() * constant.clone();
-    match discriminant.structural_facts().sign {
-        Some(RealSign::Negative) => Ok(Vec::new()),
-        Some(RealSign::Zero) => {
+    solution(match quadratic_radical(discriminant, constraint_index)? {
+        QuadraticRadical::Negative => Vec::new(),
+        QuadraticRadical::Zero => {
             let denominator = quadratic.clone() + quadratic.clone();
-            Ok(vec![(-linear.clone() / denominator).map_err(|_| {
-                DirectQuadraticRootError::UnsupportedDivision
-            })?])
+            vec![(-linear.clone() / denominator).map_err(division_failed)?]
         }
-        Some(RealSign::Positive) | None => {
-            let sqrt = discriminant
-                .sqrt()
-                .map_err(|_| DirectQuadraticRootError::UnsupportedSquareRoot)?;
+        QuadraticRadical::Positive(sqrt) => {
             let denominator = quadratic.clone() + quadratic.clone();
             let negative_linear = -linear.clone();
             let first = ((negative_linear.clone() + sqrt.clone()) / denominator.clone())
-                .map_err(|_| DirectQuadraticRootError::UnsupportedDivision)?;
-            let second = ((negative_linear - sqrt) / denominator)
-                .map_err(|_| DirectQuadraticRootError::UnsupportedDivision)?;
-            Ok(vec![first, second])
+                .map_err(division_failed)?;
+            let second = ((negative_linear - sqrt) / denominator).map_err(division_failed)?;
+            vec![first, second]
         }
-    }
+    })
 }
 
 /// Solve a square active affine equality system exactly.
@@ -688,8 +813,12 @@ pub fn solve_direct_affine_equalities(
         let Some((column, coefficient)) = nonzero else {
             continue;
         };
-        let value = (-affine.constant().clone() / coefficient.clone())
-            .map_err(|_| DirectSolveError::UnsupportedDivision { constraint_index })?;
+        let value = (-affine.constant().clone() / coefficient.clone()).map_err(|source| {
+            DirectSolveError::DivisionFailed {
+                constraint_index,
+                source,
+            }
+        })?;
         solutions.push(DirectAffineSolution {
             constraint_index,
             symbol: analysis.problem().variables[column].symbol,
@@ -750,10 +879,10 @@ fn solve_exact_affine_matrix(
         let pivot_value = matrix[pivot][pivot].clone();
         for value in matrix[pivot].iter_mut().skip(pivot) {
             *value = (value.clone() / pivot_value.clone())
-                .map_err(|_| DirectAffineSystemStatus::UnsupportedDivision { pivot })?;
+                .map_err(|source| DirectAffineSystemStatus::DivisionFailed { pivot, source })?;
         }
         rhs[pivot] = (rhs[pivot].clone() / pivot_value)
-            .map_err(|_| DirectAffineSystemStatus::UnsupportedDivision { pivot })?;
+            .map_err(|source| DirectAffineSystemStatus::DivisionFailed { pivot, source })?;
         let pivot_tail = matrix[pivot][pivot..].to_vec();
         let pivot_rhs = rhs[pivot].clone();
 
@@ -796,8 +925,11 @@ fn direct_affine_system_report(
 /// Visit active equality rows with a univariate quadratic form. A structurally
 /// zero leading coefficient skips the row. A known negative discriminant gives
 /// an empty candidate list. With zero linear coefficient the shortcut uses
-/// `-c/a` directly. An unresolved leading sign or unsupported scalar operation
-/// returns a source-indexed error. Replay each candidate against the full problem.
+/// `-c/a` directly. Either structural facts or the square-root domain
+/// check can prove negativity. A repeated root appears once. A pair is
+/// ordered by the plus then minus signs in the formula with denominator
+/// `2a`. An unresolved leading sign or a scalar failure stops the batch
+/// without partial results. Replay candidates against the full problem.
 pub fn solve_direct_univariate_quadratic_equalities(
     analysis: &ProblemAnalysis<'_>,
 ) -> Result<Vec<DirectQuadraticSolution>, DirectSolveError> {
@@ -806,52 +938,19 @@ pub fn solve_direct_univariate_quadratic_equalities(
         if !constraint.active || constraint.kind != ConstraintKind::Equality {
             continue;
         }
-        let Some(quadratic) = &analysis.univariate_quadratic_residuals()[constraint_index] else {
-            continue;
-        };
-        let roots = match direct_quadratic_roots(
-            quadratic.quadratic(),
-            quadratic.linear(),
-            quadratic.constant(),
-        ) {
-            Ok(roots) => roots,
-            Err(DirectQuadraticRootError::ZeroQuadratic) => continue,
-            Err(DirectQuadraticRootError::UnknownQuadraticSign) => {
-                return Err(DirectSolveError::UnknownCoefficientSign {
-                    constraint_index,
-                    variable_column: analysis
-                        .problem()
-                        .variables
-                        .iter()
-                        .position(|variable| variable.symbol == quadratic.symbol())
-                        .unwrap_or(0),
-                });
-            }
-            Err(DirectQuadraticRootError::UnsupportedDivision) => {
-                return Err(DirectSolveError::UnsupportedDivision { constraint_index });
-            }
-            Err(DirectQuadraticRootError::UnsupportedSquareRoot) => {
-                return Err(DirectSolveError::UnsupportedSquareRoot { constraint_index });
-            }
-        };
-        solutions.push(DirectQuadraticSolution {
-            constraint_index,
-            symbol: quadratic.symbol(),
-            roots,
-        });
+        if let Some(solution) = direct_quadratic_roots(analysis, constraint_index)? {
+            solutions.push(solution);
+        }
     }
     Ok(solutions)
 }
 
 /// Solve direct univariate quadratic rows and certify each root candidate.
 ///
-/// This is a convenience bridge between the exact soluble-alone pass and the
-/// ordinary candidate certification boundary. Each root from
-/// [`solve_direct_univariate_quadratic_equalities`] is bound into a cloned
-/// [`EvaluationContext`] and replayed against the full analysis problem. The
-/// helper follows SolveSpace's direct-solve-before-Newton pattern while making
-/// the exact construction/proof split explicit: exact roots are still only
-/// proposals until residual replay certifies them.
+/// Bind each root from [`solve_direct_univariate_quadratic_equalities`] in
+/// a fresh clone of the base context. Replay every active row with the default
+/// sign configuration. A proved empty root set has one record without a
+/// candidate or replay. Construction errors stop the batch before replay.
 pub fn certify_direct_univariate_quadratic_roots(
     analysis: &ProblemAnalysis<'_>,
     base_context: &EvaluationContext,
@@ -1479,3 +1578,6 @@ pub fn find_equality_substitution_cycles(
     }
     cycles
 }
+
+#[cfg(test)]
+mod tests;

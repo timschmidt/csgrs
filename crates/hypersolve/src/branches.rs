@@ -10,7 +10,7 @@ use crate::analysis::ProblemAnalysis;
 use crate::certification::{
     CandidateCertificationConfig, CandidateCertificationReport, certify_candidate_with_config,
 };
-use crate::direct::{DirectQuadraticRootError, direct_quadratic_roots};
+use crate::direct::{DirectSolveError, direct_quadratic_roots};
 use crate::eval::EvaluationContext;
 use crate::model::ConstraintKind;
 use crate::symbolic::SymbolId;
@@ -20,12 +20,19 @@ use crate::symbolic::SymbolId;
 pub enum ExactBranchStatus {
     /// The equality lacks a retained univariate quadratic form, or its leading coefficient is structurally zero.
     UnsupportedRow,
-    /// The leading coefficient sign could not be certified structurally.
-    UnsupportedCoefficientSign,
-    /// The exact square-root object required by the quadratic formula failed.
-    UnsupportedSquareRoot,
-    /// Exact division failed while constructing a root candidate.
-    UnsupportedDivision,
+    /// The leading coefficient lacks a structural sign. The branch retains
+    /// the source row and the symbol whose square has this coefficient.
+    UnknownCoefficientSign,
+    /// A quotient failed before construction completed.
+    DivisionFailed(
+        /// Original scalar error.
+        hyperreal::Problem,
+    ),
+    /// Scalar square root failed without proving the radicand negative.
+    SquareRootFailed(
+        /// Original scalar error, including exhausted refinement.
+        hyperreal::Problem,
+    ),
     /// The source row was a retained quadratic with certified negative
     /// discriminant.
     NoRealRoots,
@@ -62,28 +69,41 @@ pub struct ExactBranchEnumerationReport {
     pub certified_branches: usize,
     /// Number of candidates with at least one violated, unresolved, or unevaluable active row.
     pub rejected_branches: usize,
-    /// Number of active equality rows that cannot enter this direct brancher.
+    /// Active equalities without a retained quadratic or with zero leading coefficient.
     pub unsupported_rows: usize,
+    /// Retained rows where a coefficient decision, division or radical failed.
+    pub construction_failures: usize,
     /// Number of retained quadratic rows with no real roots.
     pub no_real_root_rows: usize,
 }
 
 impl ExactBranchEnumerationReport {
-    /// Returns true when at least one enumerated root candidate replayed exactly.
+    /// Look for a current root with a successful replay that includes its source
+    /// equality. Counts describe the original enumeration. This scan does not
+    /// re-evaluate an edited expression, root or binding.
     pub fn has_certified_branch(&self) -> bool {
-        self.certified_branches > 0
+        self.branches.iter().any(|branch| {
+            branch.status == ExactBranchStatus::ReplayCertified
+                && branch.symbol.is_some()
+                && matches!(branch.root_index, Some(0 | 1))
+                && branch.root.is_some()
+                && branch.certification.as_ref().is_some_and(|proof| {
+                    proof.all_satisfied()
+                        && proof.rows.iter().any(|row| {
+                            row.constraint_index == branch.constraint_index
+                                && row.kind == ConstraintKind::Equality
+                        })
+                })
+        })
     }
 }
 
 /// Enumerate direct univariate quadratic branches with the default replay
 /// policy.
 ///
-/// Each candidate is produced by exact quadratic formula construction and then
-/// replayed through [`crate::certify_candidate`]. The root construction follows
-/// the same retained-row discipline as
-/// [`crate::solve_direct_univariate_quadratic_equalities`], while the replay
-/// boundary follows the exact-geometric-computation model rather than a
-/// primitive floating acceptance threshold.
+/// Try each active equality independently. A construction failure is local
+/// to its row. Each available root replaces one binding and is checked against
+/// every active constraint. Roots from different rows are never combined.
 pub fn enumerate_direct_univariate_quadratic_branches(
     analysis: &ProblemAnalysis<'_>,
     base_context: &EvaluationContext,
@@ -98,10 +118,10 @@ pub fn enumerate_direct_univariate_quadratic_branches(
 /// Enumerate direct univariate quadratic branches with an explicit replay
 /// policy.
 ///
-/// Unsupported rows are retained as report rows instead of being silently
-/// skipped. This makes downstream sketch branch selection auditable: a caller
-/// can distinguish "no real root", "not handled by this brancher", and
-/// "candidate rejected by exact residual replay".
+/// The configuration bounds sign refinement during replay. Construction
+/// uses the scalar operations' own domain checks. An empty real root set
+/// requires a proved negative discriminant. Unsupported rows, construction
+/// failures and rejected candidates each retain a separate outcome.
 pub fn enumerate_direct_univariate_quadratic_branches_with_config(
     analysis: &ProblemAnalysis<'_>,
     base_context: &EvaluationContext,
@@ -112,6 +132,7 @@ pub fn enumerate_direct_univariate_quadratic_branches_with_config(
         certified_branches: 0,
         rejected_branches: 0,
         unsupported_rows: 0,
+        construction_failures: 0,
         no_real_root_rows: 0,
     };
 
@@ -119,42 +140,38 @@ pub fn enumerate_direct_univariate_quadratic_branches_with_config(
         if !constraint.active || constraint.kind != ConstraintKind::Equality {
             continue;
         }
-        let Some(quadratic) = &analysis.univariate_quadratic_residuals()[constraint_index] else {
-            report.unsupported_rows += 1;
-            report.branches.push(ExactSolutionBranch {
-                constraint_index,
-                symbol: None,
-                root_index: None,
-                root: None,
-                certification: None,
-                status: ExactBranchStatus::UnsupportedRow,
-            });
-            continue;
-        };
-
-        let roots = match direct_quadratic_roots(
-            quadratic.quadratic(),
-            quadratic.linear(),
-            quadratic.constant(),
-        ) {
-            Ok(roots) => roots,
-            Err(error) => {
-                let status = match error {
-                    DirectQuadraticRootError::ZeroQuadratic => ExactBranchStatus::UnsupportedRow,
-                    DirectQuadraticRootError::UnknownQuadraticSign => {
-                        ExactBranchStatus::UnsupportedCoefficientSign
+        let solution = match direct_quadratic_roots(analysis, constraint_index) {
+            Ok(Some(solution)) if !solution.roots.is_empty() => solution,
+            other => {
+                let status = match other {
+                    Ok(None) => {
+                        report.unsupported_rows += 1;
+                        ExactBranchStatus::UnsupportedRow
                     }
-                    DirectQuadraticRootError::UnsupportedDivision => {
-                        ExactBranchStatus::UnsupportedDivision
+                    Ok(Some(_)) => {
+                        report.no_real_root_rows += 1;
+                        ExactBranchStatus::NoRealRoots
                     }
-                    DirectQuadraticRootError::UnsupportedSquareRoot => {
-                        ExactBranchStatus::UnsupportedSquareRoot
+                    Err(error) => {
+                        report.construction_failures += 1;
+                        match error {
+                            DirectSolveError::UnknownCoefficientSign { .. } => {
+                                ExactBranchStatus::UnknownCoefficientSign
+                            }
+                            DirectSolveError::DivisionFailed { source, .. } => {
+                                ExactBranchStatus::DivisionFailed(source)
+                            }
+                            DirectSolveError::SquareRootFailed { source, .. } => {
+                                ExactBranchStatus::SquareRootFailed(source)
+                            }
+                        }
                     }
                 };
-                report.unsupported_rows += 1;
                 report.branches.push(ExactSolutionBranch {
                     constraint_index,
-                    symbol: Some(quadratic.symbol()),
+                    symbol: analysis.univariate_quadratic_residuals()[constraint_index]
+                        .as_ref()
+                        .map(|form| form.symbol()),
                     root_index: None,
                     root: None,
                     certification: None,
@@ -164,22 +181,10 @@ pub fn enumerate_direct_univariate_quadratic_branches_with_config(
             }
         };
 
-        if roots.is_empty() {
-            report.no_real_root_rows += 1;
-            report.branches.push(ExactSolutionBranch {
-                constraint_index,
-                symbol: Some(quadratic.symbol()),
-                root_index: None,
-                root: None,
-                certification: None,
-                status: ExactBranchStatus::NoRealRoots,
-            });
-            continue;
-        }
-
-        for (root_index, root) in roots.into_iter().enumerate() {
+        let symbol = solution.symbol;
+        for (root_index, root) in solution.roots.into_iter().enumerate() {
             let mut candidate = base_context.clone();
-            candidate.bind(quadratic.symbol(), root.clone());
+            candidate.bind(symbol, root.clone());
             let certification = certify_candidate_with_config(analysis, &candidate, config);
             let status = if certification.all_satisfied() {
                 report.certified_branches += 1;
@@ -190,7 +195,7 @@ pub fn enumerate_direct_univariate_quadratic_branches_with_config(
             };
             report.branches.push(ExactSolutionBranch {
                 constraint_index,
-                symbol: Some(quadratic.symbol()),
+                symbol: Some(symbol),
                 root_index: Some(root_index),
                 root: Some(root),
                 certification: Some(certification),

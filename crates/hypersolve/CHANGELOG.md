@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve [direct solver evidence](../../docs/MIGRATIONS.md#direct-solver-evidence-2027-01-01)
+  when a scalar sign proof excludes real roots or a checked operation fails.
+  Affine, substitution and branch queries now inspect retained rows.
 - Reject missing residuals and contradictory point or ball proofs in
   candidate replay queries and sketch fixture checks. Empty fixture
   replays must have zero counts.
