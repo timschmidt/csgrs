@@ -1600,6 +1600,9 @@ impl Computable {
     /// For zero-offset forms, try the atan-term list, a single atan basis, then direct
     /// or Laurent acos bases, using depth 32. Atan cases include exact cancellation,
     /// monotonicity for opposite equal coefficients, aligned signs, and pi dominance.
+    /// For one opposing atan and π term, compare the argument against a
+    /// recognized principal tangent when the difference projects to a
+    /// rational plus at most one radical. The atan multiplier orients the sign.
     /// For a nonzero pi coefficient,
     /// 2*abs(pi_coefficient)>=sum(abs(atan_coefficients)) gives a strict sign because
     /// abs(atan(x))<pi/2 for every finite x. Acos cases use its nonnegative principal
@@ -1698,6 +1701,18 @@ impl Computable {
             }
             if magnitude(&form.pi) * Rational::new(2) >= magnitude(&form.atan) {
                 return Some(form.pi.sign());
+            }
+            // For q = -pi_coefficient / atan_coefficient in (-1/2, 1/2),
+            // strict monotonicity gives sign(atan(x) - qπ) = sign(x - tan(qπ)).
+            // Use the bounded surd projection directly, without recursively
+            // asking the full sign cascade about a synthetic difference.
+            if let Some(argument) = form.argument
+                && let Ok(q) = form.pi.neg().checked_div(&form.atan)
+                && let Some(tangent) = AtanPiAnchor::principal_tangent(q)
+                && let Some(side) = argument.add(tangent.negate()).exact_quadratic_surd_sign()
+            {
+                crate::trace_dispatch!("computable", "inverse_trig_linear_sign", "atan-tangent");
+                return Some(product_sign(form.atan.sign(), side));
             }
         }
 

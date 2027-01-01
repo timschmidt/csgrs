@@ -88,6 +88,35 @@ impl AtanPiAnchor {
         }
     }
 
+    /// Construct tan(qπ) only at the signed principal angles with reduced
+    /// denominators 3, 4, 6, 8 or 12. Never reduce q modulo a period here.
+    /// Outside (−1/2, 1/2) tangent cannot order a principal atan against qπ.
+    /// Unsupported numerators and denominators, including oversized ones,
+    /// decline without sampling. Rational normalization can still be costly.
+    ///
+    /// The half-angle formula gives tan(π/8) = √2 − 1. Subtracting π/6
+    /// from π/4 gives tan(π/12) = 2 − √3. Their positive reciprocals
+    /// give the complementary angles. Only the comparison uses these
+    /// temporary tangents, leaving the retained atan operand available.
+    fn principal_tangent(q: Rational) -> Option<Computable> {
+        use num::ToPrimitive;
+        let negative = q.sign() == Sign::Minus;
+        let magnitude = if negative { -q } else { q };
+        let value = match (
+            magnitude.numerator().to_u64()?,
+            magnitude.denominator().to_u64()?,
+        ) {
+            (1, 8) => Computable::sqrt_constant(2)?.add(Computable::one().negate()),
+            (3, 8) => Computable::sqrt_constant(2)?.add(Computable::one()),
+            (1, 12) => {
+                Computable::rational(Rational::new(2)).add(Computable::sqrt_constant(3)?.negate())
+            }
+            (5, 12) => Computable::rational(Rational::new(2)).add(Computable::sqrt_constant(3)?),
+            _ => Self::from_positive_turn(&magnitude)?.argument(),
+        };
+        Some(if negative { value.negate() } else { value })
+    }
+
     /// Recover (sine sign, cosine sign, positive principal tangent argument) from an exact coefficient q of pi.
     /// First require canonical denominator 3, 4 or 6. For |q|=k+f, reduce f to the
     /// first quadrant by reflecting fractions above one half. Integer parity flips

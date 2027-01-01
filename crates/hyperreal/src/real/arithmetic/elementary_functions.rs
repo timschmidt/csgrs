@@ -3529,6 +3529,21 @@ impl Real {
     /// than one retain `sign(x)*pi/2 - atan(1/x)`, so complementary angles can
     /// cancel symbolically in subsequent exact compositions.
     /// Other inputs use recognized special angles or a computable expression.
+    ///
+    /// The sign of a retained `atan(x) - qπ` can also follow from comparing
+    /// x with tan(qπ). This requires a recognized linear form and an exact
+    /// rational or single-radical difference at a supported principal q
+    /// (±1/3, ±1/4, ±1/6, ±1/8, ±3/8, ±1/12 or ±5/12). Recognition is
+    /// bounded and may decline even for equivalent expressions.
+    ///
+    /// ```
+    /// use hyperreal::{Real, RealSign};
+    /// let x = Real::from(2).sqrt()? - Real::one();
+    /// let difference = x.atan()? - (Real::pi() / Real::from(8))?;
+    /// assert_eq!(difference.refine_sign_until(0), Some(RealSign::Zero));
+    /// # Ok::<(), hyperreal::Problem>(())
+    /// ```
+    ///
     /// The result retains the input's [stop flag](Self::abort) for refinement.
     /// Scalar errors from the reciprocal reduction propagate.
     pub fn atan(self) -> Result<Real, Problem> {

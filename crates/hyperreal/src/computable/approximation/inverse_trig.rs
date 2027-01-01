@@ -82,7 +82,7 @@ fn atan(signal: &Option<Signal>, i: &BigInt, p: Precision) -> BigInt {
 /// The alternating recurrence uses guard precision and a term threshold before
 /// scaling to `2^p` units. Stops can return a partial sum; the caller handles
 /// abort publication. Setup and fixed guard bits supply no total-work bound,
-/// and precision/counter arithmetic is unchecked.
+/// and precision or counter overflow can panic.
 fn atan_computable(signal: &Option<Signal>, c: &Computable, p: Precision) -> BigInt {
     // This coarse result is valid for every finite real c: |atan(c)| < pi/2 < 2.
     if p >= 1 {
@@ -282,23 +282,20 @@ fn atan_sqrt_rational_small(
 ///
 /// Apply odd symmetry first. Unit numerators with denominator greater than one
 /// use integral reciprocal atan; other inputs at most one half use the direct
-/// series. Large positive integers
-/// and certified magnitudes at least two use `pi/2 - atan(1/r)`. Middle inputs
-/// select anchors in order: two, three halves, two thirds, then one. The two-thirds
+/// series. For r ≥ 2 use `pi/2 - atan(1/r)`, with a direct reciprocal
+/// integer kernel for integral r. For middle inputs try the anchors two,
+/// three halves, two thirds and one in that order. The two-thirds
 /// anchor reuses `pi/4 - atan(1/5)`. Three guard bits combine cached anchor and
 /// residual approximations into `2^p` units. Preserve branch and trace order.
 ///
-/// Large noninteger inputs need a representable exact magnitude for reciprocal
-/// routing. If that metadata is unavailable, the final half-anchor fallback
-/// has no established small-residual range; this is an implementation limit,
-/// not a proof of convergence for every rational coefficient size.
+/// Compare the positive ratio directly with two. The exponent of a large
+/// noninteger may exceed the metadata word even when the requested grid
+/// is modest. The remaining interval (1/2, 2) keeps all four subtraction
+/// residuals within the series domain. Integer storage and arithmetic on
+/// the full input still have no fixed memory bound.
 /// The reducer adds no entry stop poll or total-work limit, and its precision
 /// subtractions must fit. Child/kernel aborts must not be published as certified.
 fn atan_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt {
-    // Exact rational atan keeps the public constructor shallow and performs
-    // range reduction directly here. The identities are the same as
-    // Computable::atan: odd symmetry, atan(x)=pi/2-atan(1/x) for x>=2, and
-    // atan(x)=atan(1/2)+atan((x-1/2)/(1+x/2)) in the middle interval.
     crate::trace_dispatch!("computable_approx", "atan", "exact-rational-reduction");
     match r.sign() {
         Sign::NoSign => return Zero::zero(),
@@ -328,7 +325,7 @@ fn atan_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt 
         return scale(half_pi - reduced, -extra);
     }
 
-    if r.msd_exact().is_some_and(|msd| msd >= 1) {
+    if r.magnitude_at_least_power_of_two(1) {
         let extra = 3;
         let work_precision = p - extra;
         let half_pi = Computable::pi().approx_signal(signal, work_precision + 1);
@@ -339,14 +336,15 @@ fn atan_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt 
 
     let extra = 3;
     let work_precision = p - extra;
-    if r >= SEVEN_FOURTHS_RATIONAL.deref() && r <= TWO_RATIONAL.deref() {
+    debug_assert!(r < TWO_RATIONAL.deref());
+    if r >= SEVEN_FOURTHS_RATIONAL.deref() {
         crate::trace_dispatch!("computable_approx", "atan", "two-anchor-shared");
         let anchor = Computable::atan2_constant().approx_signal(signal, work_precision);
         let residual = atan_anchor_residual(r, 2, 1);
         let reduced = atan_rational_small(signal, &residual, work_precision);
         return scale(anchor + reduced, -extra);
     }
-    if r >= FOUR_THIRDS_RATIONAL.deref() && r <= TWO_RATIONAL.deref() {
+    if r >= FOUR_THIRDS_RATIONAL.deref() {
         crate::trace_dispatch!("computable_approx", "atan", "three-halves-anchor-shared");
         let anchor = Computable::atan_three_halves_constant().approx_signal(signal, work_precision);
         let residual = atan_anchor_residual(r, 3, 2);
@@ -366,21 +364,12 @@ fn atan_rational(signal: &Option<Signal>, r: &Rational, p: Precision) -> BigInt 
         let reduced = atan_rational_small(signal, &residual, work_precision);
         return scale(quarter_pi - atan_inv5 + reduced, -extra);
     }
-    if r <= TWO_RATIONAL.deref() {
-        crate::trace_dispatch!("computable_approx", "atan", "unit-anchor-pi-quarter");
-        let quarter_pi = Computable::pi().approx_signal(signal, work_precision + 2);
-        let residual = atan_anchor_residual(r, 1, 1);
-        let reduced = atan_rational_small(signal, &residual, work_precision);
-        // Sampling pi two bits coarser gives its integer approximation exactly
-        // the weight needed for a pi/4 anchor when both terms are shifted back
-        // by `extra`: pi*2^(1-p)/8 = (pi/4)*2^(-p).
-        return scale(quarter_pi + reduced, -extra);
-    }
-
-    let anchor = atan(signal, signed::TWO.deref(), work_precision);
-    let residual = atan_anchor_residual(r, 1, 2);
+    // For 4/5 < r < 4/3, -1/9 < (r-1)/(r+1) < 1/7.
+    crate::trace_dispatch!("computable_approx", "atan", "unit-anchor-pi-quarter");
+    let quarter_pi = Computable::pi().approx_signal(signal, work_precision + 2);
+    let residual = atan_anchor_residual(r, 1, 1);
     let reduced = atan_rational_small(signal, &residual, work_precision);
-    scale(anchor + reduced, -extra)
+    scale(quarter_pi + reduced, -extra)
 }
 
 #[inline]

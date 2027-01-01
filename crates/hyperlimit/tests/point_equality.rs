@@ -187,3 +187,43 @@ fn atan_sum_point_equality_and_order() {
         }
     }
 }
+
+/// The half-angle formula gives tan(π/8) = √2 − 1. Compare points with
+/// these two expressions for the same abscissa, then perturb the tangent
+/// by ±2⁻⁶⁰⁰. The later coordinate must only break ties for equal angles.
+/// Reuse each pair across policy changes and exclude approximate decisions.
+#[test]
+fn quadratic_atan_abscissa_controls_lexicographic_order() {
+    use core::cmp::Ordering;
+    for side in [-1, 0, 1] {
+        let delta = Real::from(side) * Real::from(2).powi_i64(-600).unwrap();
+        let argument = Real::from(2).sqrt().unwrap() - Real::one() + delta;
+        let point = Point2::new(argument.atan().unwrap(), Real::zero());
+        let target = Point2::new((Real::pi() / Real::from(8)).unwrap(), Real::zero());
+        let below = Point2::new(target.x.clone(), -Real::one());
+        for policy in [
+            PredicatePolicy::STRICT,
+            PredicatePolicy::APPROXIMATE_512,
+            PredicatePolicy::STRICT,
+        ] {
+            let equal = hyperlimit::point2_equal(&point, &target, policy);
+            assert!(
+                matches!(equal,
+                    PredicateOutcome::Decided { value, certainty: Certainty::Exact, .. }
+                        if value == (side == 0)
+                ),
+                "{equal:?}"
+            );
+            for (other, tie) in [(&target, Ordering::Equal), (&below, Ordering::Greater)] {
+                let order = hyperlimit::compare_point2_lexicographic(&point, other, policy);
+                assert!(
+                    matches!(order,
+                        PredicateOutcome::Decided { value, certainty: Certainty::Exact, .. }
+                            if value == side.cmp(&0).then(tie)
+                    ),
+                    "{order:?}"
+                );
+            }
+        }
+    }
+}

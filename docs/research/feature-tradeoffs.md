@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained arctangent comparisons (1 January 2027)
+
+Keep the [principal tangent proof and rational range repair](rustdoc-audit.part-6.md#retained-arctangent-comparisons-1-january-2027).
+Three release runs of 100 constructions and sign queries at −128
+proved both new equalities. The π/8 batches requested 820,000–820,336
+cumulative bytes and the π/12 batches 894,400–894,944. The parent
+returned unknown for both. Repeating the queries on proved roots
+requested no allocations. The unsupported π/7 control still completed
+by refinement and took 5.28–5.37 ms against 5.14–5.49 ms. The aligned
+control retained 4,700 requests. The linked development probe's text
+grew by 2,532 bytes. Check costs on larger unrecognized angle sums,
+especially rational normalization and temporary graph construction.
+
 ### Principal angle decisions (1 January 2027)
 
 Keep the [fallible principal angles](rustdoc-audit.part-6.md#principal-angle-decisions-1-january-2027).

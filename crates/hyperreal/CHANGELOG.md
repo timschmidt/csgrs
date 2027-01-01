@@ -5,6 +5,17 @@
 `Real::sum_results` streams fallible terms in order and propagates the
 first error. Long and unknown-length streams use balanced addition.
 
+### Exact arctangent comparisons and range reduction
+
+Sign queries can now compare a retained principal arctangent with
+selected rational multiples of π, including π/8 and π/12. The proof
+uses the original argument and its exact difference from the tangent.
+See [Real::atan](src/real/arithmetic/elementary_functions.rs).
+
+The rational arctangent kernel now checks the threshold for reciprocal
+reduction even when the argument's binary exponent exceeds i32::MAX.
+This keeps very large nonintegers out of a divergent series.
+
 ### Checked principal angles
 
 Both scalar types now expose a single fallible `atan2`. The Real

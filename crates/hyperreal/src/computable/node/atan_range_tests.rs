@@ -216,4 +216,104 @@ mod atan_range_tests {
             encloses(&value, -128, &oracle(&Q::from(n)));
         }
     }
+
+    /// For x = 2^k + 1/2 and k ≥ 257, monotonicity puts atan(x)
+    /// strictly between atan(2^256) and π/2. Bound both outward without
+    /// importing the potentially enormous numerator into MPFR. Check cold
+    /// and warmed samples on both sides of zero for the retained kernel.
+    fn check_large_half_integer(k: u32) {
+        crate::mpfr_test::cleanup_on_thread_exit();
+        let input = Rational::from_bigint_fraction(
+            (BigInt::one() << (k + 1)) + BigInt::one(),
+            BigUint::from(2_u8),
+        )
+        .unwrap();
+        assert_eq!(input.msd_exact(), i32::try_from(k).ok());
+        let lo = oracle(&Q::from(Integer::from(1) << 256))[0].clone();
+        let mut hi = Float::with_val_round(512, rug::float::Constant::Pi, Round::Up).0;
+        hi >>= 1;
+        let hi = hi.to_rational().unwrap();
+        for (r, bounds) in [
+            (input.clone(), [lo.clone(), hi.clone()]),
+            (-input, [-hi, -lo]),
+        ] {
+            let angle = raw(Approximation::AtanRational(r));
+            for p in [-64, -160, -64] {
+                encloses(&angle, p, &bounds);
+            }
+        }
+    }
+
+    /// Exercise the large noninteger reciprocal reduction on every test run.
+    #[test]
+    fn atan_large_half_integer_uses_reciprocal() {
+        check_large_half_integer(257);
+    }
+
+    /// A positive exponent one beyond i32::MAX must still select the
+    /// reciprocal. The numerator alone occupies more than 256 MiB.
+    #[test]
+    #[ignore = "allocates a rational magnitude with more than two billion bits"]
+    fn atan_large_half_integer_exceeds_metadata_range() {
+        check_large_half_integer(1_u32 << 31);
+    }
+
+    /// Exercise retained rational tags at zero and immediately around the
+    /// five positive scheduling thresholds. Use exact steps of 1/(1024d)
+    /// around n/d. Check both signs by directed MPFR bounds on three grids.
+    /// With tracing, require the anchor for each cold positive sample and
+    /// one additional rational reduction only above the reciprocal boundary.
+    #[test]
+    fn atan_rational_switches_preserve_the_principal_angle() {
+        crate::mpfr_test::cleanup_on_thread_exit();
+        let zero = raw(Approximation::AtanRational(Rational::zero()));
+        encloses(&zero, -128, &oracle(&Q::from(0)));
+        let two_thirds = "two-thirds-anchor-shared";
+        let unit = "unit-anchor-pi-quarter";
+        let three_halves = "three-halves-anchor-shared";
+        let two = "two-anchor-shared";
+        for (n, d, paths) in [
+            (1, 2, ["", "", two_thirds]),
+            (4, 5, [two_thirds, two_thirds, unit]),
+            (4, 3, [unit, three_halves, three_halves]),
+            (7, 4, [three_halves, two, two]),
+            (2, 1, [two, "large-integer-reciprocal", ""]),
+        ] {
+            for (step, path) in [-1, 0, 1].into_iter().zip(paths) {
+                let x = Q::from((1024 * n + step, 1024 * d));
+                for q in [x.clone(), -x] {
+                    let bounds = oracle(&q);
+                    let angle = raw(Approximation::AtanRational(q.to_string().parse().unwrap()));
+                    #[cfg(feature = "dispatch-trace")]
+                    if q > 0 {
+                        use crate::dispatch_trace::{reset, take_trace, with_recording};
+                        reset();
+                        with_recording(|| encloses(&angle, -128, &bounds));
+                        let trace = take_trace();
+                        let reductions = if q > 2 { 2 } else { 1 };
+                        assert_eq!(
+                            trace.path_count(
+                                "computable_approx",
+                                "atan",
+                                "exact-rational-reduction"
+                            ),
+                            reductions
+                        );
+                        if !path.is_empty() {
+                            assert_eq!(trace.path_count("computable_approx", "atan", path), 1);
+                        }
+                        assert_eq!(
+                            trace.operation_count("computable_approx", "atan"),
+                            reductions + u64::from(!path.is_empty())
+                        );
+                    }
+                    for p in [-128, -512, 0] {
+                        encloses(&angle, p, &bounds);
+                    }
+                }
+                #[cfg(not(feature = "dispatch-trace"))]
+                let _ = path;
+            }
+        }
+    }
 }

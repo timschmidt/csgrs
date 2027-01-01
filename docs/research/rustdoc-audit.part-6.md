@@ -27250,3 +27250,112 @@ digest `c2a682748049213dfc81cfd0eac9c8be3e52137cbe970bf1f031c898a3cc174f`).
 - Whole-file SHA-256 `crates/hyperpath/src/arc.rs` `c018eb196cea91bd9187120e55cbfb521c19f8442bfd40aa3c29ceb0bd5e143d`
 - Whole-file SHA-256 `crates/hyperreal/tests/numerical_cross_reference.rs` `a3c6a3333c76820d26165db8d0377767b2fe3b22b739e18ba6b78172552e604b`
 - Whole-file SHA-256 `crates/hyperreal/src/computable/node/bounds.rs` `b0d4e5c1ac841c33e6b73b111ca20cd2cd9a97adfd7a416f02b5b532fdb586fb`
+
+## Retained arctangent comparisons (1 January 2027)
+
+Hyperreal owns the exact sign of the retained difference and the
+convergence range of the rational series (P1–P6). At `fdbde4c15`
+neither Real nor Computable separated zero at −128 for atan of
+√2 − 1, √2 + 1, 2 − √3 or 2 + √3 minus the respective expected
+angle π/8, 3π/8, π/12 or 5π/12. At grid zero even the sign of a
+2⁻⁵¹² perturbation could be unresolved. Point equality and order
+consume the same scalar decision.
+
+For a zero-offset form aπ + b atan(x), with b nonzero, let q = −a/b.
+Within (−1/2, 1/2) the sign is sign(b) times the sign of x − tan(qπ).
+This follows from strict monotonicity on the principal branch. After
+the existing cancellation, aligned-sign and dominance checks, the
+new proof tries only signed principal angles with reduced denominators
+3, 4, 6, 8 or 12. The half-angle, subtraction and complementary-angle
+identities give the four extra tangents. The existing bounded quadratic
+projection must certify the residual. No period reduction, sampled
+comparison or replacement of the stored argument occurs. A failed
+projection leaves other sign routes available. The projection depth
+does not cap rational normalization, heap use or cancellation latency.
+
+The [kernel](../../crates/hyperreal/src/computable/approximation/inverse_trig.rs)
+also needed a range repair. At r = 2^(2³¹) + 1/2 the old exponent
+query returned None. A guard inserted just before the parent's last
+fallback caught that input there. Its proposed residual (2r−1)/(r+2)
+exceeds one for r > 3. The alternating power series would diverge.
+The guard prevented executing that recurrence. The revised reducer
+uses the borrowed power-of-two threshold for nonintegers and sends
+all r ≥ 2 to reciprocal reduction after sign normalization. On (1/2,2)
+the two-thirds, unit, three-halves and two anchors have absolute
+residuals at most 1/8, 1/7, 2/29 and 1/18 respectively. These follow
+by evaluating the increasing residual (r−a)/(1+ra) at interval ends.
+The signed stress fixture and its smaller ordinary control enclose
+the independent MPFR bracket between atan(2²⁵⁶) and π/2, reflected
+for negative inputs. The stress case is opt-in due to its numerator
+exceeding 256 MiB and ran explicitly with and without default features.
+
+Reviewed the complete inverse-trig approximation slice, anchor table,
+anchor and range fixtures, point equality, half- and quarter-π rotations
+and native replay files below. Read the affected linear-form readers,
+sign cascade, reciprocal and wrapper callers in context. No whole-file
+credit for algebra.rs or elementary_functions.rs. The repeated atan
+surd query records structural dispatch even for a successful rational
+projection. Coalescing those calls would change recorded counts. The
+large exact acosh branch cannot run on admitted inputs because all
+immediate rationals and integers at least two returned earlier.
+Neither observation justifies changing dispatch in this repair.
+
+The signed perturbation matrix checked 48 combinations before and
+after warming. A cold identity used one tangent proof and a repeated
+query used none. Eight signed Real identities fed a further atan2.
+A fresh reader reproduced 24 signs and JSON bytes. In nine parent
+comparisons the only changed fields were the four newly proved
+identities on each surface. Constructor traces, JSON, Real enclosures
+and Computable samples matched. Point tests required exact equality
+and lexicographic order around a 2⁻⁶⁰⁰ displacement under strict,
+approximate-512 and strict policies. See the
+[tradeoff record](feature-tradeoffs.md#retained-arctangent-comparisons-1-january-2027)
+for allocation, timing and development executable measurements.
+
+Focused all-feature and no-default owner runs passed 95 and 93
+unit tests. Both configurations passed the angle, rotation, numerical
+reference and point suites. Six all-feature interchange and composition
+suites passed, as did the 52 and 6 doctest groups. Clippy passed with
+warnings denied for Hyperreal tests and the Hyperlimit point target.
+The downstream run passed 60 Hyperlimit tests, 20 complex atanh,
+11 spatial inverse and one B-rep chart test. The first LLVM run missed
+two rational anchors and zero. The added test checks exact thresholds
+and both neighboring sides against directed MPFR and dispatch counts.
+Final focused LLVM line coverage was 64/64 for atan_rational, 12/12
+for principal_tangent and 89/122 for inverse_trig_linear_sign, including
+every added executable line. Other linear-sign branches remain outside
+this measurement. No complete branch or corpus claim follows.
+
+Private docs and rendered link checks passed for both crates in both
+configurations. Hyperreal paired builds checked 3,866 items including
+316 generated members, 547 fields and 809 private and 141 public pages.
+The expanded suite documented 1,306/1,306 tests. Verified separate
+annotations for 30 generated Eq methods lacking raw unit-page prose.
+Checked expanded test docs, fields and links for eight Hyperreal
+integrations and the point suite. Workspace formatting passed. The
+included elementary and algebra fragments retained 53 and one
+standalone differences with identical changed lines. The inventory
+accounted for 105,194 literal docs in 107,246 parsed declarations,
+2,048 inner docs, four README inclusions, 1,298 documented block-local
+declarations and 115 matching integration digests. Full CI was waived
+by the owner.
+
+Local evidence branch `rustdoc-anchor-20270101` at
+`e3cfe205723e2fca33e54d6783df7a001abce271` retains
+`docs/evidence/2027-01-01-anchor` (86 files, 264,448 bytes,
+digest `e027a923d19925be97e623bfdc4a8bad21bb9ee47b2abd31435e912c02e08eb9`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/atan_pi_anchors.rs` `902bb97526ce8c3f9dca677e97c5271fafe965df352e096da8c753892ba34d98`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/atan_pi_anchor_tests.rs` `681c1c436cf607e8b5584e0f598c147028580fcd7dec325015b7976af5ea709f`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/inverse_trig.rs` `6065916073579fb7f6aba36a3f710ac63cfc9f0d5f4fd18bbd49f66ce9b2d1da`
+- Whole-file SHA-256 `crates/hyperlimit/tests/point_equality.rs` `c929ed5e89e818120357c81d449e143eb5c9e2e441f333fcbd2244217c22857a`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/atan_range_tests.rs` `95bb7e06d6aa52eb726487e9b9905654e63495d87dd58823ab17caa5bdc4c41c`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/atanh_rational_range_tests.rs` `87b68df0868e1f60f900b4115205ac384f0610b4ebc6af0b61af0d0e382d75d3`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_atan_pi_anchors.rs` `3eeddf555605dfd2dfd1cfe86562159ee0b23d6e339572b8b1f25266cdd05a01`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_atanh_rational_ranges.rs` `df99f459b5eebf7c8d68c852512d162239f66bccde7921e9a958e3fa1990a087`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_integral_atan_ranges.rs` `2887a5734fd7eb91132c8b1349936f5dc539e34d6260d6ead2ee5cd9d065f39a`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_integral_atan_facts.rs` `d153aa75cde439ef3e9bb808add534728582ff07339b3679b163ab541729f9af`
+- Whole-file SHA-256 `crates/hyperreal/tests/serde_atan_ranges.rs` `54d07579c0fe408ab31242bcf2e1206b81c5c89cb655eaaf42980af971b2bff5`
+- Whole-file SHA-256 `crates/hyperreal/tests/atan_eighth_turns.rs` `b76482c65ec2d44833c06eb7a3562519b8ffc0935fafc02dc4ba69fd031bd957`
+- Whole-file SHA-256 `crates/hyperreal/tests/atan_quarter_turns.rs` `039870ce5a0863f8bdb81d779d4b40e2b6f09e25f71dad816e55cc0b93fa0722`
+- Whole-file SHA-256 `crates/hyperreal/tests/trig_certificate_composition.rs` `60c9b37f3d35b8fc2cb346de3b56ca79796b9971b1a4e2b2737add693e0a1079`
