@@ -753,9 +753,12 @@ The prepared benchmark checks the original CORE intervals directly.
 
 The [Rust adapter](src/lines.rs) takes exactly the XY pairs needed
 by each query. The [C contract](cpp/exactcore_oracle.h) checks the
-integer count and selector before reading. The separate retained
-relation constructor copies eight integers for each planar line or
-segment fixture and six for strict betweenness. Measurements still
+integer count and selector before reading. The [retained constructor](cpp/exactcore_bench.h)
+requires those same counts. Axis tests use four integers, point queries
+and strict betweenness use six, and pairs use eight. Padding fails setup.
+The [29 relation cases](src/relation_benchmark.rs) now prepare only the
+required sites and supports in both libraries. Use fresh memory results
+for fixture costs even where the measured predicate and ID are unchanged. Measurements still
 require small, serial inputs. A caught exception fails the query.
 The adapter cannot recover from a native process abort.
 
@@ -795,6 +798,12 @@ For example, the XY vectors (M,M−1) and (M−1,M−2) with M = 2⁶³ − 1
 give a negative unit normal along Z. Converting first to binary64
 would lose that plane. Both one-shot and retained queries check each
 requested support. They accept only the coordinate count for the query.
+
+The adapter asks for intersection **dimension**. Constructing the actual
+intersection of a plane with a line in it can terminate CORE. The
+[direct probe](CORE_BUG_REPORT.md#spatial-reversal-and-plane-intersections)
+also covers a contained singleton and loss of an endpoint on reversal.
+The relation fixtures do not call either native construction.
 
 Three old distance calls terminated the process on division by zero.
 The [regressions](tests/geometry_3d.rs) use (3,4,12) twice and the

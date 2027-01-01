@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained relation operands (1 January 2027)
+
+Keep the [selector-specific inputs](rustdoc-audit.part-6.md#retained-relation-operands-1-january-2027).
+With two repetitions per worker, all 29 Hyper and 19 affected CORE
+rows used fewer requested bytes at setup and lower absolute live peaks.
+In Hyper's line versus plane dimension test, removing the unrelated
+second plane reduced setup from 2,480 to 1,192 bytes. Operation requests
+rose from 208 to 736 bytes. The peak including setup fell from 2,584 to
+1,824 bytes and payload remaining after drop fell from 1,752 to 1,088.
+The development worker shrank by 2,928 bytes on disk while text grew
+by 1,808. Recheck the phase split when plane construction or caching
+changes. No latency or shipped binary claim follows from these runs.
+
 ### Checked point distances (1 January 2027)
 
 Keep the [six checked distance fixtures](rustdoc-audit.part-6.md#checked-point-distances-and-native-completion-1-january-2027).

@@ -25954,3 +25954,80 @@ digest `291b8657e4a2bbcecb9adb10ab2007a40cd01ae3ee44af909c214478181e5ead`).
 - Whole-file SHA-256 `crates/comparisons/src/operation_catalog.rs` `c1821335e29ece77f194583aa34048514d211bbcb567f58ca7ccbcdb02d47ea1`
 - Whole-file SHA-256 `crates/comparisons/src/planar_benchmark.rs` `21cc884c314f08e8c21912fe4fd8c321b09bbc7c507b3a4121326e55cdbd57c2`
 - Whole-file SHA-256 `crates/comparisons/tests/coverage_manifest.rs` `41a2620671447477224fcaebd8d8448b302ad925f6a889daf48298653d0be855`
+
+## Retained relation operands (1 January 2027)
+
+The comparison harness owns the input ranges, exact answer checks and
+measurement boundaries for the 29 named relation witnesses. Under P6,
+P9, P19 and P35–P37, setup must reject a malformed range and the measured
+call must produce the authored answer. Reviewed the files below, including
+the direct adapters, the curve benchmark and their generated Rustdoc.
+Traced the relevant selectors in the C++ implementations, memory worker,
+Criterion support and upstream geometry. Only those paths in the larger
+implementations were reviewed here.
+
+At `2b70fe9fcbbe2308ad6e74215d9cc6ae006032ac` the retained call rejected
+six coordinates for `geometry2.line_side`. It required a fourth point
+even though orientation uses three. Axis queries took two extra points.
+The direct and retained paths now use the same counts, with no padding
+accepted. The Rust fixtures store exactly the required sites. Only plane
+pairs build a second plane. A regression exercises all 29 selectors with
+the expected length, two iterations and five malformed counts each.
+The alternate incidence and dimension cases now run under both policies.
+
+The curve cases distinguish dimension from a full contact. For the
+endpoint (13,2), the parameters are 1 and 5/8 because the second
+displacement (16,−24) scaled by 5/8 gives (10,−15). Checked the direct
+and wrapped Hypercurve paths, the native support intersection and the
+one-shot binary64 projection. Supporting-circle distances and clamped
+gaps on the disjoint fixtures do not establish arc membership.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md#spatial-reversal-and-plane-intersections)
+adds S4, P5 and P6. Repeated the standalone probe three times per mode
+on the pinned revision. Reversing AB yielded BB, a plane containing BB
+reported dimension one and constructing a contained line intersection
+exited on division by zero. The adapter uses the dimension query.
+Reconciled the separate historical records and the 40 serial failures
+and four controls without adding the new probes to those totals.
+
+### Checks and costs
+
+All 380 matched worker rows preserved the workload, repetition count
+and checksum. The 29 Hyper and 19 native rows with changed allocator
+counters all had lower setup and absolute peak bytes. The line versus
+plane dimension operation was the only one with higher request traffic.
+See the [phase measurements](feature-tradeoffs.md#retained-relation-operands-1-january-2027).
+Verified the default 392 rows and the archived August sweep separately.
+No timing or geometric closure claim follows.
+
+Comparison tests passed serially with all features (244 passed, 18
+ignored) and defaults (198 passed, 13 ignored). Criterion test mode
+completed 417 default runs and 480 with curve, mesh and path. Checked
+all comparison targets and features with Clippy denying warnings,
+strict private docs, workspace formatting, nine Python probes, 21 Node
+tests and the release lockfile check. The full workflow matrix was
+waived for this session.
+
+Nightly checked 392 private and 225 public library pages, 63 fields
+and 62 private and 49 public derived methods. Matched 71 library, 14
+sweep, 11 inventory and one publication tests to their compiled lists.
+Checked 414, 79, 13 and two test pages respectively, plus 17 comparable
+and nine curve benchmark pages. Verified separate notes for the same
+three hidden Eq checks missing inline documentation. Matched 115
+integration digests and 1,303 block locals. Of 107,179 declarations,
+105,127 had literal docs, 2,048 used inner module docs and four
+included READMEs. Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-relations-20270101` at
+`55d8d5d9d06c7f81b651ac98772f71f22c6c7ef1` retains
+`docs/evidence/2027-01-01-relations` (85 files, 492,200 bytes,
+digest `a3d1cdfe35b1f8768fe2e5451d299722cc6315d9f1f89aa995951234a549dd79`).
+
+- Whole-file SHA-256 `crates/comparisons/benches/curves.rs` `8c25381a6d1394ef178f68b20c3f5a3dd99fc287e9f904d17973f74e9669803f`
+- Whole-file SHA-256 `crates/comparisons/cpp/exactcore_bench.h` `587e42d61daaf79eb05df68b8e932921f80c371cdcdefff9c8dc0458e6d8783d`
+- Whole-file SHA-256 `crates/comparisons/cpp/line2_inputs.h` `e59c5e81fbe9e128d3f75b921aed331aa2cc30c8b638ebcf5da9e3420baa043c`
+- Whole-file SHA-256 `crates/comparisons/cpp/spatial_inputs.h` `05990608313a3b0aac85210dc0156825af50438246ce28c6e35f56ac437b7b75`
+- Whole-file SHA-256 `crates/comparisons/src/curve_benchmark.rs` `6c1a389b46d4a910775da13ec15485de1164b0117b9ecc30c4ee5b3d40af56ec`
+- Whole-file SHA-256 `crates/comparisons/src/lines.rs` `f3c7fa42266b08940ed6fd78deee528e9eff4b9ceff94aedc059eca8f809d635`
+- Whole-file SHA-256 `crates/comparisons/src/relation_benchmark.rs` `b5b137f91cf5cffeba9e4d148339d4a279e4c6c766f0fa0a0efb87d039fcfacc`
+- Whole-file SHA-256 `crates/comparisons/src/spatial.rs` `618bf8495aa4c82f5627f51b03315ec5943a56e2eac4ede72fd7236a23e243c2`

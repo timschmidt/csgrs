@@ -19,7 +19,9 @@ when the arguments were swapped (T7). Three [coplanar Boolean
 queries](#coplanar-triangle-queries) terminated with SIGSEGV (T8).
 The serial counts below exclude these probes, the [circle distance
 comparison](#circle-distance-conventions) (C3), the [singleton segment
-probe](#singleton-segments-off-the-line) (S3) and the student example
+probe](#singleton-segments-off-the-line) (S3), [spatial reversal and
+plane intersections](#spatial-reversal-and-plane-intersections) (S4,
+P5 and P6) and the student example
 findings (X1–X2).
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
@@ -989,6 +991,80 @@ for u in m p e;do
     echo "$u $op $result"
   done
 done
+```
+
+## Spatial reversal and plane intersections
+
+On 1 January 2027 I ran the following cases directly against the pinned
+revision. Let A = (0,0,0), B = (3,4,0) and C = (0,0,1).
+
+**S4.** Reversing the segment AB changes it to BB, losing the endpoint
+A. A second reversal still gives BB. In `ext/geom3d/segment3d.cpp:72–76`,
+`reverse()` saves the original start in `p` but assigns the new start
+to the stop. Assign the saved value to the stop. The first two output
+lines test the endpoints after each reversal and check for collapse.
+
+**P5.** The intersection of the XY plane and the closed segment BB
+is the single point B. In `ext/geom3d/plane3d.cpp:156–166`,
+`intersects(const Segment3d&)` returns 1 for every contained segment.
+Check for equal endpoints in that branch and return 0 for the singleton.
+The other three entries in the third row are controls for AB, AC and
+a parallel segment at z = 1.
+
+| Query | Expected | Observed |
+| --- | --- | --- |
+| Start B, stop A, collapsed | `1 1 0` | `1 0 1` |
+| Start A, stop B after two reversals | `1 1` | `0 1` |
+| Plane intersection dimensions | `0 1 0 -1` | `1 1 0 -1` |
+
+**P6.** The entire line AB lies in the XY plane. The second invocation
+prints the correct dimension 1. Instead of returning the common line
+and printing a second 1, CORE reports `divide by zero` at
+`inc/CORE/ExprRep.h:2112` and exits with status 1. In
+`ext/geom3d/plane3d.cpp:181–192`, the point formula divides the zero
+plane evaluation at A by the zero normal component of B − A. Return a
+copy of the line for dimension 1 before applying the point formula.
+
+Save this as `segments.cpp` and use the [build settings](#reproduction).
+Run the contained-line query in a separate process.
+
+```bash
+g++ "${flags[@]}" segments.cpp "${sources[@]}" -lmpfr -lgmp -o segments
+./segments
+./segments contained
+```
+
+```cpp
+#include <iostream>
+#include <memory>
+#include <CORE/CORE.h>
+#include <CORE/geometry2d.h>
+#include <CORE/geometry3d.h>
+#undef double
+#undef long
+
+int main(int argc, char**) {
+  Point3d a(0,0,0), b(3,4,0);
+  Plane3d xy(a,Point3d(1,0,0),Point3d(0,1,0));
+  if (argc > 1) {
+    Line3d l(a,b);
+    std::cout << xy.intersects(l) << std::endl;
+    std::unique_ptr<GeomObj> hit(xy.intersection(l));
+    std::cout << (dynamic_cast<Line3d*>(hit.get()) != nullptr) << std::endl;
+    return 0;
+  }
+  Segment3d s(a,b);
+  s.reverse();
+  std::cout << (s.startPt()==b) << ' ' << (s.stopPt()==a) << ' '
+            << (s.startPt()==s.stopPt()) << '\n';
+  s.reverse();
+  std::cout << (s.startPt()==a) << ' ' << (s.stopPt()==b) << '\n';
+  Point3d c(0,0,1);
+  std::cout << xy.intersects(Segment3d(b,b)) << ' '
+            << xy.intersects(Segment3d(a,b)) << ' '
+            << xy.intersects(Segment3d(a,c)) << ' '
+            << xy.intersects(Segment3d(c,Point3d(1,0,1))) << '\n';
+}
 ```
 
 ## Student sphere planner

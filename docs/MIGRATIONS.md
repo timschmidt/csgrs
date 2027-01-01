@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Retained planar relations (2027-01-01)
+
+Pass the exact coordinate count to [`ec_benchmark_relation_new`](../crates/comparisons/cpp/exactcore_bench.h).
+For family 1, pass four integers to selectors 5 and 6 and six to selectors
+0 and 1. Family 2 selector 0 also takes six. Remove unused sites from
+these calls. A padded range now returns null. Line and segment pairs
+still take eight integers. The same selectors and answers are measured,
+but the [fixture costs](../crates/comparisons/INTEGRATION.md#planar-line-and-segment-observations)
+have changed.
+
 ## Point distance benchmarks (2027-01-01)
 
 Append `.checked` to the planar and spatial `line_point_distance` and

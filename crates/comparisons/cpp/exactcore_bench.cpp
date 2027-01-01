@@ -232,75 +232,61 @@ ec_benchmark_fixture *between2_fixture(const std::int64_t *coordinates,
   });
 }
 
-struct Lines2 {
-  ::Point2d a;
-  ::Point2d b;
-  ::Point2d c;
-  ::Point2d d;
-  ::Line2d first;
-  ::Line2d second;
-
-  explicit Lines2(const std::int64_t *coordinates)
-      : a(point2(coordinates[0], coordinates[1])),
-        b(point2(coordinates[2], coordinates[3])),
-        c(point2(coordinates[4], coordinates[5])),
-        d(point2(coordinates[6], coordinates[7])), first(a, b), second(c, d) {}
-};
+// Counts are checked at the ABI boundary. Internal arrays supply exactly
+// the same sites. Capture only the operands consumed by each selector.
+::Point2d point2(const std::int64_t *p) {
+  return point2(p[0], p[1]);
+}
 
 ec_benchmark_fixture *line2_relation_fixture(int operation,
-                                             const std::int64_t *coordinates,
+                                             const std::int64_t *p,
                                              int expected) {
   const auto used = comparison_lines::line_count(operation);
-  if (!used || !comparison_lines::directions(coordinates, used)) return 0;
-  const std::shared_ptr<Lines2> state(new Lines2(coordinates));
+  if (!used || !comparison_lines::directions(p, used)) return 0;
+  const ::Line2d first(point2(p), point2(p + 2));
+  if (operation == 5)
+    return fixture([first, expected]() {
+      observe_relation(first.isVertical(), expected);
+    });
+  if (operation == 6)
+    return fixture([first, expected]() {
+      observe_relation(first.isHorizontal(), expected);
+    });
+  const auto c = point2(p + 4);
+  if (operation == 0)
+    return fixture([first, c, expected]() {
+      observe_relation(first.orientation(c), expected);
+    });
+  if (operation == 1)
+    return fixture([first, c, expected]() {
+      observe_relation(first.contains(c), expected);
+    });
+  const ::Line2d second(c, point2(p + 6));
   switch (operation) {
-  case 0:
-    return fixture([state, expected]() {
-      const int result = state->first.orientation(state->c);
-      observe_relation(result, expected);
-    });
-  case 1:
-    return fixture([state, expected]() {
-      const bool result = state->first.contains(state->c);
-      observe_relation(result, expected);
-    });
   case 2:
-    return fixture([state, expected]() {
-      const bool result = state->first.isParallel(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.isParallel(second), expected);
     });
   case 3:
-    return fixture([state, expected]() {
-      const int result = state->first.intersects(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.intersects(second), expected);
     });
   case 4:
-    return fixture([state, expected]() {
-      const bool result = state->first.isCoincident(state->second);
-      observe_relation(result, expected);
-    });
-  case 5:
-    return fixture([state, expected]() {
-      const bool result = state->first.isVertical();
-      observe_relation(result, expected);
-    });
-  case 6:
-    return fixture([state, expected]() {
-      const bool result = state->first.isHorizontal();
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.isCoincident(second), expected);
     });
   default:
     return 0;
   }
 }
 
-ec_benchmark_fixture *
-line2_intersection_fixture(const std::int64_t *coordinates) {
-  const std::shared_ptr<Lines2> state(new Lines2(coordinates));
-  return fixture([state]() {
+ec_benchmark_fixture *line2_intersection_fixture(const std::int64_t *p) {
+  const ::Line2d first(point2(p), point2(p + 2));
+  const ::Line2d second(point2(p + 4), point2(p + 6));
+  return fixture([first, second]() {
     // The only two callers use the same endpoint contact, at parameters
     // 1 and 5/8 of the directed segments. Check before releasing the point.
-    std::unique_ptr<::GeomObj> object(state->first.intersection(state->second));
+    std::unique_ptr<::GeomObj> object(first.intersection(second));
     const ::Point2d *point = dynamic_cast<const ::Point2d *>(object.get());
     if (!point || point->X() != 13 || point->Y() != 2)
       throw std::runtime_error("expected the endpoint (13,2)");
@@ -308,47 +294,30 @@ line2_intersection_fixture(const std::int64_t *coordinates) {
   });
 }
 
-struct Segments2 {
-  ::Point2d a;
-  ::Point2d b;
-  ::Point2d c;
-  ::Point2d d;
-  ::Segment2d first;
-  ::Segment2d second;
-
-  explicit Segments2(const std::int64_t *coordinates)
-      : a(point2(coordinates[0], coordinates[1])),
-        b(point2(coordinates[2], coordinates[3])),
-        c(point2(coordinates[4], coordinates[5])),
-        d(point2(coordinates[6], coordinates[7])), first(a, b), second(c, d) {}
-};
-
-ec_benchmark_fixture *
-segment2_relation_fixture(int operation, const std::int64_t *coordinates,
-                          int expected) {
+ec_benchmark_fixture *segment2_relation_fixture(int operation,
+                                                const std::int64_t *p,
+                                                int expected) {
   if (!comparison_lines::segment_count(operation) ||
-      (operation == 3 && !comparison_lines::directions(coordinates, 8))) return 0;
-  const std::shared_ptr<Segments2> state(new Segments2(coordinates));
-  switch (operation) {
-  case 0:
-    return fixture([state, expected]() {
-      const bool result = state->first.contains(state->c);
-      observe_relation(result, expected);
+      (operation == 3 && !comparison_lines::directions(p, 8))) return 0;
+  ::Segment2d first(point2(p), point2(p + 2));
+  const auto c = point2(p + 4);
+  if (operation == 0)
+    return fixture([first, c, expected]() {
+      observe_relation(first.contains(c), expected);
     });
+  const ::Segment2d second(c, point2(p + 6));
+  switch (operation) {
   case 1:
-    return fixture([state, expected]() {
-      const int result = state->first.intersects(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.intersects(second), expected);
     });
   case 2:
-    return fixture([state, expected]() {
-      const bool result = state->first.isCoincident(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() {
+      observe_relation(first.isCoincident(second), expected);
     });
   case 3:
-    return fixture([state, expected]() {
-      const bool result = state->first.isParallel(state->second);
-      observe_relation(result, expected);
+    return fixture([first, second, expected]() mutable {
+      observe_relation(first.isParallel(second), expected);
     });
   default:
     return 0;
@@ -910,7 +879,7 @@ ec_benchmark_fixture *delaunay_fixture(const std::string &id) {
 
 ec_benchmark_fixture *curve_fixture(const std::string &id) {
   static const std::int64_t line_points[] = {0, 0, 13, 2};
-  static const std::int64_t line_query[] = {0, 0, 13, 2, 4, 4, 0, 0};
+  static const std::int64_t line_query[] = {0, 0, 13, 2, 4, 4};
   static const std::int64_t intersections[] = {0, 0, 13, 2, 3, 17, 19, -7};
   static const std::int64_t circle_line[] = {0, 0, -10, 7, 10, 7};
   static const std::int64_t circle_point[] = {0, 0, 13, 7};
@@ -972,7 +941,7 @@ ec_benchmark_fixture *mesh_fixture(const std::string &id) {
 
 ec_benchmark_fixture *path_fixture(const std::string &id) {
   static const std::int64_t line_points[] = {-2, 3, 6, -3};
-  static const std::int64_t axis[] = {0, 4, 12, 4, 0, 0, 1, 0};
+  static const std::int64_t axis[] = {0, 4, 12, 4};
   static const std::int64_t endpoints[] = {-2, 3, 6, -3, 6, -3, -2, 3};
   static const std::int64_t order[] = {0, 0, 2, 0, 8, 0};
   static const std::int64_t circle_point[] = {0, 0, 3, 4};
@@ -1049,9 +1018,11 @@ ec_benchmark_relation_new(int family, int operation,
     case 0:
       return count == 6 && operation == 0 ? between2_fixture(coordinates, expected) : 0;
     case 1:
-      return count == 8 ? line2_relation_fixture(operation, coordinates, expected) : 0;
+      if (!count || count != comparison_lines::line_count(operation)) return 0;
+      return line2_relation_fixture(operation, coordinates, expected);
     case 2:
-      return count == 8 ? segment2_relation_fixture(operation, coordinates, expected) : 0;
+      if (!count || count != comparison_lines::segment_count(operation)) return 0;
+      return segment2_relation_fixture(operation, coordinates, expected);
     case 3:
       if (!count || count != comparison_spatial::line_count(operation)) return 0;
       return line3_relation_fixture(operation, coordinates, expected);
