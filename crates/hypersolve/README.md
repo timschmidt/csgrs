@@ -706,6 +706,12 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   [Retained measurements](PERFORMANCE.md#retained-measurements)
 - Bézier, rational Bézier, B-spline span, and NURBS span substitution functions
   convert retained curve data into polynomial systems with explicit status.
+  Only `Constructed` publishes power coefficients. On a failed span,
+  any retained controls describe extraction progress. Check the status
+  before using them. A knot span uses a normalized parameter from zero
+  to one. The separate `bspline_span_basis_power_basis` function uses
+  the original knot coordinate. Rational output retains its weight
+  polynomial, including any excluded parameter where the weight vanishes.
 
 ### Certification
 

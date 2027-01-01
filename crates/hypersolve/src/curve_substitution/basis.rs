@@ -37,9 +37,8 @@ pub fn write_bernstein_power_basis(
     Ok(())
 }
 
-/// Fill an empty vector with room for all controls. Each difference
-/// pass frees its last slot for the next coefficient. The finished
-/// suffix therefore grows in descending power order.
+/// Fill an empty vector with room for all controls. Copy a high-degree
+/// net into the output before forming differences in those same slots.
 fn expand_bernstein(values: &[Real], output: &mut Vec<Real>) {
     let Some(degree) = values.len().checked_sub(1) else {
         return;
@@ -50,6 +49,14 @@ fn expand_bernstein(values: &[Real], output: &mut Vec<Real>) {
         return;
     }
     output.extend_from_slice(values);
+    expand_differences(output);
+}
+
+/// Replace a nonempty row of Bernstein controls with ascending powers.
+/// Each forward difference pass frees the last active slot for a
+/// coefficient. Reverse the completed row once to restore power order.
+pub(super) fn expand_differences(output: &mut [Real]) {
+    let degree = output.len() - 1;
     let mut binomial = Real::one();
     for power in 0..=degree {
         let coefficient = &binomial * &output[0];
@@ -80,11 +87,26 @@ fn expand_bernstein(values: &[Real], output: &mut Vec<Real>) {
 /// active span, an undecided knot order and a failed exact division have
 /// distinct statuses. A refused basis table, product, scaled term or
 /// sum returns [`BsplineKnotSpanSubstitutionStatus::StorageUnavailable`]
-/// without a partial basis. The recurrence uses cubic scalar work
+/// without a partial basis. Cancellation or an earlier work denial returns
+/// [`BsplineKnotSpanSubstitutionStatus::BudgetExhausted`] and leaves the
+/// receipt in the enclosing work scope. The recurrence uses cubic scalar work
 /// and quadratic live coefficient slots in the degree. The knot scan
 /// is linear. `min_precision` bounds individual sign refinement, not
 /// total work, scalar allocation or coefficient growth.
 pub fn bspline_span_basis_power_basis(
+    knots: &[Real],
+    degree: usize,
+    span: usize,
+    min_precision: i32,
+) -> Result<Vec<Vec<Real>>, BsplineKnotSpanSubstitutionStatus> {
+    span_work()?;
+    let basis = expand_span(knots, degree, span, min_precision);
+    span_work().and(basis)
+}
+
+/// Certify the requested knot cell and build one row of the Cox–de Boor
+/// triangle at a time. Poll at each knot gap and active basis function.
+fn expand_span(
     knots: &[Real],
     degree: usize,
     span: usize,
@@ -117,6 +139,7 @@ pub fn bspline_span_basis_power_basis(
         CertifiedRealSign::Unknown { .. } => Err(Status::UndecidedKnotOrder),
     };
     for pair in knots.windows(2) {
+        span_work()?;
         positive(&(&pair[1] - &pair[0]))?;
     }
     if !positive(&(&knots[span + 1] - &knots[span]))? {
@@ -127,6 +150,7 @@ pub fn bspline_span_basis_power_basis(
     for order in 1..=degree {
         let mut next = reserved_row(order + 1).map_err(refused)?;
         for local in 0..=order {
+            span_work()?;
             let i = span - order + local;
             let mut value = Vec::new();
             if local > 0 {

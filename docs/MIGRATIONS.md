@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Curve substitution outcomes (2027-01-01)
+
+Use `hypersolve::BezierPowerBasisSubstitutionStatus` for both Bézier
+reports. Remove imports of `RationalBezierPowerBasisSubstitutionStatus`.
+The shared status and `BsplineKnotSpanSubstitutionStatus` distinguish
+`BudgetExhausted` from `StorageUnavailable`. Inspect the enclosing
+work scope for the first denial and retry in a fresh scope. A storage
+refusal can occur while saving a net that exceeds the configured degree.
+The degree remains available even when the source copy is empty.
+
+Only `Constructed` supplies a curve. A failed knot span can retain its
+domain and a prefix or all of its controls. Restart from the original
+controls and knots. The standalone spline basis returns an error
+without a partial table. HyperBrep propagates a stopped basis as
+`GeometryError::WorkBudget` with the original receipt.
+
 ## Factor search receipts and linear quotients (2027-01-01)
 
 In `hypersolve::exact_factor`, handle `PolynomialProofError` from

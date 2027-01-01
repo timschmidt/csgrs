@@ -742,7 +742,7 @@ pub use curve_substitution::BezierPowerBasisSubstitutionConfig;
 /// Retains the original controls and any constructed planar coefficient lists.
 ///
 pub use curve_substitution::BezierPowerBasisSubstitutionReport;
-/// Separates an empty control net from a degree limit or successful conversion.
+/// Distinguishes successful affine or weighted conversion, invalid input and resource refusals.
 ///
 pub use curve_substitution::BezierPowerBasisSubstitutionStatus;
 /// Sets the span degree allowance and precision for knot comparisons.
@@ -751,7 +751,7 @@ pub use curve_substitution::BsplineKnotSpanSubstitutionConfig;
 /// Pairs a selected knot interval with its Bézier controls and power coefficients.
 ///
 pub use curve_substitution::BsplineKnotSpanSubstitutionReport;
-/// Identifies invalid knots, undecided order, collapsed spans and arithmetic failures.
+/// Distinguishes span success, knot and arithmetic failures, and resource refusals.
 ///
 pub use curve_substitution::BsplineKnotSpanSubstitutionStatus;
 /// Stores both weighted numerators and a common projective weight.
@@ -766,9 +766,6 @@ pub use curve_substitution::PolynomialCurvePoint2;
 /// Keeps the weighted controls alongside any homogeneous coefficient polynomials.
 ///
 pub use curve_substitution::RationalBezierPowerBasisSubstitutionReport;
-/// Distinguishes completed homogeneous substitution from missing controls or excessive degree.
-///
-pub use curve_substitution::RationalBezierPowerBasisSubstitutionStatus;
 /// Pairs affine control coordinates with the weight used for rational evaluation.
 ///
 pub use curve_substitution::RationalCurveControlPoint2;

@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Curve substitution and spline basis work scopes (1 January 2027)
+
+Keep [checked curve substitution](rustdoc-audit.part-6.md#curve-substitution-and-spline-basis-work-scopes-1-january-2027).
+A refused buffer or a cancellation must stop the operation before it
+can publish coefficients. Reuse the endpoint tuple across blossoms
+and expand high-degree coordinates in place.
+
+| Completed query | During builds, ns | After builds, ns | Requested bytes per call | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Quadratic Bézier | 1,198 → 1,256 | 1,330 → 1,386 | 576 → 576 | 576 → 576 |
+| Weighted quadratic Bézier | 2,611 → 2,693 | 2,849 → 2,988 | 1,296 → 1,296 | 1,296 → 1,008 |
+| Clamped quadratic B-spline | 6,936 → 6,751 | 7,699 → 7,417 | 2,016 → 1,536 | 864 → 672 |
+| Clamped quadratic NURBS | 17,570 → 17,350 | 19,279 → 19,313 | 5,184 → 4,512 | 1,872 → 1,872 |
+| Degree-33 polynomial Bézier | 53,312 → 50,994 | 58,682 → 57,015 | 22,272 → 19,008 | 6,736 → 6,736 |
+| Quartic basis in an unlimited work scope | 22,123 → 22,869 | 24,433 → 25,421 | 10,008 → 10,008 | 2,664 → 2,664 |
+
+Arrows compare `62d232142` to the revised release probe. Each timed
+call includes materialization and drop. All six reports matched.
+Medians use six samples per version during validation and ten afterwards,
+alternating order on one logical CPU. After builds, the polynomial
+spline span took 3.7% less time and the degree-33 net took 2.8% less.
+The small polynomial and weighted nets took 4.2% and 4.9% more time.
+The NURBS span took 0.2% more and the quartic basis took 4.0% more.
+
+Separate 32-call epochs had zero net live byte change. The two spans
+fell from 10 to 7 allocations and 24 to 19 respectively. Copying
+the source before expansion initially raised peak live bytes for
+degree 33 from 6,736 to 10,000. Reusing both coordinate rows restored
+the original peak and cut allocations from 125 to 123. The test
+rejects a third coefficient row at that degree.
+
+The development executable grew from 6,984,072 to 6,998,632 bytes
+and the solver rlib from 21,584,952 to 21,646,666 bytes. These
+measurements exclude shipped binaries, stack and process memory.
+Recheck work polling costs on nonuniform knots and symbolic
+coordinates at phase close.
+
 ### Polynomial factor search receipts (1 January 2027)
 
 Keep the [work checks](rustdoc-audit.part-6.md#polynomial-factor-search-receipts-1-january-2027)

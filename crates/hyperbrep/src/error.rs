@@ -311,7 +311,8 @@ impl GeometryError {
                 ..
             })
             | GeometryError::SplineBasisSubstitution(
-                hypersolve::BsplineKnotSpanSubstitutionStatus::StorageUnavailable,
+                hypersolve::BsplineKnotSpanSubstitutionStatus::StorageUnavailable
+                | hypersolve::BsplineKnotSpanSubstitutionStatus::BudgetExhausted,
             )
             | GeometryError::PolynomialResultant(
                 hypersolve::CurveIntersectionResultantStatus::BudgetExhausted

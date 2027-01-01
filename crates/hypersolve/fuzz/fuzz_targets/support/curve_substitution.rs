@@ -8,10 +8,10 @@ use hypersolve::{
     BsplineKnotSpanSubstitutionConfig, BsplineKnotSpanSubstitutionStatus,
     CurveIntersectionResultantConfig, CurveIntersectionResultantStatus, CurveResultantParameter,
     HomogeneousCurveControlPoint2, PolynomialCurvePoint2, PolynomialParametricCurve2,
-    RationalBezierPowerBasisSubstitutionStatus, RationalCurveControlPoint2,
-    RationalParametricCurve2, resultant_rational_parametric_curve_intersection,
-    substitute_bezier_power_basis, substitute_bspline_knot_span_power_basis,
-    substitute_nurbs_knot_span_power_basis, substitute_rational_bezier_power_basis,
+    RationalCurveControlPoint2, RationalParametricCurve2,
+    resultant_rational_parametric_curve_intersection, substitute_bezier_power_basis,
+    substitute_bspline_knot_span_power_basis, substitute_nurbs_knot_span_power_basis,
+    substitute_rational_bezier_power_basis,
 };
 
 /// Embed a signed input integer exactly in a solver coefficient or expected value.
@@ -57,7 +57,7 @@ pub(super) fn check(data: [i16; 4]) {
     );
     assert_eq!(
         rational_substitution.status,
-        RationalBezierPowerBasisSubstitutionStatus::Constructed
+        BezierPowerBasisSubstitutionStatus::Constructed
     );
     let rational_curve = rational_substitution.homogeneous_power_basis.unwrap();
     assert_eq!(

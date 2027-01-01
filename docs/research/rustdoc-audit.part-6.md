@@ -30199,3 +30199,101 @@ digest `bcafba5e2c27ad0ccfe572ac3d43a41df62174f39b2f9ddf37a06b604a5f440c`).
 - Whole-file SHA-256 `crates/hypersolve/tests/exact_factoring.rs` `7a11b2e5b60b8ab897d056a002b2f93071afd951922d3926eafc0bf185b4a14c`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/fiber_sign/tests.rs` `4d0082775e7ec10566fae47f581c7aae509abe071385003afd564741d9c294d1`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_moment.rs` `a348a9cbbec481d464f5d0bb29def1dd9ea8083768754e472f946cbbc28e01d5`
+
+## Curve substitution and spline basis work scopes (1 January 2027)
+
+Reviewed [curve substitution](../../crates/hypersolve/src/curve_substitution.rs),
+[scalar and spline bases](../../crates/hypersolve/src/curve_substitution/basis.rs),
+[allocation interruptions](../../crates/hypersolve/tests/tensor_sign_storage/curve_substitution.rs),
+[dispatch counts](../../crates/hypersolve/tests/curve_substitution_dispatch.rs)
+and the [fuzz workload](../../crates/hypersolve/fuzz/fuzz_targets/support/curve_substitution.rs).
+Checked the changed sections of the solver exports and HyperBrep's
+[surface maps](../../crates/hyperbrep/src/geometry/surface_point/rational.rs)
+and error classification against their reviewed parent digests.
+The shared storage harness remains open for full review.
+
+For P6, P9, P11, P20 and P35–P37, followed Cartesian controls and
+weighted numerators through Bernstein expansion, blossom evaluation,
+coefficient handoff and resultant tests. At degree n through 32
+the signed scale for basis i and power k has magnitude
+C(n,i) C(n−i,k−i), bounded by 3ⁿ. Above 32 the kth coefficient
+is C(n,k) times the kth forward difference at zero. Each pass frees
+one slot for the result. Reversing the final row restores ascending
+powers, including high zeros. The degree-48 test independently builds
+(1−2t)⁴⁸, projects the polynomial against y=0 and checks that a
+homogeneous ordinate with numerator one eliminates to a constant.
+
+For a positive knot cell [a,b] the jth control uses p−j copies of a
+and j copies of b in the degree-p blossom. Replace one endpoint
+per control in a reusable tuple. The extracted polynomial uses
+s=(t−a)/(b−a). The standalone Cox–de Boor basis used by HyperBrep
+uses t. A homogeneous conversion keeps all weight zeros, including
+the double zero at s=1/2 for weights 1,−1,1. An affine evaluation
+still requires a nonzero weight. Checked the sign order and retained
+the preliminary polynomial validation pass for NURBS.
+
+On `62d232142` five individual host refusals aborted the process.
+The two Bézier conversions needed 144-byte coordinate rows. The
+polynomial and homogeneous spans needed 288- and 432-byte control
+lists. Copying an over-limit net needed 288 bytes. The four reports
+still claimed construction after cancellation during those conversions.
+A fifth interruption at the last quartic basis table also returned
+success. Checked rows now report storage refusal separately from
+stopped work. A failed blossom can retain the completed prefix.
+A failed final expansion can retain every control. Neither returns
+coefficients. The [migration](../MIGRATIONS.md#curve-substitution-outcomes-2027-01-01)
+covers the shared Bézier status and the original denial receipt.
+
+Retried each operation with the original controls and checked both
+Cartesian coordinates, both numerators, weight, domains and basis
+polynomials. A concurrent test on the same quartic changed the
+allocation count mid-sweep. Moved the full cancellation sweep into
+the row refusal test and kept a separate interruption of the final
+table. Thirty ten-thread runs passed. HyperBrep's extrusion first
+lost the prior promotion receipt in a planar comparison. Selection
+now polls before that comparison. The patch and extrusion propagate
+the identical receipt and retry with their exact mixed and constant
+coefficients. The existing dispatch checks cover both caller policies.
+
+A conversion polls shared work without charging promotions or
+refinements. Scalar heap use and time within one difference row
+or scalar operation remain unbounded. The standalone scalar writer
+checks output storage. Its allocating convenience and the unit-weight
+polynomial lift still allocate infallibly. No total memory bound follows
+from the degree limit or the sign refinement setting.
+
+Ten complete reports with traces and twelve dispatch benchmark
+summaries matched the parent. The [six release comparisons](feature-tradeoffs.md#curve-substitution-and-spline-basis-work-scopes-1-january-2027)
+include an active work scope and the degree-33 buffer correction.
+With all features and without defaults respectively, passed 787/773
+solver units, 467/412 storage tests, 32/31 other integration cases,
+44 doctests and ten certification cases each plus 8/7 HyperBrep tests.
+WASI passed 109 units, ten storage and twelve integration cases.
+The fuzz target completed 512 coverage-guided AddressSanitizer runs
+with three seeds. Formatting, affected Clippy, private Rustdoc,
+lockfiles and 115 integration digests passed. The owner waived the
+full workflow sweep.
+
+Checked 2,378 solver fields, links on 1,113 public and 2,536 private
+pages and 1,357/1,692 derived methods. Verified separate annotations
+for 100 hidden generated equality methods on expanded unit pages.
+Checked documentation on 787 solver units, 467 storage cases, one
+dispatch and four surface map tests and 834 HyperBrep units. All
+1,296 block-local declarations and 105,637 of 107,723 parsed items
+had literal documentation. Resolved the remainder to 2,082 inner
+module docs and four README inclusions. Manual credit applies only
+to the following versions.
+
+Local evidence branch `rustdoc-curve-subst-20270101` at
+`cc9aa751a6848b4a9e45c91f58c49e9ffbabfcbf` retains
+`docs/evidence/2027-01-01-curve-subst` (95 files, 405,767 bytes,
+digest `916699dd7760f7070ba5d34bcb9cd946e55ff1cf001ebf5d5b66401b87986244`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/curve_substitution.rs` `105ba175ea5bcb60cb6871b2ffa41210796b164be53d8a528d808a7f0f7ab380`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/curve_substitution.rs` `b0d36781c1e59c60879e75df471ce363772f89373042b40435662eb49b336f74`
+- Whole-file SHA-256 `crates/hypersolve/tests/curve_substitution_dispatch.rs` `6c9f455031a2f623cb9e2fd35db79141332075eb2e8377f501692e10bb5592ad`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/curve_substitution.rs` `e02fe86eac119d663779a2b86475ce62f461fe18e9b06cb71be08597313beba4`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_substitution/basis.rs` `2a3cd354836051541a5cf171ffc5994123e2053776fb8aecb606b5b7696027b9`
+- Whole-file SHA-256 `crates/hypersolve/src/lib.rs` `2fc6e2a7eed4d67fb101bb3959e5672e06d8bd589404610789cbb3bc981822c6`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/surface_point/rational.rs` `04adede52d0c29e95385503b49e89ea1b3d4cbd258944f25976cccc6035d1d6c`
+- Whole-file SHA-256 `crates/hyperbrep/src/error.rs` `9b17306de7db88ee3aebe802230584f4b6bd3a9071f1cd127efdc703de066025`

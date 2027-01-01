@@ -7283,7 +7283,14 @@ fn spline_basis_storage() {
             Err(Status::StorageUnavailable)
         );
     }
+    // Sweep all allocation ordinals here, after the independent row
+    // refusals. Concurrent sweeps on the same quartic can change the
+    // number of transient scalar allocations during measurement.
+    let retry = cancel_each(run, |result| {
+        assert_eq!(result, Err(Status::BudgetExhausted))
+    });
     let rows = run().unwrap();
+    assert_eq!(retry.unwrap(), rows);
     assert_eq!(rows.len(), 5);
     assert_eq!(rows[0], ints(&[81, -108, 54, -12, 1]));
     assert_eq!(rows[4], ints(&[16, -32, 24, -8, 1]));
@@ -11276,3 +11283,7 @@ mod tensor_resultant;
 /// Interruption and exact retry of the public polynomial factor searches.
 #[path = "tensor_sign_storage/exact_factor.rs"]
 mod exact_factor;
+
+/// Checked substitution of polynomial and homogeneous controls.
+#[path = "tensor_sign_storage/curve_substitution.rs"]
+mod curves;

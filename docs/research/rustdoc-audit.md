@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,976 Rust files match explicit versions and 1,793
+At this checkpoint 1,979 Rust files match explicit versions and 1,792
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66981,7 +66981,10 @@ covers witness search and its field consumers. The [tensor scale review](rustdoc
 covers integer interpolation, tagged projection, modular factor
 cancellation and nested diagnostics. The [factor review](rustdoc-audit.part-6.md#polynomial-factor-search-receipts-1-january-2027)
 covers direct searches, checked linear quotients and HyperBrep root
-proposals. Continue with curve substitution and curve resultants.
+proposals. The [curve substitution review](rustdoc-audit.part-6.md#curve-substitution-and-spline-basis-work-scopes-1-january-2027)
+covers the four conversion reports, scalar basis expansion, the original
+knot basis and surface consumers. Continue with curve resultants and
+their tests.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness

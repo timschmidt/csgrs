@@ -224,7 +224,8 @@ fn homogeneous_component(point: &HomogeneousPoint3, component: usize) -> Real {
 
 /// Select the positive-length knot span containing u (axis zero) or v (axis one).
 /// Internal knots belong to the span on their right. The final clamped endpoint
-/// belongs to the last span. A failed comparison propagates to the caller.
+/// belongs to the last span. Check for a prior denial before sending
+/// a coordinate to a planar comparison that retains only its reason.
 fn selected_span(
     uv: &hypercurve::CurvePoint2,
     axis: usize,
@@ -232,6 +233,9 @@ fn selected_span(
     degree: usize,
     count: usize,
 ) -> GeometryResult<usize> {
+    if let Some(receipt) = hypersolve::work_budget::exhaustion() {
+        return Err(GeometryError::WorkBudget(receipt));
+    }
     let coordinate = uv.affine_form(
         Real::from(u8::from(axis == 0)),
         Real::from(u8::from(axis == 1)),
@@ -257,10 +261,17 @@ fn selected_span(
 }
 
 /// Expand the selected span in original knot coordinates using a sign-refinement
-/// floor of −512. Preserve the solver's span-substitution status on failure.
+/// floor of −512. Recover the shared work receipt for a stopped basis
+/// expansion and retain the solver status for a knot or storage failure.
 fn span_basis(knots: &[Real], degree: usize, span: usize) -> GeometryResult<Vec<Vec<Real>>> {
-    bspline_span_basis_power_basis(knots, degree, span, -512)
-        .map_err(GeometryError::SplineBasisSubstitution)
+    bspline_span_basis_power_basis(knots, degree, span, -512).map_err(|status| {
+        if status == hypersolve::BsplineKnotSpanSubstitutionStatus::BudgetExhausted
+            && let Some(receipt) = hypersolve::work_budget::exhaustion()
+        {
+            return GeometryError::WorkBudget(receipt);
+        }
+        GeometryError::SplineBasisSubstitution(status)
+    })
 }
 
 /// Lift the homogeneous profile in u by v·W(u) times the sweep
@@ -480,6 +491,40 @@ fn profile_patch() -> (Surface, Surface) {
     )
     .unwrap();
     (wall, patch)
+}
+
+/// Preserve a prior promotion denial through the native span and both
+/// surface paths. Retry the same patch and profile outside the denied scope.
+#[cfg(test)]
+#[test]
+fn native_spline_budget() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let (wall, patch) = profile_patch();
+    let SurfaceGeometry::Extrusion(wall) = &wall.data.geometry else {
+        panic!()
+    };
+    let SurfaceGeometry::Nurbs(patch) = &patch.data.geometry else {
+        panic!()
+    };
+    let uv = CurvePoint2::from_values(2, 0).into();
+    let tensor = || nurbs_span_coefficients(patch, 4, 1);
+    let sweep = || extrusion_coefficients(wall, &uv);
+    let blocked = GeometryError::SplineBasisSubstitution(
+        hypersolve::BsplineKnotSpanSubstitutionStatus::BudgetExhausted,
+    );
+    assert!(blocked.is_resource_failure());
+    assert!(!blocked.allows_alternative_proof());
+    let denied = with_budget(WorkBudget::ZERO, || {
+        let receipt = consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+        assert_eq!(tensor().unwrap_err(), GeometryError::WorkBudget(receipt));
+        assert_eq!(sweep().unwrap_err(), GeometryError::WorkBudget(receipt));
+    });
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::AlgebraicPromotion
+    );
+    assert_eq!(tensor().unwrap()[2].coefficients[1][1], Real::from(4));
+    assert_eq!(sweep().unwrap()[0].coefficients[0][0], Real::from(-8));
 }
 
 /// Withhold the last basis table, first and last control products,

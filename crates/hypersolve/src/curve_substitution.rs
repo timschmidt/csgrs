@@ -9,11 +9,19 @@
 //! [`bspline_span_basis_power_basis`] expands in the original knot coordinate.
 //!
 //! Degree limits control admission. Knot precision limits individual sign
-//! decisions. Neither limit bounds total coefficient growth or allocation.
+//! decisions. The four substitution reports check their control, scratch and
+//! coefficient buffers and poll the enclosing work scope. A stopped scope
+//! retains the first denial in [`crate::work_budget::exhaustion`]. These
+//! conversions charge no refinement or promotion units. Scalar arithmetic
+//! can still allocate. No limit here bounds total work or coefficient growth.
 
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
-use crate::curve_resultant::PolynomialParametricCurve2;
+use crate::bivariate_arithmetic::zero_power_row;
+use crate::curve_resultant::{PolynomialParametricCurve2, PolynomialProofError};
+use crate::integer_interpolation::{collect_row, reserved_row};
+use crate::root_isolation::copy_row;
+use crate::work_budget::check_work;
 
 /// Largest degree on the native path with fixed-width binomial products.
 const NATIVE_BERNSTEIN_MAX_DEGREE: usize = 32;
@@ -104,8 +112,8 @@ impl RationalParametricCurve2 {
         }
     }
 
-    /// Lift a polynomial parametric curve into homogeneous form with unit
-    /// weight.
+    /// Copy both coefficient rows and supply unit weight. This convenience
+    /// allocates all three rows infallibly and does not validate the input.
     pub fn from_polynomial(curve: &PolynomialParametricCurve2) -> Self {
         Self {
             x_numerator: curve.x_coefficients.clone(),
@@ -148,7 +156,7 @@ impl Default for BezierPowerBasisSubstitutionConfig {
     }
 }
 
-/// Final status for Bernstein-to-power-basis substitution.
+/// Outcome of expanding an affine or weighted Bézier net into ascending powers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BezierPowerBasisSubstitutionStatus {
     /// The control net was expanded exactly.
@@ -157,6 +165,10 @@ pub enum BezierPowerBasisSubstitutionStatus {
     EmptyControlNet,
     /// The requested degree exceeds the configured bounded package.
     DegreeExceeded,
+    /// A source copy, coordinate row or coefficient buffer was refused.
+    StorageUnavailable,
+    /// Cancellation or a previous work denial stopped the conversion.
+    BudgetExhausted,
 }
 
 /// Report for exact Bernstein-to-power-basis substitution.
@@ -166,31 +178,22 @@ pub struct BezierPowerBasisSubstitutionReport {
     pub status: BezierPowerBasisSubstitutionStatus,
     /// Bernstein degree when known.
     pub degree: Option<usize>,
-    /// Source control points retained for replay.
+    /// Source controls retained for replay, including on degree refusal.
+    /// Empty if the copy could not be made or work stopped before it.
     pub control_points: Vec<PolynomialCurvePoint2>,
     /// Exact power-basis curve when construction succeeds.
     pub power_basis: Option<PolynomialParametricCurve2>,
-}
-
-/// Final status for rational Bezier homogeneous substitution.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RationalBezierPowerBasisSubstitutionStatus {
-    /// The weighted control net was expanded exactly.
-    Constructed,
-    /// The weighted control net was empty.
-    EmptyControlNet,
-    /// The requested degree exceeds the configured bounded package.
-    DegreeExceeded,
 }
 
 /// Report for exact rational Bezier homogeneous power-basis substitution.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RationalBezierPowerBasisSubstitutionReport {
     /// Final substitution status.
-    pub status: RationalBezierPowerBasisSubstitutionStatus,
+    pub status: BezierPowerBasisSubstitutionStatus,
     /// Bernstein degree when known.
     pub degree: Option<usize>,
-    /// Source weighted control points retained for replay.
+    /// Source controls with their original weights, including on degree refusal.
+    /// Empty if the copy could not be made or work stopped before it.
     pub control_points: Vec<RationalCurveControlPoint2>,
     /// Exact homogeneous power-basis curve when construction succeeds.
     pub homogeneous_power_basis: Option<RationalParametricCurve2>,
@@ -203,7 +206,8 @@ pub enum BsplineKnotSpanSubstitutionStatus {
     Constructed,
     /// The control net or knot vector was empty.
     EmptyInput,
-    /// The degree is zero, incompatible with the control count or beyond the configured limit.
+    /// The degree is zero or beyond the configured limit. The standalone
+    /// basis expansion also rejects a degree at least the control count.
     InvalidDegree,
     /// The required knot count `control_count + degree + 1` overflows or differs from the supplied length.
     InvalidKnotVectorLength,
@@ -211,7 +215,8 @@ pub enum BsplineKnotSpanSubstitutionStatus {
     UndecidedKnotOrder,
     /// Knot vector order is certified decreasing somewhere.
     DecreasingKnotVector,
-    /// The requested span is outside the valid B-spline span range.
+    /// The index is outside `degree..control_count`. No such span exists
+    /// when the net has at most `degree` controls.
     SpanOutOfRange,
     /// The requested knot span has certified zero length.
     ZeroLengthSpan,
@@ -219,9 +224,10 @@ pub enum BsplineKnotSpanSubstitutionStatus {
     DivisionByZero,
     /// A blossom denominator sign remained undecided or exact knot division failed.
     DivisionFailed,
-    /// A table or coefficient row could not be reserved while expanding
-    /// the active basis in the original knot coordinate.
+    /// A basis, control, blossom or coefficient buffer could not be reserved.
     StorageUnavailable,
+    /// A span extraction observed cancellation or a prior work denial.
+    BudgetExhausted,
 }
 
 /// Exact report for converting one B-spline knot span to Bezier/power basis.
@@ -236,7 +242,8 @@ pub struct BsplineKnotSpanSubstitutionReport {
     /// Certified nonzero knot span domain when available.
     pub span_domain: Option<(Real, Real)>,
     /// Completed Bézier controls in normalized parameter order. A blossom failure
-    /// retains the prefix computed before that failure.
+    /// retains the prefix computed before that failure. A later power
+    /// expansion failure retains all controls without coefficients.
     pub bezier_control_points: Vec<PolynomialCurvePoint2>,
     /// Exact normalized-span power-basis curve when construction succeeds.
     pub power_basis: Option<PolynomialParametricCurve2>,
@@ -254,7 +261,8 @@ pub struct NurbsKnotSpanSubstitutionReport {
     /// Certified nonzero knot span domain when available.
     pub span_domain: Option<(Real, Real)>,
     /// Completed homogeneous controls in normalized parameter order. Polynomial
-    /// validation failures leave this empty. A later blossom failure retains its prefix.
+    /// validation failures leave this empty. A later blossom failure retains its
+    /// prefix and a failed power expansion retains all homogeneous controls.
     pub homogeneous_bezier_control_points: Vec<HomogeneousCurveControlPoint2>,
     /// Exact normalized-span homogeneous power-basis curve when construction succeeds.
     pub homogeneous_power_basis: Option<RationalParametricCurve2>,
@@ -265,35 +273,75 @@ pub struct NurbsKnotSpanSubstitutionReport {
 /// For degree `n`, the coefficient of `t^k` is
 /// `sum_{i=0..k} P_i * binom(n, i) * binom(n-i, k-i) * (-1)^(k-i)`.
 /// A singleton therefore gives a constant curve. An empty net has no degree.
-/// Above the configured maximum the report retains the net and its degree
+/// Above the configured maximum the report tries to retain the net and its degree
 /// without expanding it. Both expansion paths preserve trailing zero coefficients.
 pub fn substitute_bezier_power_basis(
     control_points: &[PolynomialCurvePoint2],
     config: BezierPowerBasisSubstitutionConfig,
 ) -> BezierPowerBasisSubstitutionReport {
-    if control_points.is_empty() {
-        return BezierPowerBasisSubstitutionReport {
-            status: BezierPowerBasisSubstitutionStatus::EmptyControlNet,
-            degree: None,
-            control_points: Vec::new(),
-            power_basis: None,
-        };
+    let (status, source, power_basis) = convert_net(control_points, config, polynomial_power_basis);
+    BezierPowerBasisSubstitutionReport {
+        status,
+        degree: control_points.len().checked_sub(1),
+        control_points: source,
+        power_basis,
     }
+}
 
+/// Copy the source once for replay. Only an admitted nonempty net can
+/// reach the expansion. Recheck the scope before publishing any result,
+/// including a refusal while copying an over-degree net.
+fn convert_net<T: Clone, C>(
+    controls: &[T],
+    config: BezierPowerBasisSubstitutionConfig,
+    expand: impl FnOnce(&[T]) -> Result<C, PolynomialProofError>,
+) -> (BezierPowerBasisSubstitutionStatus, Vec<T>, Option<C>) {
+    use BezierPowerBasisSubstitutionStatus as Status;
+    let mut source = Vec::new();
+    let result = (|| {
+        check_work()?;
+        let Some(degree) = controls.len().checked_sub(1) else {
+            return Ok((Status::EmptyControlNet, None));
+        };
+        source = copy_row(controls)?;
+        check_work()?;
+        if degree > config.max_degree {
+            return Ok((Status::DegreeExceeded, None));
+        }
+        Ok((Status::Constructed, Some(expand(controls)?)))
+    })();
+    match check_work().map_err(PolynomialProofError::from).and(result) {
+        Ok((status, curve)) => (status, source, curve),
+        Err(PolynomialProofError::StorageUnavailable) => (Status::StorageUnavailable, source, None),
+        Err(PolynomialProofError::BudgetExceeded(_)) => (Status::BudgetExhausted, source, None),
+    }
+}
+
+/// Expand one owned coordinate. The native sum needs a separate output.
+/// Forward differences reuse the coordinate row, keeping the replay copy
+/// and two coordinate rows within the original high-degree workspace.
+fn coordinate(mut values: Vec<Real>) -> Result<Vec<Real>, PolynomialProofError> {
+    check_work()?;
+    if values.len() > NATIVE_BERNSTEIN_MAX_DEGREE + 1 {
+        basis::expand_differences(&mut values);
+        return Ok(values);
+    }
+    let mut output = Vec::new();
+    write_bernstein_power_basis(&values, &mut output)?;
+    Ok(output)
+}
+
+/// Expand a nonempty admitted net. Span extraction already owns the
+/// controls, so it can use this path without a second replay copy.
+fn polynomial_power_basis(
+    control_points: &[PolynomialCurvePoint2],
+) -> Result<PolynomialParametricCurve2, PolynomialProofError> {
     let degree = control_points.len() - 1;
-    if degree > config.max_degree {
-        return BezierPowerBasisSubstitutionReport {
-            status: BezierPowerBasisSubstitutionStatus::DegreeExceeded,
-            degree: Some(degree),
-            control_points: control_points.to_vec(),
-            power_basis: None,
-        };
-    }
-
     let (x_coefficients, y_coefficients) = if degree <= NATIVE_BERNSTEIN_MAX_DEGREE {
-        let mut x_coefficients = vec![Real::zero(); degree + 1];
-        let mut y_coefficients = vec![Real::zero(); degree + 1];
+        let mut x_coefficients = zero_power_row(degree + 1)?;
+        let mut y_coefficients = zero_power_row(degree + 1)?;
         for power in 0..=degree {
+            check_work()?;
             for (basis_index, point) in control_points.iter().enumerate().take(power + 1) {
                 let mut scale = Real::from(
                     (binomial(degree, basis_index)
@@ -309,25 +357,14 @@ pub fn substitute_bezier_power_basis(
         }
         (x_coefficients, y_coefficients)
     } else {
-        let (x, y): (Vec<_>, Vec<_>) = control_points
-            .iter()
-            .map(|p| (p.x.clone(), p.y.clone()))
-            .unzip();
-        (
-            bernstein_scalar_power_basis(&x),
-            bernstein_scalar_power_basis(&y),
-        )
+        let x = collect_row(control_points.iter().map(|p| p.x.clone()))?;
+        let y = collect_row(control_points.iter().map(|p| p.y.clone()))?;
+        (coordinate(x)?, coordinate(y)?)
     };
-
-    BezierPowerBasisSubstitutionReport {
-        status: BezierPowerBasisSubstitutionStatus::Constructed,
-        degree: Some(degree),
-        control_points: control_points.to_vec(),
-        power_basis: Some(PolynomialParametricCurve2::new(
-            x_coefficients,
-            y_coefficients,
-        )),
-    }
+    Ok(PolynomialParametricCurve2::new(
+        x_coefficients,
+        y_coefficients,
+    ))
 }
 
 /// Convert a rational Bezier control net to homogeneous exact power basis.
@@ -354,50 +391,23 @@ pub fn substitute_rational_bezier_power_basis(
     control_points: &[RationalCurveControlPoint2],
     config: BezierPowerBasisSubstitutionConfig,
 ) -> RationalBezierPowerBasisSubstitutionReport {
-    if control_points.is_empty() {
-        return RationalBezierPowerBasisSubstitutionReport {
-            status: RationalBezierPowerBasisSubstitutionStatus::EmptyControlNet,
-            degree: None,
-            control_points: Vec::new(),
-            homogeneous_power_basis: None,
-        };
-    }
-
-    let degree = control_points.len() - 1;
-    if degree > config.max_degree {
-        return RationalBezierPowerBasisSubstitutionReport {
-            status: RationalBezierPowerBasisSubstitutionStatus::DegreeExceeded,
-            degree: Some(degree),
-            control_points: control_points.to_vec(),
-            homogeneous_power_basis: None,
-        };
-    }
-
-    let weighted_x = control_points
-        .iter()
-        .map(|point| point.x.clone() * point.weight.clone())
-        .collect::<Vec<_>>();
-    let weighted_y = control_points
-        .iter()
-        .map(|point| point.y.clone() * point.weight.clone())
-        .collect::<Vec<_>>();
-    let weights = control_points
-        .iter()
-        .map(|point| point.weight.clone())
-        .collect::<Vec<_>>();
-    let x_numerator = bernstein_scalar_power_basis(&weighted_x);
-    let y_numerator = bernstein_scalar_power_basis(&weighted_y);
-    let weight = bernstein_scalar_power_basis(&weights);
-
+    let (status, source, homogeneous_power_basis) =
+        convert_net(control_points, config, |controls| {
+            let weighted_x = collect_row(controls.iter().map(|p| p.x.clone() * p.weight.clone()))?;
+            check_work()?;
+            let weighted_y = collect_row(controls.iter().map(|p| p.y.clone() * p.weight.clone()))?;
+            let weights = collect_row(controls.iter().map(|p| p.weight.clone()))?;
+            Ok(RationalParametricCurve2::new(
+                coordinate(weighted_x)?,
+                coordinate(weighted_y)?,
+                coordinate(weights)?,
+            ))
+        });
     RationalBezierPowerBasisSubstitutionReport {
-        status: RationalBezierPowerBasisSubstitutionStatus::Constructed,
-        degree: Some(degree),
-        control_points: control_points.to_vec(),
-        homogeneous_power_basis: Some(RationalParametricCurve2::new(
-            x_numerator,
-            y_numerator,
-            weight,
-        )),
+        status,
+        degree: control_points.len().checked_sub(1),
+        control_points: source,
+        homogeneous_power_basis,
     }
 }
 
@@ -418,169 +428,152 @@ pub fn substitute_bspline_knot_span_power_basis(
     span_index: usize,
     config: BsplineKnotSpanSubstitutionConfig,
 ) -> BsplineKnotSpanSubstitutionReport {
-    if control_points.is_empty() || knots.is_empty() {
-        return bspline_span_report(
-            BsplineKnotSpanSubstitutionStatus::EmptyInput,
+    let selected = span_domain(control_points.len(), knots, degree, span_index, config);
+    let domain = match span_work().and(selected) {
+        Ok(domain) => domain,
+        Err(status) => {
+            return bspline_span_report(status, degree, span_index, None, Vec::new(), None);
+        }
+    };
+    let mut controls = Vec::new();
+    let result = extract_controls(&domain, degree, &mut controls, |parameters| {
+        bspline_blossom_point(
+            control_points,
+            knots,
             degree,
             span_index,
-            None,
-            Vec::new(),
-            None,
-        );
+            parameters,
+            config.min_precision,
+        )
+    })
+    .and_then(|()| polynomial_power_basis(&controls).map_err(span_failure));
+    let (status, power_basis) = finish_span(result);
+    bspline_span_report(
+        status,
+        degree,
+        span_index,
+        Some(domain),
+        controls,
+        power_basis,
+    )
+}
+
+/// Observe the first work denial, leaving its receipt in the active scope.
+fn span_work() -> Result<(), BsplineKnotSpanSubstitutionStatus> {
+    check_work().map_err(|_| BsplineKnotSpanSubstitutionStatus::BudgetExhausted)
+}
+
+/// Validate dimensions before indexing knots or lifting weighted controls.
+/// A checked length overflow is a knot-vector error even at a large degree cap.
+fn span_dimensions(
+    count: usize,
+    knots: &[Real],
+    degree: usize,
+    config: BsplineKnotSpanSubstitutionConfig,
+) -> Result<(), BsplineKnotSpanSubstitutionStatus> {
+    use BsplineKnotSpanSubstitutionStatus as Status;
+    span_work()?;
+    if count == 0 || knots.is_empty() {
+        return Err(Status::EmptyInput);
     }
     if degree == 0 || degree > config.max_degree {
-        return bspline_span_report(
-            BsplineKnotSpanSubstitutionStatus::InvalidDegree,
-            degree,
-            span_index,
-            None,
-            Vec::new(),
-            None,
-        );
+        return Err(Status::InvalidDegree);
     }
-    if control_points
-        .len()
-        .checked_add(degree)
-        .and_then(|n| n.checked_add(1))
-        != Some(knots.len())
-    {
-        return bspline_span_report(
-            BsplineKnotSpanSubstitutionStatus::InvalidKnotVectorLength,
-            degree,
-            span_index,
-            None,
-            Vec::new(),
-            None,
-        );
+    if count.checked_add(degree).and_then(|n| n.checked_add(1)) != Some(knots.len()) {
+        return Err(Status::InvalidKnotVectorLength);
     }
+    Ok(())
+}
+
+/// Certify order across the complete knot vector before selecting a
+/// positive span. The two endpoints stay in the original knot coordinate.
+fn span_domain(
+    count: usize,
+    knots: &[Real],
+    degree: usize,
+    span_index: usize,
+    config: BsplineKnotSpanSubstitutionConfig,
+) -> Result<(Real, Real), BsplineKnotSpanSubstitutionStatus> {
+    use BsplineKnotSpanSubstitutionStatus as Status;
+    span_dimensions(count, knots, degree, config)?;
     for pair in knots.windows(2) {
+        span_work()?;
         let difference = pair[1].clone() - pair[0].clone();
         match difference.certified_sign_until(config.min_precision) {
             CertifiedRealSign::Known {
                 sign: RealSign::Negative,
                 ..
-            } => {
-                return bspline_span_report(
-                    BsplineKnotSpanSubstitutionStatus::DecreasingKnotVector,
-                    degree,
-                    span_index,
-                    None,
-                    Vec::new(),
-                    None,
-                );
-            }
+            } => return Err(Status::DecreasingKnotVector),
             CertifiedRealSign::Known { .. } => {}
-            CertifiedRealSign::Unknown { .. } => {
-                return bspline_span_report(
-                    BsplineKnotSpanSubstitutionStatus::UndecidedKnotOrder,
-                    degree,
-                    span_index,
-                    None,
-                    Vec::new(),
-                    None,
-                );
-            }
+            CertifiedRealSign::Unknown { .. } => return Err(Status::UndecidedKnotOrder),
         }
     }
-
-    let last_control = control_points.len() - 1;
-    if span_index < degree || span_index > last_control || span_index + 1 >= knots.len() {
-        return bspline_span_report(
-            BsplineKnotSpanSubstitutionStatus::SpanOutOfRange,
-            degree,
-            span_index,
-            None,
-            Vec::new(),
-            None,
-        );
+    if span_index < degree || span_index >= count {
+        return Err(Status::SpanOutOfRange);
     }
-    let span_start = knots[span_index].clone();
-    let span_end = knots[span_index + 1].clone();
-    let span_length = span_end.clone() - span_start.clone();
-    match span_length.certified_sign_until(config.min_precision) {
+    let start = knots[span_index].clone();
+    let end = knots[span_index + 1].clone();
+    match (end.clone() - start.clone()).certified_sign_until(config.min_precision) {
         CertifiedRealSign::Known {
             sign: RealSign::Zero,
             ..
-        } => {
-            return bspline_span_report(
-                BsplineKnotSpanSubstitutionStatus::ZeroLengthSpan,
-                degree,
-                span_index,
-                None,
-                Vec::new(),
-                None,
-            );
-        }
+        } => Err(Status::ZeroLengthSpan),
         CertifiedRealSign::Known {
             sign: RealSign::Positive,
             ..
-        } => {}
-        CertifiedRealSign::Known { .. } => {
-            return bspline_span_report(
-                BsplineKnotSpanSubstitutionStatus::DecreasingKnotVector,
-                degree,
-                span_index,
-                None,
-                Vec::new(),
-                None,
-            );
-        }
-        CertifiedRealSign::Unknown { .. } => {
-            return bspline_span_report(
-                BsplineKnotSpanSubstitutionStatus::UndecidedKnotOrder,
-                degree,
-                span_index,
-                None,
-                Vec::new(),
-                None,
-            );
-        }
+        } => Ok((start, end)),
+        CertifiedRealSign::Known { .. } => Err(Status::DecreasingKnotVector),
+        CertifiedRealSign::Unknown { .. } => Err(Status::UndecidedKnotOrder),
     }
+}
 
-    let mut bezier_control_points = Vec::with_capacity(degree + 1);
-    for bezier_index in 0..=degree {
-        let mut blossom_parameters = Vec::with_capacity(degree);
-        blossom_parameters.extend(std::iter::repeat_n(
-            span_start.clone(),
-            degree - bezier_index,
-        ));
-        blossom_parameters.extend(std::iter::repeat_n(span_end.clone(), bezier_index));
-        let point = match bspline_blossom_point(
-            control_points,
-            knots,
-            degree,
-            span_index,
-            &blossom_parameters,
-            config.min_precision,
-        ) {
-            Ok(point) => point,
-            Err(status) => {
-                return bspline_span_report(
-                    status,
-                    degree,
-                    span_index,
-                    Some((span_start, span_end)),
-                    bezier_control_points,
-                    None,
-                );
-            }
-        };
-        bezier_control_points.push(point);
+/// Evaluate the blossom at each successive endpoint tuple. Turn one
+/// more trailing start into an end each time. The caller retains only
+/// the controls completed before a failed blossom.
+fn extract_controls<T>(
+    domain: &(Real, Real),
+    degree: usize,
+    controls: &mut Vec<T>,
+    mut blossom: impl FnMut(&[Real]) -> Result<T, BsplineKnotSpanSubstitutionStatus>,
+) -> Result<(), BsplineKnotSpanSubstitutionStatus> {
+    use BsplineKnotSpanSubstitutionStatus as Status;
+    controls
+        .try_reserve_exact(degree + 1)
+        .map_err(|_| Status::StorageUnavailable)?;
+    let mut parameters = reserved_row(degree).map_err(|_| Status::StorageUnavailable)?;
+    parameters.resize(degree, domain.0.clone());
+    for index in 0..=degree {
+        span_work()?;
+        if index > 0 {
+            parameters[degree - index] = domain.1.clone();
+        }
+        controls.push(blossom(&parameters)?);
     }
-    let power_report = substitute_bezier_power_basis(
-        &bezier_control_points,
-        BezierPowerBasisSubstitutionConfig {
-            max_degree: config.max_degree,
-        },
-    );
-    bspline_span_report(
-        BsplineKnotSpanSubstitutionStatus::Constructed,
-        degree,
-        span_index,
-        Some((span_start, span_end)),
-        bezier_control_points,
-        power_report.power_basis,
-    )
+    span_work()
+}
+
+/// Preserve the resource class through the span report. The enclosing
+/// work scope keeps the full denial receipt.
+fn span_failure(error: PolynomialProofError) -> BsplineKnotSpanSubstitutionStatus {
+    match error {
+        PolynomialProofError::StorageUnavailable => {
+            BsplineKnotSpanSubstitutionStatus::StorageUnavailable
+        }
+        PolynomialProofError::BudgetExceeded(_) => {
+            BsplineKnotSpanSubstitutionStatus::BudgetExhausted
+        }
+    }
+}
+
+/// Suppress even a completed expansion if work stopped in its final row.
+fn finish_span<T>(
+    result: Result<T, BsplineKnotSpanSubstitutionStatus>,
+) -> (BsplineKnotSpanSubstitutionStatus, Option<T>) {
+    use BsplineKnotSpanSubstitutionStatus as Status;
+    match span_work().and(result) {
+        Ok(value) => (Status::Constructed, Some(value)),
+        Err(status) => (status, None),
+    }
 }
 
 /// Extract one NURBS knot span as homogeneous exact Bezier/power basis.
@@ -600,50 +593,22 @@ pub fn substitute_nurbs_knot_span_power_basis(
     span_index: usize,
     config: BsplineKnotSpanSubstitutionConfig,
 ) -> NurbsKnotSpanSubstitutionReport {
-    if control_points.is_empty() || knots.is_empty() {
-        return nurbs_span_report(
-            BsplineKnotSpanSubstitutionStatus::EmptyInput,
-            degree,
-            span_index,
-            None,
-            Vec::new(),
-            None,
-        );
+    if let Err(status) = span_dimensions(control_points.len(), knots, degree, config) {
+        return nurbs_span_report(status, degree, span_index, None, Vec::new(), None);
     }
-    if degree == 0 || degree > config.max_degree {
-        return nurbs_span_report(
-            BsplineKnotSpanSubstitutionStatus::InvalidDegree,
-            degree,
-            span_index,
-            None,
-            Vec::new(),
-            None,
-        );
-    }
-    if control_points
-        .len()
-        .checked_add(degree)
-        .and_then(|n| n.checked_add(1))
-        != Some(knots.len())
-    {
-        return nurbs_span_report(
-            BsplineKnotSpanSubstitutionStatus::InvalidKnotVectorLength,
-            degree,
-            span_index,
-            None,
-            Vec::new(),
-            None,
-        );
-    }
-    let polynomial_controls = control_points
-        .iter()
-        .map(|point| {
-            PolynomialCurvePoint2::new(
-                point.x.clone() * point.weight.clone(),
-                point.y.clone() * point.weight.clone(),
-            )
-        })
-        .collect::<Vec<_>>();
+    let lifted = collect_row(control_points.iter().map(|point| {
+        PolynomialCurvePoint2::new(
+            point.x.clone() * point.weight.clone(),
+            point.y.clone() * point.weight.clone(),
+        )
+    }))
+    .map_err(|_| BsplineKnotSpanSubstitutionStatus::StorageUnavailable);
+    let polynomial_controls = match span_work().and(lifted) {
+        Ok(controls) => controls,
+        Err(status) => {
+            return nurbs_span_report(status, degree, span_index, None, Vec::new(), None);
+        }
+    };
     let polynomial_validation = substitute_bspline_knot_span_power_basis(
         &polynomial_controls,
         knots,
@@ -662,78 +627,45 @@ pub fn substitute_nurbs_knot_span_power_basis(
         );
     }
 
-    let span_start = polynomial_validation
+    let domain = polynomial_validation
         .span_domain
-        .as_ref()
-        .map(|(start, _)| start.clone())
-        .expect("constructed B-spline span carries a domain start");
-    let span_end = polynomial_validation
-        .span_domain
-        .as_ref()
-        .map(|(_, end)| end.clone())
-        .expect("constructed B-spline span carries a domain end");
-    let mut homogeneous_bezier_control_points = Vec::with_capacity(degree + 1);
-    for bezier_index in 0..=degree {
-        let mut blossom_parameters = Vec::with_capacity(degree);
-        blossom_parameters.extend(std::iter::repeat_n(
-            span_start.clone(),
-            degree - bezier_index,
-        ));
-        blossom_parameters.extend(std::iter::repeat_n(span_end.clone(), bezier_index));
-        let point = match bspline_blossom_homogeneous_point(
+        .expect("constructed B-spline span carries a domain");
+    let mut controls = Vec::new();
+    let result = extract_controls(&domain, degree, &mut controls, |parameters| {
+        bspline_blossom_homogeneous_point(
             control_points,
             knots,
             degree,
             span_index,
-            &blossom_parameters,
+            parameters,
             config.min_precision,
-        ) {
-            Ok(point) => point,
-            Err(status) => {
-                return nurbs_span_report(
-                    status,
-                    degree,
-                    span_index,
-                    polynomial_validation.span_domain,
-                    homogeneous_bezier_control_points,
-                    None,
-                );
-            }
-        };
-        homogeneous_bezier_control_points.push(point);
-    }
-
-    let x_numerator = bernstein_scalar_power_basis(
-        &homogeneous_bezier_control_points
-            .iter()
-            .map(|point| point.x_numerator.clone())
-            .collect::<Vec<_>>(),
-    );
-    let y_numerator = bernstein_scalar_power_basis(
-        &homogeneous_bezier_control_points
-            .iter()
-            .map(|point| point.y_numerator.clone())
-            .collect::<Vec<_>>(),
-    );
-    let weight = bernstein_scalar_power_basis(
-        &homogeneous_bezier_control_points
-            .iter()
-            .map(|point| point.weight.clone())
-            .collect::<Vec<_>>(),
-    );
-
+        )
+    })
+    .and_then(|()| homogeneous_power_basis(&controls).map_err(span_failure));
+    let (status, power_basis) = finish_span(result);
     nurbs_span_report(
-        BsplineKnotSpanSubstitutionStatus::Constructed,
+        status,
         degree,
         span_index,
-        polynomial_validation.span_domain,
-        homogeneous_bezier_control_points,
-        Some(RationalParametricCurve2::new(
-            x_numerator,
-            y_numerator,
-            weight,
-        )),
+        Some(domain),
+        controls,
+        power_basis,
     )
+}
+
+/// Expand each already weighted coordinate separately. Keep the original
+/// weight polynomial even if all three rows have a common factor.
+fn homogeneous_power_basis(
+    controls: &[HomogeneousCurveControlPoint2],
+) -> Result<RationalParametricCurve2, PolynomialProofError> {
+    let expand = |select: fn(&HomogeneousCurveControlPoint2) -> &Real| {
+        coordinate(collect_row(controls.iter().map(|p| select(p).clone()))?)
+    };
+    Ok(RationalParametricCurve2::new(
+        expand(|p| &p.x_numerator)?,
+        expand(|p| &p.y_numerator)?,
+        expand(|p| &p.weight)?,
+    ))
 }
 
 /// Collect the requested span, its known domain and any extracted controls, publishing power coefficients only on success.
@@ -783,10 +715,10 @@ fn bspline_blossom_point(
     parameters: &[Real],
     min_precision: i32,
 ) -> Result<PolynomialCurvePoint2, BsplineKnotSpanSubstitutionStatus> {
-    let mut work = (0..=degree)
-        .map(|index| control_points[span_index - degree + index].clone())
-        .collect::<Vec<_>>();
+    let mut work = copy_row(&control_points[span_index - degree..=span_index])
+        .map_err(|_| BsplineKnotSpanSubstitutionStatus::StorageUnavailable)?;
     for step in 1..=degree {
+        span_work()?;
         let parameter = &parameters[step - 1];
         for index in (step..=degree).rev() {
             let left_knot = knots[span_index - degree + index].clone();
@@ -824,17 +756,18 @@ fn bspline_blossom_homogeneous_point(
     parameters: &[Real],
     min_precision: i32,
 ) -> Result<HomogeneousCurveControlPoint2, BsplineKnotSpanSubstitutionStatus> {
-    let mut work = (0..=degree)
-        .map(|index| {
-            let point = &control_points[span_index - degree + index];
+    let mut work = collect_row(control_points[span_index - degree..=span_index].iter().map(
+        |point| {
             HomogeneousCurveControlPoint2::new(
                 point.x.clone() * point.weight.clone(),
                 point.y.clone() * point.weight.clone(),
                 point.weight.clone(),
             )
-        })
-        .collect::<Vec<_>>();
+        },
+    ))
+    .map_err(|_| BsplineKnotSpanSubstitutionStatus::StorageUnavailable)?;
     for step in 1..=degree {
+        span_work()?;
         let parameter = &parameters[step - 1];
         for index in (step..=degree).rev() {
             let left_knot = knots[span_index - degree + index].clone();
@@ -1084,7 +1017,7 @@ mod tests {
 
         assert_eq!(
             report.status,
-            RationalBezierPowerBasisSubstitutionStatus::Constructed
+            BezierPowerBasisSubstitutionStatus::Constructed
         );
         let curve = report.homogeneous_power_basis.unwrap();
         assert_eq!(curve.x_numerator, vec![real(0), real(4), real(-2)]);
@@ -1101,7 +1034,7 @@ mod tests {
         );
         assert_eq!(
             empty.status,
-            RationalBezierPowerBasisSubstitutionStatus::EmptyControlNet
+            BezierPowerBasisSubstitutionStatus::EmptyControlNet
         );
 
         let too_large = substitute_rational_bezier_power_basis(
@@ -1110,7 +1043,7 @@ mod tests {
         );
         assert_eq!(
             too_large.status,
-            RationalBezierPowerBasisSubstitutionStatus::DegreeExceeded
+            BezierPowerBasisSubstitutionStatus::DegreeExceeded
         );
         assert!(too_large.homogeneous_power_basis.is_none());
     }
@@ -1341,7 +1274,7 @@ mod tests {
 
             prop_assert_eq!(
                 report.status,
-                RationalBezierPowerBasisSubstitutionStatus::Constructed
+                BezierPowerBasisSubstitutionStatus::Constructed
             );
             let curve = report.homogeneous_power_basis.unwrap();
             prop_assert_eq!(curve.x_numerator, vec![real(x0 * w0), real(x1 * w1 - x0 * w0)]);

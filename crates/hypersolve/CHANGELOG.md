@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Report storage refusal and stopped work during curve substitution.
+  Polynomial and rational Bézier reports share one status type.
+  See the [migration notes](../../docs/MIGRATIONS.md#curve-substitution-outcomes-2027-01-01).
+
 - Preserve cancellation and earlier work denials in direct rational
   root searches, bivariate square roots and bilinear reconstruction.
   Use the checked linear quotient writer for known roots. See the
