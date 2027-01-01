@@ -648,7 +648,7 @@ pub enum MeanderError {
 /// Errors while certifying exact route-level continuous parameters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RouteCertificationError {
-    /// At least one route had no retained path segments to measure.
+    /// A route was empty or a corner check received fewer than two spans.
     EmptyRoute,
     /// An axial length, mixed-path metric or required join classification was unavailable.
     UnsupportedRouteGeometry,
@@ -699,6 +699,8 @@ pub enum RouteCertificationError {
     /// Independent replay rejected internally selected affine axis limits.
     AxisProjectionProposalUncertified,
     /// A required sign or comparison lacks a certified decision.
+    /// For independent motion inputs, the first proved domain violation
+    /// takes precedence over earlier missing signs under either policy.
     PredicateUnresolved,
     /// One element has more phase lengths than the solver can bind to distinct symbols.
     PhaseCountTooLarge {
@@ -1219,6 +1221,9 @@ pub fn certify_differential_pair_skew(
 /// exact-geometric-computation boundary: path objects provide exact facts,
 /// solver rows certify continuous parameters, and downstream CAM/export code
 /// still owns process-specific feed, acceleration, and controller constraints.
+///
+/// The first invalid cap or negative time proved during input validation
+/// takes precedence over an earlier missing sign under either policy.
 pub fn certify_constant_feed_time(
     route: &[LinePathSegment],
     feed_rate: Real,
@@ -1229,8 +1234,7 @@ pub fn certify_constant_feed_time(
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
-    feed::require_positive_feed(&feed_rate, policy)?;
-    feed::require_nonnegative_time(&target_time, policy)?;
+    feed::validate_timing_inputs(&feed_rate, None, None, &target_time, policy)?;
     let path_length = route_axis_length(route, policy)
         .ok_or(RouteCertificationError::UnsupportedRouteGeometry)?;
     let mut problem = Problem::default();
@@ -1261,6 +1265,9 @@ pub fn certify_constant_feed_time(
 /// class. This is process-parameter replay only: controller blending,
 /// lookahead, jerk limits, cutter engagement, and material constraints remain
 /// separate exact reports before any CAM output is accepted.
+///
+/// The first invalid cap or negative time proved during input validation
+/// takes precedence over an earlier missing sign under either policy.
 pub fn certify_acceleration_limited_feed_time(
     route: &[LinePathSegment],
     max_feed_rate: Real,
@@ -1272,9 +1279,13 @@ pub fn certify_acceleration_limited_feed_time(
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
-    feed::require_positive_feed(&max_feed_rate, policy)?;
-    feed::require_positive_acceleration(&acceleration, policy)?;
-    feed::require_nonnegative_time(&target_time, policy)?;
+    feed::validate_timing_inputs(
+        &max_feed_rate,
+        Some(&acceleration),
+        None,
+        &target_time,
+        policy,
+    )?;
     let path_length = route_axis_length(route, policy)
         .ok_or(RouteCertificationError::UnsupportedRouteGeometry)?;
     let profile =

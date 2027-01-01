@@ -28,7 +28,7 @@ use crate::tangent::{TangentSpan, classify_tangent_join};
 
 use super::feed::{
     CornerLookaheadJoinClass, CornerLookaheadJoinReport, CornerLookaheadLimitReport,
-    FeedPathElement,
+    FeedPathElement, MotionSigns,
 };
 use super::jerk_schedule::{PlannedMonotonicJerkTransition, plan_monotonic_jerk_transition};
 use super::{RouteCertificationError, report_buffer};
@@ -44,10 +44,10 @@ use crate::routing::feed::require_positive_jerk;
 /// both vectors must have `route.len() - 1` entries. At a true corner, zero
 /// radius explicitly denotes an unblended source corner and therefore
 /// certifies only with zero corner feed. A positive radius supplies the value
-/// for the centripetal bound. The caller owns its correspondence to a blend. Exact G1 joins do not need a corner radius. Entry and exit
-/// feed are attached to the path endpoints. This keeps controller lookahead
-/// state as explicit retained data rather than hiding it in sampled machine
-/// positions.
+/// for the centripetal bound. The caller must establish that the radius
+/// describes the actual blend. Supply a nonnegative radius even at a G1
+/// join, where the centripetal bound is inactive. A reversal requires a
+/// stop regardless of radius. Entry and exit feeds apply at the endpoints.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LookaheadFeedSchedule {
     /// Exact candidate feed at the route entry.
@@ -270,7 +270,9 @@ impl LookaheadFeedScheduleReport {
         )
     }
 
-    /// Match internal node data and every caller ceiling to this retained span chain.
+    /// Check node counts, the caller ceiling rows and the stored replay.
+    /// This checks schedule shape only. It cannot detect edits to feed or
+    /// radius values that leave the counts intact.
     fn certifies_schedule(
         &self,
         schedule: &LookaheadFeedSchedule,
@@ -284,6 +286,59 @@ impl LookaheadFeedScheduleReport {
             })
             && self.all_satisfied()
     }
+}
+
+/// Check the planning arrays and scalar domains without evaluating any
+/// route metric or constructing a proposal.
+fn validate_planning_inputs(
+    route: &[FeedPathElement],
+    spans: &[TangentSpan],
+    limits: &LookaheadFeedPlanningLimits,
+    max_feed_rate: &Real,
+    max_acceleration: &Real,
+    policy: PredicatePolicy,
+) -> Result<(), RouteCertificationError> {
+    if route.is_empty() || spans.is_empty() {
+        return Err(RouteCertificationError::EmptyRoute);
+    }
+    if route.len() != spans.len()
+        || limits.maximum_corner_feeds.len() != route.len().saturating_sub(1)
+        || limits.corner_radii.len() != route.len().saturating_sub(1)
+    {
+        return Err(RouteCertificationError::ScheduleShapeMismatch);
+    }
+
+    validate_node_inputs(
+        [&limits.maximum_entry_feed, &limits.maximum_exit_feed],
+        &limits.maximum_corner_feeds,
+        &limits.corner_radii,
+        max_feed_rate,
+        max_acceleration,
+        policy,
+    )
+}
+
+/// Validate entry, exit, internal feeds, radii and global limits in order.
+/// A later domain violation can reject a plan or replay whose earlier
+/// speed sign could not be proved.
+fn validate_node_inputs(
+    endpoints: [&Real; 2],
+    corners: &[Real],
+    radii: &[Real],
+    max_feed_rate: &Real,
+    max_acceleration: &Real,
+    policy: PredicatePolicy,
+) -> Result<(), RouteCertificationError> {
+    let mut signs = MotionSigns::default();
+    for feed in endpoints.into_iter().chain(corners) {
+        signs.check(require_nonnegative_feed(feed, policy))?;
+    }
+    for radius in radii {
+        signs.check(require_nonnegative_corner_radius(radius, policy))?;
+    }
+    signs.check(require_positive_feed(max_feed_rate, policy))?;
+    signs.check(require_positive_acceleration(max_acceleration, policy))?;
+    signs.finish()
 }
 
 /// Plan and certify an exact forward/reverse lookahead schedule.
@@ -301,6 +356,8 @@ impl LookaheadFeedScheduleReport {
 /// under either policy. A geometric cap proved no larger than both speed
 /// caps settles the join without ordering those caps. A missing decision
 /// needed for the forward or reverse pass returns `PredicateUnresolved`.
+/// During input validation a proved invalid feed, radius or acceleration
+/// takes precedence over a missing sign on an earlier input.
 /// This function constructs a candidate and then invokes
 /// [`certify_lookahead_feed_schedule`] as an independent replay. No sampled
 /// time step, floating proposal, or firmware behavior participates.
@@ -313,26 +370,14 @@ pub fn plan_lookahead_feed_schedule(
     policy: PredicatePolicy,
 ) -> Result<PlannedLookaheadFeedSchedule, RouteCertificationError> {
     let policy = policy.certified_only();
-    if route.is_empty() || spans.is_empty() {
-        return Err(RouteCertificationError::EmptyRoute);
-    }
-    if route.len() != spans.len()
-        || limits.maximum_corner_feeds.len() != route.len().saturating_sub(1)
-        || limits.corner_radii.len() != route.len().saturating_sub(1)
-    {
-        return Err(RouteCertificationError::ScheduleShapeMismatch);
-    }
-
-    require_nonnegative_feed(&limits.maximum_entry_feed, policy)?;
-    require_nonnegative_feed(&limits.maximum_exit_feed, policy)?;
-    for feed in &limits.maximum_corner_feeds {
-        require_nonnegative_feed(feed, policy)?;
-    }
-    for radius in &limits.corner_radii {
-        require_nonnegative_corner_radius(radius, policy)?;
-    }
-    require_positive_feed(&max_feed_rate, policy)?;
-    require_positive_acceleration(&max_acceleration, policy)?;
+    validate_planning_inputs(
+        route,
+        spans,
+        limits,
+        &max_feed_rate,
+        &max_acceleration,
+        policy,
+    )?;
 
     let mut path_lengths = report_buffer(route.len())?;
     for element in route {
@@ -430,6 +475,10 @@ pub fn plan_lookahead_feed_schedule(
 /// Plan exact lookahead nodes and conservatively refine them until every
 /// nonzero-boundary monotonic jerk transition certifies.
 ///
+/// A proved nonpositive jerk cap rejects the request immediately. If its
+/// sign is unknown, the route shape and planning inputs can still prove
+/// rejection before any transition is built.
+///
 /// The acceleration-only forward/reverse result is partitioned into maximal
 /// contiguous positive-node components separated by exact zero stops. For one
 /// component at a time, the planner tries the exact two-phase monotonic
@@ -459,7 +508,19 @@ pub fn plan_jerk_feasible_lookahead_schedule(
     policy: PredicatePolicy,
 ) -> Result<PlannedJerkFeasibleLookaheadSchedule, RouteCertificationError> {
     let policy = policy.certified_only();
-    require_positive_jerk(&max_jerk, policy)?;
+    if let Err(error) = require_positive_jerk(&max_jerk, policy) {
+        if error == RouteCertificationError::PredicateUnresolved {
+            validate_planning_inputs(
+                route,
+                spans,
+                limits,
+                &max_feed_rate,
+                &max_acceleration,
+                policy,
+            )?;
+        }
+        return Err(error);
+    }
     let acceleration_plan = plan_lookahead_feed_schedule(
         route,
         spans,
@@ -572,7 +633,10 @@ pub fn plan_jerk_feasible_lookahead_schedule(
 /// internal join, exact tangent predicates select whether the proposed corner
 /// feed is straight-through, radius-limited, or a required stop. For each path
 /// element, exact length plus endpoint speeds replay the squared-speed
-/// acceleration bound. Erkorkmaz and Altintas, "High speed CNC system design.
+/// acceleration bound. An unknown entry or exit sign leaves the other
+/// node feeds, radii and global limits available to prove rejection.
+///
+/// Erkorkmaz and Altintas, "High speed CNC system design.
 /// Part I" (2001), discuss jerk-limited controller trajectories; this function
 /// deliberately stays one layer lower by certifying the lookahead speed nodes
 /// that such a trajectory generator would later consume.
@@ -595,16 +659,14 @@ pub fn certify_lookahead_feed_schedule(
         return Err(RouteCertificationError::ScheduleShapeMismatch);
     }
 
-    require_nonnegative_feed(&schedule.entry_feed, policy)?;
-    require_nonnegative_feed(&schedule.exit_feed, policy)?;
-    for feed in &schedule.corner_feeds {
-        require_nonnegative_feed(feed, policy)?;
-    }
-    for radius in &schedule.corner_radii {
-        require_nonnegative_corner_radius(radius, policy)?;
-    }
-    require_positive_feed(&max_feed_rate, policy)?;
-    require_positive_acceleration(&max_acceleration, policy)?;
+    validate_node_inputs(
+        [&schedule.entry_feed, &schedule.exit_feed],
+        &schedule.corner_feeds,
+        &schedule.corner_radii,
+        &max_feed_rate,
+        &max_acceleration,
+        policy,
+    )?;
 
     let corners = certify_local_corner_limits(
         spans,

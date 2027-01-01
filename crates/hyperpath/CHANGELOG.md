@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+Motion validation now reports a proved invalid feed, limit, radius, length
+or time even when an earlier input sign is unknown. This includes errors
+in later jerk proposals. Both policies still require certified input signs.
+
 Large rectangular difference equations retain a logarithmic-depth
 solver expression. Failed rest-material area checks preserve their
 solver report and identify the affected cutter or final balance.

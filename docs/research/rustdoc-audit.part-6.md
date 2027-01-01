@@ -25056,3 +25056,111 @@ digest `5e8ea2562bf3aadf5b8d488b2f97bbcc4f8709879d6e61662e61a5eb4ffbd949`).
 - Whole-file SHA-256 `crates/hyperpath/src/cam.rs` `b82f9ca3acdc2ccd4a1cf6deef2819b900af122ff450f9b9869b64505ac7e426`
 - Whole-file SHA-256 `crates/hyperpath/src/cam/rest.rs` `156841194b7a1764b797ecd88e81cb479507669e3861894c3150b61408c481b4`
 - Whole-file SHA-256 `crates/hyperpath/tests/cam_rectangles.rs` `de107b228348486055d3756d7933c833db3ce5a98f80a48ffcc24112cbeb840c`
+
+## Motion input signs and schedule replay (31 December 2026)
+
+Reviewed the corner through refinement tests in
+`crates/hyperpath/tests/path_primitives.rs` on `206acb09d` (lines
+229–1651) and all seven resulting modules. Matched the preceding
+whole-file hashes before reviewing the changes to routing, feed, axis
+projection, lookahead, jerk scheduling, feed certainty tests and the
+Hyperpath changelog. Hyperpath owns the process domains, validation
+order and replay structure. Hyperlimit supplies certified signs.
+Hypersolve checks the resulting rows. Applied P6, P9, P10 and P35–P37.
+
+### Independent input errors
+
+On the parent, three failing regressions returned `PredicateUnresolved`
+for all 14 invalid requests and one undecided control. The small
+positive feed in the shared fixture requires a sign proof beyond the
+available decision. A negative target time, zero acceleration or
+negative jerk is sufficient to reject a request regardless of that
+feed. The paired axial and mixed-path checks now agree. The other
+cases cover zero or negative radii, a negative entry with unknown jerk,
+zero durations in later proposals and elements, and a negative exit
+with unknown entry. Both policies give the expected typed errors.
+The control remains undecided.
+
+Reused the axis validation rule across motion inputs. Only an unresolved
+sign can be deferred. A proved input error still returns immediately.
+For proposals after a missing sign the scan continues through the
+remaining independent scalar domains without building further solver
+rows or measuring later elements. Its extra work is linear in the
+number of remaining inputs, excluding scalar decision cost. A failed
+scan publishes no partial report. This rule does not move input checks
+ahead of earlier geometry, allocation or shape failures.
+
+A dispatch test under both policies checks one direct sign call on
+a negative feed and two when zero acceleration settles an unknown
+feed, with zero approximation events. Compared both policies on the
+same valid two-span route before and after the change. Debug reports
+and complete recorded traces matched byte for byte across six timing
+calls, corner limits, axis projection, two lookahead planners and
+both jerk replay forms, with 173 direct sign calls per policy.
+
+### Kinematic witnesses
+
+Moved 25 tests within the path target. Exact libtest filters now
+require module prefixes. Matched all 462 names without prefixes and
+all 353 ordinary function bodies before strengthening eight. Fixture macros,
+generated properties and seeds stayed byte-identical.
+
+- Check all twelve signed axis residuals, including the stationary
+  axis and the three limiting rows. Raising feed to eleven exceeds
+  the first axis cap by 3/5.
+- On a right-angle turn at feed five, radius one and acceleration
+  four, the radius row exceeds its bound by 21. With endpoints at rest
+  both unit spans also exceed a travel bound by 17. Holding the speed
+  constant isolates the corner rejection. Check reversal stops and
+  acceleration separately.
+- Locate the single failed row in each ramp and distinguish aggregate
+  length, continuity and velocity failures. Check the seven construction
+  rows in both traversal speed directions, the endpoints of two runs
+  separated by a stop and successful retry with three halvings after
+  rejection at two.
+
+Passed 462 path tests at default and all features. Rust 1.95 and
+WASI each passed 507 tests across path, axis, feed and jerk targets.
+The development path executable grew from 31,959,952 to 32,017,760
+bytes and its text section from 14,302,871 to 14,324,839. No shipped
+size or performance claim. Full workflows were waived.
+
+Verified 1,397 private and 602 public pages, 1,328 fields, 1,269
+private and 1,095 public derived methods. Of 107,108 parsed
+declarations, 105,066 had literal docs, 2,039 used module inner docs
+and three included READMEs. Checked 1,303 block-local declarations
+and 115 integration digests. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) matched
+archived observations. No new upstream run or finding.
+
+All 866 Hyperpath all-feature tests including doctests passed, along
+with all-target Clippy, formatting, private documentation, the
+all-feature Hyperdrc library check and 15 Rustdoc inventory tests.
+Verified 830 expanded tests on 26 targets, both nightly listings
+and 25 child test descriptions. Rustdoc omitted 68 generated Eq
+methods from the test library and two from the path test. Regenerated
+and verified the supplementary notes for those methods separately.
+
+Whole-file records cover 151 of 152 Hyperpath Rust files. Resume the
+6,183-line integration root at line 243 with meanders. Generated
+properties start at line 2062.
+
+Local evidence branch `rustdoc-kinematics-20261231` at
+`8c6e153c3a0c35fcb6b1ac9d5fe1d509bd258268` retains
+`docs/evidence/2026-12-31-kinematics` (104 files, 842,876 bytes,
+digest `e14c576ab29cb52aa6402f2696b6392220bd44f5b1aad25f68f6ec3f9cd15179`).
+
+- Whole-file SHA-256 `crates/hyperpath/CHANGELOG.md` `980f4e76f71d8278f1e8164a83ad8a6bd94e61a32ff59a4de736c656cbe21508`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/corners.rs` `47e0586058bf8ada462ee43f01b80b8ef446b8e4d53d33ef30b1c2e420dd47e3`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/projection.rs` `d7e678ff95041658f34feb3c6aad046d737e7b800fb4d38d1afb579e8d596bcc`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/lookahead.rs` `57e587dbd1bcb35a6922591a43bbf896a602c1e7b552a010b1b89b9fecfa3895`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/ramps.rs` `e8dd7ce030048cc864e3fde482eb9e5d5a007c24285119d0fda7f72507722742`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/phases.rs` `0ef9f837ab87e0e74ca09de44900b177d74935f9b7203f7ed28f883d10f6347c`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/transitions.rs` `e8656c7ea598bb483ec27fb7fb3167c66751af8064f0d98894af136078b2d812`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/refinement.rs` `d6509bb1de5019b918a986f79d50cb76993e5f922abf76df0454714012e4899b`
+- Whole-file SHA-256 `crates/hyperpath/src/routing.rs` `ddb3ed6998e5a3ca08e3086e02d13bca2e079ca369c90ece6052ecfda7d21fec`
+- Whole-file SHA-256 `crates/hyperpath/src/routing/axis_projection.rs` `0c43e8953b207e0a3a309e35a456020981006b8704e97ea88f9729d2afe0bf7f`
+- Whole-file SHA-256 `crates/hyperpath/src/routing/feed.rs` `ca0e867e7d4f2ec06886b799599991dfb320c7949ff952e90bfa9a1263a67a3b`
+- Whole-file SHA-256 `crates/hyperpath/src/routing/lookahead.rs` `e22559454d0fcaf6056ee7ea3bd6259f4bf902e0159f6111652ecc4412c48a07`
+- Whole-file SHA-256 `crates/hyperpath/src/routing/jerk_schedule.rs` `b8ce03995771ef76fb71dcc2de0613182e0a3784fad99b0791db3ee68535070d`
+- Whole-file SHA-256 `crates/hyperpath/tests/feed_schedule_certainty.rs` `cd038288e563d7020b819a0354cb0139818ec982f08cb7ce34137dab8f50501d`

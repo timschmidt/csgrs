@@ -30,13 +30,10 @@ use hypersolve::{
     context_from_problem,
 };
 
-use super::feed::FeedPathElement;
+use super::feed::{FeedPathElement, MotionSigns};
 use super::{RouteCertificationError, report_buffer};
 use crate::routing::feed::element_length;
 use crate::routing::feed::require_nonnegative_feed;
-use crate::routing::feed::require_positive_acceleration;
-use crate::routing::feed::require_positive_feed;
-use crate::routing::feed::require_positive_jerk;
 use crate::solve::{first_incomplete_row, replay_satisfied};
 
 /// Exact constant-jerk proposal for one retained path span.
@@ -279,7 +276,8 @@ impl MultiPhaseJerkRampFeedScheduleReport {
 /// separate policy. The returned proposal is released only if
 /// [`certify_multi_phase_jerk_ramp_feed_schedule`] independently certifies its
 /// phase kinematics, feed/acceleration/jerk limits, length sum, and continuity.
-/// Input signs require certified decisions under either policy.
+/// Both policies require certified signs. A proved invalid endpoint or cap
+/// takes precedence over a missing sign on an earlier input.
 pub fn plan_monotonic_jerk_transition(
     element: &FeedPathElement,
     start_feed: Real,
@@ -290,11 +288,11 @@ pub fn plan_monotonic_jerk_transition(
     policy: PredicatePolicy,
 ) -> Result<PlannedMonotonicJerkTransition, RouteCertificationError> {
     let policy = policy.certified_only();
-    require_nonnegative_feed(&start_feed, policy)?;
-    require_nonnegative_feed(&end_feed, policy)?;
-    require_positive_feed(&max_feed_rate, policy)?;
-    require_positive_acceleration(&max_acceleration, policy)?;
-    require_positive_jerk(&max_jerk, policy)?;
+    let mut signs = MotionSigns::default();
+    signs.check(require_nonnegative_feed(&start_feed, policy))?;
+    signs.check(require_nonnegative_feed(&end_feed, policy))?;
+    signs.check_caps([&max_feed_rate, &max_acceleration, &max_jerk], policy)?;
+    signs.finish()?;
 
     let path_length = element_length(element, policy)?;
     require_positive_length(&path_length, policy)?;
@@ -382,7 +380,10 @@ pub fn plan_monotonic_jerk_transition(
 /// The report checks each element independently. A caller assembling elements
 /// must also establish continuity at their joins. Both slices must have
 /// the same nonzero length. Feeds must be nonnegative and durations and
-/// caps strictly positive. A refused span array gives `StorageUnavailable`.
+/// caps strictly positive. After a missing sign, only the remaining input
+/// signs are checked. A proved domain error in any later proposal takes
+/// precedence over `PredicateUnresolved`. A refused span array gives
+/// `StorageUnavailable`.
 pub fn certify_jerk_ramp_feed_schedule(
     route: &[FeedPathElement],
     proposals: &[JerkRampSpanProposal],
@@ -398,13 +399,19 @@ pub fn certify_jerk_ramp_feed_schedule(
     if route.len() != proposals.len() {
         return Err(RouteCertificationError::ScheduleShapeMismatch);
     }
-    require_positive_feed(&max_feed_rate, policy)?;
-    require_positive_acceleration(&max_acceleration, policy)?;
-    require_positive_jerk(&max_jerk, policy)?;
-
-    let mut spans = report_buffer(route.len())?;
+    let mut signs = MotionSigns::default();
+    signs.check_caps([&max_feed_rate, &max_acceleration, &max_jerk], policy)?;
+    // With an unknown cap only the remaining input signs can decide rejection.
+    let mut spans = if signs.unresolved {
+        Vec::new()
+    } else {
+        report_buffer(route.len())?
+    };
     for (index, (element, proposal)) in route.iter().zip(proposals).enumerate() {
-        validate_proposal(proposal, policy)?;
+        validate_proposal(proposal, policy, &mut signs)?;
+        if signs.unresolved {
+            continue;
+        }
         let path_length = element_length(element, policy)?;
         let certification = certify_jerk_ramp_span_candidate(
             path_length.clone(),
@@ -424,6 +431,7 @@ pub fn certify_jerk_ramp_feed_schedule(
         });
     }
 
+    signs.finish()?;
     Ok(JerkRampFeedScheduleReport {
         spans,
         expected_spans: route.len(),
@@ -441,8 +449,9 @@ pub fn certify_jerk_ramp_feed_schedule(
 /// Callers must check continuity between elements separately.
 ///
 /// Check [`MultiPhaseJerkRampFeedScheduleReport::all_satisfied`] before using
-/// the proposal. A missing input sign gives `PredicateUnresolved`. A
-/// refused report array or length variable table gives `StorageUnavailable`
+/// the proposal. After a missing sign, validation checks the remaining
+/// phase inputs across elements. It returns the first proved domain error
+/// or `PredicateUnresolved` if none is found. A refused report array or length variable table gives `StorageUnavailable`
 /// without a partial result. Each element needs one solver symbol per
 /// phase. Exceeding the symbol index range gives `PhaseCountTooLarge`.
 pub fn certify_multi_phase_jerk_ramp_feed_schedule(
@@ -460,17 +469,29 @@ pub fn certify_multi_phase_jerk_ramp_feed_schedule(
     if route.len() != phases.len() || phases.iter().any(Vec::is_empty) {
         return Err(RouteCertificationError::ScheduleShapeMismatch);
     }
-    require_positive_feed(&max_feed_rate, policy)?;
-    require_positive_acceleration(&max_acceleration, policy)?;
-    require_positive_jerk(&max_jerk, policy)?;
-
-    let mut elements = report_buffer(route.len())?;
+    let mut signs = MotionSigns::default();
+    signs.check_caps([&max_feed_rate, &max_acceleration, &max_jerk], policy)?;
+    // With an unknown cap only the remaining input signs can decide rejection.
+    let mut elements = if signs.unresolved {
+        Vec::new()
+    } else {
+        report_buffer(route.len())?
+    };
     for (index, (element, element_phases)) in route.iter().zip(phases).enumerate() {
+        if signs.unresolved {
+            for phase in element_phases {
+                validate_phase(phase, policy, &mut signs)?;
+            }
+            continue;
+        }
         let route_length = element_length(element, policy)?;
         let length_problem = phase_length_problem(element_phases.len())?;
         let mut phase_reports = report_buffer(element_phases.len())?;
         for (phase_index, phase) in element_phases.iter().enumerate() {
-            validate_phase(phase, policy)?;
+            validate_phase(phase, policy, &mut signs)?;
+            if signs.unresolved {
+                continue;
+            }
             let certification = certify_jerk_ramp_span_candidate(
                 phase.path_length.clone(),
                 &phase.ramp,
@@ -483,6 +504,9 @@ pub fn certify_multi_phase_jerk_ramp_feed_schedule(
                 proposal: phase.clone(),
                 certification,
             });
+        }
+        if signs.unresolved {
+            continue;
         }
         let length_certification =
             certify_phase_length_sum(length_problem, route_length.clone(), element_phases);
@@ -498,6 +522,7 @@ pub fn certify_multi_phase_jerk_ramp_feed_schedule(
         });
     }
 
+    signs.finish()?;
     Ok(MultiPhaseJerkRampFeedScheduleReport {
         elements,
         expected_elements: route.len(),
@@ -913,28 +938,34 @@ fn midpoint_feed_cap_constraint(
     }
 }
 
-/// Requires nonnegative endpoint feeds and positive traversal time before constructing residuals.
+/// Record missing endpoint or duration signs and reject a proved negative
+/// feed or nonpositive duration. Only a complete sign scan permits replay.
 fn validate_proposal(
     proposal: &JerkRampSpanProposal,
     policy: PredicatePolicy,
+    signs: &mut MotionSigns,
 ) -> Result<(), RouteCertificationError> {
-    require_nonnegative_feed(&proposal.start_feed, policy)?;
-    require_nonnegative_feed(&proposal.end_feed, policy)?;
-    match classify_real_sign(&proposal.traversal_time, policy).value() {
-        Some(Sign::Negative) => Err(RouteCertificationError::NegativeTime),
-        Some(Sign::Zero) => Err(RouteCertificationError::ZeroTime),
-        Some(Sign::Positive) => Ok(()),
-        None => Err(RouteCertificationError::PredicateUnresolved),
-    }
+    signs.check(require_nonnegative_feed(&proposal.start_feed, policy))?;
+    signs.check(require_nonnegative_feed(&proposal.end_feed, policy))?;
+    signs.check(
+        match classify_real_sign(&proposal.traversal_time, policy).value() {
+            Some(Sign::Negative) => Err(RouteCertificationError::NegativeTime),
+            Some(Sign::Zero) => Err(RouteCertificationError::ZeroTime),
+            Some(Sign::Positive) => Ok(()),
+            None => Err(RouteCertificationError::PredicateUnresolved),
+        },
+    )
 }
 
-/// Requires positive assigned length before validating the endpoint feeds and duration.
+/// Reject a nonpositive phase length. An unknown length still permits
+/// an independent rejection by either endpoint feed or by the duration.
 fn validate_phase(
     phase: &JerkRampPhaseProposal,
     policy: PredicatePolicy,
+    signs: &mut MotionSigns,
 ) -> Result<(), RouteCertificationError> {
-    require_positive_length(&phase.path_length, policy)?;
-    validate_proposal(&phase.ramp, policy)
+    signs.check(require_positive_length(&phase.path_length, policy))?;
+    validate_proposal(&phase.ramp, policy, signs)
 }
 
 /// Evaluates the active constraint rows at the supplied variable values with the default bounded solver replay.

@@ -203,6 +203,9 @@ impl CornerLookaheadLimitReport {
 /// The feed residual remains
 /// `length - feed * time = 0`, so invalid process parameters and unsupported
 /// geometry are reported before solver replay.
+///
+/// The first invalid cap or negative time proved during input validation
+/// takes precedence over an earlier missing sign under either policy.
 pub fn certify_constant_feed_time_for_path(
     route: &[FeedPathElement],
     feed_rate: Real,
@@ -213,8 +216,7 @@ pub fn certify_constant_feed_time_for_path(
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
-    require_positive_feed(&feed_rate, policy)?;
-    require_nonnegative_time(&target_time, policy)?;
+    validate_timing_inputs(&feed_rate, None, None, &target_time, policy)?;
     let path_length = route_path_length(route, policy)?;
     let mut problem = Problem::default();
     let time = problem.add_variable("time", target_time.clone());
@@ -241,6 +243,9 @@ pub fn certify_constant_feed_time_for_path(
 /// length, circular arcs contribute certified sweeps and PH spans supply
 /// polynomial lengths. An undecided comparison returns
 /// [`RouteCertificationError::UnknownFeedProfile`].
+///
+/// The first invalid cap or negative time proved during input validation
+/// takes precedence over an earlier missing sign under either policy.
 pub fn certify_acceleration_limited_feed_time_for_path(
     route: &[FeedPathElement],
     max_feed_rate: Real,
@@ -252,9 +257,13 @@ pub fn certify_acceleration_limited_feed_time_for_path(
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
-    require_positive_feed(&max_feed_rate, policy)?;
-    require_positive_acceleration(&acceleration, policy)?;
-    require_nonnegative_time(&target_time, policy)?;
+    validate_timing_inputs(
+        &max_feed_rate,
+        Some(&acceleration),
+        None,
+        &target_time,
+        policy,
+    )?;
     let path_length = route_path_length(route, policy)?;
     let profile =
         classify_acceleration_limited_profile(&path_length, &max_feed_rate, &acceleration, policy)
@@ -287,6 +296,9 @@ pub fn certify_acceleration_limited_feed_time_for_path(
 /// [`certify_symmetric_jerk_limited_feed_time`], but retained explicit arcs may
 /// contribute exact symbolic sweep length. This directly addresses curved
 /// route feed replay without converting arcs to polylines.
+///
+/// The first invalid cap or negative time proved during input validation
+/// takes precedence over an earlier missing sign under either policy.
 pub fn certify_symmetric_jerk_limited_feed_time_for_path(
     route: &[FeedPathElement],
     max_feed_rate: Real,
@@ -299,10 +311,13 @@ pub fn certify_symmetric_jerk_limited_feed_time_for_path(
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
-    require_positive_feed(&max_feed_rate, policy)?;
-    require_positive_acceleration(&max_acceleration, policy)?;
-    require_positive_jerk(&jerk, policy)?;
-    require_nonnegative_time(&target_time, policy)?;
+    validate_timing_inputs(
+        &max_feed_rate,
+        Some(&max_acceleration),
+        Some(&jerk),
+        &target_time,
+        policy,
+    )?;
 
     let path_length = route_path_length(route, policy)?;
     build_jerk_limited_report(
@@ -325,6 +340,9 @@ pub fn certify_symmetric_jerk_limited_feed_time_for_path(
 /// supplied time or limits are inconsistent. Structural input failures, such as
 /// negative limits or non-axis-aligned retained geometry, are returned as
 /// [`RouteCertificationError`] values before building the replay problem.
+///
+/// The first invalid cap or negative time proved during input validation
+/// takes precedence over an earlier missing sign under either policy.
 pub fn certify_symmetric_jerk_limited_feed_time(
     route: &[LinePathSegment],
     max_feed_rate: Real,
@@ -337,10 +355,13 @@ pub fn certify_symmetric_jerk_limited_feed_time(
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
-    require_positive_feed(&max_feed_rate, policy)?;
-    require_positive_acceleration(&max_acceleration, policy)?;
-    require_positive_jerk(&jerk, policy)?;
-    require_nonnegative_time(&target_time, policy)?;
+    validate_timing_inputs(
+        &max_feed_rate,
+        Some(&max_acceleration),
+        Some(&jerk),
+        &target_time,
+        policy,
+    )?;
 
     let path_length = route_axis_length(route, policy)
         .ok_or(RouteCertificationError::UnsupportedRouteGeometry)?;
@@ -370,6 +391,9 @@ pub fn certify_symmetric_jerk_limited_feed_time(
 /// individual radii, including unblended stops of radius zero, use
 /// [`super::certify_lookahead_feed_schedule`]. The caller supplies the
 /// blend geometry that the radius describes.
+///
+/// A proved invalid cap or nonpositive radius rejects the request even
+/// if the candidate feed sign is unknown.
 ///
 /// On a right-angle turn, acceleration two and radius two allow a corner
 /// feed of two. Feed three passes the global cap but violates the corner row.
@@ -404,10 +428,12 @@ pub fn certify_corner_lookahead_limits(
     if spans.len() < 2 {
         return Err(RouteCertificationError::EmptyRoute);
     }
-    require_nonnegative_feed(&candidate_corner_feed, policy)?;
-    require_positive_feed(&max_feed_rate, policy)?;
-    require_positive_acceleration(&max_acceleration, policy)?;
-    require_positive_corner_radius(&corner_radius, policy)?;
+    let mut signs = MotionSigns::default();
+    signs.check(require_nonnegative_feed(&candidate_corner_feed, policy))?;
+    signs.check(require_positive_feed(&max_feed_rate, policy))?;
+    signs.check(require_positive_acceleration(&max_acceleration, policy))?;
+    signs.check(require_positive_corner_radius(&corner_radius, policy))?;
+    signs.finish()?;
 
     let expected_joins = spans.len() - 1;
     let mut joins = super::report_buffer(expected_joins)?;
@@ -628,9 +654,75 @@ fn corner_centripetal_limit_constraint(
     }
 }
 
+/// Accumulate missing sign proofs while checking independent motion inputs.
+/// A proved domain error stops the scan immediately. Finish the scan before
+/// using any of the values in a construction or solver row.
+#[derive(Default)]
+pub(super) struct MotionSigns {
+    /// At least one required scalar sign still lacks a certificate.
+    pub(super) unresolved: bool,
+}
+
+impl MotionSigns {
+    /// Defer only a missing sign. Propagate every other failure unchanged.
+    pub(super) fn check(
+        &mut self,
+        result: Result<(), RouteCertificationError>,
+    ) -> Result<(), RouteCertificationError> {
+        match result {
+            Err(RouteCertificationError::PredicateUnresolved) => {
+                self.unresolved = true;
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    /// Require positive feed, acceleration and jerk caps in that order.
+    pub(super) fn check_caps(
+        &mut self,
+        [feed, acceleration, jerk]: [&Real; 3],
+        policy: PredicatePolicy,
+    ) -> Result<(), RouteCertificationError> {
+        self.check(require_positive_feed(feed, policy))?;
+        self.check(require_positive_acceleration(acceleration, policy))?;
+        self.check(require_positive_jerk(jerk, policy))
+    }
+
+    /// Require every sign to be proved before accepting the input.
+    pub(super) fn finish(self) -> Result<(), RouteCertificationError> {
+        if self.unresolved {
+            Err(RouteCertificationError::PredicateUnresolved)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Check the selected profile's caps before its nonnegative time.
+/// Both route representations use the same sign order and diagnostics.
+pub(super) fn validate_timing_inputs(
+    feed: &Real,
+    acceleration: Option<&Real>,
+    jerk: Option<&Real>,
+    time: &Real,
+    policy: PredicatePolicy,
+) -> Result<(), RouteCertificationError> {
+    let mut signs = MotionSigns::default();
+    signs.check(require_positive_feed(feed, policy))?;
+    if let Some(limit) = acceleration {
+        signs.check(require_positive_acceleration(limit, policy))?;
+    }
+    if let Some(limit) = jerk {
+        signs.check(require_positive_jerk(limit, policy))?;
+    }
+    signs.check(require_nonnegative_time(time, policy))?;
+    signs.finish()
+}
+
 /// Accepts a certified zero or positive duration. A proved negative time and
 /// an unresolved sign have distinct diagnostics.
-pub(super) fn require_nonnegative_time(
+fn require_nonnegative_time(
     time: &Real,
     policy: PredicatePolicy,
 ) -> Result<(), RouteCertificationError> {

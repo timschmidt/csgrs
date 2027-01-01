@@ -24,7 +24,7 @@ use hypersolve::{
 };
 
 use super::RouteCertificationError;
-use super::feed::{require_positive_acceleration, require_positive_feed, require_positive_jerk};
+use super::feed::MotionSigns;
 
 /// Exact positive dynamic limits for one dense machine axis.
 #[derive(Clone, Debug, PartialEq)]
@@ -336,16 +336,15 @@ fn validate_projection_inputs(
     if projections.is_empty() || axis_limits.is_empty() {
         return Err(RouteCertificationError::EmptyAxisProjection);
     }
-    let mut pending = false;
+    let mut signs = MotionSigns::default();
     for limits in axis_limits {
-        check_caps(
+        signs.check_caps(
             [
                 &limits.maximum_velocity,
                 &limits.maximum_acceleration,
                 &limits.maximum_jerk,
             ],
             policy,
-            &mut pending,
         )?;
     }
     for projection in projections {
@@ -358,7 +357,7 @@ fn validate_projection_inputs(
                 Ok(true) => stationary = false,
                 Ok(false) => (),
                 Err(RouteCertificationError::PredicateUnresolved) => {
-                    pending = true;
+                    signs.unresolved = true;
                     stationary = false;
                 }
                 Err(error) => return Err(error),
@@ -369,32 +368,9 @@ fn validate_projection_inputs(
         }
     }
     if let Some(caps) = proposal {
-        check_caps(caps, policy, &mut pending)?;
+        signs.check_caps(caps, policy)?;
     }
-    if pending {
-        Err(RouteCertificationError::PredicateUnresolved)
-    } else {
-        Ok(())
-    }
-}
-
-/// Apply the routing sign checks to axis or scalar caps in the same order.
-/// A zero or negative cap is decisive even after an unresolved sign.
-fn check_caps(
-    [feed, acceleration, jerk]: [&Real; 3],
-    policy: PredicatePolicy,
-    pending: &mut bool,
-) -> Result<(), RouteCertificationError> {
-    let mut check = |result| match result {
-        Err(RouteCertificationError::PredicateUnresolved) => {
-            *pending = true;
-            Ok(())
-        }
-        other => other,
-    };
-    check(require_positive_feed(feed, policy))?;
-    check(require_positive_acceleration(acceleration, policy))?;
-    check(require_positive_jerk(jerk, policy))
+    signs.finish()
 }
 
 /// Distinguishes a moving axis from a certified zero derivative and rejects negative or undecided inputs.

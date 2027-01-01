@@ -658,3 +658,235 @@ fn jerk_transition_storage_is_independent_of_the_halving_budget() {
         assert!(retry.span_transitions[1..].iter().all(Option::is_none));
     }
 }
+
+/// Stop on the first proved violation even after an undecided feed.
+/// A zero acceleration settles rejection without checking time.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn timing_checks_only_the_signs_needed_to_reject_the_request() {
+    use hyperreal::dispatch_trace;
+    let lines = [unit_line(0)];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (feed, expected, checks) in [
+            ((-1).into(), RouteCertificationError::NegativeFeedRate, 1),
+            (
+                hidden_positive(),
+                RouteCertificationError::ZeroAcceleration,
+                2,
+            ),
+        ] {
+            dispatch_trace::reset();
+            let error = dispatch_trace::with_recording(|| {
+                certify_acceleration_limited_feed_time(&lines, feed, 0.into(), (-1).into(), policy)
+            })
+            .unwrap_err();
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(error, expected);
+            assert_eq!(
+                trace.operation_count("hyperlimit", "resolve_real_sign_direct"),
+                checks
+            );
+            assert_eq!(trace.correlation_summary().approximation_events, 0);
+        }
+    }
+}
+
+/// An undecided feed cannot make a negative time, zero acceleration or
+/// negative jerk admissible. The axial and mixed metrics must agree.
+#[test]
+fn independent_time_and_process_errors_survive_a_missing_feed_sign() {
+    use RouteCertificationError::{NegativeJerk, NegativeTime, ZeroAcceleration};
+    let lines = [unit_line(0)];
+    let route = [FeedPathElement::Line(lines[0].clone())];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let feed = hidden_positive();
+        let errors = [
+            certify_constant_feed_time(&lines, feed.clone(), (-1).into(), policy).unwrap_err(),
+            certify_constant_feed_time_for_path(&route, feed.clone(), (-1).into(), policy)
+                .unwrap_err(),
+            certify_acceleration_limited_feed_time(
+                &lines,
+                feed.clone(),
+                0.into(),
+                (-1).into(),
+                policy,
+            )
+            .unwrap_err(),
+            certify_acceleration_limited_feed_time_for_path(
+                &route,
+                feed.clone(),
+                0.into(),
+                (-1).into(),
+                policy,
+            )
+            .unwrap_err(),
+            certify_symmetric_jerk_limited_feed_time(
+                &lines,
+                feed.clone(),
+                1.into(),
+                (-1).into(),
+                1.into(),
+                policy,
+            )
+            .unwrap_err(),
+            certify_symmetric_jerk_limited_feed_time_for_path(
+                &route,
+                feed,
+                1.into(),
+                (-1).into(),
+                1.into(),
+                policy,
+            )
+            .unwrap_err(),
+        ];
+        assert_eq!(
+            errors,
+            [
+                NegativeTime,
+                NegativeTime,
+                ZeroAcceleration,
+                ZeroAcceleration,
+                NegativeJerk,
+                NegativeJerk
+            ]
+        );
+    }
+}
+
+/// An invalid radius rejects both planning and replay even when an earlier
+/// feed cannot be ordered. A negative entry also rules out jerk refinement.
+#[test]
+fn independent_corner_errors_survive_missing_speed_or_jerk_signs() {
+    use RouteCertificationError::{NegativeCornerRadius, NegativeFeedRate, ZeroCornerRadius};
+    let lines = [unit_line(0), unit_line(1)];
+    let spans = lines.each_ref().map(TangentSpan::from_line_segment);
+    let route = lines.map(FeedPathElement::Line);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let schedule = LookaheadFeedSchedule {
+            entry_feed: hidden_positive(),
+            exit_feed: 0.into(),
+            corner_feeds: vec![1.into()],
+            corner_radii: vec![(-1).into()],
+        };
+        let mut limits = LookaheadFeedPlanningLimits {
+            maximum_entry_feed: schedule.entry_feed.clone(),
+            maximum_exit_feed: 0.into(),
+            maximum_corner_feeds: schedule.corner_feeds.clone(),
+            corner_radii: schedule.corner_radii.clone(),
+        };
+        let corner = certify_corner_lookahead_limits(
+            &spans,
+            hidden_positive(),
+            1.into(),
+            1.into(),
+            0.into(),
+            policy,
+        )
+        .unwrap_err();
+        let replay =
+            certify_lookahead_feed_schedule(&route, &spans, &schedule, 1.into(), 1.into(), policy)
+                .unwrap_err();
+        let plan =
+            plan_lookahead_feed_schedule(&route, &spans, &limits, 1.into(), 1.into(), policy)
+                .unwrap_err();
+        limits.maximum_entry_feed = (-1).into();
+        let jerk = plan_jerk_feasible_lookahead_schedule(
+            &route,
+            &spans,
+            &limits,
+            1.into(),
+            1.into(),
+            hidden_positive(),
+            0,
+            policy,
+        )
+        .unwrap_err();
+        assert_eq!(
+            [corner, replay, plan, jerk],
+            [
+                ZeroCornerRadius,
+                NegativeCornerRadius,
+                NegativeCornerRadius,
+                NegativeFeedRate
+            ]
+        );
+    }
+}
+
+/// Check the remaining proposals and later elements after an uncertain
+/// endpoint or assigned length. No solver row can repair a zero duration.
+#[test]
+fn independent_ramp_errors_survive_missing_signs_across_elements() {
+    use RouteCertificationError::{NegativeFeedRate, PredicateUnresolved, ZeroTime};
+    use hyperpath::{
+        JerkRampPhaseProposal, JerkRampSpanProposal, certify_jerk_ramp_feed_schedule,
+        certify_multi_phase_jerk_ramp_feed_schedule, plan_monotonic_jerk_transition,
+    };
+    let route = [
+        FeedPathElement::Line(unit_line(0)),
+        FeedPathElement::Line(unit_line(1)),
+    ];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let ramp = JerkRampSpanProposal {
+            start_feed: 1.into(),
+            end_feed: 1.into(),
+            start_acceleration: 0.into(),
+            end_acceleration: 0.into(),
+            traversal_time: 1.into(),
+        };
+        let hidden = JerkRampSpanProposal {
+            start_feed: hidden_positive(),
+            ..ramp.clone()
+        };
+        let invalid = JerkRampSpanProposal {
+            traversal_time: 0.into(),
+            ..ramp.clone()
+        };
+        let check = |proposals: &[JerkRampSpanProposal], cap| {
+            certify_jerk_ramp_feed_schedule(&route, proposals, cap, 1.into(), 1.into(), policy)
+                .unwrap_err()
+        };
+        let unresolved = check(&[hidden.clone(), ramp.clone()], 1.into());
+        let after_feed = check(&[hidden, invalid.clone()], 1.into());
+        let after_cap = check(&[ramp.clone(), invalid.clone()], hidden_positive());
+        let phases = [
+            vec![JerkRampPhaseProposal {
+                path_length: hidden_positive(),
+                ramp,
+            }],
+            vec![JerkRampPhaseProposal {
+                path_length: 1.into(),
+                ramp: invalid,
+            }],
+        ];
+        let after_length = certify_multi_phase_jerk_ramp_feed_schedule(
+            &route,
+            &phases,
+            1.into(),
+            1.into(),
+            1.into(),
+            policy,
+        )
+        .unwrap_err();
+        let transition = plan_monotonic_jerk_transition(
+            &route[0],
+            hidden_positive(),
+            (-1).into(),
+            1.into(),
+            1.into(),
+            1.into(),
+            policy,
+        )
+        .unwrap_err();
+        assert_eq!(
+            [unresolved, after_feed, after_cap, after_length, transition],
+            [
+                PredicateUnresolved,
+                ZeroTime,
+                ZeroTime,
+                ZeroTime,
+                NegativeFeedRate
+            ]
+        );
+    }
+}
