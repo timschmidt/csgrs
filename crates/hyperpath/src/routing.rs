@@ -9,6 +9,13 @@
 //! numeric proposals and certified geometric decisions. For the routing
 //! background, see Yan, Ma, and Wong, "Advances in PCB Routing," *Journal of
 //! Information Processing* 2014.
+//!
+//! Length measurements visit the stored legs in order, stopping at the
+//! first unavailable metric. At 256 or more terms Hyperreal balances
+//! heterogeneous sums to limit the added expression depth. Grouping can
+//! affect later bounded decisions. Length alone establishes neither
+//! continuity nor clearance. In particular, consecutive detours on the
+//! same side may retrace part or all of a connector.
 
 use std::cmp::Ordering;
 
@@ -617,7 +624,7 @@ pub enum MeanderError {
     ZeroBumps,
     /// A bump index, element count or array byte layout exceeds the supported range.
     BumpCountTooLarge,
-    /// The allocator declined a representable segment, candidate or placement buffer.
+    /// The allocator declined a segment, candidate, placement or keepout buffer.
     StorageUnavailable {
         /// Requested number of entries.
         elements: usize,
@@ -830,11 +837,15 @@ pub fn alternating_detour_meander(
 
 /// Create a rectangular meander with caller-supplied exact amplitudes.
 ///
-/// The source is split into as many equal subsegments as there are amplitudes.
-/// Each nonzero amplitude creates one rectangular detour of that exact height,
-/// adding `2 * amplitude` to the path. This is a candidate-construction layer:
-/// obstacle avoidance may choose the amplitudes, but exact length replay and
-/// clearance predicates still decide whether the route can be accepted.
+/// Supply a nonempty list of nonnegative heights. A proved negative
+/// height rejects the list even after a missing sign. Otherwise a missing
+/// sign gives [`MeanderError::PredicateUnresolved`] under either policy.
+/// All zero heights retain the original segment without subdivision.
+///
+/// For positive total extension, split the axial source into equal windows.
+/// A zero height traverses its window once. A positive height adds twice
+/// its value to the walk, including any retraced connector. Verify the
+/// length, topology and swept clearance separately before committing it.
 pub fn nonuniform_detour_meander(
     source: &LinePathSegment,
     amplitudes: Vec<Real>,
@@ -919,7 +930,7 @@ pub fn obstacle_aware_detour_meander(
     let selected_sides = select_meander_sides(
         candidates,
         preferred_side,
-        &rectangular_keepouts(&obstacles),
+        &rectangular_keepouts(&obstacles)?,
         policy,
     )?;
 
@@ -1041,11 +1052,7 @@ pub fn classify_meander_placement_slots(
     if bump_count == 0 {
         return Err(MeanderError::ZeroBumps);
     }
-    match classify_real_sign(&amplitude, policy).value() {
-        Some(Sign::Negative) => return Err(MeanderError::NegativeAmplitude),
-        Some(Sign::Zero | Sign::Positive) => {}
-        None => return Err(MeanderError::PredicateUnresolved),
-    }
+    validate_amplitude(&amplitude, policy)?;
     source
         .axis_length(policy)
         .ok_or(MeanderError::UnsupportedSourceGeometry)?;
@@ -1076,6 +1083,10 @@ pub fn classify_meander_placement_slots(
 }
 
 /// Classify arbitrary exact meander placement candidates against keepouts.
+///
+/// After keepout admission, a negative amplitude in a later candidate
+/// rejects the list even if an earlier sign or contact was undecided.
+/// A report requires both side decisions for every candidate.
 ///
 /// This is the general predicate stage behind equal-window placement. It does
 /// not require a uniform pitch or amplitude: each caller-supplied candidate
@@ -1119,11 +1130,7 @@ pub fn classify_meander_placement_slots_with_keepouts(
     if bump_count == 0 {
         return Err(MeanderError::ZeroBumps);
     }
-    match classify_real_sign(&amplitude, policy).value() {
-        Some(Sign::Negative) => return Err(MeanderError::NegativeAmplitude),
-        Some(Sign::Zero | Sign::Positive) => {}
-        None => return Err(MeanderError::PredicateUnresolved),
-    }
+    validate_amplitude(&amplitude, policy)?;
     source
         .axis_length(policy)
         .ok_or(MeanderError::UnsupportedSourceGeometry)?;
@@ -1156,9 +1163,15 @@ pub fn classify_meander_placement_slots_with_keepouts(
 
 /// Classify arbitrary exact meander placement candidates against keepouts.
 ///
+/// After keepout admission, a negative amplitude in a later candidate
+/// rejects the list even if an earlier sign or contact was undecided.
+/// A report requires both side decisions for every candidate.
+///
 /// This is the generalized retained-shape predicate layer behind
 /// [`classify_meander_candidate_slots`]. It accepts the same exact candidate
 /// windows and tests them against rectangles, discs and orthogonal polygons.
+/// After keepout admission, an unresolved side or amplitude still permits
+/// rejection by a later negative amplitude. No partial report is returned.
 pub fn classify_meander_candidate_slots_with_keepouts(
     candidates: Vec<MeanderPlacementCandidate>,
     preferred_side: OffsetSide,
@@ -1347,19 +1360,8 @@ fn build_nonuniform_detour_meander_with_side(
     if amplitudes.is_empty() {
         return Err(MeanderError::ZeroBumps);
     }
-    for amplitude in &amplitudes {
-        match classify_real_sign(amplitude, policy).value() {
-            Some(Sign::Negative) => return Err(MeanderError::NegativeAmplitude),
-            Some(Sign::Zero | Sign::Positive) => {}
-            None => return Err(MeanderError::PredicateUnresolved),
-        }
-    }
-    let extra_length = amplitudes
-        .iter()
-        .cloned()
-        .fold(Real::zero(), |sum, amplitude| {
-            sum + amplitude * Real::from(2)
-        });
+    validate_meander_inputs(amplitudes.iter().map(|a| validate_amplitude(a, policy)))?;
+    let extra_length = amplitudes.iter().map(|a| a * Real::from(2)).sum::<Real>();
     match classify_real_sign(&extra_length, policy).value() {
         Some(Sign::Zero) => {
             return Ok(NonUniformDetourMeander {
@@ -1580,7 +1582,7 @@ fn classify_meander_candidates(
     obstacles: &[MeanderObstacle],
     policy: PredicatePolicy,
 ) -> Result<Vec<MeanderPlacementSlot>, MeanderError> {
-    let keepouts = rectangular_keepouts(obstacles);
+    let keepouts = rectangular_keepouts(obstacles)?;
     classify_meander_candidates_with_keepouts(candidates, preferred_side, &keepouts, policy)
 }
 
@@ -1603,11 +1605,7 @@ fn decide_bump(
     keepouts: &[MeanderKeepout],
     policy: PredicatePolicy,
 ) -> Result<BumpDecision, MeanderError> {
-    match classify_real_sign(&candidate.amplitude, policy).value() {
-        Some(Sign::Negative) => return Err(MeanderError::NegativeAmplitude),
-        Some(Sign::Zero | Sign::Positive) => {}
-        None => return Err(MeanderError::PredicateUnresolved),
-    }
+    validate_amplitude(&candidate.amplitude, policy)?;
     candidate
         .base
         .axis_length(policy)
@@ -1660,8 +1658,16 @@ fn classify_meander_candidates_with_keepouts(
 ) -> Result<Vec<MeanderPlacementSlot>, MeanderError> {
     let mut slots = meander_buffer(candidates.len(), 1)?;
     let opposite = opposite_side(preferred_side);
-    for (index, candidate) in candidates.iter().enumerate() {
+    validate_meander_inputs(candidates.iter().enumerate().map(|(index, candidate)| {
+        if slots.len() != index {
+            // A missing verdict prevents a complete report. Only inspect
+            // later heights for decisive rejection, without building legs.
+            return validate_amplitude(&candidate.amplitude, policy);
+        }
         let decision = decide_bump(candidate, preferred_side, keepouts, policy)?;
+        let opposite_blocked = decision
+            .opposite_blocked
+            .ok_or(MeanderError::ObstacleDecisionUnknown)?;
         let index = u64::try_from(index).map_err(|_| MeanderError::BumpCountTooLarge)?;
         slots.push(MeanderPlacementSlot {
             index,
@@ -1670,12 +1676,11 @@ fn classify_meander_candidates_with_keepouts(
             preferred_side,
             preferred_blocked: decision.preferred_blocked,
             opposite_side: opposite,
-            opposite_blocked: decision
-                .opposite_blocked
-                .ok_or(MeanderError::ObstacleDecisionUnknown)?,
+            opposite_blocked,
             selected_side: decision.selected_side,
         });
-    }
+        Ok(())
+    }))?;
     Ok(slots)
 }
 
@@ -1720,18 +1725,29 @@ fn any_contact(
     result
 }
 
-/// Copy each rectangle into a closed keepout without changing input order.
-fn rectangular_keepouts(obstacles: &[MeanderObstacle]) -> Vec<MeanderKeepout> {
-    obstacles
-        .iter()
-        .cloned()
-        .map(MeanderKeepout::Rectangular)
-        .collect()
+/// Reserve space for the full shape array before copying any rectangle.
+/// Report the requested layout on refusal and preserve obstacle order.
+fn rectangular_keepouts(
+    obstacles: &[MeanderObstacle],
+) -> Result<Vec<MeanderKeepout>, MeanderError> {
+    let mut keepouts = meander_buffer(obstacles.len(), 1)?;
+    keepouts.extend(obstacles.iter().cloned().map(MeanderKeepout::Rectangular));
+    Ok(keepouts)
+}
+
+/// Require a certified nonnegative excursion height under the caller's
+/// certified-only policy. A zero height contributes no extra length.
+fn validate_amplitude(amplitude: &Real, policy: PredicatePolicy) -> Result<(), MeanderError> {
+    match classify_real_sign(amplitude, policy).value() {
+        Some(Sign::Negative) => Err(MeanderError::NegativeAmplitude),
+        Some(Sign::Zero | Sign::Positive) => Ok(()),
+        None => Err(MeanderError::PredicateUnresolved),
+    }
 }
 
 /// A proved domain violation rejects the set. Otherwise keep the first
 /// missing input proof. Incidence is meaningful only after complete admission.
-fn validate_all_obstacles(
+fn validate_meander_inputs(
     checks: impl Iterator<Item = Result<(), MeanderError>>,
 ) -> Result<(), MeanderError> {
     let mut pending = None;
@@ -1770,7 +1786,7 @@ fn validate_obstacles(
     obstacles: &[MeanderObstacle],
     policy: PredicatePolicy,
 ) -> Result<(), MeanderError> {
-    validate_all_obstacles(
+    validate_meander_inputs(
         obstacles
             .iter()
             .map(|obstacle| validate_rectangle(obstacle, policy)),
@@ -1784,7 +1800,7 @@ pub(crate) fn validate_meander_keepouts(
     keepouts: &[MeanderKeepout],
     policy: PredicatePolicy,
 ) -> Result<(), MeanderError> {
-    validate_all_obstacles(keepouts.iter().map(|keepout| match keepout {
+    validate_meander_inputs(keepouts.iter().map(|keepout| match keepout {
         MeanderKeepout::Rectangular(obstacle) => validate_rectangle(obstacle, policy),
         MeanderKeepout::Circular { radius, .. } => match classify_real_sign(radius, policy).value()
         {
@@ -1987,26 +2003,18 @@ fn exact_axis_length(
     segments: &[LinePathSegment],
     policy: PredicatePolicy,
 ) -> Result<Real, MeanderError> {
-    segments
-        .iter()
-        .map(|segment| {
-            segment
-                .axis_length(policy)
-                .ok_or(MeanderError::UnsupportedSourceGeometry)
-        })
-        .try_fold(Real::zero(), |sum, length| {
-            length.map(|length| sum + length)
-        })
+    route_axis_length(segments, policy).ok_or(MeanderError::UnsupportedSourceGeometry)
 }
 
-/// Sums certified axial lengths in traversal order, including degenerate point segments.
+/// Sum axial lengths including point segments. Preserve the first missing
+/// metric and the input count so long radical walks use balanced addition.
 fn route_axis_length(segments: &[LinePathSegment], policy: PredicatePolicy) -> Option<Real> {
-    segments
-        .iter()
-        .map(|segment| segment.axis_length(policy))
-        .try_fold(Real::zero(), |sum, length| {
-            length.map(|length| sum + length)
-        })
+    Real::sum_results(
+        segments
+            .iter()
+            .map(|segment| segment.axis_length(policy).ok_or(())),
+    )
+    .ok()
 }
 
 /// Retain a generated leg, reporting unresolved endpoint bounds as a predicate failure.

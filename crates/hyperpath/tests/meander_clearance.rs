@@ -444,3 +444,51 @@ fn later_polygon_edge_can_prove_a_crossing() {
         }
     }
 }
+
+/// A negative amplitude rules out the proposal even when an earlier
+/// sign or a contact on its unused side lacks a certificate.
+#[test]
+fn a_proved_negative_amplitude_rejects_the_whole_list() {
+    use hyperpath::{
+        MeanderPlacementCandidate, classify_meander_candidate_slots,
+        classify_meander_candidate_slots_with_keepouts, nonuniform_detour_meander,
+    };
+    for policy in POLICIES {
+        let base = LinePathSegment::new(p(0, 0), p(4, 0), policy).unwrap();
+        let side = OffsetSide::Left;
+        let candidates = |first| {
+            [first, r(-1)]
+                .map(|amplitude| MeanderPlacementCandidate {
+                    base: base.clone(),
+                    amplitude,
+                })
+                .to_vec()
+        };
+        let obstacle = point_obstacle(Point2::new(r(2), -hidden_positive() - r(1)));
+        let errors = [
+            nonuniform_detour_meander(&base, vec![hidden_positive(), r(-1)], side, policy)
+                .unwrap_err(),
+            classify_meander_candidate_slots(candidates(hidden_positive()), side, vec![], policy)
+                .unwrap_err(),
+            classify_meander_candidate_slots_with_keepouts(
+                candidates(r(1)),
+                side,
+                vec![MeanderKeepout::Rectangular(obstacle.clone())],
+                policy,
+            )
+            .unwrap_err(),
+        ];
+        assert_eq!(errors, [MeanderError::NegativeAmplitude; 3]);
+        let mut undecided = candidates(r(1));
+        undecided[1].amplitude = hidden_positive();
+        assert_eq!(
+            classify_meander_candidate_slots(undecided, side, vec![obstacle], policy).unwrap_err(),
+            MeanderError::ObstacleDecisionUnknown
+        );
+        assert_eq!(
+            nonuniform_detour_meander(&base, vec![hidden_positive(), r(1)], side, policy)
+                .unwrap_err(),
+            MeanderError::PredicateUnresolved
+        );
+    }
+}

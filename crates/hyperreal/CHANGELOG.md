@@ -2,6 +2,9 @@
 
 ## [0.14.0] - Unreleased
 
+`Real::sum_results` streams fallible terms in order and propagates the
+first error. Long and unknown-length streams use balanced addition.
+
 ### Structural equality and numerical order
 
 - Replace `Real` ordering operators with explicit certified comparisons.

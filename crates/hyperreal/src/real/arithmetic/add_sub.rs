@@ -405,8 +405,9 @@ fn push_balanced_sum_partial(partials: &mut Vec<Option<Real>>, mut carry: Real) 
 
 /// Sum owned values using a same-basis prefix followed by binary balancing.
 ///
-/// Empty input yields canonical zero. While each value shares the current
-/// prefix's symbolic basis, assignment addition collapses it into that prefix.
+/// Propagate the first input error before requesting another term or
+/// combining the remaining partial sums. Empty input yields canonical zero.
+/// While each value shares the current prefix's symbolic basis, assignment addition collapses it into that prefix.
 /// Cancellation can change the prefix to rational zero and hence change the next
 /// basis comparison. The first different basis inserts the collapsed prefix and
 /// that value as leaves, then the remainder enters the binary-carry reducer.
@@ -418,9 +419,9 @@ fn push_balanced_sum_partial(partials: &mut Vec<Option<Real>>, mut carry: Real) 
 /// and added tree depth do not bound operand graphs, coefficient growth, total
 /// work or memory. Structural simplifications, caches and signal propagation
 /// follow the chosen grouping; no policy receipt or aggregate budget is returned.
-fn balanced_real_sum<I>(mut iter: I, guaranteed_len: usize) -> Real
+fn balanced_sum_results<I, E>(mut iter: I, guaranteed_len: usize) -> Result<Real, E>
 where
-    I: Iterator<Item = Real>,
+    I: Iterator<Item = Result<Real, E>>,
 {
     let levels = usize::try_from(usize::BITS - guaranteed_len.leading_zeros())
         .expect("usize bit count fits usize");
@@ -431,10 +432,11 @@ where
     // for long iterators. If a distinct basis appears, the collapsed prefix is
     // already one leaf and the remainder enters the balanced reducer normally.
     let Some(first) = iter.next() else {
-        return Real::zero();
+        return Ok(Real::zero());
     };
-    let mut homogeneous_prefix = Some(first);
+    let mut homogeneous_prefix = Some(first?);
     for value in iter.by_ref() {
+        let value = value?;
         let prefix = homogeneous_prefix
             .as_mut()
             .expect("the homogeneous prefix exists until balancing begins");
@@ -454,19 +456,62 @@ where
     }
 
     if let Some(prefix) = homogeneous_prefix {
-        return prefix;
+        return Ok(prefix);
     }
 
     for value in iter {
-        push_balanced_sum_partial(&mut partials, value);
+        push_balanced_sum_partial(&mut partials, value?);
     }
 
-    partials
+    Ok(partials
         .into_iter()
         .rev()
         .flatten()
         .reduce(|left, right| left + right)
-        .unwrap_or_else(Real::zero)
+        .unwrap_or_else(Real::zero))
+}
+
+/// Apply the streaming reducer to infallible owned terms, preserving the
+/// size hint selected by the caller. No error value can be constructed.
+fn balanced_real_sum<I>(iter: I, guaranteed_len: usize) -> Real
+where
+    I: Iterator<Item = Real>,
+{
+    let Ok(total) =
+        balanced_sum_results(iter.map(Ok::<_, std::convert::Infallible>), guaranteed_len);
+    total
+}
+
+impl Real {
+    /// Sum a finite stream of exact terms, stopping at the first input error.
+    ///
+    /// Return zero for an empty stream. Visit terms in order and propagate
+    /// the original error without asking for another term or returning a
+    /// partial sum. For example, a failed segment measurement can interrupt
+    /// accumulation before the rest of the route is measured.
+    ///
+    /// A known upper bound below 256 permits a left fold from zero.
+    /// Otherwise the reducer combines a common symbolic prefix and balances
+    /// the remaining terms in traversal order, even for an unknown length.
+    /// This limits the added sum depth and number of partials to logarithmic
+    /// growth. Grouping can affect representation, cancellation signals and
+    /// subsequent bounded decisions. Operand graphs, coefficient sizes,
+    /// total work and memory have no aggregate budget here.
+    ///
+    /// ```
+    /// use hyperreal::Real;
+    ///
+    /// let terms = [Ok(Real::one()), Err("missing length")];
+    /// assert_eq!(Real::sum_results(terms), Err("missing length"));
+    /// ```
+    pub fn sum_results<E>(values: impl IntoIterator<Item = Result<Self, E>>) -> Result<Self, E> {
+        let mut iter = values.into_iter();
+        let (lower, upper) = iter.size_hint();
+        if upper.is_some_and(|n| n < BALANCED_REAL_SUM_THRESHOLD) {
+            return iter.try_fold(Self::zero(), |sum, term| Ok(sum + term?));
+        }
+        balanced_sum_results(iter, lower)
+    }
 }
 
 /// Consume owned values with the strategy selected by the initial lower hint.

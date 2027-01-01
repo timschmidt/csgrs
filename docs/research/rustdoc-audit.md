@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,648 Rust files match explicit versions and 2,064
+At this checkpoint 1,653 Rust files match explicit versions and 2,063
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66849,9 +66849,9 @@ continue Hypertri shape and certainty handling through location, flips
 and edits. Trace the proofs supplied to the collinearity index from
 surface arrangement. Check closest-point constructions, SDF cell
 composition and how predicate-only reports project scalar failures.
-After [Motion input signs and schedule replay](rustdoc-audit.part-6.md#motion-input-signs-and-schedule-replay-31-december-2026),
-trace deep, input-sized expression
-sums through the end of their lifetimes. Follow remaining sweep length,
+After [Detours and fallible summation](rustdoc-audit.part-6.md#detours-and-fallible-summation-31-december-2026),
+trace the remaining deep sums in rest material and unknown-length
+scalar folds through the end of their lifetimes. Follow remaining sweep length,
 tangency and secant arithmetic failures through the arrangement reports. Check point segments in
 the line and circle classifiers against certified endpoint orders.
 Check optional conic extremum decisions and storage for stationary roots.
@@ -66865,7 +66865,7 @@ cached facts and dispatch obligations.
 Check optional extrema for polygonal board margins, axial and rounded rectangle gaps
 and ambiguous projections in trace-to-pad spacing. Check whether the
 new capsule bounds can also settle contact without losing short precedence.
-Review the rest of `path_primitives.rs` from meanders through the
+Review the rest of `path_primitives.rs` from Specctra through the
 generated properties. Check repeated tangent norm queries and the
 cost of repeated coordinate orders in axis queries. Check point snapshot allocation and nested polygon copies. Continue polygon, surface
 arrangement and mesh reviews. Reconcile generated solver members separately.

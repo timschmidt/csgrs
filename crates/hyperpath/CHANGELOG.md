@@ -2,6 +2,12 @@
 
 ## [0.3.0] - Unreleased
 
+Route length and nonuniform extension sums now balance long expressions.
+This prevents stack overflow when releasing long radical walks. The
+grouping can affect bounded proofs. A later negative height can reject
+an undecided proposal, and a refused rectangle copy returns
+`MeanderError::StorageUnavailable`.
+
 Motion validation now reports a proved invalid feed, limit, radius, length
 or time even when an earlier input sign is unknown. This includes errors
 in later jerk proposals. Both policies still require certified input signs.

@@ -25164,3 +25164,138 @@ digest `e14c576ab29cb52aa6402f2696b6392220bd44f5b1aad25f68f6ec3f9cd15179`).
 - Whole-file SHA-256 `crates/hyperpath/src/routing/lookahead.rs` `e22559454d0fcaf6056ee7ea3bd6259f4bf902e0159f6111652ecc4412c48a07`
 - Whole-file SHA-256 `crates/hyperpath/src/routing/jerk_schedule.rs` `b8ce03995771ef76fb71dcc2de0613182e0a3784fad99b0791db3ee68535070d`
 - Whole-file SHA-256 `crates/hyperpath/tests/feed_schedule_certainty.rs` `cd038288e563d7020b819a0354cb0139818ec982f08cb7ce34137dab8f50501d`
+
+## Detours and fallible summation (31 December 2026)
+
+Reviewed the 17 meander tests on lines 243–902 of
+`crates/hyperpath/tests/path_primitives.rs` at `d39a0a048`, the three
+resulting modules and the eight generated meander cases. Matched the
+previous versions of routing, feed replay, the clearance and offset
+tests and the Hyperpath changelog before reviewing changes. Reviewed
+Hyperreal's addition and subtraction implementation and the new
+fallible sum tests. Hyperreal owns scalar grouping and Hyperpath owns
+metric selection, admissibility and placement buffers. Applied P6,
+P9, P10 and P35–P37.
+
+### Lifetime of a measured walk
+
+On a 2 MiB stack four parent probes aborted during release. Repeating
+an axial out-and-back walk with alternating reach √2 and √3 for
+16,384 legs completed measurement. Both the axial and mixed constant
+feed APIs returned a certified violation at unit speed and a time of
+16,384. The fourth probe emitted 49,152 legs from 16,384 alternating
+radical amplitudes. Each failed after producing the requested value.
+All four now complete and release under both policies. Retained the
+original sizes in the suite. The ten detour tests also pass with
+512 KiB test threads.
+
+The old sums appended each heterogeneous term on the right. A node
+on each addition retained the previous result as its left operand.
+Each new leg could therefore add one level to the release path.
+`Real::sum_results` consumes successful terms in order and propagates
+the first error, including one inside the homogeneous prefix. With
+an upper size hint below 256 it folds from zero. Otherwise it uses
+the same binary carries as long infallible sums. One partial per
+occupied level represents an ordered block of twice as many leaves
+as the level below. Combining the remaining blocks largest first
+adds at most one more level per occupied slot. Together this bounds
+the added heterogeneous sum depth logarithmically. Equal-basis
+prefixes collapse into one term. The amplitude sum uses the ordinary
+known-length iterator reducer.
+
+This bounds neither operand graphs nor total work, coefficient
+growth, cancellation or memory. Grouping can affect caches, signals
+and bounded proof outcomes. Infallible iterators with a low lower
+hint still fold left. Test an unknown length separately with 16,384
+radicals, a depth check and independent rational inequalities.
+Check exact rational totals across 255, 256 and 257, early failure
+without pulling the next term and the direct rational assignment
+counts for both entry points.
+
+On 48 route cases covering unit legs, common and alternating radicals,
+eight sizes from 2 through 1,024 and both policies, the two timing
+verdicts and equal-route skew matched the parent including signs and
+certificate kinds. No terminal approximation events were observed.
+At 1,024 alternating legs the measured length graph went from 1,027
+nodes at depth 1,025 to five nodes at depth three. Maximum rational
+payload grew from two to eleven bits. Recorded additions across those
+three requests changed from 4,104 to 4,100 with four direct sign
+calls on both builds. Short route reports and full dispatch traces
+matched on the twelve-leg probe, including placement and extension
+replay. This repeated pattern can share subexpressions. Other sums
+need not collapse as far.
+
+### Candidate admission and allocation
+
+A missing amplitude sign previously hid a negative later height in a
+nonuniform route and a list of windows. An undecided backup contact
+also hid a negative height. After a missing verdict, validate later
+heights without constructing further excursions. If none proves
+rejection, keep the first unresolved reason. Tested both policies,
+including the case of missing contact followed by a missing sign.
+
+Wrapping 17 rectangles as keepouts aborted on a refused 3,264-byte
+allocation. The initial fixture could also refuse the input vector.
+Preconstructed that vector and reproduced the abort on the parent.
+The shared conversion now reserves the complete destination through
+the existing fallible buffer. Checked the element count, entry size
+and successful retry. This covers that array only.
+
+Verified all 462 original names after removing module prefixes,
+353 byte-identical ordinary bodies at the split, unchanged macros,
+generated properties and regression seeds. Exact test filters for
+the moved cases require the module prefix. Strengthened five bodies
+and added three path cases. The reversed fractional walk retains the
+middle zero-height window. Same-side equal detours retrace connectors.
+The length counts each traversal and cannot certify swept clearance
+or simplicity.
+
+### Checks and remaining scope
+
+Passed 871 Hyperpath all-feature tests including doctests, 465 path
+tests under each feature selection and 508 tests each on Rust 1.95
+and WASI. All ten detour cases passed on smaller stacks. Passed the
+Hyperreal fallible tests at default and all features, 366 arithmetic
+unit tests and 57 doctests. Passed all-target Hyperpath Clippy,
+Hyperreal library and fallible-test Clippy, the all-feature Hyperdrc
+library check, formatting and 15 inventory tests. The path development
+executable grew from 32,017,760 to 32,194,496 bytes and its text section
+from 14,324,839 to 14,393,031. No shipped size or throughput claim.
+Full workflows were waived.
+
+| Rustdoc checks | Private pages | Public pages | Fields | Private derived methods | Public derived methods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hyperpath | 1,398 | 602 | 1,328 | 1,269 | 1,095 |
+| Hyperreal | 807 | 141 | 547 | 464 | 176 |
+
+Checked 846 expanded Hyperpath tests on 27 targets and four expanded
+Hyperreal tests, both nightly path listings and 20 test descriptions.
+Regenerated and verified supplementary notes for 68 hidden Eq methods
+in the test library and two in the path test. Of 107,123 parsed
+declarations, 105,078 had literal docs, 2,042 used module inner docs
+and three included READMEs. Checked 1,303 block-local declarations.
+The first scan caught the Hyperreal release-note change. Verified the
+prior bytes, addition and public method, then updated the record and
+matched all 115 integration digests. Rechecked the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) against
+archived results. No upstream run or new finding.
+
+Whole-file records cover 154 of 155 Hyperpath Rust files and 76 of
+310 Hyperreal Rust files. Resume the 5,529-line path root at line 249
+with Specctra. Generated cases start at line 1408.
+
+Local evidence branch `rustdoc-detours-20261231` at
+`7200ae1d4a366bd557c3ad54851d5cd15a8c6dbe` retains
+`docs/evidence/2026-12-31-detours` (150 files, 919,997 bytes,
+digest `28980b7f5ed52c3bd5e5994f258866b251db932f76d2a1140a41fb7b2402d07a`).
+
+- Whole-file SHA-256 `crates/hyperpath/CHANGELOG.md` `874b845b09ae3e60daef8e6a88577a0c2d3b835adbcb9672df93e42979f51fad`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/detours.rs` `0ccfd99ddda3f89a4e0ec2bf6da513ec74aaecc49fb35d53c31b95ba664f0734`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/placement.rs` `1622ee9af57672a47d3e1bf81f5e300e8673a986d67417ef8fbfba3196661591`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_primitives/windows.rs` `8be87e053f1ea9610eab4d47df91ad641ebdaeb2ff7f2c1bd43da3263a1629f9`
+- Whole-file SHA-256 `crates/hyperpath/src/routing.rs` `b3774e3ad50632a83a34ed70595e25674dae611d85ed765f3c305edee67f3bd6`
+- Whole-file SHA-256 `crates/hyperpath/src/routing/feed.rs` `16ae7969a0b833e96c628d280bf702197037a7e32ffe2be4631eaf29b84a511d`
+- Whole-file SHA-256 `crates/hyperpath/tests/meander_clearance.rs` `5ce542f3546c90a20d3ab2bf93a950dc5865d3f940ee1969e64a193cc17fea0f`
+- Whole-file SHA-256 `crates/hyperpath/tests/offset_domain.rs` `0f6bb41657eca6b10be7b2ac414ddd732c6335d2704317ff9bedb1fab3ea22b1`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/add_sub.rs` `0cb6ccd55ed2fe7113473c272e38479b79d64f8f0b158e935ab9803f66c121b9`
+- Whole-file SHA-256 `crates/hyperreal/tests/fallible_sums.rs` `e934292c4655e43e6fe17d99b874bfbe553b44672fa310a49986a4119d2021c9`

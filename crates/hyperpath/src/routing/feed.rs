@@ -559,14 +559,13 @@ fn certify_corner_lookahead_join_candidate(
     certify_candidate(&analysis, &context)
 }
 
-/// Sums the metric contributions in route order, stopping on the first unavailable length.
+/// Stop at the first unavailable metric. Preserve the route size hint so
+/// long mixed walks use the same balanced addition as axial measurements.
 fn route_path_length(
     route: &[FeedPathElement],
     policy: PredicatePolicy,
 ) -> Result<Real, RouteCertificationError> {
-    route.iter().try_fold(Real::zero(), |sum, element| {
-        element_length(element, policy).map(|length| sum + length)
-    })
+    Real::sum_results(route.iter().map(|element| element_length(element, policy)))
 }
 
 /// Uses Euclidean line length, a certified circular sweep, or the native PH length.

@@ -887,3 +887,34 @@ fn scalar_refusals_remain_inspectable_after_wrapping() {
             .is_none()
     );
 }
+
+/// Wrapping rectangles for the shared keepout test requires a separate
+/// array. Refusal must leave no partial placement and allow retry.
+#[test]
+fn a_refused_rectangle_copy_returns_the_requested_layout() {
+    use hyperpath::{
+        MeanderError, MeanderKeepout, MeanderObstacle, classify_meander_placement_slots,
+    };
+    let policy = PredicatePolicy::STRICT;
+    let base = LinePathSegment::new(point(0, 0), point(10, 0), policy).unwrap();
+    let obstacle = MeanderObstacle {
+        min: point(0, 2),
+        max: point(1, 3),
+    };
+    let count = 17;
+    let layout = std::alloc::Layout::array::<MeanderKeepout>(count).unwrap();
+    let obstacles = vec![obstacle.clone(); count];
+    let build = |rectangles| {
+        classify_meander_placement_slots(&base, 1.into(), 1, OffsetSide::Left, rectangles, policy)
+    };
+    assert_eq!(
+        test_allocation::refuse(Some(layout), 0, || build(obstacles)).unwrap_err(),
+        MeanderError::StorageUnavailable {
+            elements: count,
+            element_bytes: size_of::<MeanderKeepout>(),
+        }
+    );
+    let report = build(vec![obstacle; count]).unwrap();
+    assert_eq!(report.obstacles.len(), count);
+    assert_eq!(report.slots[0].selected_side, Some(OffsetSide::Left));
+}
