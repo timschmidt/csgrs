@@ -80,6 +80,13 @@ ec_benchmark_fixture *ec_benchmark_linear_new(int operation, size_t count,
  * and fails on a zero divisor or a nonidentity product in either order. */
 ec_benchmark_fixture *ec_benchmark_inverse_new(size_t count, const int64_t *values);
 
+/* Fixed point queries against a planar line or segment (0, 1), or a
+ * spatial point, line, segment or plane (2 through 5). Require a positive
+ * rational squared target. Return null on invalid arguments or setup
+ * failure. Every run checks the sign and square before consuming a value. */
+ec_benchmark_fixture *ec_benchmark_distance_new(int operation, int numerator,
+                                                int denominator);
+
 /* Copy the same 12, 15 or 18 integers as ec_triangle3_relation.
  * The same support and clipping checks apply. Invalid input or failure
  * returns null. Each iteration must produce the expected Boolean. */

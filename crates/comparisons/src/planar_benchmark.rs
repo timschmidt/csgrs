@@ -66,14 +66,14 @@ pub fn circle_segment(policy: PredicatePolicy) -> impl Fn() -> CircleSegmentRela
 
 /// Restore the positive length and verify its defining square by radical reduction.
 /// The fixed disk pair is separated, so clamping must leave its gap intact.
-pub(crate) fn check_length(value: &Real, offset: i32, squared: i32) {
+pub(crate) fn check_length(value: &Real, offset: i32, squared: impl Into<Real>) {
     let length = value + Real::from(offset);
     assert_eq!(
         length.radical_tower_sign(),
         Some(RealSign::Positive),
         "expected positive center distance"
     );
-    let residual = &length * &length - Real::from(squared);
+    let residual = &length * &length - squared.into();
     assert_eq!(residual.radical_tower_sign(), Some(RealSign::Zero));
 }
 

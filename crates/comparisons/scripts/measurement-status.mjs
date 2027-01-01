@@ -28,6 +28,16 @@ export function measurementWarning(operation, tier = "retained") {
   }
   if (operation === "real.acos.checked") return "divergent-family";
 
+  // The old native and Rust loops could discard unevaluated distances.
+  // The checked one-shot call delivers a rounded projection. Both retained
+  // calls now verify the positive root against an exact rational square.
+  if (/^geometry(2\.(line|segment)_point|3\.((line|segment|plane)_)?point)_distance(\.checked)?$/.test(operation)) {
+    if (!operation.endsWith(".checked")) {
+      return tier === "adapter" ? "historical-mismatch" : "historical-proxy";
+    }
+    return tier === "adapter" ? "adapted" : undefined;
+  }
+
   // Checked fixtures add result validation and retain all Rust inputs.
   // The family limitations also apply to the archived measurements.
   operation = operation.replace(/\.checked$/, "");
@@ -91,10 +101,10 @@ export function measurementWarning(operation, tier = "retained") {
   // Keep the axis queries and current line and plane cases qualified by
   // their external families. Construction and distance have separate rows.
   if (/^geometry2\.lines?_/.test(operation) &&
-      !["geometry2.line_intersection", "geometry2.line_point_distance"].includes(operation)) {
+      operation !== "geometry2.line_intersection") {
     return "divergent-family";
   }
-  if (/^geometry3\.planes?_/.test(operation) && operation !== "geometry3.plane_point_distance") {
+  if (/^geometry3\.planes?_/.test(operation)) {
     return "divergent-family";
   }
 

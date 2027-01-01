@@ -558,6 +558,27 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
             .expect("fixture regression tests");
         benches.push_str(production);
     }
+    // Only credit calls in the production helper after checking that both
+    // groups actually invoke the shared Criterion registration.
+    let comparable = fs::read_to_string(root.join("benches/comparable.rs")).unwrap();
+    let mut registrations = BTreeSet::new();
+    for group in comparable.split("for id in [").skip(1) {
+        let (ids, rest) = group.split_once("] {").unwrap();
+        if rest.trim_start().starts_with("distance(criterion, id);") {
+            for id in benchmark_operation_ids(ids) {
+                assert!(exactcore_hyper_comparison::DistanceBenchmark::from_id(&id).is_some());
+                assert!(registrations.insert(id));
+            }
+        }
+    }
+    assert_eq!(registrations.len(), 6);
+    let (_, distance) = comparable.split_once("fn distance(").unwrap();
+    let (body, _) = distance.split_once("\n}").unwrap();
+    assert!(body.contains("DistanceBenchmark::from_id(id)"));
+    assert!(body.contains("pair(criterion, id, || query.oracle(), query.hyper_runner())"));
+    let distances = fs::read_to_string(root.join("src/distance_benchmark.rs")).unwrap();
+    let (production, _) = distances.split_once("#[cfg(test)]").unwrap();
+    benches.push_str(production);
     assert!(benches.contains("query.oracle_runner(),"));
     benches.push_str(&fs::read_to_string(root.join("src/triangle_benchmark.rs")).unwrap());
     assert!(benches.contains("planar_benchmark::native_delaunay,"));
@@ -834,6 +855,12 @@ fn checked_fixtures_replace_the_unchecked_runs() {
         "geometry2.orientation.checked",
         "geometry2.incircle.checked",
         "geometry3.orientation.checked",
+        "geometry2.line_point_distance.checked",
+        "geometry2.segment_point_distance.checked",
+        "geometry3.point_distance.checked",
+        "geometry3.line_point_distance.checked",
+        "geometry3.segment_point_distance.checked",
+        "geometry3.plane_point_distance.checked",
     ] {
         assert!(COMPARABLE_OPERATION_IDS.contains(&id));
     }
@@ -866,7 +893,7 @@ fn checked_fixtures_replace_the_unchecked_runs() {
             query.id() != "real.sin_sign"
         );
     }
-    assert_eq!(count, 73);
+    assert_eq!(count, 79);
 }
 
 /// Cross-check the August suite rows, historical counterexamples and headline.

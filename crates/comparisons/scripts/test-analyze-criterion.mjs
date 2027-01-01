@@ -6,6 +6,12 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+const distances = [
+  "geometry2.line_point_distance", "geometry2.segment_point_distance",
+  "geometry3.point_distance", "geometry3.line_point_distance",
+  "geometry3.segment_point_distance", "geometry3.plane_point_distance",
+];
+
 const arrays = [
   ...[2, 3, 4].flatMap((n) => ["add", "subtract"].map((op) => "vector" + n + "." + op)),
   "vector3.cross",
@@ -46,7 +52,6 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     "geometry2.line_side": "divergent-family",
     "geometry2.line_intersection": "matched",
     "geometry3.plane_plane_dimension": "divergent-family",
-    "geometry3.plane_point_distance": "matched",
     "real.sign": "historical-proxy",
     "real.sin_sign": "matched",
     "polynomial.root_count": "historical-proxy",
@@ -116,6 +121,10 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     expected[id] = "historical-proxy";
     expected[id + ".checked"] = id === "real.acos" ? "divergent-family" : "matched";
   }
+  for (const id of distances) {
+    expected[id] = "historical-proxy";
+    expected[id + ".checked"] = "matched";
+  }
   const measures = ["vector2.wedge", "geometry2.area", "geometry3.volume"];
   for (const id of measures) expected[id] = "historical-proxy";
   for (const id of [
@@ -155,8 +164,11 @@ test("polynomial and geometric eligibility survives Criterion report generation"
     });
     const { rows } = JSON.parse(output);
     const statuses = Object.fromEntries(rows.map((row) => [row.operation, row.semanticStatus]));
-    for (const id of [...vectors, ...measures, ...arrays, ...projections]) {
+    for (const id of [...vectors, ...measures, ...arrays, ...projections, ...distances]) {
       expected[id] = tier === "adapter" ? "historical-mismatch" : "historical-proxy";
+    }
+    for (const id of distances) {
+      expected[id + ".checked"] = tier === "adapter" ? "adapted" : "matched";
     }
     assert.deepEqual(statuses, {
       ...expected,
@@ -209,6 +221,7 @@ test("both memory tables qualify archived polynomial and geometry workloads", ()
   for (const id of ["vector2.wedge", "geometry2.area", "geometry3.volume"]) {
     check(id, "historical-proxy");
   }
+  for (const id of distances) check(id, "historical-proxy");
   check("geometry2.between", "historical-mismatch");
   for (const [prefix, count] of [
     ["geometry2.line", 7], ["geometry2.segment", 4], ["geometry3.line", 5],

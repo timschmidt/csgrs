@@ -561,6 +561,43 @@ certified sign before clamping. Approximate and unresolved signs abort
 the run. The [report labels](scripts/measurement-status.mjs) apply the
 same family qualifications to old and new IDs.
 
+## Checked point distances
+
+The [six distance fixtures](src/distance_benchmark.rs) below use fresh
+IDs for both Criterion and the memory sweep. All line and segment
+supports start at the origin. The segment cases require an interior
+foot. The point case measures from the origin. The three points
+(0,0,0), (13,0,0) and (0,17,0) define the plane z = 0.
+
+| Current ID | Other endpoint | Query | Exact squared distance |
+| --- | --- | --- | ---: |
+| `geometry2.line_point_distance.checked` | (13,2) | (3,17) | 46225/173 |
+| `geometry2.segment_point_distance.checked` | (13,2) | (3,17) | 46225/173 |
+| `geometry3.point_distance.checked` | — | (3,4,12) | 169 |
+| `geometry3.line_point_distance.checked` | (13,2,1) | (3,17,−2) | 47507/174 |
+| `geometry3.segment_point_distance.checked` | (13,2,1) | (3,17,−2) | 47507/174 |
+| `geometry3.plane_point_distance.checked` | — | (3,4,12) | 144 |
+
+The projection parameters are 73/173 in the plane and 71/174 in
+space. Subtract the squared parallel component from the squared
+query norm to get 298 − 73²/173 and 302 − 71²/174. The Rust segment
+fixtures require both strict bounds on each invocation. Distances
+to endpoints and collapsed supports have separate differential tests.
+
+Both retained runners prepare inputs once and check the positive root
+and its exact square on each call. A mismatch stops Rust by assertion
+or gives native run status −2. Zero repetitions check nothing. The
+one-shot adapter builds the support and returns a rounded binary64
+value. Its expected bits follow from squaring the two adjacent rounding
+midpoints with integer arithmetic. Agreement verifies this projection
+only. The analyzer marks that comparison `adapted`.
+
+Unqualified historical IDs could stop at expression construction.
+The old timed Rust point and plane queries also built inputs inside
+the loop. The analyzer labels the archived retained and memory cases
+`historical-proxy` and the one-shot comparisons `historical-mismatch`.
+Keep these costs separate from checked measurements.
+
 ## Polynomial arithmetic and elimination
 
 The [polynomial oracle](src/polynomial.rs) accepts nonempty
@@ -766,8 +803,8 @@ distance uses the sole endpoint and returns 13. The third input uses
 the origin, (1,2,3) and (2,4,6) for a plane. Both distance and incidence
 return −3. Distances follow the [same enclosure and error
 rules](#planar-metrics) as planar projections. Prepared benchmark
-distance fixtures use fixed proper supports and observe the native
-expression directly.
+distance fixtures use fixed proper supports and [check the positive
+root](#checked-point-distances) directly.
 
 Keep dimension observations separate from geometric expectations.
 For (1,0,0) as a singleton inside the closed segment from the origin

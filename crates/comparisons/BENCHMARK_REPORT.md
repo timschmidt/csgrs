@@ -1,5 +1,11 @@
 # exactCorelib / Hyper benchmark comparison
 
+The six [point distance cases](INTEGRATION.md#checked-point-distances)
+in this archive could discard unevaluated expressions. Only one-shot
+CORE requested a projection. Original labels and totals below predate
+the per-iteration checks. Use the new IDs for comparisons of checked
+distances.
+
 For the 26 real projection cases, only the one-shot CORE path
 requested a binary64 value. Retained CORE and Hyper could stop at
 expression construction. The [current cases](INTEGRATION.md#real-expressions)

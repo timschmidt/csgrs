@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Point distance benchmarks (2027-01-01)
+
+Append `.checked` to the planar and spatial `line_point_distance` and
+`segment_point_distance` IDs and to `geometry3.point_distance` and
+`geometry3.plane_point_distance`. Use the [new measurement
+contracts](../crates/comparisons/INTEGRATION.md#checked-point-distances)
+for both Criterion and the memory sweep. Start a fresh results directory.
+`PreparedBenchmark::new` and the memory workers reject the old IDs.
+The one-shot oracle functions keep their existing projection contract.
+
+Remove calls to `memory_profile_link_anchor()`. The sweep already uses
+the retained benchmark types to link native instrumentation. Treat every
+nonzero native run status as failure. `run_iterations` preserves the
+original status in `OracleError`.
+
 ## Specctra audit reports (2026-12-31)
 
 Read width rows with `audit.items()`. For a straight-trace clearance audit,

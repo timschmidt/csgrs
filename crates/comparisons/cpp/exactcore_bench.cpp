@@ -432,12 +432,14 @@ struct CircleDistance2State {
         second(second_center, expression(second_radius)) {}
 };
 
-// Restore the center distance before checking the nonnegative root.
-// Both circle pairs in these fixtures have a positive exterior gap.
-void observe_distance(const CORE::Expr &result, std::int64_t offset, int squared) {
+// All restored lengths are positive. Check the branch as well as the
+// defining square, including rational squares for perpendicular distances.
+template <typename Square>
+void observe_distance(const CORE::Expr &result, std::int64_t offset,
+                      const Square &squared) {
   const CORE::Expr length = result + expression(offset);
   if (length < 0 || length * length != squared)
-    throw std::runtime_error("unexpected planar distance");
+    throw std::runtime_error("unexpected distance");
   benchmark_observe(result);
 }
 
@@ -471,24 +473,6 @@ ec_benchmark_fixture *point2_distance_fixture(const std::int64_t *coordinates, i
   });
 }
 
-ec_benchmark_fixture *
-line2_point_distance_fixture(const std::int64_t *coordinates) {
-  const std::shared_ptr<Lines2> state(new Lines2(coordinates));
-  return fixture([state]() {
-    const CORE::Expr result = state->first.distance(state->c);
-    benchmark_observe(result);
-  });
-}
-
-ec_benchmark_fixture *
-segment2_point_distance_fixture(const std::int64_t *coordinates) {
-  const std::shared_ptr<Segments2> state(new Segments2(coordinates));
-  return fixture([state]() {
-    const CORE::Expr result = state->first.distance(state->c);
-    benchmark_observe(result);
-  });
-}
-
 ec_benchmark_fixture *geometry2_fixture(const std::string &id) {
   static const std::int64_t triangle[] = {0, 0, 13, 2, 3, 17};
   static const std::int64_t lines[] = {0, 0, 13, 2, 3, 17, 19, -7};
@@ -497,7 +481,6 @@ ec_benchmark_fixture *geometry2_fixture(const std::string &id) {
   static const std::int64_t circle_point[] = {0, 0, 13, 7};
   static const std::int64_t circle_circle[] = {0, 0, 17, 4};
   static const std::int64_t points[] = {0, 0, 3, 4};
-  static const std::int64_t point_distance[] = {0, 0, 13, 2, 3, 17, 0, 0};
 
   if (is(id, "geometry2.orientation.checked")) {
     const auto state = std::make_shared<ThreePoints2>(triangle);
@@ -523,12 +506,6 @@ ec_benchmark_fixture *geometry2_fixture(const std::string &id) {
   }
   if (is(id, "geometry2.point_distance.checked"))
     return point2_distance_fixture(points, 25);
-  if (is(id, "geometry2.line_point_distance")) {
-    return line2_point_distance_fixture(point_distance);
-  }
-  if (is(id, "geometry2.segment_point_distance")) {
-    return segment2_point_distance_fixture(point_distance);
-  }
   return 0;
 }
 
@@ -682,35 +659,22 @@ triangle3_relation_fixture(int operation, const std::int64_t *coordinates,
   return result;
 }
 
-ec_benchmark_fixture *point3_distance_fixture(const std::int64_t *coordinates) {
-  const std::shared_ptr<::Point3d> first(
-      new ::Point3d(point3(coordinates[0], coordinates[1], coordinates[2])));
-  const std::shared_ptr<::Point3d> second(
-      new ::Point3d(point3(coordinates[3], coordinates[4], coordinates[5])));
-  return fixture([first, second]() {
-    const CORE::Expr result = first->distance(*second);
-    benchmark_observe(result);
-  });
-}
-
-// Fixed distance fixtures below use a nonzero direction or normal.
-template <typename Support>
+// Own the selected support and query. No unused second line or segment
+// participates in preparation or the worker's retained-byte measurement.
+template <typename Support, typename Point>
 ec_benchmark_fixture *point_distance_fixture(const Support &support,
-                                             const ::Point3d &query) {
-  return fixture([support, query]() {
+                                             const Point &query,
+                                             int numerator, int denominator) {
+  const CORE::Expr squared = expression(numerator, denominator);
+  return fixture([support, query, squared]() {
     const CORE::Expr result = support.distance(query);
-    benchmark_observe(result);
+    observe_distance(result, 0, squared);
   });
 }
 
 ec_benchmark_fixture *geometry3_fixture(const std::string &id) {
   static const std::int64_t tetrahedron[] = {0, 0,  0,  13, 2, 1,
                                              3, 17, -2, 4,  5, 19};
-  static const std::int64_t points[] = {0, 0, 0, 3, 4, 12};
-  static const std::int64_t line_distance[] = {0, 0,  0,  13, 2, 1,
-                                               3, 17, -2};
-  static const std::int64_t plane_distance[] = {0, 0, 0,  13, 0, 0, 0, 17, 0,
-                                                3, 4, 12};
 
   if (is(id, "geometry3.orientation.checked")) {
     const auto state = std::make_shared<FourPoints3>(tetrahedron);
@@ -723,20 +687,6 @@ ec_benchmark_fixture *geometry3_fixture(const std::string &id) {
     return fixture([state]() {
       observe_determinant(signed_volume(state->a, state->b, state->c, state->d), -4146);
     });
-  }
-  if (is(id, "geometry3.point_distance"))
-    return point3_distance_fixture(points);
-  if (is(id, "geometry3.line_point_distance")) {
-    const auto *p = line_distance;
-    return point_distance_fixture(::Line3d(point3(p), point3(p + 3)), point3(p + 6));
-  }
-  if (is(id, "geometry3.segment_point_distance")) {
-    const auto *p = line_distance;
-    return point_distance_fixture(::Segment3d(point3(p), point3(p + 3)), point3(p + 6));
-  }
-  if (is(id, "geometry3.plane_point_distance")) {
-    const auto *p = plane_distance;
-    return point_distance_fixture(::Plane3d(point3(p), point3(p + 3), point3(p + 6)), point3(p + 9));
   }
   return 0;
 }
@@ -1323,6 +1273,32 @@ ec_benchmark_inverse_new(std::size_t count, const std::int64_t *values) {
         throw std::runtime_error("unverified Bareiss inverse");
       benchmark_observe(block);
     });
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+extern "C" ec_benchmark_fixture *
+ec_benchmark_distance_new(int operation, int numerator, int denominator) {
+  if (operation < 0 || operation > 5 || numerator <= 0 || denominator <= 0)
+    return nullptr;
+  try {
+    if (operation <= 1) {
+      const auto a = point2(0, 0), b = point2(13, 2), q = point2(3, 17);
+      if (operation == 0)
+        return point_distance_fixture(::Line2d(a, b), q, numerator, denominator);
+      return point_distance_fixture(::Segment2d(a, b), q, numerator, denominator);
+    }
+    const auto a = point3(0, 0, 0);
+    if (operation == 2)
+      return point_distance_fixture(a, point3(3, 4, 12), numerator, denominator);
+    if (operation == 5)
+      return point_distance_fixture(::Plane3d(a, point3(13, 0, 0), point3(0, 17, 0)),
+                                    point3(3, 4, 12), numerator, denominator);
+    const auto b = point3(13, 2, 1), q = point3(3, 17, -2);
+    if (operation == 3)
+      return point_distance_fixture(::Line3d(a, b), q, numerator, denominator);
+    return point_distance_fixture(::Segment3d(a, b), q, numerator, denominator);
   } catch (...) {
     return nullptr;
   }

@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked point distances (1 January 2027)
+
+Keep the [six checked distance fixtures](rustdoc-audit.part-6.md#checked-point-distances-and-native-completion-1-january-2027).
+The prior native loop accepted a substituted zero in every case.
+The checked loop rejects zero and both retained paths verify the
+rational squared length. The measurements below cover different work.
+
+The Linux x86-64 debug sweep measured requested payload in bytes.
+Each cell gives the parent `adea5afe7` followed by the checked run.
+Traffic sums allocated and reallocated bytes over two calls. The
+fixture columns give live bytes after setup.
+
+| Support | CORE fixture | Hyper fixture | CORE traffic | Hyper traffic |
+| --- | ---: | ---: | ---: | ---: |
+| Planar line | 3920 → 3104 | 288 → 464 | 4064 → 18496 | 2240 → 5032 |
+| Planar segment | 3408 → 2848 | 288 → 464 | 10768 → 25200 | 2656 → 5448 |
+| Spatial point | 2504 → 2824 | 288 → 456 | 2000 → 12352 | 1080 → 1464 |
+| Spatial line | 4024 → 4424 | 432 → 608 | 7616 → 30824 | 4512 → 7304 |
+| Spatial segment | 3648 → 4048 | 432 → 608 | 16416 → 40416 | 4928 → 7720 |
+| Plane | 7624 → 8024 | 336 → 504 | 3856 → 23048 | 176 → 456 |
+
+The native planar fixtures dropped an unused second support. All
+fixtures retain the reference square. The largest native operation
+peak growth rose from 7,472 to 13,728 bytes. Hyper plane residual
+payload after drop rose from 176 to 560 bytes. The development
+worker grew from 15,450,552 to 15,459,776 bytes. No shipped crate
+changed. Revisit temporary storage for exact checks at phase close.
+These data establish no timing or RSS comparison.
+
 ### Cubic coefficients and derivative signs (31 December 2026)
 
 Keep [the shared four coefficients and three signs](rustdoc-audit.part-6.md#cubic-coefficients-and-derivative-signs-31-december-2026).

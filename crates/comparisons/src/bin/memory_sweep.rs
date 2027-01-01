@@ -1660,10 +1660,9 @@ fn run_parent(arguments: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Link native instrumentation and dispatch the private worker protocols by first argument.
+/// Dispatch the private worker protocols by first argument.
 /// Other requests enter the sweep parent.
 fn real_main() -> Result<(), String> {
-    exactcore_hyper_comparison::memory_profile_link_anchor();
     let arguments: Vec<String> = env::args().skip(1).collect();
     if arguments.first().is_some_and(|value| value == "--worker") {
         run_worker(&arguments[1..])

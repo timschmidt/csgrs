@@ -44,8 +44,14 @@ require both exact identity products on every iteration.
 
 The same review date includes a [planar segment correction](INTEGRATION.md#planar-line-and-segment-observations).
 A collapsed operand inside another segment exposed a dimension error.
-The headline counts include this divergence and all eleven entry points
+The headline counts include this divergence and all twelve entry points
 in the [retained fixture header](cpp/exactcore_bench.h).
+
+The [six point distance workloads](INTEGRATION.md#checked-point-distances)
+now verify the exact positive root in both retained loops. The adapter
+checks a rounded observation. The historical timings and memory totals
+include unchecked expressions. The new retained constructor takes a
+positive rational squared target.
 
 The [planar metrics](INTEGRATION.md#planar-metrics) review reproduced
 four process exits on collapsed supports. The counts now include a
@@ -120,7 +126,7 @@ The historical counterexample table below identifies later changes in test statu
 | Adapted/convention matches | 8 (12.3%) |
 | Known divergences | 18 (27.7%) |
 | Unsafe blocked family | 1 (1.5%) |
-| Native exactCore C ABI entry points | 68 (57 oracle + 11 benchmark-fixture) |
+| Native exactCore C ABI entry points | 69 (57 oracle + 12 benchmark-fixture) |
 | Passing tests in the August validation | 70 (serialized native mode) |
 | Ignored counterexample tests | 19 |
 | Paired benchmark cases | 160 (480 Criterion functions across three tiers) |

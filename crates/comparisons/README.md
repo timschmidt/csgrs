@@ -115,7 +115,9 @@ the bootstrap distribution or establish that both sides ran together.
 The analyzer uses the current polynomial and geometry qualifications.
 The [checked geometry guide](INTEGRATION.md#checked-geometry-workloads)
 lists 28 IDs that now require a `.checked` suffix and explains the
-differences between native and Rust witnesses.
+differences between native and Rust witnesses. Six additional
+[point distance cases](INTEGRATION.md#checked-point-distances)
+require the suffix and check the positive root on every retained call.
 The [polynomial guide](INTEGRATION.md#polynomial-arithmetic-and-elimination)
 maps the arithmetic and elimination IDs and explains which operations
 return a value, a degree or a specialization.
@@ -267,8 +269,11 @@ workloads](INTEGRATION.md#vector-and-matrix-output-checks) check
 every projected entry, including the scalar determinant. The [inverse
 check](INTEGRATION.md#verified-inverse-products) uses both exact
 matrix products independently of those projections.
-Algebraic/transcendental values and Euclidean distances are compared
-after numeric evaluation with stated tolerances. Root-isolation comparisons check counts and overlap of projected intervals.
+Differential tests use stated tolerances for numeric projections of
+algebraic and transcendental values, including Euclidean distances.
+The six point distance benchmarks check the precise binary64 projection
+in the one-shot tier and exact squared lengths in the retained tier.
+Root-isolation comparisons check counts and overlap of projected intervals.
 The cubic fixture also checks the integer root in each reported interval.
 
 Criterion reports wall-clock costs for the public operation on each side. The

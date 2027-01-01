@@ -25857,3 +25857,100 @@ digest `10c2c56b1ad80fec384751ddf04676926a0637e7591508ed3d979590eb6714ac`).
 - Whole-file SHA-256 `crates/comparisons/src/rational_benchmark.rs` `47c65268edd434bf9b478b69432f23cbf34c7cae36a3ba940b030659bb63954e`
 - Whole-file SHA-256 `crates/comparisons/src/real_benchmark.rs` `08712343216abbb80688447a79cbc30a56b32dd6e631838f71ca65350ecddeeb`
 - Whole-file SHA-256 `crates/comparisons/tests/memory_report.rs` `f97fe2d9ed1bc8b03e905f962ac5d07829c6167673d791ae54beb855c3347257`
+
+## Checked point distances and native completion (1 January 2027)
+
+The comparison harness owns the six fixed distances flagged in the
+[scalar review](#retained-scalar-benchmarks-and-memory-reports-1-january-2027).
+P6, P9, P19 and P35–P37 require the result to be checked before crediting
+an iteration. Reviewed the files below, carrying forward unchanged
+portions from the previous whole-file review where available. Traced
+the C++ selectors, external geometry routines, Rust metric wrappers
+and both measurement callers. The C++ implementation review here
+covers those paths only.
+
+### Evidence of the gap and its repair
+
+At `adea5afe770d77f9f94a69125cbb0ccb6e890f1a` a temporary native
+build substituting zero for each positive distance reported success
+six times. The same substitutions now return −2. Retained CORE and
+Hyper verify the positive sign and exact rational square in every
+iteration. The Rust point and plane queries now retain their inputs
+in both measurement paths. Each segment must prove both strict
+projection bounds. The fixed inputs select the interior. No general
+segment or collapsed-support behavior is inferred.
+
+Computed the two feet independently with fractions, obtaining
+parameters 73/173 and 71/174 and squared distances 46225/173 and
+47507/174. The other two squares are 169 and 144. The one-shot tier
+delivers a binary64 value. Integer comparisons against squared
+rounding midpoints establish each expected projection. Changed
+each numerator and shifted each projected target by one representable
+step in regressions. A C11 consumer changed each denominator and
+checked repeated calls, zero iterations and destruction. The
+[measurement guide](../../crates/comparisons/INTEGRATION.md#checked-point-distances)
+separates the six new IDs from historical costs. The analyzer tests
+caught both archived tables crediting unchecked work.
+
+A separate consumer with a link-time substitute returned success
+for native status 255. The shared completion check now rejects all
+nonzero statuses and returned the original operation and 255 to the
+consumer. The real runner currently produces 0, −1 or −2. This
+injected failure concerns the harness. Removed the public no-op link
+anchor and its caller. The rebuilt executable retained the native
+fixture and allocator symbols, rejected a stale ID without touching
+the previous file and completed the sweep. See the
+[migration](../MIGRATIONS.md#point-distance-benchmarks-2027-01-01).
+
+### Focused checks
+
+The coverage tests first caught four stale assumptions. The manifest
+now credits the module that invokes each adapter, with six Criterion
+registrations checked separately. All 11 inventory tests passed,
+including the 79 checked suffixes among 160 catalog IDs and the
+57 oracle and 12 benchmark calls. Rust 1.100.0 comparison tests
+passed serially with 243 passes and 18 ignored under all features,
+197 passes and 13 ignored by default. All 417 default Criterion
+smoke cases passed including the 18 distance rows. Passed 21 Node
+tests, nine comparison probe tests, both format checks, release
+lockfile verification, all-target all-feature comparison Clippy and
+private Rustdoc with warnings denied.
+
+All 392 workers completed. For sizes 1, 2, 3, 7 and 8 and two
+repetitions, the 368 unaffected rows matched the parent on keys,
+allocator columns and checksums. The [tradeoff record](feature-tradeoffs.md#checked-point-distances-1-january-2027)
+gives the higher cost of checked answers. Compared JSON, Markdown
+and summary generation on the August sweep and three local runs.
+Reconciled the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+with 40 archived failures, four controls and separate probes. No new
+upstream failure was established.
+
+Nightly link checks covered 391 private and 225 public library pages.
+Verified 59 fields and 62 private and 49 public derived methods. Matched
+the expanded 70 library, 14 sweep, 11 inventory and one publication
+tests to their compiled lists. Checked 413, 79, 13 and two test pages
+respectively, plus 17 benchmark pages. Verified the separate supplement
+for the same three hidden Eq methods without inline documentation.
+Matched 115 integration digests and 1,303 block locals. Classified
+107,169 declarations as 105,117 with literal documentation, 2,048
+inner docs and four README inclusions. Repository-wide semantic review
+remains open. The full workflow matrix was waived for this session.
+
+Local evidence branch `rustdoc-distances-20270101` at
+`b9f65f020d92a08bd038645072be25921d9f2024` retains
+`docs/evidence/2027-01-01-distances` (90 files, 493,893 bytes,
+digest `291b8657e4a2bbcecb9adb10ab2007a40cd01ae3ee44af909c214478181e5ead`).
+
+- Whole-file SHA-256 `crates/comparisons/benches/comparable.rs` `639a984ce461cee9cdbec7cf2b7dc6f050776cc6584982727fb3727418b48903`
+- Whole-file SHA-256 `crates/comparisons/cpp/exactcore_bench.h` `603af6961419e57af9f71de620a9b3a4dcf4ddb29a1f5e2c61c828fbd526653b`
+- Whole-file SHA-256 `crates/comparisons/scripts/measurement-status.mjs` `29cac59dca73573b076f6dd1e0d4f1681b569aecdfdf888bdbabd3c76976d61c`
+- Whole-file SHA-256 `crates/comparisons/scripts/test-analyze-criterion.mjs` `d3cdd5726e06d74b5e33644f589b837dc4504f211ce958282969866da0ddfc4a`
+- Whole-file SHA-256 `crates/comparisons/src/bin/memory_sweep.rs` `5cf412e1d651e447362c4210b05ec533069c724c0ab0a5ec287ce0ec2d5ee3bc`
+- Whole-file SHA-256 `crates/comparisons/src/distance_benchmark.rs` `fadd90070e7fdf6db54154aade7da58c54b8fbdccdc9e245a17049ab67bfecdd`
+- Whole-file SHA-256 `crates/comparisons/src/lib.rs` `655ba8599bccd2155c9864b5ec0478984fe30eb1a315b174689fccaf8d13c76e`
+- Whole-file SHA-256 `crates/comparisons/src/memory_operations.rs` `217eb3bec388505c5aaf31f758a87d8b8381a242aec785bec61214e8dddf4b16`
+- Whole-file SHA-256 `crates/comparisons/src/mesh_benchmark.rs` `52d517de4a517dd1c6fb38ff24fde1e4503260324e585d13af4d75f4b0ed7351`
+- Whole-file SHA-256 `crates/comparisons/src/metrics.rs` `302494db13ddc501411fcdad60943a017da0ad2a78e479cf978771dfc25eb32f`
+- Whole-file SHA-256 `crates/comparisons/src/operation_catalog.rs` `c1821335e29ece77f194583aa34048514d211bbcb567f58ca7ccbcdb02d47ea1`
+- Whole-file SHA-256 `crates/comparisons/src/planar_benchmark.rs` `21cc884c314f08e8c21912fe4fd8c321b09bbc7c507b3a4121326e55cdbd57c2`
+- Whole-file SHA-256 `crates/comparisons/tests/coverage_manifest.rs` `41a2620671447477224fcaebd8d8448b302ad925f6a889daf48298653d0be855`

@@ -4,7 +4,6 @@
 //! Vector, matrix, relation and triangle fixtures check their expected answers on each call.
 
 use exactcore_hyper_comparison::real_benchmark::REAL_BENCHMARKS;
-use std::cmp::Ordering;
 
 use criterion::Criterion;
 use exactcore_hyper_comparison::complex_benchmark::COMPLEX_BENCHMARKS;
@@ -16,22 +15,19 @@ use exactcore_hyper_comparison::lines::{
 use exactcore_hyper_comparison::matrix_benchmark::{self as matrices, matrix3, matrix4};
 use exactcore_hyper_comparison::metrics::{
     circle2_point_excess_projection, circle2_segment_excess_sign, disk2_gap_projection,
-    disk2_line_gap_sign, line2_point_distance_projection, line3_point_distance_projection,
-    plane3_point_distance_projection, point2_distance_projection, point3_distance_projection,
-    segment2_point_distance_projection, segment3_point_distance_projection,
+    disk2_line_gap_sign, point2_distance_projection,
 };
 use exactcore_hyper_comparison::rational_benchmark::RATIONAL_BENCHMARKS;
 use exactcore_hyper_comparison::vector_benchmark::{self as vectors, VECTOR_PROJECTIONS};
 use exactcore_hyper_comparison::{
-    RELATION_BENCHMARKS, TriangleBenchmark, cubic_benchmark, determinant_benchmark as checks,
+    DistanceBenchmark, RELATION_BENCHMARKS, TriangleBenchmark, cubic_benchmark,
+    determinant_benchmark as checks,
     determinants::{
         determinant2_projection, determinant3_projection, incircle2, orientation2, orientation3,
     },
     polynomial::{self, Binary, Degree, Eliminate, RealRootCount},
 };
-use hyperlattice::Point3;
-use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
-use hyperreal::Real;
+use hyperlimit::PredicatePolicy;
 
 /// Allow the −512 terminal where supported. Individual outcomes can carry weaker
 /// certainty than an exact result, so running a fixture alone proves no accuracy claim.
@@ -44,21 +40,6 @@ use support::{checked, pair};
 
 /// Implementation suffix used by Criterion and both analysis tiers.
 const HYPER_LABEL: &str = "hyper";
-
-/// Lift one signed integer coefficient or coordinate exactly.
-fn r(value: i64) -> Real {
-    Real::from(value)
-}
-
-/// Construct a Cartesian planar predicate input from integer coordinates.
-fn p2(x: i64, y: i64) -> hyperlimit::Point2 {
-    hyperlimit::Point2::new(r(x), r(y))
-}
-
-/// Construct a Cartesian spatial predicate input from integer coordinates.
-fn p3(x: i64, y: i64, z: i64) -> Point3 {
-    Point3::new(r(x), r(y), r(z))
-}
 
 /// Time exact fraction arithmetic, checked real projections on small fractions,
 /// constants, sign refinement of sin(1/3) to −128 and certified integer rounding.
@@ -167,9 +148,6 @@ fn relation_benchmarks(criterion: &mut Criterion) {
 /// Measure orientation, line construction, circle relations and planar distances.
 fn geometry_2d_benchmarks(criterion: &mut Criterion) {
     let triangle = checks::TRIANGLE;
-    let a = p2(0, 0);
-    let b = p2(13, 2);
-    let query = p2(3, 17);
     pair(
         criterion,
         "geometry2.orientation.checked",
@@ -237,51 +215,24 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
         checked(|| point2_distance_projection([0, 0, 3, 4]).unwrap(), 5.0),
         planar_benchmark::point_distance(),
     );
-    pair(
-        criterion,
-        "geometry2.line_point_distance",
-        || line2_point_distance_projection([0, 0, 13, 2, 3, 17]).unwrap(),
-        || {
-            let direction = &b - &a;
-            (direction.wedge(&(&query - &a)).abs() / direction.magnitude().unwrap()).unwrap()
-        },
-    );
-    pair(
-        criterion,
-        "geometry2.segment_point_distance",
-        || segment2_point_distance_projection([0, 0, 13, 2, 3, 17]).unwrap(),
-        || {
-            let direction = &b - &a;
-            let offset = &query - &a;
-            let projection = direction.dot(&offset);
-            if projection
-                .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
-                .ordering()
-                .expect("integer projection sign")
-                != Ordering::Greater
-            {
-                offset.magnitude().unwrap()
-            } else if projection
-                .certified_cmp_until(&direction.norm_squared(), Real::DEFAULT_COMPARISON_FLOOR)
-                .ordering()
-                .expect("integer projection extent")
-                != Ordering::Less
-            {
-                (&query - &b).magnitude().unwrap()
-            } else {
-                (direction.wedge(&offset).abs() / direction.magnitude().unwrap()).unwrap()
-            }
-        },
-    );
+    for id in [
+        "geometry2.line_point_distance.checked",
+        "geometry2.segment_point_distance.checked",
+    ] {
+        distance(criterion, id);
+    }
+}
+
+/// Time the rounded adapter and both positive-root checks under a fresh ID.
+fn distance(criterion: &mut Criterion, id: &str) {
+    let query = DistanceBenchmark::from_id(id).expect("registered point distance");
+    pair(criterion, id, || query.oracle(), query.hyper_runner());
 }
 
 /// Measure orientation, signed tetrahedral determinant, spatial distances
 /// and checked triangle contacts.
 fn geometry_3d_benchmarks(criterion: &mut Criterion) {
     let tetrahedron = checks::TETRAHEDRON;
-    let a = p3(0, 0, 0);
-    let b = p3(13, 2, 1);
-    let c = p3(3, 17, -2);
     pair(
         criterion,
         "geometry3.orientation.checked",
@@ -295,64 +246,14 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
         checks::volume(),
     );
 
-    let plane = Plane3 {
-        normal: p3(0, 0, 1),
-        offset: r(0),
-    };
-    pair(
-        criterion,
-        "geometry3.point_distance",
-        || point3_distance_projection([0, 0, 0, 3, 4, 12]).unwrap(),
-        || (&p3(0, 0, 0) - &p3(3, 4, 12)).magnitude().unwrap(),
-    );
-    pair(
-        criterion,
-        "geometry3.line_point_distance",
-        || line3_point_distance_projection([0, 0, 0, 13, 2, 1, 3, 17, -2]).unwrap(),
-        || {
-            let direction = &b - &a;
-            (direction.cross(&(&c - &a)).magnitude().unwrap() / direction.magnitude().unwrap())
-                .unwrap()
-        },
-    );
-    pair(
-        criterion,
-        "geometry3.segment_point_distance",
-        || segment3_point_distance_projection([0, 0, 0, 13, 2, 1, 3, 17, -2]).unwrap(),
-        || {
-            let direction = &b - &a;
-            let offset = &c - &a;
-            let projection = direction.dot(&offset);
-            if projection
-                .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
-                .ordering()
-                .expect("integer projection sign")
-                != Ordering::Greater
-            {
-                offset.magnitude().unwrap()
-            } else if projection
-                .certified_cmp_until(&direction.norm_squared(), Real::DEFAULT_COMPARISON_FLOOR)
-                .ordering()
-                .expect("integer projection extent")
-                != Ordering::Less
-            {
-                (&c - &b).magnitude().unwrap()
-            } else {
-                (direction.cross(&offset).magnitude().unwrap() / direction.magnitude().unwrap())
-                    .unwrap()
-            }
-        },
-    );
-    pair(
-        criterion,
-        "geometry3.plane_point_distance",
-        || plane3_point_distance_projection([0, 0, 0, 13, 0, 0, 0, 17, 0, 3, 4, 12]).unwrap(),
-        || {
-            (point_plane_value(&plane, &p3(3, 4, 12)).abs()
-                / plane.normal.to_vector().magnitude().unwrap())
-            .unwrap()
-        },
-    );
+    for id in [
+        "geometry3.point_distance.checked",
+        "geometry3.line_point_distance.checked",
+        "geometry3.segment_point_distance.checked",
+        "geometry3.plane_point_distance.checked",
+    ] {
+        distance(criterion, id);
+    }
 
     for id in [
         "geometry3.triangle_is_coplanar",

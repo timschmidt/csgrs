@@ -4,21 +4,19 @@
 //! [`crate::PreparedBenchmark`]. Keeping the IDs explicit makes memory coverage
 //! mechanically checkable against the current 160-case latency catalog.
 
-use std::cmp::Ordering;
 use std::hint::black_box;
 
 use crate::complex_benchmark::ComplexBenchmark;
-use hyperlimit::{Plane3, PredicatePolicy, point_plane_value};
+use hyperlimit::PredicatePolicy;
 use hypermesh::MeshContext;
-use hyperreal::Real;
 
 use crate::determinant_benchmark as checks;
 use crate::linear_benchmark::LinearProjection;
 use crate::matrix_benchmark::{self as matrices, matrix3, matrix4};
 use crate::vector_benchmark::VectorProjection;
 use crate::{
-    COMPARABLE_OPERATION_IDS, cubic_benchmark, curve_benchmark, mesh_benchmark, mesh_benchmark::p3,
-    path_benchmark, planar_benchmark, planar_benchmark::point as p2, polynomial_benchmark as poly,
+    COMPARABLE_OPERATION_IDS, DistanceBenchmark, cubic_benchmark, curve_benchmark, mesh_benchmark,
+    path_benchmark, planar_benchmark, polynomial_benchmark as poly,
     rational_benchmark::RationalBenchmark, real_benchmark::RealBenchmark,
 };
 
@@ -51,6 +49,7 @@ impl HyperMemoryOperation {
             .or_else(|| ComplexBenchmark::find(id).map(ComplexBenchmark::hyper_runner))
             .or_else(|| linear_runner(id))
             .or_else(|| relation_runner(id))
+            .or_else(|| DistanceBenchmark::from_id(id).map(|query| measured(query.hyper_runner())))
             .or_else(|| geometry2_runner(id))
             .or_else(|| geometry3_runner(id))
             .or_else(|| polynomial_runner(id))
@@ -64,19 +63,13 @@ impl HyperMemoryOperation {
 
     /// Invoke the closure repeatedly, dropping each output in the worker.
     /// Zero iterations do nothing. A failed assertion or an unwrapped
-    /// error panics. Scalar fixtures check their reference answers, but
-    /// several distance fixtures only consume a constructed expression.
-    /// Finishing the loop alone cannot certify a distance or its projection.
+    /// error panics. The six point distance fixtures shared with
+    /// Criterion verify a positive root and its exact square on every call.
     pub fn run_iterations(&mut self, iterations: u64) {
         for _ in 0..iterations {
             (self.runner)();
         }
     }
-}
-
-/// Lift one signed integer coefficient or coordinate exactly.
-fn r(value: i64) -> Real {
-    Real::from(value)
 }
 
 /// Use the timing closures for every projected vector or matrix result.
@@ -117,7 +110,6 @@ fn relation_runner(id: &str) -> Option<Runner> {
 }
 
 /// Retain integer points and circle parameters for planar predicates and metrics.
-/// Segment distance uses projection bounds to select the closest feature.
 fn geometry2_runner(id: &str) -> Option<Runner> {
     match id {
         "geometry2.orientation.checked" => Some(measured(checks::turn(POLICY))),
@@ -135,52 +127,12 @@ fn geometry2_runner(id: &str) -> Option<Runner> {
             Some(measured(planar_benchmark::circle_gap(POLICY)))
         }
         "geometry2.point_distance.checked" => Some(measured(planar_benchmark::point_distance())),
-        "geometry2.line_point_distance" => {
-            let a = p2(0, 0);
-            let b = p2(13, 2);
-            let query = p2(3, 17);
-            Some(Box::new(move || {
-                let direction = &b - &a;
-                drop(black_box(
-                    (direction.wedge(&(&query - &a)).abs() / direction.magnitude().unwrap())
-                        .unwrap(),
-                ));
-            }))
-        }
-        "geometry2.segment_point_distance" => {
-            let a = p2(0, 0);
-            let b = p2(13, 2);
-            let query = p2(3, 17);
-            Some(Box::new(move || {
-                let direction = &b - &a;
-                let offset = &query - &a;
-                let projection = direction.dot(&offset);
-                let output = if projection
-                    .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
-                    .ordering()
-                    .expect("integer projection sign")
-                    != Ordering::Greater
-                {
-                    offset.magnitude().unwrap()
-                } else if projection
-                    .certified_cmp_until(&direction.norm_squared(), Real::DEFAULT_COMPARISON_FLOOR)
-                    .ordering()
-                    .expect("integer projection extent")
-                    != Ordering::Less
-                {
-                    (&query - &b).magnitude().unwrap()
-                } else {
-                    (direction.wedge(&offset).abs() / direction.magnitude().unwrap()).unwrap()
-                };
-                drop(black_box(output));
-            }))
-        }
         _ => None,
     }
 }
 
-/// Retain spatial inputs for orientation, the signed determinant, incidence and
-/// distances. Named triangle cases check a certified Boolean on each invocation.
+/// Retain spatial inputs for orientation, the signed determinant and incidence.
+/// Named triangle cases check a certified Boolean on each invocation.
 fn geometry3_runner(id: &str) -> Option<Runner> {
     match id {
         "geometry3.orientation.checked" => return Some(measured(checks::orientation(POLICY))),
@@ -188,79 +140,7 @@ fn geometry3_runner(id: &str) -> Option<Runner> {
         _ => {}
     }
 
-    if let Some(query) = crate::TriangleBenchmark::from_id(id) {
-        let run = query.hyper_runner(POLICY);
-        return Some(Box::new(move || {
-            black_box(run());
-        }));
-    }
-
-    match id {
-        "geometry3.point_distance" => {
-            let a = p3(0, 0, 0);
-            let b = p3(3, 4, 12);
-            Some(Box::new(move || {
-                drop(black_box((&a - &b).magnitude().unwrap()))
-            }))
-        }
-        "geometry3.line_point_distance" => {
-            let a = p3(0, 0, 0);
-            let b = p3(13, 2, 1);
-            let query = p3(3, 17, -2);
-            Some(Box::new(move || {
-                let direction = &b - &a;
-                drop(black_box(
-                    (direction.cross(&(&query - &a)).magnitude().unwrap()
-                        / direction.magnitude().unwrap())
-                    .unwrap(),
-                ));
-            }))
-        }
-        "geometry3.segment_point_distance" => {
-            let a = p3(0, 0, 0);
-            let b = p3(13, 2, 1);
-            let query = p3(3, 17, -2);
-            Some(Box::new(move || {
-                let direction = &b - &a;
-                let offset = &query - &a;
-                let projection = direction.dot(&offset);
-                let output = if projection
-                    .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
-                    .ordering()
-                    .expect("integer projection sign")
-                    != Ordering::Greater
-                {
-                    offset.magnitude().unwrap()
-                } else if projection
-                    .certified_cmp_until(&direction.norm_squared(), Real::DEFAULT_COMPARISON_FLOOR)
-                    .ordering()
-                    .expect("integer projection extent")
-                    != Ordering::Less
-                {
-                    (&query - &b).magnitude().unwrap()
-                } else {
-                    (direction.cross(&offset).magnitude().unwrap() / direction.magnitude().unwrap())
-                        .unwrap()
-                };
-                drop(black_box(output));
-            }))
-        }
-        "geometry3.plane_point_distance" => {
-            let plane = Plane3 {
-                normal: p3(0, 0, 1),
-                offset: r(0),
-            };
-            let query = p3(3, 4, 12);
-            Some(Box::new(move || {
-                drop(black_box(
-                    (point_plane_value(&plane, &query).abs()
-                        / plane.normal.to_vector().magnitude().unwrap())
-                    .unwrap(),
-                ));
-            }))
-        }
-        _ => None,
-    }
+    crate::TriangleBenchmark::from_id(id).map(|query| measured(query.hyper_runner(POLICY)))
 }
 
 /// Observe each checked output and release it in the measured iteration.

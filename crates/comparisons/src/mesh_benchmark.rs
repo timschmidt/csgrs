@@ -2,16 +2,12 @@
 //! Construction and every query must succeed with a certified receipt.
 //! A refusal, weaker certainty or incorrect witness panics.
 
+use crate::distance_benchmark::p3;
 use hyperlattice::HomogeneousPoint3;
 use hypermesh::{
     Classification, ConvexPolygon, MeshCertainty, MeshContext, MeshOutcome, PairwiseIntersection,
-    Plane, Point3, Real, convex_triangle, intersect_polygons,
+    Plane, Real, convex_triangle, intersect_polygons,
 };
-
-/// Lift a Cartesian integer triple without rounding.
-pub(crate) fn p3(x: i64, y: i64, z: i64) -> Point3 {
-    Point3::new(x.into(), y.into(), z.into())
-}
 
 /// Embed an xy-plane query with unit homogeneous weight.
 fn query(x: i64, y: i64) -> HomogeneousPoint3 {

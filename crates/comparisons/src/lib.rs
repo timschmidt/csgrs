@@ -57,6 +57,7 @@ pub mod cubic_benchmark;
 pub mod curve_benchmark;
 pub mod determinant_benchmark;
 pub mod determinants;
+mod distance_benchmark;
 pub mod linear;
 pub mod linear_benchmark;
 pub mod lines;
@@ -83,6 +84,8 @@ mod triangle_benchmark;
 pub mod triangles;
 pub mod vector_benchmark;
 
+/// Fixed point distances with checked retained results and one-shot projections.
+pub use distance_benchmark::DistanceBenchmark;
 /// All concrete Criterion IDs, including feature-specific suites.
 pub use operation_catalog::COMPARABLE_OPERATION_IDS;
 /// Fixed witnesses and evaluators for line, segment and plane comparisons.
@@ -110,13 +113,6 @@ fn certified<T: std::fmt::Debug>(outcome: PredicateOutcome<T>) -> T {
         other => panic!("uncertified benchmark: {other:?}"),
     }
 }
-
-/// Link anchor used by the feature-gated memory worker.
-///
-/// The worker calls this no-op so Cargo propagates this crate's native static
-/// archive and link directives into the standalone binary.
-#[cfg(feature = "memory-profile")]
-pub fn memory_profile_link_anchor() {}
 
 /// Opaque native fixture. Only the C++ adapter may inspect or destroy it.
 #[repr(C)]
@@ -212,6 +208,8 @@ impl PreparedBenchmark {
                 )
             };
             (native, "ec_benchmark_triangle_new")
+        } else if let Some(query) = DistanceBenchmark::from_id(operation_id) {
+            (query.native(), "ec_benchmark_distance_new")
         } else if let Some(query) = rational_benchmark::RationalBenchmark::find(operation_id) {
             (query.native(), "ec_benchmark_rational_new")
         } else if let Some(query) = real_benchmark::RealBenchmark::find(operation_id) {
@@ -245,13 +243,14 @@ impl PreparedBenchmark {
     }
 
     /// Repeat the prepared operation between compiler barriers. Zero iterations
-    /// skip the operation and its checks. A caught native exception, including
+    /// skip the operation and its checks. Only status zero indicates success.
+    /// Preserve any unexpected status. A caught native exception, including
     /// a result mismatch, stops the loop and returns status −2. The error
     /// omits the number of completed iterations. Work per iteration is unbounded.
     pub fn run_iterations(&mut self, iterations: u64) -> Result<(), OracleError> {
         // SAFETY: `native` is uniquely borrowed and remains valid until `Drop`.
         let status = unsafe { ec_benchmark_fixture_run(self.native.as_ptr(), iterations) };
-        status_result(status, "ec_benchmark_fixture_run")
+        finish("ec_benchmark_fixture_run", status, ())
     }
 }
 
@@ -308,16 +307,6 @@ fn finish<T>(operation: &'static str, status: c_int, value: T) -> Result<T, Orac
         Ok(value)
     } else {
         Err(OracleError { operation, status })
-    }
-}
-
-/// Preserve the native operation and negative status on failure. Discard
-/// nonnegative success codes when the payload is delivered separately.
-fn status_result(status: i32, operation: &'static str) -> Result<(), OracleError> {
-    if status < 0 {
-        Err(OracleError { status, operation })
-    } else {
-        Ok(())
     }
 }
 
@@ -399,6 +388,20 @@ pub fn empty_circle_triples(points: &[[i64; 2]]) -> Result<Vec<[u32; 3]>, Oracle
 /// Check static linkage and retained fixture lifetime across the C ABI.
 mod smoke_tests {
     use super::*;
+
+    /// The retained ABI has no result payload. A positive status is
+    /// still an error, even when the same code could be a geometric sign.
+    #[test]
+    fn only_zero_completes_a_retained_run() {
+        let operation = "ec_benchmark_fixture_run";
+        assert_eq!(finish(operation, 0, ()), Ok(()));
+        for status in [-2, -1, 1, 255] {
+            assert_eq!(
+                finish(operation, status, ()),
+                Err(OracleError { status, operation })
+            );
+        }
+    }
 
     /// Null arguments and an impossible site count fail before any
     /// coordinate access. A tied scan forwards the receiver status once.
