@@ -222,3 +222,68 @@ fn two_edge_contacts_depend_on_the_sweep_and_the_cyclic_seam() {
             .unwrap()
     );
 }
+
+/// Two tangent unit circles meet only at (0, 0). The seam has two
+/// distinct visits in the cyclic parameter domain. Splitting there
+/// preserves both full sweeps, independent of start edge and direction.
+#[test]
+fn full_laps_keep_the_repeated_seam_event() {
+    use hypercurve::{CircularArc2, ContourIntersection, IntersectionKind};
+    for centers in [[-1, 1], [1, -1]] {
+        for clockwise in [[false, false], [false, true], [true, false], [true, true]] {
+            let edges = std::array::from_fn::<_, 2, _>(|i| {
+                Segment2::Arc(
+                    CircularArc2::try_from_center(p(0, 0), p(0, 0), p(centers[i], 0), clockwise[i])
+                        .unwrap(),
+                )
+            });
+            let ring = Contour2::try_new(edges.into()).unwrap();
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                hypercurve::evaluate_under(policy, || {
+                    assert!(ring.has_self_contacts().unwrap());
+                    let events = ring.intersect_self().unwrap();
+                    let [ContourIntersection::Point(hit)] = events.events() else {
+                        panic!("expected one repeated seam, got {events:?}");
+                    };
+                    assert_eq!((hit.a_segment_index, hit.b_segment_index), (0, 1));
+                    assert_eq!(hit.point, p(0, 0));
+                    assert_eq!(hit.kind, IntersectionKind::Endpoint);
+                    assert_eq!((&hit.a_param, &hit.b_param), (&s(0), &s(0)));
+                    let split = ring.split_at_self_intersections(&events).unwrap();
+                    assert_eq!(split.len(), 2);
+                    for (i, fragment) in split.fragments().iter().enumerate() {
+                        assert_eq!(fragment.source_segment_index, i);
+                        assert_eq!(
+                            fragment.source_range,
+                            hypercurve::ParamRange::new(s(0), s(1))
+                        );
+                        assert_eq!(fragment.segment, ring.segments()[i]);
+                    }
+                })
+                .certified()
+                .unwrap();
+            }
+        }
+    }
+}
+
+/// A tangent tail meets a full arc at both ends of that arc. Only one of
+/// the two visits is the string's declared join, in either traversal.
+#[test]
+fn full_lap_with_a_tangent_tail_revisits_its_join() {
+    let lap = Segment2::Arc(
+        hypercurve::CircularArc2::try_from_center(p(0, 0), p(0, 0), p(1, 0), false).unwrap(),
+    );
+    let tail = line_segment(0, 0, 0, 1);
+    for edges in [
+        vec![lap.clone(), tail.clone()],
+        vec![tail.reversed().unwrap(), lap.reversed().unwrap()],
+    ] {
+        let chain = CurveString2::try_new(edges).unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            hypercurve::evaluate_under(policy, || assert!(chain.has_self_contacts().unwrap()))
+                .certified()
+                .unwrap();
+        }
+    }
+}

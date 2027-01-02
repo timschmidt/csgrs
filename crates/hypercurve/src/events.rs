@@ -105,7 +105,10 @@ impl ContourIntersectionSet {
     /// [`CurveError::Blocked`] with
     /// [`UncertaintyReason::Ordering`] or [`UncertaintyReason::RealSign`].
     /// Denied work or cancellation gives [`UncertaintyReason::BudgetExhausted`]
-    /// even for empty input. A supplied uncertain event remains a diagnostic.
+    /// even for empty input. A supplied uncertain event remains a diagnostic,
+    /// including a recorded resource failure. It blocks ordering on the
+    /// affected segments. Native collection aborts on a live resource
+    /// failure before publishing any events.
     /// Validation of segment indices and incidence needs the original contours.
     pub fn new(events: Vec<ContourIntersection>) -> CurveResult<Self> {
         crate::policy::curve_result_with_work(|| {
@@ -615,7 +618,10 @@ fn intersect_contours_with_unreserved_exact_dyadic_line_aabbs(
     let mut events = Vec::new();
     for (a_segment_index, a_box) in a_boxes.segments.iter().copied().enumerate() {
         crate::policy::check_curve_work()?;
-        for &b_segment_index in &b_order {
+        for (position, &b_segment_index) in b_order.iter().enumerate() {
+            if position % 256 == 255 {
+                crate::policy::check_curve_work()?;
+            }
             let b_box = b_boxes.segments[b_segment_index];
             if b_box.min_x > a_box.max_x {
                 break;
@@ -705,7 +711,10 @@ fn intersect_contours_with_retained_line_candidates(
             unreachable!("exact dyadic line bounds contain only line segments");
         };
         let first_possible_overlap = b_boxes.first_possible_x_overlap(a_box.min_x);
-        for &packed_b_index in &b_order[first_possible_overlap..] {
+        for (position, &packed_b_index) in b_order[first_possible_overlap..].iter().enumerate() {
+            if position % 256 == 255 {
+                crate::policy::check_curve_work()?;
+            }
             let b_segment_index =
                 crate::contour::ExactDyadicLineAabbs::ordered_segment_index(packed_b_index);
             let b_box = b_boxes.segments[b_segment_index];
@@ -750,6 +759,7 @@ fn intersect_contours_with_retained_line_candidates(
     }
     let mut events = require_projection(workspace(candidates.len()))?;
     for candidate in candidates {
+        crate::policy::check_curve_work()?;
         let a_segment_index = usize::from(candidate.a_segment_index());
         let b_segment_index = usize::from(candidate.b_segment_index());
         let a_segment = &a.segments()[a_segment_index];
@@ -852,6 +862,9 @@ pub(crate) fn intersect_contours_with_cached_aabbs(
             for (a_segment_index, a_segment) in a.segments().iter().enumerate() {
                 crate::policy::check_curve_work()?;
                 for (b_segment_index, b_segment) in b.segments().iter().enumerate() {
+                    if b_segment_index % 256 == 255 {
+                        crate::policy::check_curve_work()?;
+                    }
                     if let (Some(Some(a_box)), Some(Some(b_box))) = (
                         a_segment_boxes.get(a_segment_index),
                         b_segment_boxes.get(b_segment_index),
@@ -1240,8 +1253,10 @@ impl DenseAabbRankSchedule {
         if first.iter().any(Option::is_none) {
             return decided_after_work(None);
         }
+        decided!(crate::policy::poll_work());
         let mut cuts = decided!(workspace(first_segment_count));
         for bbox in first.iter().flatten() {
+            decided!(crate::policy::poll_work());
             let Some(cut) = sorted_box_coordinate_partition(
                 &second_index.ordered,
                 second_boxes,
@@ -1261,12 +1276,15 @@ impl DenseAabbRankSchedule {
             (Aabb2::min_y, Aabb2::max_y, true),
             (Aabb2::max_y, Aabb2::min_y, false),
         ];
+        decided!(crate::policy::poll_work());
         let mut ranks = decided!(workspace(second_segment_count));
+        decided!(crate::policy::poll_work());
         ranks.resize(second_segment_count, [u32::MAX; 3]);
         let mut ordered = decided!(workspace(second_index.ordered.len()));
         for (rank_slot, (second_coordinate, first_query, include_equal)) in
             dimensions.into_iter().enumerate()
         {
+            decided!(crate::policy::poll_work());
             ordered.clear();
             ordered.extend_from_slice(&second_index.ordered);
             if !decided!(sort_segment_indices_by_certified_box_coordinate(
@@ -1282,6 +1300,7 @@ impl DenseAabbRankSchedule {
                 ranks[index][rank_slot] = rank as u32;
             }
             for (cut, bbox) in cuts.iter_mut().zip(first.iter().flatten()) {
+                decided!(crate::policy::poll_work());
                 let Some(position) = sorted_box_coordinate_partition(
                     &ordered,
                     second_boxes,
@@ -1401,6 +1420,7 @@ where
     } else {
         None
     };
+    decided!(crate::policy::poll_work(), Ok);
     let mut candidates = decided!(workspace(second_segment_count), Ok);
     for first_index in 0..first_segment_count {
         decided!(decided_after_work(()), Ok);
@@ -1415,7 +1435,13 @@ where
             } else if let Some(rank_schedule) = &rank_schedule {
                 let [min_x_end, max_x_start, min_y_end, max_y_start] =
                     rank_schedule.cuts[first_index];
-                for &candidate_index in &second_index.ordered[..min_x_end as usize] {
+                for (position, &candidate_index) in second_index.ordered[..min_x_end as usize]
+                    .iter()
+                    .enumerate()
+                {
+                    if position % 256 == 255 {
+                        decided!(crate::policy::poll_work(), Ok);
+                    }
                     let [max_x_rank, min_y_rank, max_y_rank] = rank_schedule.ranks[candidate_index];
                     if max_x_rank < max_x_start
                         || min_y_rank >= min_y_end
@@ -1426,7 +1452,10 @@ where
                     candidates.push(candidate_index);
                 }
             } else {
-                for &candidate_index in &second_index.ordered {
+                for (position, &candidate_index) in second_index.ordered.iter().enumerate() {
+                    if position % 256 == 255 {
+                        decided!(crate::policy::poll_work(), Ok);
+                    }
                     let second_box = second_boxes[candidate_index].as_ref().unwrap();
                     match compare_box(second_box.min_x(), first_box.max_x(), policy) {
                         Some(Ordering::Greater) => break,
@@ -1451,6 +1480,7 @@ where
             candidates.extend(0..second_segment_count);
         }
         candidates.sort_unstable();
+        decided!(crate::policy::poll_work(), Ok);
         for second_index in candidates.iter().copied() {
             let aabb_overlap_certified = rank_schedule.is_some()
                 && first_boxes
@@ -1569,6 +1599,9 @@ pub(crate) fn intersect_contour_self_with_cached_aabbs(
         for first_index in 0..segments.len() {
             crate::policy::check_curve_work()?;
             for second_index in (first_index + 1)..segments.len() {
+                if second_index % 256 == 255 {
+                    crate::policy::check_curve_work()?;
+                }
                 if let (Some(Some(first_box)), Some(Some(second_box))) = (
                     segment_boxes.get(first_index),
                     segment_boxes.get(second_index),
@@ -1944,8 +1977,8 @@ fn append_uncertain(
 }
 
 /// Compare a point event against the forward and closing joins applicable to the pair. A
-/// two-segment loop may have both. Overlaps and unresolved events always survive
-/// filtering.
+/// two-segment loop may have both. A full lap revisits the join, so that
+/// contact survives along with overlaps and unresolved events.
 fn is_contour_connectivity_event(
     event: &ContourIntersection,
     segments: &[Segment2],
@@ -1959,11 +1992,20 @@ fn is_contour_connectivity_event(
                 (first_index + 1 == second_index).then(|| segments[first_index].end());
             let closing_vertex = (first_index == 0 && second_index + 1 == segments.len())
                 .then(|| segments[first_index].start());
-            forward_vertex
+            let at_join = forward_vertex
                 .into_iter()
                 .chain(closing_vertex)
                 .map(|shared| points_match_for_connectivity(&point.point, shared, policy))
-                .fold(Classification::Decided(false), combine_connectivity_match)
+                .fold(Classification::Decided(false), combine_connectivity_match);
+            if decided!(at_join) {
+                crate::self_intersect::join_is_revisited(
+                    [&segments[first_index], &segments[second_index]],
+                    policy,
+                )
+                .map(|revisited| !revisited)
+            } else {
+                Classification::Decided(false)
+            }
         }
         ContourIntersection::Overlap(_) | ContourIntersection::Uncertain(_) => {
             Classification::Decided(false)

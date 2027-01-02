@@ -410,3 +410,58 @@ fn unknown_index_checks_layout_before_traversal() {
     );
     assert_eq!(query(), Classification::Decided(vec![0, 1, 2]));
 }
+
+/// Cancelling the dense cut table leaves no permission to allocate
+/// ranks or visit a pair. Retrying the same boxes visits every pair once.
+#[test]
+fn dense_sweep_cancels_before_rank_rows() {
+    use crate::storage::interrupt_workspace_for;
+    use crate::{CancellationToken, WorkBudget, WorkKind};
+    /// Above the rank threshold, below the interval-tree threshold.
+    const COUNT: usize = 67;
+    let boxes = vec![Some(super::tests::bbox(0, 0, 1, 1)); COUNT];
+    let scan = |visits: &mut usize| {
+        visit_aabb_pair_candidates(
+            &boxes,
+            &boxes,
+            COUNT,
+            COUNT,
+            None,
+            &CurveContext::STRICT,
+            |i, j, proved| {
+                assert!(proved);
+                assert_eq!(*visits, i * COUNT + j);
+                *visits += 1;
+                Ok::<_, CurveError>(())
+            },
+        )
+        .unwrap()
+    };
+    let token = CancellationToken::new();
+    let mut visits = 0;
+    let report = crate::evaluate_with_cancellable_budget(
+        crate::PredicatePolicy::STRICT,
+        WorkBudget::UNLIMITED,
+        &token,
+        || {
+            let rows = crate::bezier_offset::matching_rows::<[u32; 3]>(COUNT, || {
+                let result =
+                    interrupt_workspace_for::<[u32; 4], _>(COUNT, 0, Some(token.clone()), || {
+                        scan(&mut visits)
+                    });
+                assert_eq!(
+                    result,
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(rows, 0);
+        },
+    );
+    assert_eq!(report.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(visits, 0);
+    assert_eq!(
+        scan(&mut visits),
+        Classification::Decided(PairVisit::Complete)
+    );
+    assert_eq!(visits, COUNT * COUNT);
+}

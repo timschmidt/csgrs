@@ -35652,3 +35652,115 @@ digest `a4a5241c4f8abf8b2071856884d473e1d08ff815712c8006f754e4b516fad043`).
 - Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/workspaces.rs` `2867968e3e456737b0011072ebd548de7fa90e509e21454cc3db3df6d99f081c`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_events.rs` `b93adb0a294c00b905aa849c5d72c5cf687297690d0d82fc967b400c7b9089ff`
 - Whole-file SHA-256 `src/errors.rs` `63a2a7c7a016c5c19f36fdc8a9146921378929e564940079b7aff9f5d874c198`
+
+## Contour visits and retryable integrals (2 January 2027)
+
+Reviewed Hypercurve's native contours, open curve strings, event
+collection and fragment construction, plus the string and fragment
+integration suites. Followed the contracts through split markers,
+skeletons, layer checks, the editor and native contact comparison.
+The six new files and six refreshed versions bring Hypercurve to
+496 of 612 and the repository to 2,386 of 3,810. The comparison
+and deduplication sections of `curve_intersection.rs` remain a partial
+review. These checks address P4, P6, P8–P10, P14, P16–P17, P20, P30
+and P35–P37.
+
+On `d0bd20d26`, two externally tangent unit circles with centers
+(−1, 0) and (1, 0) were a self-contact, but their event list was empty.
+An open string joining a full circle to a tangent line also lost the
+return visit. A full arc visits its endpoint at both zero and one.
+Only one visit is the ordinary join. Both scans now consult certified
+sweep evidence or compare the arc endpoints before granting that
+exemption. The closed case retains one point event for the pair.
+Tested both circle orders, all four direction choices, both policies
+and subsequent subdivision. Each output keeps its full directed arc,
+index and unit range. Complementary semicircles and an arc closed by
+its chord still have ordinary joins. See the
+[caller notes](../MIGRATIONS.md#repeated-contour-visits-and-integral-retries-2027-01-02).
+
+Two internal scans assumed complete bounds. A bow tie with an empty
+table indexed a nonexistent rank. A 65-edge pair with 64 boxes on
+the second side lost the only crossing at (129/2, 0). The public
+callers inspected supplied complete rows. Both scans now decline
+the schedule when a table is short and still use individual proved
+misses. Cancellation at the self-scan order, dense cuts or first
+string history had allowed later rows to allocate. The regressions
+count those allocations and check successful retries, including all
+4,489 ordered dense pairs. Long scans now check shared work within
+rows. Standard library sorts and individual predicates can still run
+between checks. No cancellation latency or total-work bound follows.
+
+For the positive root of 2t⁶ − 1 in adjacent affine charts, a refused
+substitution became an ordering decline. A different second operand
+then made the search return no match. Native storage and work failures
+now stop contact comparison. Self-incidence also stops before mapping
+the second location if the first failed. In the extracted original
+expression the failed pair recorded 25 allocations and 3,416 bytes
+against one allocation and 56 bytes for the first lift alone on this
+host. The test compares those deltas on the running target. Both
+policies retry the same locations. Externally supplied uncertain
+events can record resource diagnostics, which block ordering on the
+affected segments. A live refusal aborts native collection.
+
+Denied work returned `Ok(None)` for both integrals of a radius-two
+disk. The shared cells retained those values and a clone still lacked
+an area after the denial ended. Successful integral results now use
+fallible initialization. Errors leave the cell open and a warm read
+checks work. The retry proves oriented areas ±4π and zero first
+moment. A denied collinear merge now blocks even when the input
+consists entirely of arcs. The packed dyadic bounds cancellation
+control already passed before the integral fix.
+
+The final stable all-feature runs passed 86 focused unit cases, 126
+intersection and fragment cases, 22 doctests and 204 optimized tests
+in ten suites. An optimized unit run also passed 11 resource and
+retry checks. Counts overlap. Also passed 83 no-default cases and
+86 each on Rust 1.95 and WASI, four editor cases, 26 HyperDRC contour
+regressions and two csgrs storage retries. Ran focused Clippy with
+warnings denied, private docs on stable and Rust 1.95, formatting,
+lockfile and inventory checks. The owner waived the full workflow
+matrix. No new CORE defect was reproduced.
+
+All eleven strict disjoint sweep workloads completed with matching
+empty results on the parent and final builds. In four alternating
+runs per build the median time ratios ranged from 0.959 to 1.011.
+The 32-segment sparse case rose from 49.398 to 49.930 microseconds
+per iteration. Other checks shared the host. These samples support
+no general performance conclusion.
+
+Nightly rendered 603 public and 4,225 private pages with no link
+errors. Checked 3,453 fields, 671 public and 2,321 private derived
+methods and 30 passages. Expanded unit coverage examined 5,164 pages,
+3,476 fields and 4,139 documented tests. Of 1,720 derived methods,
+46 compiler-generated equality assertions needed separate prose.
+Verified the annotated copies and retained the raw reports. The
+three expanded integration targets covered another 80 tests, 127
+pages and 20 fields. Of 108,228 parsed declarations, 106,113 had
+literal documentation, 2,111 had module-level inner docs and four
+included a README. All 1,301 block-local declarations had literal
+docs. The 115 integration digests matched. These inventories are
+separate from line-by-line review.
+
+Continue the corner, fidelity and Boolean leads. For point-based
+trimming, examine the selection of a full circle's seam as the
+initial or final cut and compare explicit parameter selection.
+The event checks establish the repeated visit for adjacent segments.
+They do not establish a unique point-based trim in every chart.
+
+Local evidence branch `rustdoc-events-20270102` at
+`ee3d73a91ce7f34af5e2002bf06208e966e799b4` retains
+`docs/evidence/2027-01-02-events` (174 files, 514,995 bytes,
+digest `cae4935d0a63b82edf8ec77ddbf0ead1c9c2408d1b526707b9f58825e7b7cf63`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/contour.rs` `6a5b88fb6fdadb39b8bd1c09a965aea9cb490f2f9156a50094c54f4ef6048f48`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_string.rs` `b184627455199d89ccb1dee6e4b050ecaf233ab170e2a567c6e73e8161b976f9`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support_intersection.rs` `b319e88d0c399c6b710eb862cde94e60e56866bdd9df600ebc30a407d06d1b58`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support_intersection/projection_tests.rs` `aba4e551fffbb783820f55704b552ad0c8f187beb956a355ebe3d06f8309b922`
+- Whole-file SHA-256 `crates/hypercurve/src/events.rs` `f3663a3058f9d647310fe1ad0238a7c4ea28a0aeca6da97d8fb7beac7a8c33a5`
+- Whole-file SHA-256 `crates/hypercurve/src/events/order_tests.rs` `1f489b0e5be96ce9319c03cde6058d85b9833cec0d0cd20d964770038bf3a842`
+- Whole-file SHA-256 `crates/hypercurve/src/events/storage_tests.rs` `ca62b9f924408e1d32e12196249effe21d66f5e0dccd22a00d5a8bde0b5e1939`
+- Whole-file SHA-256 `crates/hypercurve/src/fragment.rs` `6705d6ca6f3adab7663b6487c19631abd03e688bee573c553d52b7ae4afe1abb`
+- Whole-file SHA-256 `crates/hypercurve/src/self_intersect.rs` `2e0db3d543fef73b55f5e6dd8d0c1d8769d019b5a195197fc82b9cfffd6a5ce0`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_string.rs` `7ce9658b3742502972ec8592028fa90639a62c2f38d5842af3c1bf80870dd599`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_fragments.rs` `8b018ba6604f074657b8a19fe78a0188f760a3694e15bf2e2a12fec73341d419`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_self_contacts.rs` `9870813ae8cb0c1cceb933f31a8a27a4974022b09de05100027de438010d248c`

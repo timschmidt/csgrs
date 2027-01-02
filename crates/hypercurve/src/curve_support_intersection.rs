@@ -2540,9 +2540,7 @@ pub(super) fn self_intersections(
             }
             .evidence(None, &mut pair_result)?;
             for contact in pair_result.contacts {
-                let [first, second] = [contact.first(), contact.second()]
-                    .map(|location| decided(location.parameter_with_policy(policy), family));
-                if !decided(first?.same_value(&second?, policy), family)? {
+                if !on_identity_diagonal(contact.first(), contact.second(), family, policy)? {
                     append_intersection_entries([family; 2], &mut result.contacts, [contact])?;
                 }
             }
@@ -2556,6 +2554,20 @@ pub(super) fn self_intersections(
         }
     }
     result.publish([family; 2], count)
+}
+
+/// A joint belongs to the identity diagonal if both local visits
+/// map to the same authored parameter. Distinct seam parameters remain
+/// distinct even when their positions agree.
+fn on_identity_diagonal(
+    first: &CurveLocation2,
+    second: &CurveLocation2,
+    family: CurveFamily2,
+    policy: &CurveContext,
+) -> ExactCurveResult<bool> {
+    let first = decided(first.parameter_with_policy(policy), family)?;
+    let second = decided(second.parameter_with_policy(policy), family)?;
+    decided(first.same_value(&second, policy), family)
 }
 
 /// Find distinct visits within one span, retaining only one ordering of symmetric

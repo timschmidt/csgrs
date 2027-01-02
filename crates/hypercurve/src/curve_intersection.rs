@@ -4637,7 +4637,8 @@ fn same_contact(
 
 /// Compare local cuts within one chart. Across charts, first exclude strictly
 /// separated increasing spans, then lift both cuts to the authored parameter to
-/// recognize a shared seam.
+/// recognize a shared seam. A refused comparison or lift blocks the search
+/// even if the other operand could distinguish the contacts.
 fn same_curve_parameter(
     first: &CurveLocation2,
     second: &CurveLocation2,
@@ -4647,10 +4648,12 @@ fn same_curve_parameter(
         return Classification::Decided(true);
     }
     if first.span_index == second.span_index && first.span_range == second.span_range {
-        return first
-            .local_parameter
-            .same_value(&second.local_parameter, policy)
-            .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported));
+        return crate::policy::classify_resource_errors(
+            first
+                .local_parameter
+                .same_value(&second.local_parameter, policy),
+        )
+        .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported));
     }
     let (first_start, first_end) = first.span_range.endpoints();
     let (second_start, second_end) = second.span_range.endpoints();
@@ -4667,16 +4670,20 @@ fn same_curve_parameter(
         return Classification::Decided(false);
     }
     let lift = |location: &CurveLocation2| {
-        location
-            .parameter_with_policy(policy)
+        crate::policy::classify_resource_errors(location.parameter_with_policy(policy))
             .unwrap_or(Classification::Uncertain(UncertaintyReason::Ordering))
     };
-    let (first, second) = match lift(first).zip(lift(second)) {
+    let first = lift(first);
+    if let Classification::Uncertain(reason) = first
+        && reason.is_resource_failure()
+    {
+        return Classification::Uncertain(reason);
+    }
+    let (first, second) = match first.zip(lift(second)) {
         Classification::Decided(pair) => pair,
         Classification::Uncertain(reason) => return Classification::Uncertain(reason),
     };
-    first
-        .same_value(&second, policy)
+    crate::policy::classify_resource_errors(first.same_value(&second, policy))
         .unwrap_or(Classification::Uncertain(UncertaintyReason::Ordering))
 }
 

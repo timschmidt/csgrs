@@ -3,12 +3,13 @@
 use std::{
     cmp::Ordering,
     sync::{
-        Arc, OnceLock, Weak,
+        Arc, Weak,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
 };
 
 use hyperreal::Real;
+use once_cell::sync::OnceCell;
 
 use crate::bbox::{Aabb2, aabb_decided_misses_point, contour_query_bounds, segment_query_bounds};
 use crate::classify::{classify_oriented_line, compare_reals};
@@ -53,12 +54,11 @@ pub struct Contour2 {
     /// Policy required to reuse a retained loop's junction decisions before exact revalidation.
     connection_policy: Option<CurveContext>,
     /// Signed Green integral evaluated on demand and shared by clones.
-    signed_area_cache: Arc<OnceLock<CurveResult<Option<Real>>>>,
-    /// Cached first moment about the y axis, with any integration failure.
-    signed_x_first_moment_cache: Arc<OnceLock<CurveResult<Option<Real>>>>,
+    signed_area_cache: Arc<OnceCell<Option<Real>>>,
+    /// Signed first moment about the y axis. Errors leave this cell empty.
+    signed_x_first_moment_cache: Arc<OnceCell<Option<Real>>>,
     /// Lossless dyadic line bounds when the complete boundary admits that filter.
-    exact_dyadic_line_aabbs_cache:
-        Arc<once_cell::sync::OnceCell<Option<triomphe::Arc<ExactDyadicLineAabbs>>>>,
+    exact_dyadic_line_aabbs_cache: Arc<OnceCell<Option<triomphe::Arc<ExactDyadicLineAabbs>>>>,
 }
 
 /// Identity of one immutable directed segment sequence and its clones. The weak
@@ -67,7 +67,7 @@ pub struct Contour2 {
 #[derive(Clone, Debug)]
 pub(crate) struct ContourSource(
     /// Weak key shared by clones of one immutable segment sequence.
-    Weak<OnceLock<CurveResult<Option<Real>>>>,
+    Weak<OnceCell<Option<Real>>>,
 );
 
 impl ContourSource {
@@ -207,12 +207,16 @@ impl Contour2 {
         }
     }
 
-    /// Constructs a closed contour with the non-zero winding fill rule.
+    /// Check the same junctions as [`Self::try_new_with_fill_rule`] using
+    /// the nonzero winding rule.
     pub fn try_new(segments: Vec<Segment2>) -> CurveResult<Self> {
         Self::try_new_with_fill_rule(segments, FillRule::NonZero)
     }
 
-    /// Constructs a closed contour with an explicit fill rule.
+    /// Require a nonempty connected sequence and a proved closing join.
+    /// Disconnected and undecidable junctions return distinct errors. As
+    /// with [`CurveString2::try_new`], segment construction owns circle
+    /// incidence. Self-intersections are allowed under either fill rule.
     pub fn try_new_with_fill_rule(
         segments: Vec<Segment2>,
         fill_rule: FillRule,
@@ -244,8 +248,8 @@ impl Contour2 {
             fill_rule,
             connections_validated: AtomicBool::new(connection_policy == Some(CurveContext::STRICT)),
             connection_policy,
-            signed_area_cache: Arc::new(OnceLock::new()),
-            signed_x_first_moment_cache: Arc::new(OnceLock::new()),
+            signed_area_cache: Arc::new(OnceCell::new()),
+            signed_x_first_moment_cache: Arc::new(OnceCell::new()),
             exact_dyadic_line_aabbs_cache: Arc::default(),
         }
     }
@@ -298,11 +302,15 @@ impl Contour2 {
     /// Constructs a closed contour from exact bulge vertices.
     ///
     /// The final vertex's bulge defines the segment back to the first vertex.
+    /// Uses [`FillRule::NonZero`] and the same validation as
+    /// [`Self::from_bulge_vertices_with_fill_rule`].
     pub fn from_bulge_vertices(vertices: &[BulgeVertex2]) -> CurveResult<Self> {
         Self::from_bulge_vertices_with_fill_rule(vertices, FillRule::NonZero)
     }
 
     /// Constructs a closed contour from exact bulge vertices and a fill rule.
+    /// Supply at least two vertices. Each bulge must define a valid
+    /// segment to its successor, including the closing edge.
     /// A refused segment buffer returns [`CurveError::StorageUnavailable`].
     pub fn from_bulge_vertices_with_fill_rule(
         vertices: &[BulgeVertex2],
@@ -368,7 +376,8 @@ impl Contour2 {
     /// predicate is unresolved, no contour is materialized. The result
     /// has a new contour identity and retains the fill rule. A refusal of
     /// either the adjacency table or the output segments blocks construction
-    /// with [`UncertaintyReason::StorageUnavailable`].
+    /// with [`UncertaintyReason::StorageUnavailable`]. Denied work blocks
+    /// publication even when no adjacent lines can merge.
     pub fn merge_adjacent_collinear_lines(&self) -> crate::ExactCurveResult<Contour2> {
         self.merge_adjacent_collinear_lines_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -387,73 +396,77 @@ impl Contour2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Contour2>> {
-        self.validate_connections(policy)?;
-        let source_segment_count = self.segments().len();
-        let mut adjacency = decided!(crate::storage::workspace(source_segment_count), Ok);
-        let mut break_index = None;
-        let mut runs = 0;
-        for index in 0..source_segment_count {
-            let next_index = (index + 1) % source_segment_count;
-            match merge_adjacent_line_segments(
-                &self.segments()[index],
-                &self.segments()[next_index],
-                policy,
-            )? {
-                Classification::Decided(Some(_)) => {
-                    adjacency.push(true);
-                }
-                Classification::Decided(None) => {
-                    adjacency.push(false);
-                    break_index = Some(index);
-                    runs += 1;
-                }
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
+        crate::policy::classify_result_with_work(|| {
+            self.validate_connections(policy)?;
+            let source_segment_count = self.segments().len();
+            let mut adjacency = decided!(crate::storage::workspace(source_segment_count), Ok);
+            let mut break_index = None;
+            let mut runs = 0;
+            for index in 0..source_segment_count {
+                decided!(crate::policy::poll_work(), Ok);
+                let next_index = (index + 1) % source_segment_count;
+                match merge_adjacent_line_segments(
+                    &self.segments()[index],
+                    &self.segments()[next_index],
+                    policy,
+                )? {
+                    Classification::Decided(Some(_)) => {
+                        adjacency.push(true);
+                    }
+                    Classification::Decided(None) => {
+                        adjacency.push(false);
+                        break_index = Some(index);
+                        runs += 1;
+                    }
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                 }
             }
-        }
 
-        let Some(break_index) = break_index else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-        };
+            let Some(break_index) = break_index else {
+                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+            };
 
-        let start_index = (break_index + 1) % source_segment_count;
-        // Each nonmergeable junction ends one run, including the final
-        // junction just before start_index. Retain one segment per run.
-        let mut output_segments = decided!(crate::storage::workspace(runs), Ok);
-        let mut run_start_index = start_index;
-        let mut current_index = start_index;
-        loop {
-            let next_index = (current_index + 1) % source_segment_count;
-            if next_index == start_index {
-                push_contour_line_merge_run(
-                    self.segments(),
-                    run_start_index,
-                    current_index,
-                    &mut output_segments,
-                )?;
-                break;
+            let start_index = (break_index + 1) % source_segment_count;
+            // Each nonmergeable junction ends one run, including the final
+            // junction just before start_index. Retain one segment per run.
+            let mut output_segments = decided!(crate::storage::workspace(runs), Ok);
+            let mut run_start_index = start_index;
+            let mut current_index = start_index;
+            loop {
+                decided!(crate::policy::poll_work(), Ok);
+                let next_index = (current_index + 1) % source_segment_count;
+                if next_index == start_index {
+                    push_contour_line_merge_run(
+                        self.segments(),
+                        run_start_index,
+                        current_index,
+                        &mut output_segments,
+                    )?;
+                    break;
+                }
+
+                if !adjacency[current_index] {
+                    push_contour_line_merge_run(
+                        self.segments(),
+                        run_start_index,
+                        current_index,
+                        &mut output_segments,
+                    )?;
+                    run_start_index = next_index;
+                }
+                current_index = next_index;
             }
 
-            if !adjacency[current_index] {
-                push_contour_line_merge_run(
-                    self.segments(),
-                    run_start_index,
-                    current_index,
-                    &mut output_segments,
-                )?;
-                run_start_index = next_index;
-            }
-            current_index = next_index;
-        }
-
-        Ok(Classification::Decided(
-            Self::from_segments_with_connectivity(
-                output_segments,
-                self.fill_rule,
-                Some(policy.retained_object_policy()),
-            ),
-        ))
+            Ok(Classification::Decided(
+                Self::from_segments_with_connectivity(
+                    output_segments,
+                    self.fill_rule,
+                    Some(policy.retained_object_policy()),
+                ),
+            ))
+        })
     }
 
     /// Returns this contour's exact signed area when every segment can provide
@@ -469,12 +482,15 @@ impl Contour2 {
     /// This is the line/arc counterpart to Green's-theorem area accumulation
     /// used for Bezier moments in this crate. Keeping area facts on exact
     /// curve objects follows exact-computation discipline.
-    /// The exact result is computed lazily once and shared by contour clones.
+    /// Clones share the first completed result, including `None` for an
+    /// unresolved sweep. Invalid connections and arithmetic errors propagate.
+    /// Denied work blocks even a cache hit. Errors leave a cold cache retryable.
     pub fn signed_area(&self) -> CurveResult<Option<Real>> {
         if self.connections_validated.load(Relaxed)
             && let Some(area) = self.signed_area_cache.get()
         {
-            return area.clone();
+            crate::policy::check_curve_work()?;
+            return Ok(area.clone());
         }
         self.signed_area_with_policy(&crate::policy::principal_context())
     }
@@ -485,9 +501,7 @@ impl Contour2 {
         policy: &CurveContext,
     ) -> CurveResult<Option<Real>> {
         self.validate_connections(policy)?;
-        self.signed_area_cache
-            .get_or_init(|| compute_contour_signed_area(self.segments()))
-            .clone()
+        self.cached_integral(&self.signed_area_cache, compute_contour_signed_area)
     }
 
     /// Returns the exact signed first moment `∬ x dA` of this contour.
@@ -496,12 +510,29 @@ impl Contour2 {
     /// polynomially. Circular arcs retain their exact directed sweep and
     /// integrate the trigonometric primitive from exact endpoint radial
     /// coordinates. An unresolved arc sweep remains `None`; it is never
-    /// replaced by sampling.
+    /// replaced by sampling. The same connection, cache and work rules
+    /// as [`Self::signed_area`] apply.
     pub fn signed_x_first_moment(&self) -> CurveResult<Option<Real>> {
         self.validate_connections(&crate::policy::principal_context())?;
-        self.signed_x_first_moment_cache
-            .get_or_init(|| compute_contour_signed_x_first_moment(self.segments()))
-            .clone()
+        self.cached_integral(
+            &self.signed_x_first_moment_cache,
+            compute_contour_signed_x_first_moment,
+        )
+    }
+
+    /// Share a completed strict integral across clones after checking the
+    /// junctions. Check work before publishing into the cell and on reuse.
+    /// A failed attempt must leave the computation available to the next caller.
+    fn cached_integral(
+        &self,
+        cache: &OnceCell<Option<Real>>,
+        integrate: fn(&[Segment2]) -> CurveResult<Option<Real>>,
+    ) -> CurveResult<Option<Real>> {
+        crate::policy::check_curve_work()?;
+        let value = cache.get_or_try_init(|| {
+            crate::policy::curve_result_with_work(|| integrate(self.segments()))
+        })?;
+        crate::policy::require_projection(Classification::Decided(value.clone()))
     }
 
     /// Cache lossless binary64 line bounds for strict predicates. Mixed contours and unrepresentable coordinates use the general path.
@@ -697,8 +728,9 @@ impl Contour2 {
 
     /// Collects normalized topology events between segments of this contour.
     ///
-    /// Adjacent segment endpoint contacts are ordinary contour connectivity and
-    /// are filtered out. Crossings, tangencies, endpoint contacts, and overlaps
+    /// An ordinary join between adjacent segments is filtered out. A full
+    /// circle visits that join twice, so its contact with the next or
+    /// preceding segment survives. Crossings, tangencies, endpoint contacts, and overlaps
     /// that are not just the connected vertex remain in the result. This keeps
     /// one record per retained contact of each unordered segment pair.
     /// An undecided vertex match leaves an uncertain event. Denied work,
@@ -725,7 +757,9 @@ impl Contour2 {
     }
 
     /// Splits this contour into traversal-order fragments at events from one
-    /// contour-pair intersection set.
+    /// contour-pair intersection set. The operand selects the segment indices
+    /// and parameters to replay. Invalid connections or events fail validation.
+    /// An unresolved cut or resource refusal blocks the whole split.
     pub fn split_at_intersections(
         &self,
         intersections: &crate::ContourIntersectionSet,
@@ -756,7 +790,9 @@ impl Contour2 {
     }
 
     /// Splits this contour into traversal-order fragments at self-intersection
-    /// events collected from this same contour.
+    /// events collected from this same contour. Both visits supply cuts.
+    /// Repeated endpoint cuts preserve the original segment and its range.
+    /// Invalid incidence, uncertain order and resource refusal propagate.
     pub fn split_at_self_intersections(
         &self,
         intersections: &crate::ContourIntersectionSet,
@@ -1176,9 +1212,11 @@ fn compute_contour_signed_x_first_moment(segments: &[Segment2]) -> CurveResult<O
                     / Real::from(6_i8))?
             }
             Segment2::Arc(arc) => {
-                let sweep = match arc.directed_sweep_angle_raw(&CurveContext::STRICT)? {
-                    Classification::Decided(sweep) => sweep,
-                    Classification::Uncertain(_) => return Ok(None),
+                let Some(sweep) = crate::policy::optional_projection(
+                    arc.directed_sweep_angle_raw(&CurveContext::STRICT)?,
+                )?
+                else {
+                    return Ok(None);
                 };
                 let signed_sweep = if arc.is_clockwise() { -sweep } else { sweep };
                 let radius = arc.radius_squared().sqrt()?;
@@ -1234,7 +1272,7 @@ pub(crate) fn arc_signed_area_contribution(arc: &crate::CircularArc2) -> CurveRe
     Ok(Some(chord + segment))
 }
 
-/// Select a signed angle using the directed sweep class and radial cross and dot products. Blocked classification or unavailable atan2 leaves the sweep unknown.
+/// Select a signed angle using the directed sweep class and radial cross and dot products. Geometric uncertainty or unavailable atan2 leaves the sweep unknown. Resource failures propagate.
 fn center_arc_signed_sweep(
     arc: &crate::CircularArc2,
     cross: Real,
@@ -1242,6 +1280,11 @@ fn center_arc_signed_sweep(
 ) -> CurveResult<Option<Real>> {
     let sweep = match crate::arc_bezier::classify_sweep(arc) {
         Ok(sweep) => sweep,
+        Err(crate::ExactCurveError::Blocked(blocker)) if blocker.reason().is_resource_failure() => {
+            return Err(CurveError::Blocked {
+                reason: blocker.reason(),
+            });
+        }
         Err(crate::ExactCurveError::Blocked(_)) => return Ok(None),
         Err(crate::ExactCurveError::Invalid { cause, .. }) => return Err(cause),
     };
@@ -1844,6 +1887,94 @@ mod tests {
                     .same_source(&merged.source_identity())
             );
         }
+    }
+
+    /// Denial during the first request must leave both shared integrals
+    /// available for an independent retry. Warm hits still obey denial.
+    #[test]
+    fn contour_integrals_retry_across_clones() {
+        for clockwise in [false, true] {
+            let circle = center_circle(clockwise);
+            let other = circle.clone();
+            let blocked = || {
+                let expected = Err(CurveError::Blocked {
+                    reason: UncertaintyReason::BudgetExhausted,
+                });
+                crate::test_support::after_denial(|| {
+                    let area = circle.signed_area();
+                    let moment = circle.signed_x_first_moment();
+                    assert_eq!((area, moment), (expected.clone(), expected));
+                });
+            };
+            blocked();
+            assert!(circle.signed_area_cache.get().is_none());
+            assert!(circle.signed_x_first_moment_cache.get().is_none());
+            let area = Real::from(if clockwise { -4 } else { 4 }) * Real::pi();
+            assert_eq!(other.signed_area(), Ok(Some(area.clone())));
+            assert_eq!(other.signed_x_first_moment(), Ok(Some(Real::zero())));
+            blocked();
+            assert_eq!(circle.signed_area(), Ok(Some(area)));
+            assert_eq!(circle.signed_x_first_moment(), Ok(Some(Real::zero())));
+        }
+    }
+
+    /// A cancelled bounds row must not start the packed order. Both
+    /// directed endpoint coordinates survive a retry through a clone.
+    #[test]
+    fn contour_bounds_stop_before_packed_order() {
+        use crate::{CancellationToken, WorkBudget, WorkKind};
+        let ring = Contour2::from_bulge_vertices(
+            &[point(0, 0), point(2, 0), point(2, 2), point(0, 2)]
+                .map(|p| BulgeVertex2::new(p, Real::zero())),
+        )
+        .unwrap();
+        let query = || ring.exact_dyadic_line_aabbs(&CurveContext::STRICT);
+        let token = CancellationToken::new();
+        let report = crate::evaluate_with_cancellable_budget(
+            crate::PredicatePolicy::STRICT,
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let count = crate::bezier_offset::matching_rows::<u32>(ring.len(), || {
+                    let result = crate::storage::interrupt_workspace_for::<ExactF64Aabb, _>(
+                        ring.len(),
+                        0,
+                        Some(token.clone()),
+                        query,
+                    );
+                    assert_eq!(
+                        result.unwrap_err(),
+                        CurveError::Blocked {
+                            reason: UncertaintyReason::BudgetExhausted
+                        }
+                    );
+                });
+                assert_eq!(count, 0);
+            },
+        );
+        assert_eq!(report.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert!(ring.exact_dyadic_line_aabbs_cache.get().is_none());
+        let retry = ring
+            .clone()
+            .exact_dyadic_line_aabbs(&CurveContext::STRICT)
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry.segment_endpoints(0), [[0., 0.], [2., 0.]]);
+        assert!(triomphe::Arc::ptr_eq(&retry, &query().unwrap().unwrap()));
+    }
+
+    /// A pair of arcs needs no line predicates. Denied work must still
+    /// block publication. An unrestricted retry preserves both sweeps.
+    #[test]
+    fn denied_contour_merge() {
+        let ring = center_circle(false);
+        crate::test_support::after_denial(|| {
+            assert!(
+                matches!(ring.merge_adjacent_collinear_lines(),Err(crate::ExactCurveError::Blocked(b))
+                if b.reason()==UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(ring.merge_adjacent_collinear_lines().unwrap(), ring);
     }
 
     /// Check cache identity across clones before and after computing the square area.

@@ -214,3 +214,30 @@ fn recorded_operand_indices() {
         }
     }
 }
+
+/// Imported failures are local diagnostics. Replaying either affected
+/// segment reports the recorded reason even with fresh work and storage.
+#[test]
+fn supplied_resource_diagnostic_blocks_only_its_segments() {
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        let event = ContourIntersection::Uncertain(ContourUncertainIntersection {
+            a_segment_index: 2,
+            b_segment_index: 7,
+            a_segment_kind: SegmentKind::Line,
+            b_segment_kind: SegmentKind::Arc,
+            reason,
+        });
+        let set = ContourIntersectionSet::new(vec![event]).unwrap();
+        assert_eq!(set.uncertain_event_count(), 1);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (operand, index) in [(ContourOperand::First, 2), (ContourOperand::Second, 7)] {
+                let replay = |i| set.sorted_events_for_segment_with_policy(operand, i, &policy);
+                assert_eq!(replay(index), Classification::Uncertain(reason));
+                assert_eq!(replay(0), Classification::Decided(Vec::new()));
+            }
+        }
+    }
+}

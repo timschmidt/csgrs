@@ -202,7 +202,9 @@ impl CurveString2 {
         self.segments.last().map(Segment2::end)
     }
 
-    /// Classifies whether one selected endpoint pair is exactly connected.
+    /// Test for zero squared distance between the selected endpoints under
+    /// the active policy. Empty operands are invalid. Unresolved incidence
+    /// or denied work blocks the decision.
     pub fn endpoint_connection(
         &self,
         other: &Self,
@@ -1804,7 +1806,8 @@ pub(crate) fn append_reversed(
 
 /// Reuse per-segment bounds in the original traversal order. Scan scheduled or all
 /// pairs, skip only proved misses and retain source indices, endpoints and undecided
-/// relations. Work denial discards the partial list.
+/// relations. A short bounds table disables scheduling on both sides so
+/// the unknown suffix participates. Work denial discards the partial list.
 pub(crate) fn intersect_curve_strings_with_cached_aabbs(
     first: &CurveString2,
     second: &CurveString2,
@@ -1814,15 +1817,24 @@ pub(crate) fn intersect_curve_strings_with_cached_aabbs(
 ) -> CurveResult<Vec<CurveStringIntersection>> {
     crate::policy::curve_result_with_work(|| {
         let mut intersections = Vec::new();
-        let x_overlap_schedule =
-            curve_string_x_overlap_schedule(first_segment_boxes, second_segment_boxes)?;
+        let x_overlap_schedule = match (
+            first_segment_boxes.get(..first.len()),
+            second_segment_boxes.get(..second.len()),
+        ) {
+            (Some(a), Some(b)) => curve_string_x_overlap_schedule(a, b)?,
+            _ => None,
+        };
 
         for (a_segment_index, a_segment) in first.segments.iter().enumerate() {
             crate::policy::check_curve_work()?;
-            for b_segment_index in x_overlap_schedule.as_ref().map_or_else(
+            let candidates = x_overlap_schedule.as_ref().map_or_else(
                 || CurveStringXOverlapCandidates::All(0..second.segments.len()),
                 |schedule| schedule.candidates_for(a_segment_index),
-            ) {
+            );
+            for (position, b_segment_index) in candidates.enumerate() {
+                if position % 256 == 255 {
+                    crate::policy::check_curve_work()?;
+                }
                 let b_segment = &second.segments[b_segment_index];
                 if let (Some(Some(a_box)), Some(Some(b_box))) = (
                     first_segment_boxes.get(a_segment_index),
@@ -1956,6 +1968,7 @@ pub(crate) fn curve_string_x_overlap_schedule(
     /// larger.
     const MAXIMUM_MATERIALIZED_PAIR_COUNT: usize = 1 << 20;
 
+    crate::policy::check_curve_work()?;
     let flat_pair_count = first_boxes.len().saturating_mul(second_boxes.len());
     if flat_pair_count < MINIMUM_FLAT_PAIR_COUNT {
         return Ok(None);
@@ -2005,7 +2018,10 @@ pub(crate) fn curve_string_x_overlap_schedule(
     let mut active_first_count = 0_usize;
     let mut active_second_count = 0_usize;
     let mut candidate_pair_count = 0_usize;
-    for event in &events {
+    for (position, event) in events.iter().enumerate() {
+        if position % 256 == 0 {
+            crate::policy::check_curve_work()?;
+        }
         match event.kind {
             FirstStart => {
                 candidate_pair_count += active_second_count;
@@ -2033,10 +2049,15 @@ pub(crate) fn curve_string_x_overlap_schedule(
     // At that start record how many opposite intervals have already opened.
     // At its end take every opposite start since then, including ties at
     // the closing coordinate. Each history grows once per source segment.
+    crate::policy::check_curve_work()?;
     let mut first_starts = require_slots(storage::workspace(first_boxes.len()))?;
+    crate::policy::check_curve_work()?;
     let mut second_starts = require_slots(storage::workspace(second_boxes.len()))?;
+    crate::policy::check_curve_work()?;
     let mut first_offsets = require_slots(storage::defaults::<usize>(first_boxes.len()))?;
+    crate::policy::check_curve_work()?;
     let mut second_offsets = require_slots(storage::defaults::<usize>(second_boxes.len()))?;
+    crate::policy::check_curve_work()?;
     let mut candidates = require_slots(storage::defaults::<Vec<usize>>(first_boxes.len()))?;
     for event in events {
         crate::policy::check_curve_work()?;
@@ -2059,6 +2080,7 @@ pub(crate) fn curve_string_x_overlap_schedule(
             SecondEnd => {
                 for &first in &first_starts[second_offsets[index]..] {
                     require_slots(storage::push(&mut candidates[first], index))?;
+                    crate::policy::check_curve_work()?;
                 }
             }
         }
@@ -2066,6 +2088,7 @@ pub(crate) fn curve_string_x_overlap_schedule(
 
     let mut materialized_candidate_pair_count = 0;
     for row in &mut candidates {
+        crate::policy::check_curve_work()?;
         row.sort_unstable();
         row.dedup();
         materialized_candidate_pair_count += row.len();
@@ -2531,6 +2554,88 @@ mod storage_tests {
             curve_string_x_overlap_schedule(&a, &boxes(&[(5, 6); 64])),
             Ok(None)
         );
+    }
+
+    /// Only the last edges cross, at (129/2, 0). A 64-entry prefix of
+    /// either table still reaches the sparse sweep threshold on its own.
+    #[test]
+    fn partial_sweep_keeps_last_crossing() {
+        let path = |y| {
+            CurveString2::try_new(
+                (0..65)
+                    .map(|x| {
+                        Segment2::Line(
+                            LineSeg2::try_new(p(x, y), p(x + 1, if x == 64 { -y } else { y }))
+                                .unwrap(),
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap()
+        };
+        let a = path(0);
+        let b = path(1);
+        let first = crate::test_support::decided(segment_query_bounds(a.segments()));
+        let second = crate::test_support::decided(segment_query_bounds(b.segments()));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (n, m) in [(65, 64), (64, 65), (64, 64), (65, 65)] {
+                let hits = intersect_curve_strings_with_cached_aabbs(
+                    &a,
+                    &b,
+                    &first[..n],
+                    &second[..m],
+                    &policy,
+                )
+                .unwrap();
+                assert_eq!(hits.len(), 1, "bounds {n} by {m}");
+                assert_eq!(
+                    (hits[0].a_segment_index(), hits[0].b_segment_index()),
+                    (64, 64)
+                );
+                assert!(
+                    matches!(hits[0].relation(),SegmentIntersection::LineLine(LineLineIntersection::Point{point,..}) if point==&Point2::new(r!(129 / 2),Real::zero()))
+                );
+            }
+        }
+    }
+
+    /// Cancellation in the first history must precede allocation of
+    /// the second history and both offset rows. Retry includes all ties.
+    #[test]
+    fn sparse_sweep_stops_at_cancelled_history() {
+        use crate::{CancellationToken, WorkBudget, WorkKind};
+        let bounds = (0..64)
+            .map(|i| Some(Aabb2::new_unchecked(p(i, 0), p(i + 1, 0))))
+            .collect::<Vec<_>>();
+        let run = || curve_string_x_overlap_schedule(&bounds, &bounds);
+        let token = CancellationToken::new();
+        let report = crate::evaluate_with_cancellable_budget(
+            crate::PredicatePolicy::STRICT,
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let allocated = crate::bezier_offset::matching_rows::<usize>(64, || {
+                    let failed =
+                        interrupt_workspace_for::<usize, _>(64, 0, Some(token.clone()), run);
+                    assert_eq!(
+                        failed,
+                        Err(CurveError::Blocked {
+                            reason: UncertaintyReason::BudgetExhausted
+                        })
+                    );
+                });
+                assert_eq!(allocated, 1);
+            },
+        );
+        assert_eq!(report.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let schedule = run().unwrap().unwrap();
+        for i in 0..64usize {
+            assert!(
+                schedule
+                    .candidates_for(i)
+                    .eq(i.saturating_sub(1)..=(i + 1).min(63))
+            );
+        }
     }
 
     /// Every refusal in the sparse schedule is terminal. A cancelled event

@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Repeated contour visits and integral retries (2027-01-02)
+
+A full circular arc visits its seam twice. When another segment joins
+it there, only one visit is the ordinary join. Expect
+`CurveString2::has_self_contacts` to report the other visit even for a
+tangent tail. For two tangent full circles, `Contour2::intersect_self`
+retains a point event at the common seam. Splitting at that event
+preserves both full source ranges. Two complementary semicircles still
+have only ordinary joins.
+
+Handle `CurveError::Blocked` on `Contour2::signed_area` and
+`signed_x_first_moment` even on a clone with a cached result. After
+work denial, retry in a fresh work scope. An unresolved geometric
+sweep can still give `Ok(None)`. A resource failure while comparing
+curve contacts also blocks the search, even if the other operand
+could distinguish the contacts.
+
 ## Curve decision blockers (2027-01-02)
 
 Replace matches on `CurveError::UncertainFiniteCurveProjection { reason }`

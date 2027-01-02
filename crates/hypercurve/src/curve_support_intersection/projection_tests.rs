@@ -168,3 +168,76 @@ fn one_polynomial_owner() {
         assert!(std::ptr::eq(&**branch, graph.polynomial_branch().unwrap()));
     }
 }
+
+/// Local positive root of 2t⁶ − 1. Mapping it through either adjacent
+/// span needs a seven-coefficient homogeneous substitution.
+fn sextic_location(span: usize) -> CurveLocation2 {
+    let root = crate::test_support::strict_parameter(
+        vec![r!(-1), r!(0), r!(0), r!(0), r!(0), r!(0), r!(2)],
+        r!(0),
+        r!(1),
+    );
+    CurveLocation2::new(
+        span,
+        CurveSpanRange2::from_affine_chart(&r!(2), &Real::from(2 * span as i32)),
+        crate::BezierParameter2::Algebraic(root).into(),
+    )
+}
+
+/// A refused lift is terminal even when the other operand would
+/// distinguish two contacts. The retry compares different visits.
+#[test]
+fn contact_lift_refusal_stops_deduplication() {
+    use crate::bezier_offset::refuse_matching_row;
+    let contact = |span, t: Real| CurveIntersectionContact2 {
+        first: sextic_location(span),
+        second: CurveLocation2::new(0, CurveSpanRange2::from_endpoints(r!(0), r!(1)), t.into()),
+        point: point(0, 0).into(),
+        certified_transverse: false,
+        tangent_cross_sign: None,
+    };
+    let existing = [contact(0, r!(0))];
+    let candidate = contact(1, r!(1));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || matching_contact_index(&existing, &candidate, &policy);
+        for skip in 0..2 {
+            assert_eq!(
+                refuse_matching_row::<hyperreal::Rational, _>(7, skip, query),
+                Classification::Uncertain(StorageUnavailable)
+            );
+            assert_eq!(query(), Classification::Decided(None));
+        }
+    }
+}
+
+/// Refusing the first affine substitution must cost exactly one failed
+/// lift. The second substitution needs the same row on an ordinary retry.
+#[test]
+fn diagonal_stops_at_first_lift() {
+    use crate::bezier_offset::{allocations, refuse_matching_row};
+    let a = sextic_location(0);
+    let b = sextic_location(1);
+    let family = CurveFamily2::Nurbs;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || on_identity_diagonal(&a, &b, family, &policy);
+        let blocked =
+            ExactCurveError::blocked(CurveOperation2::Intersection, family, StorageUnavailable);
+        let baseline = || decided(a.parameter_with_policy(&policy), family);
+        let start = allocations();
+        let left = refuse_matching_row::<hyperreal::Rational, _>(7, 0, baseline);
+        let middle = allocations();
+        let both = refuse_matching_row::<hyperreal::Rational, _>(7, 0, query);
+        let end = allocations();
+        assert_eq!(left.err(), Some(blocked.clone()));
+        assert_eq!(both, Err(blocked.clone()));
+        assert_eq!(
+            (middle.0 - start.0, middle.1 - start.1),
+            (end.0 - middle.0, end.1 - middle.1)
+        );
+        assert_eq!(
+            refuse_matching_row::<hyperreal::Rational, _>(7, 1, query),
+            Err(blocked)
+        );
+        assert_eq!(query(), Ok(false));
+    }
+}
