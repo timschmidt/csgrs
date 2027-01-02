@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hershey bearing arithmetic (2027-01-02)
+
+`Glyph::advance()` now returns `i64`. Keep the signed value through
+layout or convert directly to `Real`. Each public bearing is an `i32`,
+so their difference can range from −4,294,967,295 to 4,294,967,295.
+The compiled records retain the same spacing. A stopped work scope
+reaches the caller of `hershey::strings` as `TextError::Curve` with
+a blocked curve error, even for blank text.
+
+## Retrying triangulation and circle replay (2027-01-02)
+
+For `triangulate_linear_contours`, handle `hypertri::Error::ReservationFailed`
+when the adapter cannot reserve a buffer. Its source is the original
+`TryReserveError`. The finite ring and profile adapters report their
+own storage failures as `ExactCurveError::Blocked` with
+`UncertaintyReason::StorageUnavailable`. Keep this distinct from
+`BudgetExhausted`. Retry from the original contours or projected profile.
+Only a successful result can supply triangles or establish an empty mesh.
+
+When saving or loading an exact circle cut, retry a blocked operation
+from its original inputs. A resource failure during contact replay
+cannot justify trying a different component or tangent proof.
+
 ## Collecting circle cuts (2027-01-02)
 
 When finding a circle overlap or recovering a parameter from a point,

@@ -139,13 +139,14 @@ impl BezierAlgebraicCuspSemicircle2 {
 
     /// Finds a strict replay definition for this cut. A finite radial chord from the
     /// center retains its incident endpoint. An overlap boundary is inverted through
-    /// its original endpoint authority. Unresolved proofs propagate to the writer.
+    /// its original endpoint authority. Denied work blocks even scalar cuts.
+    /// Unresolved proofs propagate to the writer.
     pub(crate) fn native_parameter_definition(
         &self,
         parameter: &BezierAlgebraicCuspSemicircleParameter2,
     ) -> CurveResult<Classification<Option<CircleParameterDefinition2>>> {
         let policy = CurveContext::STRICT;
-        parameter.validate_policy(&policy)?;
+        decided!(parameter.consume_policy(&policy)?, Ok);
         if let Some(definition) = self.retained_parameter_definition(parameter) {
             return Ok(Classification::Decided(Some(definition)));
         }
@@ -380,7 +381,8 @@ impl BezierAlgebraicCuspSemicircle2 {
 
     /// Proves that both center loci meet at the selected pair, including overlap components.
     /// Nonzero derivative scales transport contact tangent signs to the source frames.
-    /// Otherwise the source tangents decide the half and endpoint directly when possible.
+    /// A zero or undecided scale permits direct source-tangent replay.
+    /// A resource failure stops both the incidence and tangent searches.
     /// An incompatible policy, mismatched radius or false location cannot certify a cut.
     fn replay_parallel_normal_contact(
         &self,
@@ -456,23 +458,17 @@ impl BezierAlgebraicCuspSemicircle2 {
                 Classification::Uncertain(reason) => uncertain = Some(reason),
             }
         }
-        let mut incident = matched_contact.is_some();
-        if !incident {
-            for component in &components {
-                match component.contains_pair(&frame.center_parameter, &other_parameter, &strict)? {
-                    Classification::Decided(true) => {
-                        incident = true;
-                        break;
-                    }
-                    Classification::Decided(false) => {}
-                    Classification::Uncertain(reason) => uncertain = Some(reason),
-                }
-            }
-        }
-        if !incident {
-            if let Some(reason) = uncertain {
-                return Ok(Classification::Uncertain(reason));
-            }
+        if matched_contact.is_none()
+            && !decided!(
+                replay_component_incidence(
+                    components.iter().map(|component| {
+                        component.contains_pair(&frame.center_parameter, &other_parameter, &strict)
+                    }),
+                    uncertain,
+                )?,
+                Ok
+            )
+        {
             if !intersections.is_complete() {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             }
@@ -482,34 +478,32 @@ impl BezierAlgebraicCuspSemicircle2 {
         // A replayed contact already owns exact parallel-tangent signs.
         // Transport them back through nonzero derivative scales when possible.
         // A cusp of either center locus instead uses the source-tangent owner.
-        let mut tangents = None;
-        let mut transport_uncertainty = None;
-        if let Some(contact) = matched_contact
-            && let (Some(cross), Some(dot)) =
-                (contact.tangent_cross_sign(), contact.tangent_dot_sign())
-        {
-            let first = frame
-                .center_support
-                .parallel_derivative_scale_sign(&frame.center_parameter, &strict)?;
-            if let Classification::Decided(first @ (RealSign::Positive | RealSign::Negative)) =
-                first
-            {
-                match other_center.parallel_derivative_scale_sign(&other_parameter, &strict)? {
-                    Classification::Decided(second @ (RealSign::Positive | RealSign::Negative)) => {
-                        let scale = product_sign(first, second);
-                        tangents = Some((product_sign(cross, scale), product_sign(dot, scale)));
-                    }
-                    Classification::Decided(RealSign::Zero) => {}
-                    Classification::Uncertain(reason) => transport_uncertainty = Some(reason),
-                }
-            } else if let Classification::Uncertain(reason) = first {
-                transport_uncertainty = Some(reason);
+        let transport = (|| -> CurveResult<_> {
+            let Some((cross, dot)) = matched_contact
+                .and_then(|contact| contact.tangent_cross_sign().zip(contact.tangent_dot_sign()))
+            else {
+                return Ok(Classification::Decided(None));
+            };
+            let first = decided!(
+                frame
+                    .center_support
+                    .parallel_derivative_scale_sign(&frame.center_parameter, &strict)?,
+                Ok
+            );
+            if first == RealSign::Zero {
+                return Ok(Classification::Decided(None));
             }
-        }
-        let (cross, dot) = if let Some(tangents) = tangents {
-            tangents
-        } else {
-            let replay = (|| {
+            let second = decided!(
+                other_center.parallel_derivative_scale_sign(&other_parameter, &strict)?,
+                Ok
+            );
+            let scale = product_sign(first, second);
+            Ok(Classification::Decided((scale != RealSign::Zero).then(
+                || (product_sign(cross, scale), product_sign(dot, scale)),
+            )))
+        })()?;
+        let (cross, dot) = decided!(
+            replay_tangent_signs(transport, || {
                 let first = decided!(
                     promote_curve_region_bezier_parameter(&frame.center_parameter, &strict)?,
                     Ok
@@ -521,16 +515,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                 frame
                     .center_support
                     .source_tangent_pair_cross_and_dot_signs(&first, &other, &second, &strict)
-            })()?;
-            match replay {
-                Classification::Decided(tangents) => tangents,
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(
-                        transport_uncertainty.unwrap_or(reason),
-                    ));
-                }
-            }
-        };
+            })?,
+            Ok
+        );
         let circle_radial_sign = match real_sign(self.radial_distance(), &strict) {
             Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
             Some(RealSign::Zero) => return Err(CurveError::InvalidCurveParameter),
@@ -575,6 +562,49 @@ impl BezierAlgebraicCuspSemicircle2 {
             Some(dot),
             policy,
         )
+    }
+}
+
+/// Test the selected pair against successive center components. One proof
+/// settles incidence. If none succeeds, preserve the last unresolved predicate
+/// from either the isolated contacts or the components. Stop on refusal.
+fn replay_component_incidence(
+    components: impl Iterator<Item = CurveResult<Classification<bool>>>,
+    mut uncertain: Option<UncertaintyReason>,
+) -> CurveResult<Classification<bool>> {
+    for component in components {
+        match component? {
+            Classification::Decided(true) => return Ok(Classification::Decided(true)),
+            Classification::Decided(false) => {}
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
+            Classification::Uncertain(reason) => uncertain = Some(reason),
+        }
+    }
+    Ok(uncertain.map_or(Classification::Decided(false), Classification::Uncertain))
+}
+
+/// Prefer transported cross and dot signs. Missing signs, a cusp or
+/// geometric uncertainty permit the source proof. Keep the original
+/// diagnostic when both proofs are inconclusive. Refusal at either
+/// stage is terminal and takes priority over geometric uncertainty.
+fn replay_tangent_signs(
+    transport: Classification<Option<(RealSign, RealSign)>>,
+    source: impl FnOnce() -> CurveResult<Classification<(RealSign, RealSign)>>,
+) -> CurveResult<Classification<(RealSign, RealSign)>> {
+    match transport {
+        Classification::Decided(Some(signs)) => Ok(Classification::Decided(signs)),
+        Classification::Decided(None) => source(),
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            Ok(Classification::Uncertain(reason))
+        }
+        Classification::Uncertain(original) => Ok(match source()? {
+            Classification::Uncertain(reason) if !reason.is_resource_failure() => {
+                Classification::Uncertain(original)
+            }
+            result => result,
+        }),
     }
 }
 
@@ -624,6 +654,121 @@ mod tests {
         )
         .parallel_left(r!(0))
         .unwrap()
+    }
+
+    /// A later component can prove a pair left undecided by an earlier
+    /// predicate. It must never run after resource refusal.
+    #[test]
+    fn circle_cut_component_stop() {
+        use Classification::{Decided, Uncertain};
+        use UncertaintyReason::{BudgetExhausted, Ordering, Predicate, StorageUnavailable};
+        for reason in [BudgetExhausted, StorageUnavailable] {
+            let candidates = [Ok(Decided(false)), Ok(Uncertain(reason))]
+                .into_iter()
+                .chain(std::iter::once_with(|| {
+                    panic!("read component after refusal")
+                }));
+            assert_eq!(
+                replay_component_incidence(candidates, Some(Predicate)),
+                Ok(Uncertain(reason))
+            );
+        }
+        for hit in [false, true] {
+            let candidates = [Ok(Uncertain(Ordering)), Ok(Decided(hit))].into_iter();
+            assert_eq!(
+                replay_component_incidence(candidates, Some(Predicate)),
+                Ok(if hit {
+                    Decided(true)
+                } else {
+                    Uncertain(Ordering)
+                })
+            );
+        }
+    }
+
+    /// Transport precedes direct replay. A refusal at either stage must
+    /// survive even when the other proof could answer or already declined.
+    #[test]
+    fn circle_cut_tangent_stop() {
+        use Classification::{Decided, Uncertain};
+        use UncertaintyReason::{BudgetExhausted, Predicate, RealSign as Sign, StorageUnavailable};
+        let signs = (RealSign::Positive, RealSign::Zero);
+        for reason in [BudgetExhausted, StorageUnavailable] {
+            assert_eq!(
+                replay_tangent_signs(Uncertain(reason), || panic!("replayed after refusal")),
+                Ok(Uncertain(reason))
+            );
+            assert_eq!(
+                replay_tangent_signs(Uncertain(Sign), || Ok(Uncertain(reason))),
+                Ok(Uncertain(reason))
+            );
+        }
+        assert_eq!(
+            replay_tangent_signs(Decided(Some(signs)), || panic!("unnecessary replay")),
+            Ok(Decided(signs))
+        );
+        assert_eq!(
+            replay_tangent_signs(Uncertain(Sign), || Ok(Uncertain(Predicate))),
+            Ok(Uncertain(Sign))
+        );
+        for result in [Decided(None), Uncertain(Sign)] {
+            assert_eq!(
+                replay_tangent_signs(result, || Ok(Decided(signs))),
+                Ok(Decided(signs))
+            );
+        }
+    }
+
+    /// Even a retained scalar needs permission to publish a native definition.
+    /// Retrying the writer preserves the original chart coordinate.
+    #[test]
+    fn circle_cut_denied_write() {
+        let circle = parallel_frame(r!(1), false, &CurveContext::STRICT);
+        let parameter = BezierAlgebraicCuspSemicircleParameter2::Exact(r!(1 / 4));
+        let write = || circle.native_parameter_definition(&parameter);
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                write(),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+        });
+        assert!(matches!(
+            decided_ok(write()),
+            Some(CircleParameterDefinition2::Exact(value)) if value == r!(1 / 4)
+        ));
+    }
+
+    /// A denied reader must withhold even an endpoint. A live reader
+    /// accepts both closed boundaries and rejects a cut beyond the end.
+    #[test]
+    fn circle_cut_denied_read() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let circle = parallel_frame(r!(1), false, &policy);
+            let read = |value| {
+                circle
+                    .replay_parameter_definition(CircleParameterDefinition2::Exact(value), &policy)
+            };
+            for value in [r!(0), r!(1 / 4), r!(1)] {
+                crate::test_support::after_denial(|| {
+                    assert!(matches!(
+                        read(value.clone()),
+                        Ok(Classification::Uncertain(
+                            UncertaintyReason::BudgetExhausted
+                        ))
+                    ));
+                });
+                assert!(matches!(
+                    decided_ok(read(value.clone())),
+                    BezierAlgebraicCuspSemicircleParameter2::Exact(actual) if actual == value
+                ));
+            }
+            assert!(matches!(
+                read(r!(5 / 4)),
+                Err(CurveError::InvalidBezierRange)
+            ));
+        }
     }
 
     /// Splits a reloaded quarter circle at an independently known point and archives

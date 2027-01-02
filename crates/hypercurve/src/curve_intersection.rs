@@ -5128,6 +5128,8 @@ mod native_dispatch_tests {
 
     /// A bounded sign query may return a successful report with its sign still unknown.
     /// Preserve that report for its caller while allowing ordinary discovery to finish.
+    /// A cached retry consumes its qualification within a fresh observation,
+    /// leaving unrelated operations on the same thread under their original policy.
     #[test]
     fn bounded_intersection_cell_returns_partial_evidence_without_publishing_it() {
         let policy = CurveContext::APPROXIMATE_512;
@@ -5161,7 +5163,11 @@ mod native_dispatch_tests {
             cancelled.result.unwrap_err().kind(),
             crate::WorkKind::Cancellation
         );
-        assert_eq!(*read().unwrap(), Some(hyperreal::RealSign::Zero));
+        let prior = policy.retained_object_policy();
+        let retry = crate::test_support::qualified_observation(read).unwrap();
+        assert!(matches!(retry, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(*retry, Some(hyperreal::RealSign::Zero));
+        assert_eq!(policy.retained_object_policy(), prior);
     }
 
     /// The ambiguous semicircle requires an approximate terminal. Each read of its

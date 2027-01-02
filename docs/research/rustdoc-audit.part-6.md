@@ -36537,3 +36537,150 @@ digest `e4f5bf4482809edc67aa8ab1ba3bb2c2e0f4c033d93aef13e70fe46c8197094f`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs` `c6b6e4a4c45830bc9becae5c829fcdc3b28a92bce8ae209192bdc98ab4e92f20`
 - Whole-file SHA-256 `crates/hypercurve/tests/comparative_benchmark.rs` `eb9b567a3e30f3d6bf270110ee4444b36097f2ff3ab5738b813c9faa1c2bc6bf`
 - Whole-file SHA-256 `crates/hypercurve/tests/support/offset_bench.rs` `9af46ec8e6fc873001178a4000b3aa9ca661c08b4868fe51726289c4706166a7`
+
+## Circle replay, triangulation and glyph advances (2 January 2027)
+
+Started at `b29357e939781ffe66c65b81286c2c23532c88e9`. Read eight
+Hypercurve files line by line and refreshed the changed sections of
+four previous reviews. The review now matches 543 of 612 Hypercurve
+Rust files and 2,433 of 3,810 across the repository. The remaining
+1,377 files need manual review or a refresh. The counts below measure
+different configurations and overlap.
+
+### Resource failures, qualification and retry
+
+Checked P4, P6, P8–P10, P12–P20, P30 and P35–P39 against the adapters,
+selected contacts, policy observers and downstream callers. See the
+[caller guidance](../MIGRATIONS.md#retrying-triangulation-and-circle-replay-2027-01-02)
+and the [bearing change](../MIGRATIONS.md#hershey-bearing-arithmetic-2027-01-02).
+
+- In `cusp_semicircle/replay.rs`, writing an exact quarter cut could
+  bypass denied work. Reading was a passing control. Consume the
+  parameter policy on export. Recheck both ends, the quarter cut and
+  the excluded five-quarter cut on import. In center replay a later
+  component can resolve an inconclusive geometric test. Refusal stops
+  the search. A missing tangent sign or vanishing scale can call for
+  the source proof. If both proofs are inconclusive retain the first
+  tangent diagnostic, with resource failure taking priority at either
+  stage. New callback tests detect reads past refusal. The SVG case at
+  the origin of `(t,t²)` uses the regular source tangent when the
+  half-unit normal offset has a stationary center at `(0,1/2)`.
+- In `cusp_semicircle/points.rs` and `chord_contact_replay.rs`,
+  the upper unit half meets the line `y = 1` only at `(0,1)`.
+  Refusing a 96-byte allocation while cloning that represented contact
+  aborted the test process. Copy each selected root through Hypersolve
+  and return storage uncertainty on either refusal. Under both policies
+  a retry preserves the original pair and proves the same point.
+- In `curve_intersection.rs` a test read a qualified cached sign outside
+  its observation. On one WASI thread that test followed by the SVG cusp
+  test failed while the cusp test alone passed. Scope the retry, check
+  its qualification, borrowed zero sign and restored caller state. The
+  reduced pair and the broader selection now pass. Only the test changed.
+- In `triangulation.rs` trace native line validation and ear clipping
+  through their combined certainty. Preserve the original reservation
+  error for hole offsets, contour vertices, coordinates and faces.
+  The old native probe missed the specific adapter error. Allocation
+  layouts can repeat, so it targets the last matching six-face buffer.
+  The finite path missed a checked growth and could publish empty output
+  after denial. Visit borrowed profile holes in order, reserve matching
+  finite and lifted rows, and check work before publishing the triangles.
+  Fault injection simulates refusal. It establishes no process-wide
+  memory bound. Retry checks six positive triangles with area sum 48,
+  each directed outer and clockwise hole edge once, no duplicate
+  directed edge and paired reversals in the interior.
+- In `hershey.rs` the external probe overflowed subtracting the
+  extreme public bearings and obtained empty success on denied layout.
+  `Glyph::advance` widens both operands to `i64` before subtraction.
+  The layout caller converts that signed result directly to `Real`.
+  New tests cover both limits and denied layout with retry. Record
+  lookup validates the requested glyph. Layout validates the table,
+  polls work even for blank text, advances whitespace by six scaled
+  units and supports nonzero sizes of either sign. Check printable
+  coordinate pairs relative to R and space–R pen lifts. The 32 catalog
+  tables have 3,170 historical ID slots. This count gives no review
+  credit to the separate generated data file.
+
+### Independent expectations in the other six files
+
+- `hypercurve_triangulation.rs` covers adjacent and closing repeats,
+  collapse, surviving holes, invalid coordinates and hole ownership.
+  A crossing shell with zero signed area and no holes can return an
+  empty triangulation. That result cannot establish simplicity.
+- `hypercurve_pr59_shape_regressions.rs` checks native loop counts and
+  membership across bridges, islands, nested lakes and thin moats.
+  The bridge XOR has three material loops and one hole. The lake union
+  has four material loops and two holes.
+- `hypercurve_geo_regressions.rs` lifts binary64 segment data and
+  checks exact endpoint and parameter replay, including near contacts.
+  The triangle Boolean comparisons sample exterior polygon membership
+  and cannot prove equality of filled sets.
+- `hypercurve_pcb_boolean_regressions.rs` uses pitch 100 and widths
+  60 and 56 for clearance two. In the 1,098-material case the first
+  455 centers own holes and the next 136 own the subject apertures.
+  The sparse ownership case tracks loop indices for 512 materials.
+  Compare rounded pad unions through transformed operands, input
+  permutations, policy changes and certified empty XOR. The tangent
+  intercept is `9457709/250000 + (339/80) sqrt(2)`. Exact squaring
+  puts the nearby intercept between one and two billionths below it,
+  so the two crossings stay distinct.
+- `hypercurve_svg.rs` distinguishes analytic full turns from single
+  arcs, compares nonzero and even-odd fills, and checks native payloads,
+  finite import limits and preserved controls. Under the affine map
+  `(2x + 4, x + 3y + 5)` the zero-weight control `(0,1,0)` becomes
+  `(0,3,0)`. Translation contributes nothing to it.
+- `tangent_order_tests.rs` distinguishes opposite rays, independent
+  generators and equal tangents. Reflection reverses sidedness.
+  The quadratic acceleration is `8k` and cubic jerk `6ks³` divided
+  by speed cubed gives the same `6k` for speeds one, two and three.
+
+### Checks and limits
+
+- The final selection passed 419 library and 75 integration tests
+  on stable, 419 library tests on Rust 1.95, 393 with default features
+  off and 418 on WASI. WASI omits the host-only root word allocation
+  case. The focused 32 passed on stable, release, Rust 1.95 and WASI.
+  Both external glyph checks and 22 doctests passed.
+- Release runs passed 308 replay and curve cases, 83 selected point
+  and incidence cases, six continuation chains, 39 model cases
+  including all ten PCB regressions, 21 SVG and 20 tangent and font
+  cases. Downstream selections passed 87 csgrs and HyperDRC checks,
+  three text contracts, 13 HyperBREP checks and six UI tests.
+- Formatting, Hypercurve Clippy, the release lockfile check and all
+  115 integration digests passed. The source inventory found literal
+  docs on 106,240 of 108,355 declarations and all 1,305 block-local
+  declarations. The other entries use 2,111 inner docs and four README
+  inclusions.
+- Checked links on 603 public and 4,234 private library pages, 671
+  public and 2,321 private derived methods, 196 rendered passages
+  and 3,455 library fields. Eight expanded integration targets have
+  196 pages and 79 documented tests. The expanded unit build has
+  4,227 documented tests, 5,181 pages with valid links and 3,478
+  checked fields. Its raw check still finds 46 compiler-generated
+  `Eq::assert_fields_are_eq` methods without inline prose among 1,720
+  methods. Verified the separate notes for those 46. The owner waived
+  full CI. No new CORE defect was reproduced.
+
+Further review should trace shared ownership when translating and
+radially scaling points, policy propagation in
+`common_rational_constant_axis`, open-end equality and strict exclusion
+when the opposite bound is unresolved. These remain questions for
+targeted witnesses. The checks above establish neither complete
+operation closure nor a total work or allocation bound.
+
+Local evidence branch `rustdoc-replay-cuts-20270102` at
+`9bf2dc88ba90abdc2ee80cf387e30a904380586e` retains
+`docs/evidence/2027-01-02-replay-cuts` (137 files, 403,516 bytes,
+digest `e32020e2fa4cdf34e1126fb11390fd77c3806486268b3f760dd5bd27526cd8c7`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_contact_replay.rs` `964e48e7141aec33c75472027e45cf64e856d1fc3da952e0f47f74caffadd204`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/points.rs` `5e4adad776636151fcbaac051d5b921279f4470bf00b79649a6cea0d15e42f93`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/replay.rs` `465782ce774bf0560324d709545c79474ab18e7fa7bf3790a926ca78bbf67683`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_intersection.rs` `67fb272eaac27edf0755a11f1729eb3c21c45fb2daeaf027e08be7fefefba14b`
+- Whole-file SHA-256 `crates/hypercurve/src/hershey.rs` `5a8e2887d7b66128cf59aaad450dc1419fd92cf469419ff8b2d45173eddf505a`
+- Whole-file SHA-256 `crates/hypercurve/src/tangent_order_tests.rs` `3c94041388fe0593f48870f14213e9f969224641fdcd7659a3c911a9f313ae8c`
+- Whole-file SHA-256 `crates/hypercurve/src/triangulation.rs` `03e803427fe74295bcbe61a0292a95a1549c06b887e12ad8dcd0a24285c53e46`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_geo_regressions.rs` `7e3b48005f4134c3b9c1c69b60f6a97e1fb393c39cebb1b77a1b07873045af0d`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_pcb_boolean_regressions.rs` `3f4c24eaf0b2a0617cdc7c3b6c906779d105cb865281facb41d3f101d9d64067`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_pr59_shape_regressions.rs` `bfeb80d538ab9ee002103c67f2d2658cc6c88e89f3b39524ff66010bb5ddd23a`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_svg.rs` `1695523d2865ee1a81eb60ba6ead2bc72e397c469ee289d49d222f27ea014b8c`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_triangulation.rs` `bb3131581bc385461dab7ee5c443b0eb715df9e8fc3c9313ed120fc459fd4fa4`

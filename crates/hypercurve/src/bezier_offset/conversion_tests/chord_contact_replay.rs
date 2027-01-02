@@ -586,3 +586,44 @@ fn finite_line_contact_keeps_its_own_recursive_parameter() {
         );
     }
 }
+
+/// The tangent y = 1 selects just (0,1) on the upper unit half. Each
+/// coordinate owns a separate polynomial row. Refusing either copy
+/// withholds both coordinates and leaves the selected contact available.
+#[test]
+fn circle_cut_oblique_coordinate_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let chord = decided_ok(BezierAlgebraicChord2::try_new(
+            pt!(-1, 1).into(),
+            pt!(1, 1).into(),
+            &policy,
+        ));
+        let contacts = decided_ok(
+            circle.retained_represented_oblique_chord_intersections_in_domain(
+                &chord, true, None, &policy,
+            ),
+        );
+        let [contact] = contacts.as_slice() else {
+            panic!("expected one point of tangency")
+        };
+        let CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) = &contact.point else {
+            panic!("expected a retained circle contact")
+        };
+        let (map, branch) = point.map_contact();
+        let original = &map.represented_oblique_contact(branch).unwrap().point;
+        let query = || point.represented_coordinates(&policy);
+        for (index, root) in original.iter().enumerate() {
+            let len = root.polynomial_coefficients.len();
+            let skip = usize::from(index == 1 && original[0].polynomial_coefficients.len() == len);
+            assert_eq!(
+                crate::bezier_offset::refuse_matching_row::<Real, _>(len, skip, query),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            );
+            assert_eq!(&decided_ok(query()), original);
+        }
+        crate::test_support::assert_same_point(&contact.point, &pt!(0, 1).into(), &policy);
+    }
+}

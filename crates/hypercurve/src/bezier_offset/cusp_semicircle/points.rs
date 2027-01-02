@@ -145,6 +145,7 @@ impl BezierAlgebraicCuspChordPoint2 {
     /// supports them. Reuse represented oblique or recursive point data and
     /// otherwise use the owning axis, oblique or projective map. A retained
     /// offset or selected radial map can decline this representation.
+    /// A refused polynomial copy withholds both coordinates.
     pub(in crate::bezier_offset) fn represented_coordinates(
         &self,
         policy: &CurveContext,
@@ -154,9 +155,17 @@ impl BezierAlgebraicCuspChordPoint2 {
             map.validate_policy(policy)?;
             decided!(self.consume_policy(policy), Ok);
             if map.represented_oblique_system().is_some() {
-                Ok(Classification::Decided(
-                    map.represented_oblique_contact(contact)?.point.clone(),
-                ))
+                let [x, y] = &map.represented_oblique_contact(contact)?.point;
+                Ok(Classification::Decided([
+                    decided!(
+                        coefficient_storage(hypersolve::copy_represented_root(x)),
+                        Ok
+                    ),
+                    decided!(
+                        coefficient_storage(hypersolve::copy_represented_root(y)),
+                        Ok
+                    ),
+                ]))
             } else if map.oblique_system().is_some() {
                 map.oblique_represented_contact_coordinates(contact)
             } else if map.axis_system().is_some() {

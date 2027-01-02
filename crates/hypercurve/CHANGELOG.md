@@ -2,6 +2,14 @@
 
 ## [0.4.0] - Unreleased
 
+- Return the full signed difference of Hershey glyph bearings as
+  `i64`. Stop text layout on denied work, including blank text.
+- Stop native circle cut export on denied work and preserve resource
+  failures during center and tangent replay. Return storage refusal
+  when either coordinate of a represented oblique contact cannot be copied.
+- Report buffer reservation failures in linear and finite triangulation.
+  A blocked finite projection withholds the entire mesh.
+
 - Stop collecting circle overlap cuts and inverse parameters on
   cancellation or storage refusal. A retry can use the same source
   geometry. Filtering selected roots reuses their original buffer.

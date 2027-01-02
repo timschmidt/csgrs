@@ -9,6 +9,7 @@ use std::fmt;
 
 use hyperreal::Real;
 
+use crate::policy::check_curve_work;
 use crate::{CurveError, CurveString2};
 
 /// Required acknowledgement distributed with the compiled Hershey font data.
@@ -60,9 +61,10 @@ pub struct Glyph {
 }
 
 impl Glyph {
-    /// Exact horizontal advance encoded by the glyph side bearings.
-    pub const fn advance(&self) -> i32 {
-        self.right_bearing - self.left_bearing
+    /// Signed horizontal advance in grid units. Subtract in a wider
+    /// type so the difference fits for any two public bearing values.
+    pub const fn advance(&self) -> i64 {
+        self.right_bearing as i64 - self.left_bearing as i64
     }
 }
 
@@ -84,7 +86,11 @@ pub struct Font<'a> {
 }
 
 impl<'a> Font<'a> {
-    /// Constructs a code-defined font whose glyphs begin at `first_character`.
+    /// Borrow records beginning at `first_character`. Validation is deferred
+    /// until decoding or layout. Each record starts with the left and right
+    /// bearings followed by printable ASCII coordinate pairs. Subtract the
+    /// byte value of `R` from each byte to obtain grid units. A space followed
+    /// by `R` in the coordinate stream lifts the pen.
     pub const fn new(data: &'a [&'a str], first_character: char) -> Self {
         Self {
             name: "custom",
@@ -136,7 +142,9 @@ impl<'a> Font<'a> {
         self.historical_ids?.get(index).copied()
     }
 
-    /// Decodes the glyph mapped to `character`.
+    /// Decode just the slot at the numeric code point offset from the
+    /// first character. An out-of-range offset returns [`HersheyError::NoSuchGlyph`].
+    /// Propagate record and storage errors from [`Self::glyph_by_index`].
     pub fn glyph(&self, character: char) -> Result<Glyph, HersheyError> {
         let character_index = character as u32;
         let first_index = self.first_character as u32;
@@ -148,7 +156,9 @@ impl<'a> Font<'a> {
         self.glyph_by_index(index)
     }
 
-    /// Decodes a historical glyph record by its stable file-order index.
+    /// Decode one zero-based slot. Missing slots, malformed records and
+    /// vector reservation failures return distinct [`HersheyError`] variants.
+    /// An empty coordinate stream retains both bearings and draws nothing.
     pub fn glyph_by_index(&self, index: usize) -> Result<Glyph, HersheyError> {
         let encoded = self
             .data
@@ -226,9 +236,9 @@ pub enum TextError {
         /// Active policy when the scale sign could not be determined.
         policy: hyperlimit::PredicatePolicy,
     },
-    /// A selected stroke failed native curve validation.
+    /// Native stroke construction failed or the shared work scope stopped.
     Curve(
-        /// Cause reported while constructing a native stroke.
+        /// The original curve error, including a blocked layout.
         CurveError,
     ),
 }
@@ -465,12 +475,18 @@ pub mod fonts {
 /// yields [`TextError::ZeroSize`] and an unresolved sign yields [`TextError::UndecidedSize`].
 /// The default policy is strict. [`crate::evaluate_under`] carries the active policy
 /// and its certainty receipt. Buffer checks cover representable capacity and reservation.
+/// A stopped work scope returns [`TextError::Curve`] with [`CurveError::Blocked`],
+/// even for empty output. The polls do not charge a per-glyph work budget.
 pub fn strings(text: &str, font: &Font<'_>, size: Real) -> Result<Vec<CurveString2>, TextError> {
+    check_curve_work()?;
     for (index, encoded) in font.data.iter().enumerate() {
         validate_record(index, encoded)?;
+        check_curve_work()?;
     }
     let policy = crate::policy::principal_context();
-    match crate::classify::real_sign(&size, &policy) {
+    let sign = crate::classify::real_sign(&size, &policy);
+    check_curve_work()?;
+    match sign {
         Some(hyperreal::RealSign::Zero) => return Err(TextError::ZeroSize),
         Some(_) => {}
         None => {
@@ -484,6 +500,7 @@ pub fn strings(text: &str, font: &Font<'_>, size: Real) -> Result<Vec<CurveStrin
     let fallback_advance = Real::from(6_u8) * size.clone();
 
     for character in text.chars() {
+        check_curve_work()?;
         if character.is_whitespace() {
             cursor_x += fallback_advance.clone();
             continue;
@@ -498,6 +515,7 @@ pub fn strings(text: &str, font: &Font<'_>, size: Real) -> Result<Vec<CurveStrin
         cursor_x +=
             (scaled_advance / Real::from(5_u8)).expect("the Hershey advance divisor is nonzero");
     }
+    check_curve_work()?;
     Ok(strings)
 }
 
@@ -511,6 +529,7 @@ fn glyph_strings(
     let mut points = Vec::new();
 
     for vector in &glyph.vectors {
+        check_curve_work()?;
         let (x, y, starts_stroke) = match vector {
             Vector::MoveTo { x, y } => (*x, *y, true),
             Vector::LineTo { x, y } => (*x, *y, false),
@@ -543,7 +562,41 @@ fn retain_stroke(strings: &mut Vec<CurveString2>, points: Vec<[Real; 2]>) -> Res
 #[cfg(test)]
 mod tests {
     use super::{Font, HersheyError, TextError, Vector, fonts, strings};
+    use crate::Point2;
     use hyperreal::Real;
+
+    /// A caller can edit either bearing after decoding. Both extreme
+    /// differences need one more signed bit than either input.
+    #[test]
+    fn advance_covers_public_bearing_range() {
+        let mut glyph = Font::new(&["MW"], 'A').glyph('A').unwrap();
+        glyph.left_bearing = i32::MIN;
+        glyph.right_bearing = i32::MAX;
+        assert_eq!(glyph.advance(), i64::from(u32::MAX));
+        std::mem::swap(&mut glyph.left_bearing, &mut glyph.right_bearing);
+        assert_eq!(glyph.advance(), -i64::from(u32::MAX));
+    }
+
+    /// Denied work withholds blank and visible text. On retry a space
+    /// advances six units and the next stroke starts at the shifted origin.
+    #[test]
+    fn denied_layout_preserves_font_for_retry() {
+        let font = Font::new(&["MWRRSR"], 'A');
+        for text in ["", " ", " A"] {
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    strings(text, &font, Real::one()),
+                    Err(TextError::Curve(crate::CurveError::Blocked {
+                        reason: crate::UncertaintyReason::BudgetExhausted
+                    }))
+                );
+            });
+        }
+        let strokes = strings(" A", &font, Real::one()).unwrap();
+        assert_eq!(strokes.len(), 1);
+        assert_eq!(strokes[0].start(), Some(&pt!(6, 0)));
+        assert_eq!(strokes[0].end(), Some(&pt!(7, 0)));
+    }
 
     /// Decode two independent strokes and their advance from one caller-defined record.
     #[test]
