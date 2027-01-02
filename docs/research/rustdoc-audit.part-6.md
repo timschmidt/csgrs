@@ -33574,3 +33574,101 @@ digest `4a7a654d59db4c19a8229bb166c51fde0d38ba468b4f3eb12332d6f3fd384d83`).
 
 - Whole-file SHA-256 `crates/hypersolve/src/sketch/authoring.rs` `9acbcfbeac72df40239c2f78749afe47a6ab270f4c663b45654c5c98fe34c001`
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_metadata.rs` `4f2c570a7b2e495936fe2ff37640e37de4f648084281ac51ee1ff50c31d7f732`
+
+## Projected sketch bound identities (1 January 2027)
+
+Hypersolve owns the connection between a retained inequality and the
+generic comparison that consumes its residual. Under P18–P19 and P30,
+projected range forms need to preserve the side of a bound in isolation.
+P6 and P35–P37 apply to invalid references and the regression evidence.
+
+### Identical polynomials with opposite comparisons
+
+At `018e6b58b` the [three one-sided tests](../../crates/hypersolve/tests/sketch_projected_ranges.rs)
+failed. Each compared two identically named constraints with a single
+bound of one. The projected point pair gave a raw residual of 24,
+the segment length gave 3 and the point-to-line distance gave 60.
+Lowering used opposite comparisons and replay negated only the lower
+residual. Both extracted forms nevertheless had the same kind,
+strategy, role and polynomial. Row position could not distinguish them.
+
+The [six replacement variants](../MIGRATIONS.md#projected-sketch-bounds-2027-01-01)
+distinguish the lower and upper forms of each metric. A unit-frame
+equality precedes the bounds. The line distance multiplies the squared
+distance difference by the squared projected support length. A strict
+positive support guard follows the bounds. With no bound, lowering
+checks the handles before emitting a reference row. Explicit references
+skip these checks. A missing structural sign still blocks extraction
+before squaring a bound.
+
+The [projection helper](../../crates/hypersolve/src/sketch_projection.rs)
+returns the signed determinant and squared direction length. Its name
+now distinguishes it from the sketch method returning the squared
+numerator and denominator. The signed determinant also supplies
+proposal branches. Neither the arithmetic nor its order changed.
+
+### Evidence and limits
+
+- Reviewed the ten files listed below in full. In the main sketch,
+  smoke and residual property files, traced the affected ranges and
+  their callers. These three files remain open for whole-file review.
+  The [shared fuzz assertions](../../crates/hypersolve/fuzz/fuzz_targets/support/sketch_range.rs)
+  compare raw polynomials and signed candidate residuals against
+  integer arithmetic. All 53 sketch drivers compiled. Each changed
+  binary ran six fixed inputs and a short packet, including signed
+  16-bit extremes. No coverage-guided or sanitizer campaign ran.
+- On disposable copies, changing direct handles singly and together
+  produced 331 distinct invalid cases across all 81 kinds. Mutating
+  fields in the first 28 entities of generated fixtures gave 2,205
+  distinct rejected combinations of kind, field and entity index on
+  the parent. The final run retained those and added 20, across 77 kinds
+  in total. For each reported rejection, extraction and lowering agreed
+  on diagnostics and emitted no forms or equations. The probe counts
+  only nested mutations rejected by extraction. It cannot establish
+  that every nested reference needed by a relation was consulted.
+  Running the extractions on the recording thread initially inflated
+  two trace counts. Isolating probe work on a separate thread preserved
+  the production test assertions.
+- Compared optimized builds on Linux x86-64 for all four bound choices
+  on each metric. After excluding the form labels, recorded unit-frame
+  checks under both policies, construction reports, arithmetic traces
+  and allocation observations matched byte for byte. Isolated extraction
+  used zero dispatch events without bounds, five with either bound
+  alone and eleven with both. The form and kind remained 56 bytes and
+  one byte respectively. Two-bound extraction peaked at 19,988 requested
+  heap bytes for both point pairs and segment lengths and 67,292 for
+  the supporting line. Each trial returned to baseline after drop.
+  The development probe grew by 176 bytes. No speed claim.
+- Stable passed 1,237 all-feature and 1,207 no-default test executions
+  including 36 projected properties in each run. Both passed 188
+  filtered Criterion cases and the twelve dispatch summaries matched
+  the parent. Rechecked the final ten range tests in both feature sets.
+  Rust 1.95 and WASI each passed 20 focused tests. Hyperpath passed 115.
+  Formatting, targeted Clippy, package contents, 115 integration digests
+  and release lockfiles passed. The owner waived full CI.
+- Checked all 163 form kinds in the inventory and all six new anchors
+  in both views. The paired library check covered 2,383 fields,
+  1,113 public and 2,542 private pages, and 1,357 public and 1,692
+  private derived members. Expanded documentation covered ten range,
+  14 registry, 131 residual property and 220 smoke tests. Verified
+  supplementary notes for two compiler-generated registry
+  `Eq::assert_fields_are_eq` entries without raw prose. The repository
+  scan found literal docs on 105,960 of 108,066 parsed declarations,
+  including all 1,299 block-local declarations. Resolved 2,102 inner
+  module introductions and four README inclusions.
+
+Local evidence branch `rustdoc-constraints-20270101` at
+`0ee4fa6f7a3318700a4b5a9b56230811a492319b` retains
+`docs/evidence/2027-01-01-constraints` (78 files, 357,908 bytes,
+digest `e249f191c81e3409343512a7fe864225412d1136a496a302fa8b13026ebea5ee`).
+
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_distance_range.rs` `bfea308a89de8426e645cc81e039841f38de3e3ee07b0af8e2ff98f0a473857f`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_length_range.rs` `03f6b2db25f2be20137ad5d6fffcabdcefb5bc6a5a4ea8f905ced3823bdd75c3`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_line_distance_range.rs` `e1c65052d57efb4c266605ad47219c11d6b72201698bf74a4509a582a707a606`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/mod.rs` `6fb34a434d7e600b5f6c7f873218a3b5db9c6fdea2259e2ab2c39f4b22748c54`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_distance_range.rs` `dbad23ca1d9365154a47d9dd0fece76be7319854cb3c34bb87ec25bab65ab48f`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_length_range.rs` `1c9fb05f0f8fa7a659c2ded7ed8228e3b25994303f9603ce06b664e14e2ea493`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_line_distance_range.rs` `25c20caec041da407e9c06bcd4361209a2a5cc7ba7800711cef682dc0898e82a`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_range.rs` `3f3b836e7cdfd354d6c1d9020a693917d92a294d7d93bfe4bf44597cd7ce0802`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_projection.rs` `df47fd3f89fd6384ced7844eb136f3081992491126922c9b1405b30307fb7853`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_projected_ranges.rs` `8293689a6663b5653b05c9251764e7a66445aac1f401efe4fd6a6c7fd328ea00`

@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Projected sketch bounds (2027-01-01)
+
+Update matches on Hypersolve's `SketchResidualFormKind`. The row position
+alone cannot distinguish a lower-only range from an upper-only range.
+For a raw residual `r`, use the following variants.
+
+| Removed variant | Lower bound, `r >= 0` | Upper bound, `r <= 0` |
+| --- | --- | --- |
+| `BoundedSquaredProjectedDistancePolynomial` | `SquaredProjectedDistanceLowerBound` | `SquaredProjectedDistanceUpperBound` |
+| `BoundedSquaredProjectedPointLineDistancePolynomial` | `SquaredProjectedPointLineDistanceLowerBound` | `SquaredProjectedPointLineDistanceUpperBound` |
+| `BoundedSquaredProjectedLineLengthPolynomial` | `SquaredProjectedLineLengthLowerBound` | `SquaredProjectedLineLengthUpperBound` |
+
+The unit-frame equality still comes first. The point-to-line forms also
+require a final strictly positive squared direction length. With no
+bounds, valid references still give a reference-only report. The
+strategies, residual expressions and candidate comparisons are unchanged.
+
 ## Hyperevolution expression trees (2027-01-01)
 
 Use `GpRealExpr::input(index)` and `GpRealExpr::constant(value)` for

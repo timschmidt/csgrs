@@ -4517,7 +4517,11 @@ proptest! {
         prop_assert_eq!(forms.forms.len(), 3);
         prop_assert_eq!(
             forms.forms[1].kind,
-            SketchResidualFormKind::BoundedSquaredProjectedDistancePolynomial
+            SketchResidualFormKind::SquaredProjectedDistanceLowerBound
+        );
+        prop_assert_eq!(
+            forms.forms[2].kind,
+            SketchResidualFormKind::SquaredProjectedDistanceUpperBound
         );
     }
 
@@ -4669,7 +4673,11 @@ proptest! {
         prop_assert_eq!(forms.forms.len(), 4);
         prop_assert_eq!(
             forms.forms[1].kind,
-            SketchResidualFormKind::BoundedSquaredProjectedPointLineDistancePolynomial
+            SketchResidualFormKind::SquaredProjectedPointLineDistanceLowerBound
+        );
+        prop_assert_eq!(
+            forms.forms[2].kind,
+            SketchResidualFormKind::SquaredProjectedPointLineDistanceUpperBound
         );
     }
 
@@ -4878,7 +4886,11 @@ proptest! {
         }
         prop_assert_eq!(
             forms.forms[1].kind,
-            SketchResidualFormKind::BoundedSquaredProjectedLineLengthPolynomial
+            SketchResidualFormKind::SquaredProjectedLineLengthLowerBound
+        );
+        prop_assert_eq!(
+            forms.forms[2].kind,
+            SketchResidualFormKind::SquaredProjectedLineLengthUpperBound
         );
     }
 

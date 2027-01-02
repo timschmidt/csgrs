@@ -32,8 +32,7 @@ use crate::sketch_cubic_tangent::{CubicPointTangentExprs, cubic_point_tangent_ex
 use crate::sketch_oriented_angle::{OrientedAngleExprs, oriented_angle_exprs};
 use crate::sketch_projection::{
     projected_direction_squared_length, projected_direction2, projected_distance_squared,
-    projected_point_line_distance_squared_parts, quaternion_frame_axes_expr,
-    unit_quaternion_residual,
+    projected_line_cross_and_norm_squared, quaternion_frame_axes_expr, unit_quaternion_residual,
 };
 use crate::sketch_workplane_symmetry::{WorkplaneSymmetryExprs, workplane_point_symmetry_exprs};
 use crate::symbolic::{Expr, SymbolId};
@@ -1871,9 +1870,11 @@ pub struct SketchGeneratedRow {
 }
 
 /// Identifies a term in a sketch constraint's residual package. A kind can
-/// occur several times, for example once per endpoint or once per supplied
-/// bound. The corresponding [lowered constraint](crate::Constraint) gives
-/// the comparison with zero, including the direction of a range bound.
+/// occur several times, for example once per endpoint. Lower and upper
+/// forms of a range use the same subtraction order. Their kinds identify
+/// which inequality applies even when only one bound is present.
+/// The [lowered constraint](crate::Constraint) carries
+/// the executable comparison with zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchResidualFormKind {
     /// First minus second point coordinate in axis order. Horizontal segments use
@@ -1925,7 +1926,8 @@ pub enum SketchResidualFormKind {
     TrueDistanceProposal,
     /// `w^2+x^2+y^2+z^2-1`, retained as a workplane-frame proof guard.
     WorkplaneUnitQuaternionPolynomial,
-    /// Squared projected-distance polynomial proof row.
+    /// Squared point-pair separation in the plane minus the squared target.
+    /// Both signs of the target give the same equality.
     SquaredProjectedDistancePolynomial,
     /// Squared equality between two projected point-pair distances.
     SquaredProjectedEqualPointPointDistancesPolynomial,
@@ -1933,20 +1935,37 @@ pub enum SketchResidualFormKind {
     SquaredProjectedPointRadiusEqualityPolynomial,
     /// Squared projected point-line distance to retained circle/arc radius proof row.
     SquaredProjectedPointLineRadiusEqualityPolynomial,
-    /// Squared projected-distance range inequality proof row.
-    BoundedSquaredProjectedDistancePolynomial,
-    /// True projected distance residual retained for proposal/UI parity.
+    /// Squared projected point-pair separation minus the squared lower bound.
+    /// Require a nonnegative value in the unit workplane frame.
+    SquaredProjectedDistanceLowerBound,
+    /// Squared projected point-pair separation minus the squared upper bound.
+    /// Require a nonpositive value in the unit workplane frame.
+    SquaredProjectedDistanceUpperBound,
+    /// Nonnegative projected separation minus the signed target. A negative
+    /// target can satisfy the squared equality while this proposal stays nonzero.
     TrueProjectedDistanceProposal,
-    /// Squared projected point-line distance polynomial proof row.
+    /// Squared projected determinant minus the squared target times the
+    /// squared projected direction length. The support must be regular
+    /// and the unsquared target nonnegative.
     SquaredProjectedPointLineDistancePolynomial,
-    /// Squared projected point-line distance range inequality proof row.
-    BoundedSquaredProjectedPointLineDistancePolynomial,
+    /// For projected point offset `q` from the line start and projected direction `v`,
+    /// require `cross(q,v)² - lower² |v|² >= 0` on the infinite supporting line.
+    /// The [support guard](Self::PositiveDenominatorLengthSquared) requires `|v|² > 0`.
+    SquaredProjectedPointLineDistanceLowerBound,
+    /// Require `cross(q,v)² - upper² |v|² <= 0` with the same
+    /// [projected support](Self::SquaredProjectedPointLineDistanceLowerBound). The support guard also applies
+    /// when only the upper bound is present.
+    SquaredProjectedPointLineDistanceUpperBound,
     /// Squared projected line-length equality polynomial proof row.
     SquaredProjectedLineLengthEqualityPolynomial,
     /// Squared projected line-length to retained circle/arc radius proof row.
     SquaredProjectedLineRadiusEqualityPolynomial,
-    /// Squared projected line-length range inequality proof row.
-    BoundedSquaredProjectedLineLengthPolynomial,
+    /// Squared projected segment length minus the squared lower bound.
+    /// Require a nonnegative value in the unit workplane frame.
+    SquaredProjectedLineLengthLowerBound,
+    /// Squared projected segment length minus the squared upper bound.
+    /// Require a nonpositive value in the unit workplane frame.
+    SquaredProjectedLineLengthUpperBound,
     /// Squared projected line-length ratio polynomial proof row.
     SquaredProjectedLineLengthRatioPolynomial,
     /// Squared projected point-pair distance-ratio polynomial proof row.
@@ -4047,7 +4066,7 @@ impl SketchSolveProblem {
                 }];
                 if let Some(lower) = lower {
                     forms.push(SketchResidualForm {
-                        kind: SketchResidualFormKind::BoundedSquaredProjectedDistancePolynomial,
+                        kind: SketchResidualFormKind::SquaredProjectedDistanceLowerBound,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::BoundedSquaredProjectedDistance),
                         residual: parts.projected_squared.clone()
@@ -4056,7 +4075,7 @@ impl SketchSolveProblem {
                 }
                 if let Some(upper) = upper {
                     forms.push(SketchResidualForm {
-                        kind: SketchResidualFormKind::BoundedSquaredProjectedDistancePolynomial,
+                        kind: SketchResidualFormKind::SquaredProjectedDistanceUpperBound,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::BoundedSquaredProjectedDistance),
                         residual: parts.projected_squared
@@ -4309,7 +4328,7 @@ impl SketchSolveProblem {
                 }];
                 if let Some(lower) = lower {
                     forms.push(SketchResidualForm {
-                        kind: SketchResidualFormKind::BoundedSquaredProjectedPointLineDistancePolynomial,
+                        kind: SketchResidualFormKind::SquaredProjectedPointLineDistanceLowerBound,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(
                             SketchResidualStrategy::BoundedSquaredProjectedPointLineDistance,
@@ -4321,7 +4340,7 @@ impl SketchSolveProblem {
                 }
                 if let Some(upper) = upper {
                     forms.push(SketchResidualForm {
-                        kind: SketchResidualFormKind::BoundedSquaredProjectedPointLineDistancePolynomial,
+                        kind: SketchResidualFormKind::SquaredProjectedPointLineDistanceUpperBound,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(
                             SketchResidualStrategy::BoundedSquaredProjectedPointLineDistance,
@@ -4670,7 +4689,7 @@ impl SketchSolveProblem {
                 }];
                 if let Some(lower) = lower {
                     forms.push(SketchResidualForm {
-                        kind: SketchResidualFormKind::BoundedSquaredProjectedLineLengthPolynomial,
+                        kind: SketchResidualFormKind::SquaredProjectedLineLengthLowerBound,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::BoundedSquaredProjectedLineLength),
                         residual: parts.projected_squared.clone()
@@ -4679,7 +4698,7 @@ impl SketchSolveProblem {
                 }
                 if let Some(upper) = upper {
                     forms.push(SketchResidualForm {
-                        kind: SketchResidualFormKind::BoundedSquaredProjectedLineLengthPolynomial,
+                        kind: SketchResidualFormKind::SquaredProjectedLineLengthUpperBound,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::BoundedSquaredProjectedLineLength),
                         residual: parts.projected_squared
@@ -11454,7 +11473,7 @@ impl SketchSolveProblem {
             end.exprs[2].clone() - start.exprs[2].clone(),
         ];
         let (signed_cross, distance_denominator) =
-            projected_point_line_distance_squared_parts(&point_delta, &line_direction, &quaternion);
+            projected_line_cross_and_norm_squared(&point_delta, &line_direction, &quaternion);
         Some(ProjectedPointLineDistanceExprs {
             quaternion,
             distance_numerator: signed_cross.clone() * signed_cross.clone(),
@@ -11559,11 +11578,8 @@ impl SketchSolveProblem {
             end.exprs[2].clone() - start.exprs[2].clone(),
         ];
         Some(move |quaternion: &[Expr; 4]| {
-            let (signed_cross, denominator) = projected_point_line_distance_squared_parts(
-                &point_delta,
-                &line_direction,
-                quaternion,
-            );
+            let (signed_cross, denominator) =
+                projected_line_cross_and_norm_squared(&point_delta, &line_direction, quaternion);
             (signed_cross.clone() * signed_cross, denominator)
         })
     }
@@ -11810,11 +11826,8 @@ impl SketchSolveProblem {
             end.exprs[1].clone() - start.exprs[1].clone(),
             end.exprs[2].clone() - start.exprs[2].clone(),
         ];
-        let (signed_cross, distance_denominator) = projected_point_line_distance_squared_parts(
-            &point_delta,
-            &distance_direction,
-            &quaternion,
-        );
+        let (signed_cross, distance_denominator) =
+            projected_line_cross_and_norm_squared(&point_delta, &distance_direction, &quaternion);
         Some(ProjectedLineLengthPointLineDistanceExprs {
             length_squared: projected_direction_squared_length(&length_direction, &quaternion),
             distance_numerator: signed_cross.clone() * signed_cross,

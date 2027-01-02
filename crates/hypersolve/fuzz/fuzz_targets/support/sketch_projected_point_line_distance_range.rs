@@ -1,14 +1,13 @@
 //! Replay inclusive lower and upper bounds for a projected supporting-line distance.
 
 use hyperreal::Real;
-use hypersolve::{
-    CertifiedCandidateStatus, SketchResidualFormKind, SketchResidualFormsStatus,
-    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
-};
+use hypersolve::{SketchResidualFormKind as Form, SketchResidualStrategy, SketchSolveProblem};
 
-use super::sketch_replay::{check_rows, coordinate};
+use super::{sketch_range::check_window, sketch_replay::coordinate};
 
-/// Replay inclusive lower and upper bounds for a projected supporting-line distance.
+/// Compare the raw and normalized bound residuals after clearing the positive
+/// squared support length. Even the largest 16-bit inputs give magnitudes
+/// at most `65536² × 32769²`, within signed 64-bit range.
 pub(super) fn check(data: &[u8; 16]) {
     let lx = coordinate(data, 0);
     let ly = coordinate(data, 2);
@@ -55,37 +54,16 @@ pub(super) fn check(data: &[u8; 16]) {
         Some(Real::from(upper)),
     );
 
-    let lowered = sketch.lower_to_problem();
-    assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 4);
-    assert_eq!(
-        lowered.rows[0].strategy,
-        Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
-    );
-    assert_eq!(
-        lowered.rows[1].strategy,
-        Some(SketchResidualStrategy::BoundedSquaredProjectedPointLineDistance)
-    );
-
-    let certification = certify_candidate(
-        &lowered.problem.analyze(),
-        &context_from_problem(&lowered.problem),
-    );
-    assert!(matches!(
-        certification.rows[0].status,
-        CertifiedCandidateStatus::CertifiedZero { .. }
-    ));
-    check_rows(&certification, 4, &[]);
-
-    let forms = sketch.residual_forms_for_constraint(handle);
-    assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 4);
-    assert_eq!(
-        forms.forms[1].kind,
-        SketchResidualFormKind::BoundedSquaredProjectedPointLineDistancePolynomial
-    );
-    assert_eq!(
-        forms.forms[3].kind,
-        SketchResidualFormKind::PositiveDenominatorLengthSquared
+    check_window(
+        &sketch,
+        handle,
+        SketchResidualStrategy::BoundedSquaredProjectedPointLineDistance,
+        [
+            Form::SquaredProjectedPointLineDistanceLowerBound,
+            Form::SquaredProjectedPointLineDistanceUpperBound,
+        ],
+        distance,
+        [lower, upper],
+        Some(length.pow(2)),
     );
 }

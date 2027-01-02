@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,276 Rust files match explicit versions and 1,523
+At this checkpoint 2,277 Rust files match explicit versions and 1,523
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67053,8 +67053,11 @@ dispatch order, typed failures and memory use.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 The [sketch authoring review](rustdoc-audit.part-6.md#sketch-authoring-and-diagnostic-constraints-1-january-2027)
-covers insertion, handle capacity and annotation effects. Continue in
-`sketch.rs` with `SketchConstraintKind`, proof and proposal forms and
+covers insertion, handle capacity and annotation effects. The
+[projected bounds review](rustdoc-audit.part-6.md#projected-sketch-bound-identities-1-january-2027)
+covers projected metric ranges, their direction labels and cross products.
+Continue through the other `SketchConstraintKind` cases in `sketch.rs`,
+including circle and arc contact, cubic derivatives, retained forms and
 their corresponding lowering and resolution paths. Finish the algebraic
 unit tests, smoke and residual properties, storage harness and certification
 driver.

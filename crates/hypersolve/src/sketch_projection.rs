@@ -13,9 +13,9 @@ pub(crate) fn unit_quaternion_residual(quaternion: &[Expr; 4]) -> Expr {
 /// Build the exact squared distance after projecting `delta` onto a workplane.
 ///
 /// The returned expression is `(delta . U)^2 + (delta . V)^2`, where `U` and
-/// `V` are the polynomial unit-quaternion frame axes. It is intentionally not
-/// divided or square-rooted; callers compare it to a squared distance carrier
-/// and keep true-distance residuals as proposal-only forms.
+/// `V` are the polynomial frame axes. A unit quaternion makes this the
+/// squared separation in the plane. The normal displacement drops out.
+/// Callers retain the square root only for proposal residuals.
 pub(crate) fn projected_distance_squared(delta: &[Expr; 3], quaternion: &[Expr; 4]) -> Expr {
     let (u_axis, v_axis, _) = quaternion_frame_axes_expr(quaternion);
     let u = dot3(delta, &u_axis);
@@ -47,7 +47,8 @@ pub(crate) fn projected_direction_squared_length(
     u.clone() * u + v.clone() * v
 }
 
-/// Build exact projected point-line distance parts in a workplane frame.
+/// Return the signed determinant of the projected offset and line direction
+/// together with the squared projected direction length.
 ///
 /// The returned pair is `(cross_uv, |dir_uv|^2)`, where `cross_uv` is the
 /// 2D cross product after projecting both vectors to the workplane `U/V`
@@ -55,7 +56,7 @@ pub(crate) fn projected_direction_squared_length(
 /// without normalizing the line direction. Measure the point displacement from
 /// a point on the supporting line. The distance equation requires a unit frame
 /// and a strictly positive squared projected direction length.
-pub(crate) fn projected_point_line_distance_squared_parts(
+pub(crate) fn projected_line_cross_and_norm_squared(
     point_delta: &[Expr; 3],
     line_direction: &[Expr; 3],
     quaternion: &[Expr; 4],

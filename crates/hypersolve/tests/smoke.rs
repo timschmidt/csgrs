@@ -6149,7 +6149,11 @@ fn sketch_projected_distance_ranges_lower_to_exact_squared_inequalities() {
     );
     assert_eq!(
         forms.forms[1].kind,
-        SketchResidualFormKind::BoundedSquaredProjectedDistancePolynomial
+        SketchResidualFormKind::SquaredProjectedDistanceLowerBound
+    );
+    assert_eq!(
+        forms.forms[2].kind,
+        SketchResidualFormKind::SquaredProjectedDistanceUpperBound
     );
 }
 
@@ -6557,7 +6561,11 @@ fn sketch_projected_point_line_distance_ranges_lower_to_exact_inequalities() {
     assert_eq!(forms.forms.len(), 4);
     assert_eq!(
         forms.forms[1].kind,
-        SketchResidualFormKind::BoundedSquaredProjectedPointLineDistancePolynomial
+        SketchResidualFormKind::SquaredProjectedPointLineDistanceLowerBound
+    );
+    assert_eq!(
+        forms.forms[2].kind,
+        SketchResidualFormKind::SquaredProjectedPointLineDistanceUpperBound
     );
     assert_eq!(forms.forms[1].role, SketchResidualFormRole::ExactProof);
 }
@@ -6901,7 +6909,11 @@ fn sketch_projected_line_length_ranges_lower_to_exact_inequalities() {
     assert_eq!(forms.forms.len(), 3);
     assert_eq!(
         forms.forms[1].kind,
-        SketchResidualFormKind::BoundedSquaredProjectedLineLengthPolynomial
+        SketchResidualFormKind::SquaredProjectedLineLengthLowerBound
+    );
+    assert_eq!(
+        forms.forms[2].kind,
+        SketchResidualFormKind::SquaredProjectedLineLengthUpperBound
     );
     assert_eq!(forms.forms[1].role, SketchResidualFormRole::ExactProof);
 }

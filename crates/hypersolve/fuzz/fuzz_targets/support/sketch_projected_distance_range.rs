@@ -2,21 +2,19 @@
 //! and a lower bound clipped at zero. Zero slack exercises both equalities.
 
 use hyperreal::Real;
-use hypersolve::{
-    CertifiedCandidateStatus, SketchResidualFormKind, SketchResidualFormsStatus,
-    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
-};
+use hypersolve::{SketchResidualFormKind as Form, SketchResidualStrategy, SketchSolveProblem};
 
-/// Generate an inclusive window around |Δx|, with arbitrary normal displacement
-/// and a lower bound clipped at zero. Zero slack exercises both equalities.
+use super::{sketch_range::check_window, sketch_replay::coordinate};
+
+/// Check each raw bound on the projected point pair and its normalized replay sign.
+/// Only the X coordinates differ in the workplane.
 pub(super) fn check(data: &[u8; 12]) {
-    let value = |index: usize| i64::from(i16::from_le_bytes([data[index], data[index + 1]]));
-    let ax = value(0);
-    let ay = value(2);
-    let az = value(4);
-    let u = value(6);
-    let normal_offset = value(8);
-    let slack = value(10).abs();
+    let ax = coordinate(data, 0);
+    let ay = coordinate(data, 2);
+    let az = coordinate(data, 4);
+    let u = coordinate(data, 6);
+    let normal_offset = coordinate(data, 8);
+    let slack = coordinate(data, 10).abs();
     let distance = u.abs();
     let lower = (distance - slack).max(0);
     let upper = distance + slack;
@@ -47,33 +45,16 @@ pub(super) fn check(data: &[u8; 12]) {
         Some(Real::from(upper)),
     );
 
-    let lowered = sketch.lower_to_problem();
-    assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 3);
-    assert_eq!(
-        lowered.rows[0].strategy,
-        Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
-    );
-    assert_eq!(
-        lowered.rows[1].strategy,
-        Some(SketchResidualStrategy::BoundedSquaredProjectedDistance)
-    );
-
-    let certification = certify_candidate(
-        &lowered.problem.analyze(),
-        &context_from_problem(&lowered.problem),
-    );
-    assert!(matches!(
-        certification.rows[0].status,
-        CertifiedCandidateStatus::CertifiedZero { .. }
-    ));
-    assert!(certification.all_satisfied());
-
-    let forms = sketch.residual_forms_for_constraint(handle);
-    assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 3);
-    assert_eq!(
-        forms.forms[1].kind,
-        SketchResidualFormKind::BoundedSquaredProjectedDistancePolynomial
+    check_window(
+        &sketch,
+        handle,
+        SketchResidualStrategy::BoundedSquaredProjectedDistance,
+        [
+            Form::SquaredProjectedDistanceLowerBound,
+            Form::SquaredProjectedDistanceUpperBound,
+        ],
+        distance,
+        [lower, upper],
+        None,
     );
 }

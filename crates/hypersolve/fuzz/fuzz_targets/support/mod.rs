@@ -7,6 +7,7 @@ mod jacobian_matrix;
 mod projected_cubic_g2;
 #[path = "../../../tests/support/represented_roots.rs"]
 mod represented_roots;
+mod sketch_range;
 mod sketch_replay;
 mod vertical_components;
 

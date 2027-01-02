@@ -2,24 +2,22 @@
 //! XY plane. Vary slack down to zero and clip the lower length at zero.
 
 use hyperreal::Real;
-use hypersolve::{
-    CertifiedCandidateStatus, SketchResidualFormKind, SketchResidualFormsStatus,
-    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
-};
+use hypersolve::{SketchResidualFormKind as Form, SketchResidualStrategy, SketchSolveProblem};
 
-/// Bound the projected length of an inclined spatial segment on a translated
-/// XY plane. Vary slack down to zero and clip the lower length at zero.
+use super::{sketch_range::check_window, sketch_replay::coordinate};
+
+/// Check both bound labels and signed residuals for a nonzero projected length.
+/// All squared differences fit in a signed 64-bit integer.
 pub(super) fn check(data: &[u8; 14]) {
-    let value = |index: usize| i64::from(i16::from_le_bytes([data[index], data[index + 1]]));
-    let lx = value(0);
-    let ly = value(2);
-    let lz = value(4);
-    let length = value(6).abs() + 1;
-    let slack = value(8).abs();
+    let lx = coordinate(data, 0);
+    let ly = coordinate(data, 2);
+    let lz = coordinate(data, 4);
+    let length = coordinate(data, 6).abs() + 1;
+    let slack = coordinate(data, 8).abs();
     let lower = (length - slack).max(0);
     let upper = length + slack;
-    let line_z_offset = value(10);
-    let origin_z = value(12);
+    let line_z_offset = coordinate(data, 10);
+    let origin_z = coordinate(data, 12);
 
     let mut sketch = SketchSolveProblem::new();
     let origin = sketch.add_point3d("origin", Real::from(0), Real::from(0), Real::from(origin_z));
@@ -48,33 +46,16 @@ pub(super) fn check(data: &[u8; 14]) {
         Some(Real::from(upper)),
     );
 
-    let lowered = sketch.lower_to_problem();
-    assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 3);
-    assert_eq!(
-        lowered.rows[0].strategy,
-        Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
-    );
-    assert_eq!(
-        lowered.rows[1].strategy,
-        Some(SketchResidualStrategy::BoundedSquaredProjectedLineLength)
-    );
-
-    let certification = certify_candidate(
-        &lowered.problem.analyze(),
-        &context_from_problem(&lowered.problem),
-    );
-    assert!(matches!(
-        certification.rows[0].status,
-        CertifiedCandidateStatus::CertifiedZero { .. }
-    ));
-    assert!(certification.all_satisfied());
-
-    let forms = sketch.residual_forms_for_constraint(handle);
-    assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 3);
-    assert_eq!(
-        forms.forms[1].kind,
-        SketchResidualFormKind::BoundedSquaredProjectedLineLengthPolynomial
+    check_window(
+        &sketch,
+        handle,
+        SketchResidualStrategy::BoundedSquaredProjectedLineLength,
+        [
+            Form::SquaredProjectedLineLengthLowerBound,
+            Form::SquaredProjectedLineLengthUpperBound,
+        ],
+        length,
+        [lower, upper],
+        None,
     );
 }

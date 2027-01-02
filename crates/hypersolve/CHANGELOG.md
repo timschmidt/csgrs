@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- Distinguish lower and upper bounds in projected range forms. See
+  [the replacement variants](../../docs/MIGRATIONS.md#projected-sketch-bounds-2027-01-01).
+
 - Keep `DiagnosticOnly` sketch constraints out of residual extraction and
   candidate replay. The diagnostic and its metadata remain available in
   the construction certificate.

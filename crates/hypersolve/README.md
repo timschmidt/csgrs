@@ -895,6 +895,10 @@ comparison.
   `Generated` report can still describe a violated constraint. For example,
   the numerator of a ratio can vanish, but the denominator length must
   remain positive. Candidate replay checks both rows.
+- For a projected distance or length range, inspect the form kind to
+  distinguish a lower bound from an upper bound. Either can be the first
+  row after the unit-frame guard. The raw residual must be nonnegative
+  for a lower bound and nonpositive for an upper bound.
 - Set a constraint's role to `DiagnosticOnly` or `ReferenceDimension` to
   keep its name and metadata without generating equations. Both set the
   reference flag permanently. Adding a comment or editing the role of a

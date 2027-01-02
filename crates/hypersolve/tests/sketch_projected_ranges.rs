@@ -2,8 +2,8 @@
 use hyperreal::Real;
 use hypersolve::{
     SketchConstraintHandle, SketchConstructionCertificateStatus, SketchEntityHandle,
-    SketchGeneratedRowStatus, SketchResidualFormsStatus, SketchRoundTripMetadata,
-    SketchRoundTripRole, SketchSolveProblem, certify_sketch_construction,
+    SketchGeneratedRowStatus, SketchResidualFormKind as Form, SketchResidualFormsStatus,
+    SketchRoundTripMetadata, SketchRoundTripRole, SketchSolveProblem, certify_sketch_construction,
 };
 
 /// Exercise the same operand choices in real lowering, form extraction and construction replay.
@@ -401,4 +401,131 @@ fn projected_segment_metrics_replay_the_selected_difference_branch() {
         SketchConstructionCertificateStatus::ReplayRejected
     );
     assert_eq!(rejected.residual_replay().certified_violation_rows, 1);
+}
+
+/// Compare two one-sided constraints with identical names and polynomials.
+/// Each uses the same bound. The selected side alone decides which one fails.
+/// The value before candidate normalization is positive in every case.
+fn check_bound_side(
+    add: impl Fn(
+        &mut SketchSolveProblem,
+        [SketchEntityHandle; 4],
+        Option<Real>,
+        Option<Real>,
+    ) -> SketchConstraintHandle,
+    raw: i32,
+    expected: [Form; 2],
+) {
+    use hypersolve::{ConstraintKind, SketchResidualFormRole, context_from_problem};
+
+    let mut sketch = SketchSolveProblem::new();
+    let origin = sketch.add_point3d("origin", 0.into(), 0.into(), 0.into());
+    let b = sketch.add_point3d("b", 2.into(), 0.into(), 7.into());
+    let query = sketch.add_point3d("query", 3.into(), 4.into(), 9.into());
+    let line = sketch.add_line_segment3("segment", origin, b);
+    let q = sketch.add_normal3d("unit", 1.into(), 0.into(), 0.into(), 0.into());
+    let frame = sketch.add_workplane("XY", origin, q);
+    let inputs = [frame, origin, query, line];
+    let lower = add(&mut sketch, inputs, Some(1.into()), None);
+    let upper = add(&mut sketch, inputs, None, Some(1.into()));
+    let snapshot = certify_sketch_construction(&sketch);
+    let lowering = snapshot.lowering();
+    let context = context_from_problem(&lowering.problem);
+    let replay = snapshot.residual_replay();
+    assert_eq!(replay.certified_violation_rows, 1);
+    let bounds = [
+        (lower, ConstraintKind::GreaterOrEqual, -raw),
+        (upper, ConstraintKind::LessOrEqual, raw),
+    ]
+    .map(|(source, relation, normalized)| {
+        #[cfg(not(feature = "dispatch-trace"))]
+        let report = sketch.residual_forms_for_constraint(source);
+        #[cfg(feature = "dispatch-trace")]
+        let report = {
+            use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+
+            reset();
+            let report = with_recording(|| sketch.residual_forms_for_constraint(source));
+            let trace = take_trace();
+            // Each isolated bound has one sign check and one square. No pair ordering.
+            assert_eq!(trace.correlation_summary().dispatch_events, 5);
+            assert_eq!(
+                trace.path_count("real", "structural_facts", "exact-rational"),
+                1
+            );
+            assert_eq!(trace.path_count("real", "mul", "exact-rational"), 1);
+            assert_eq!(trace.path_count("real", "constructor", "rational"), 3);
+            report
+        };
+        assert_eq!(report.status, SketchResidualFormsStatus::Generated);
+        let form = &report.forms[1];
+        let row = lowering
+            .rows
+            .iter()
+            .filter(|row| row.constraint == source)
+            .nth(1)
+            .unwrap();
+        let index = row.residual_index.unwrap();
+        let constraint = &lowering.problem.constraints[index];
+        assert_eq!(constraint.kind, relation);
+        assert_eq!(form.role, SketchResidualFormRole::ExactProof);
+        assert_eq!(form.strategy, row.strategy);
+        assert_eq!(form.residual, constraint.residual);
+        assert_eq!(
+            form.residual.eval_real(context.bindings()).unwrap(),
+            Real::from(raw)
+        );
+        assert_eq!(
+            replay.rows[index].signed_residual,
+            Some(Real::from(normalized))
+        );
+        form.kind
+    });
+    assert_ne!(bounds[0], bounds[1]);
+    assert_eq!(bounds, expected);
+}
+
+/// The squared XY separation is 25 and the squared bound is one.
+#[test]
+fn projected_point_pair_preserves_bound_side() {
+    check_bound_side(
+        |s, [frame, origin, query, _], lo, hi| {
+            s.add_projected_point_point_distance_range("bound", frame, origin, query, lo, hi)
+        },
+        24,
+        [
+            Form::SquaredProjectedDistanceLowerBound,
+            Form::SquaredProjectedDistanceUpperBound,
+        ],
+    );
+}
+
+/// The squared projected line length is four, independent of the rise in Z.
+#[test]
+fn projected_length_preserves_bound_side() {
+    check_bound_side(
+        |s, [frame, _, _, line], lo, hi| {
+            s.add_projected_line_length_range3("bound", frame, line, lo, hi)
+        },
+        3,
+        [
+            Form::SquaredProjectedLineLengthLowerBound,
+            Form::SquaredProjectedLineLengthUpperBound,
+        ],
+    );
+}
+
+/// Squared support length scales the raw difference to 4 times (16 minus 1).
+#[test]
+fn projected_point_line_preserves_bound_side() {
+    check_bound_side(
+        |s, [frame, _, query, line], lo, hi| {
+            s.add_projected_point_line_distance_range("bound", frame, query, line, lo, hi)
+        },
+        60,
+        [
+            Form::SquaredProjectedPointLineDistanceLowerBound,
+            Form::SquaredProjectedPointLineDistanceUpperBound,
+        ],
+    );
 }
