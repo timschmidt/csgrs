@@ -330,3 +330,168 @@ fn construction_rejects_negative_distances_and_accepts_zero_on_the_extension() {
         }
     }
 }
+
+/// The displacement (−2, 14) has determinant −50 with (3, 4). Reversing
+/// the direction switches the vanishing proposal. Collapsing it makes both
+/// proposals vanish even though replay must reject the supporting line.
+#[test]
+fn signed_proposals_scale_with_the_measured_direction() {
+    use SketchResidualFormKind::{
+        PointLineSignedDistanceNegativeProposal, PointLineSignedDistancePositiveProposal,
+        ProjectedPointLineSignedDistanceNegativeProposal,
+        ProjectedPointLineSignedDistancePositiveProposal,
+    };
+    for projected in [false, true] {
+        let mut sketch = SketchSolveProblem::new();
+        let target = sketch.add_distance("distance", 10.into());
+        let (handle, coordinates, kinds) = if projected {
+            let a = sketch.add_point3d("start", 7.into(), 1.into(), 2.into());
+            let b = sketch.add_point3d("end", 11.into(), 4.into(), 6.into());
+            let p = sketch.add_point3d("query", 23.into(), (-1).into(), 16.into());
+            let line = sketch.add_line_segment3("line", a, b);
+            let h = hyperreal::Real::from(hyperreal::Rational::fraction(1, 2).unwrap());
+            let frame = sketch.add_normal3d("frame", h.clone(), h.clone(), h.clone(), h);
+            let plane = sketch.add_workplane("YZ", a, frame);
+            (
+                sketch.add_projected_point_line_distance("gap", plane, p, line, target),
+                ["end.y", "end.z"],
+                [
+                    ProjectedPointLineSignedDistancePositiveProposal,
+                    ProjectedPointLineSignedDistanceNegativeProposal,
+                ],
+            )
+        } else {
+            let a = sketch.add_point2d("start", 1.into(), 2.into());
+            let b = sketch.add_point2d("end", 4.into(), 6.into());
+            let p = sketch.add_point2d("query", (-1).into(), 16.into());
+            let line = sketch.add_line_segment2("line", a, b);
+            (
+                sketch.add_point_line_distance2("gap", p, line, target),
+                ["end.x", "end.y"],
+                [
+                    PointLineSignedDistancePositiveProposal,
+                    PointLineSignedDistanceNegativeProposal,
+                ],
+            )
+        };
+        let lowering = sketch.lower_to_problem();
+        let analysis = lowering.problem.analyze();
+        let mut context = context_from_problem(&lowering.problem);
+        let report = sketch.residual_forms_for_constraint(handle);
+        let offset = usize::from(projected);
+        assert_eq!(report.forms.len(), offset + 5);
+        let forms = &report.forms[offset..];
+        for (scale, distance) in [(1_i32, 10), (-1, 10), (2, 9), (0, 10), (1, -10), (1, 10)] {
+            for (name, value) in [
+                (coordinates[0], 1 + 3 * scale),
+                (coordinates[1], 2 + 4 * scale),
+                ("distance.value", distance),
+            ] {
+                let var = lowering
+                    .problem
+                    .variables
+                    .iter()
+                    .find(|v| v.name == name)
+                    .unwrap();
+                context.bind(var.symbol, value.into());
+            }
+            let cross = -50 * scale;
+            let scaled = distance * 5 * scale.abs();
+            for (i, expected) in [cross - scaled, cross + scaled].into_iter().enumerate() {
+                let proposal = &forms[1 + i];
+                assert_eq!(proposal.kind, kinds[i]);
+                assert_eq!(proposal.role, SketchResidualFormRole::ProposalOnly);
+                assert_eq!(proposal.strategy, None);
+                assert_eq!(
+                    proposal.residual.eval_real(context.bindings()).unwrap(),
+                    hyperreal::Real::from(expected)
+                );
+            }
+            let replay = certify_candidate(&analysis, &context);
+            assert_eq!(replay.rows.len(), offset + 3);
+            assert_eq!(
+                replay.certified_satisfied_rows + replay.certified_violation_rows,
+                replay.rows.len()
+            );
+            let proof = &replay.rows[offset..];
+            assert_eq!(proof[1].signed_residual, Some((-25 * scale * scale).into()));
+            assert_eq!(proof[2].signed_residual, Some((-distance).into()));
+            assert_eq!(
+                proof[0].signed_residual,
+                Some(((cross - scaled) * (cross + scaled)).into())
+            );
+            assert_eq!(
+                proof[0].status.is_certified_satisfied(),
+                scale == 0 || distance.abs() == 10
+            );
+            assert_eq!(proof[1].status.is_certified_violation(), scale == 0);
+            assert_eq!(proof[2].status.is_certified_violation(), distance < 0);
+            assert_eq!(replay.all_satisfied(), scale != 0 && distance == 10);
+        }
+    }
+}
+
+/// The first projected support has length five and distance ten, the second
+/// length two and distance six. The compared length and radius magnitude are
+/// nine. Check which quantity is subtracted after clearing each denominator.
+#[test]
+fn projected_comparisons_keep_their_cleared_sign_and_scale() {
+    use SketchResidualFormKind::{
+        SquaredProjectedEqualPointLineDistancesPolynomial as Supports,
+        SquaredProjectedLineLengthPointLineDistancePolynomial as Segment,
+        SquaredProjectedPointDistancePointLineDistancePolynomial as Pair,
+        SquaredProjectedPointLineRadiusEqualityPolynomial as Radius,
+    };
+    let mut s = SketchSolveProblem::new();
+    let o = s.add_point3d("origin", 0.into(), 0.into(), 0.into());
+    let a = s.add_point3d("a", 3.into(), 4.into(), 8.into());
+    let b = s.add_point3d("b", 0.into(), 2.into(), 7.into());
+    let c = s.add_point3d("c", 9.into(), 0.into(), 6.into());
+    let p = s.add_point3d("p", (-8).into(), 6.into(), 5.into());
+    let q = s.add_point3d("q", 6.into(), 21.into(), 4.into());
+    let normal = s.add_normal3d("normal", 1.into(), 0.into(), 0.into(), 0.into());
+    let plane = s.add_workplane("XY", o, normal);
+    let first = s.add_line_segment3("oblique", o, a);
+    let second = s.add_line_segment3("vertical", o, b);
+    let length = s.add_line_segment3("length", o, c);
+    let center = s.add_point2d("center", 1.into(), 1.into());
+    let radius = s.add_distance("radius", 9.into());
+    let circle = s.add_circle2("circle", center, radius);
+    let radial = s.add_projected_point_line_radius_equality3("radius", plane, p, first, circle);
+    let segment =
+        s.add_projected_equal_length_point_line_distance3("segment", plane, length, p, first);
+    let pair =
+        s.add_projected_equal_point_distance_point_line_distance3("pair", plane, o, c, p, first);
+    let both = s.add_projected_equal_point_line_distances3("both", plane, p, first, q, second);
+    let lowering = s.lower_to_problem();
+    let context = context_from_problem(&lowering.problem);
+    let replay = certify_candidate(&lowering.problem.analyze(), &context);
+    assert_eq!(replay.certified_violation_rows, 4);
+    assert_eq!(replay.certified_satisfied_rows, 9);
+    let mut rows = lowering.rows.iter();
+    for (handle, kind, values) in [
+        (radial, Radius, &[0, 475, 25][..]),
+        (segment, Segment, &[0, -475, 25]),
+        (pair, Pair, &[0, -475, 25]),
+        (both, Supports, &[0, 6400, 25, 4]),
+    ] {
+        let report = s.residual_forms_for_constraint(handle);
+        assert_eq!(report.forms.len(), values.len());
+        assert_eq!(report.forms[1].kind, kind);
+        for (i, (form, &value)) in report.forms.iter().zip(values).enumerate() {
+            let source = rows.next().unwrap();
+            assert_eq!(source.constraint, handle);
+            let row = &replay.rows[source.residual_index.unwrap()];
+            assert_eq!(
+                form.residual.eval_real(context.bindings()).unwrap(),
+                hyperreal::Real::from(value)
+            );
+            assert_eq!(
+                row.signed_residual,
+                Some(if i < 2 { value } else { -value }.into())
+            );
+            assert_eq!(row.status.is_certified_violation(), i == 1);
+        }
+    }
+    assert!(rows.next().is_none());
+}

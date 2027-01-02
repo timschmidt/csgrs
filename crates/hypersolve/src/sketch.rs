@@ -1908,6 +1908,23 @@ pub struct SketchGeneratedRow {
 /// which inequality applies even when only one bound is present.
 /// The [lowered constraint](crate::Constraint) carries
 /// the executable comparison with zero.
+///
+/// # Signed proposals for an unsigned distance
+///
+/// In XY or workplane U/V coordinates let `q = point − start`,
+/// `v = end − start`, `C = cross(q,v)` and `L = |v|`. With a positive
+/// target `d`, a point to the right of the directed line has positive
+/// `C`. The positive proposal `C − dL` vanishes there at distance `d`.
+/// On the left, the negative proposal `C + dL` vanishes at that distance.
+/// Reversing the line negates `C` and exchanges the two zero sets.
+///
+/// For example, `q = (−2, 14)` and `v = (3, 4)` give `C = −50` and
+/// `L = 5`. At distance ten the proposals are −100 and zero. Replay
+/// checks their product `C² − d²L²` for equality to zero and requires
+/// [positive squared length](Self::PositiveDenominatorLengthSquared)
+/// and a [nonnegative target](Self::NonnegativePointLineDistance).
+/// If a spatial segment projects to a point, both proposals vanish
+/// for every target and the length check fails.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchResidualFormKind {
     /// First minus second point coordinate in axis order. Horizontal segments use
@@ -1955,18 +1972,20 @@ pub enum SketchResidualFormKind {
     StayNearParameter,
     /// `|a-b|^2 - d^2`, retained as a polynomial exact-replay form.
     SquaredDistancePolynomial,
-    /// `sqrt(|a-b|^2) - d`, retained for proposal compatibility.
+    /// Euclidean point separation minus the signed target. A negative target
+    /// can satisfy the squared equality while this proposal stays nonzero.
     TrueDistanceProposal,
     /// `w^2+x^2+y^2+z^2-1`, retained as a workplane-frame proof guard.
     WorkplaneUnitQuaternionPolynomial,
     /// Squared point-pair separation in the plane minus the squared target.
     /// Both signs of the target give the same equality.
     SquaredProjectedDistancePolynomial,
-    /// Squared equality between two projected point-pair distances.
+    /// First squared U/V separation minus the second. Either pair may coincide in projection.
     SquaredProjectedEqualPointPointDistancesPolynomial,
-    /// Squared projected point-pair distance to retained circle/arc radius proof row.
+    /// Squared U/V separation minus the squared radius. Either radius sign is admitted.
     SquaredProjectedPointRadiusEqualityPolynomial,
-    /// Squared projected point-line distance to retained circle/arc radius proof row.
+    /// Squared projected determinant minus the squared radius times the squared
+    /// projected support length. The support must be regular. Radius sign is separate.
     SquaredProjectedPointLineRadiusEqualityPolynomial,
     /// Squared projected point-pair separation minus the squared lower bound.
     /// Require a nonnegative value in the unit workplane frame.
@@ -1989,9 +2008,9 @@ pub enum SketchResidualFormKind {
     /// [projected support](Self::SquaredProjectedPointLineDistanceLowerBound). The support guard also applies
     /// when only the upper bound is present.
     SquaredProjectedPointLineDistanceUpperBound,
-    /// Squared projected line-length equality polynomial proof row.
+    /// First squared projected segment length minus the second. Both may project to points.
     SquaredProjectedLineLengthEqualityPolynomial,
-    /// Squared projected line-length to retained circle/arc radius proof row.
+    /// Squared projected segment length minus the squared radius, independent of radius sign.
     SquaredProjectedLineRadiusEqualityPolynomial,
     /// Squared projected segment length minus the squared lower bound.
     /// Require a nonnegative value in the unit workplane frame.
@@ -1999,17 +2018,24 @@ pub enum SketchResidualFormKind {
     /// Squared projected segment length minus the squared upper bound.
     /// Require a nonpositive value in the unit workplane frame.
     SquaredProjectedLineLengthUpperBound,
-    /// Squared projected line-length ratio polynomial proof row.
+    /// For projected lengths `a, b` and ratio `n/d`, require `a²d² − b²n² = 0`.
+    /// Lowering checks `n >= 0` and `d > 0`. Replay also requires `b² > 0`.
     SquaredProjectedLineLengthRatioPolynomial,
-    /// Squared projected point-pair distance-ratio polynomial proof row.
+    /// The [length ratio equation](Self::SquaredProjectedLineLengthRatioPolynomial)
+    /// on projected point pairs. The second pair must remain distinct in U/V.
     SquaredProjectedPointDistanceRatioPolynomial,
-    /// Squared projected line-length difference polynomial proof row.
+    /// For projected lengths `a, b` and requested difference `d`, the equality
+    /// factors as `((a − b)² − d²)((a + b)² − d²) = 0`. Lengths seven and
+    /// four admit both three and eleven until the branch check.
     SquaredProjectedLineLengthDifferencePolynomial,
-    /// Projected line-length difference branch predicate.
+    /// Require `a² − b² − d² >= 0` for the [ordered difference](Self::SquaredProjectedLineLengthDifferencePolynomial).
+    /// Together with [d >= 0](Self::NonnegativeLengthDifference) this selects `a = b + d`.
     ProjectedLineLengthDifferenceBranchPredicate,
-    /// Squared projected point-pair distance difference polynomial proof row.
+    /// The [difference polynomial](Self::SquaredProjectedLineLengthDifferencePolynomial)
+    /// on the two U/V point separations in longer, shorter order.
     SquaredProjectedPointDistanceDifferencePolynomial,
-    /// Projected point-pair distance difference branch predicate.
+    /// First squared projected separation minus the second minus the squared gap.
+    /// Both this expression and the unsquared gap must be nonnegative.
     ProjectedPointDistanceDifferenceBranchPredicate,
     /// Polynomial endpoint-on-radius proof row for line/minor-arc length.
     LineArcLengthEndpointRadiusPolynomial,
@@ -2021,27 +2047,34 @@ pub enum SketchResidualFormKind {
     LineArcSweepLengthTranscendentalEquality,
     /// Exact symbolic projected 3D line to retained arc sweep length proof row.
     ProjectedLineArcSweepLengthTranscendentalEquality,
-    /// Squared projected line-length to point-line-distance proof row.
+    /// Squared projected segment length times squared projected support length
+    /// minus the squared query determinant. Only the support must have positive length.
     SquaredProjectedLineLengthPointLineDistancePolynomial,
-    /// Squared projected point-pair distance to point-line distance proof row.
+    /// Squared U/V separation times squared projected support length minus
+    /// the squared query determinant. The projected support must have positive length.
     SquaredProjectedPointDistancePointLineDistancePolynomial,
-    /// Squared equality between two projected point-line distances.
+    /// First squared query determinant times second squared support length
+    /// minus the reverse product. Both projected supports must have positive length.
     SquaredProjectedEqualPointLineDistancesPolynomial,
-    /// Positive signed projected point-line distance proposal branch.
+    /// `cross(q,v) − d |v|` in workplane U/V coordinates. The point offset comes first.
     ProjectedPointLineSignedDistancePositiveProposal,
-    /// Negative signed projected point-line distance proposal branch.
+    /// `cross(q,v) + d |v|` in workplane U/V coordinates. A normal displacement has no effect.
     ProjectedPointLineSignedDistanceNegativeProposal,
-    /// Squared point-line distance polynomial proof row.
+    /// `cross(q,v)² − d² |v|²` on the infinite support. Also require a nonzero
+    /// direction and a nonnegative target.
     SquaredPointLineDistancePolynomial,
-    /// Positive signed point-line distance proposal branch.
+    /// `cross(q,v) − d |v|` with point offset `q` and start-to-end direction `v`.
     PointLineSignedDistancePositiveProposal,
-    /// Negative signed point-line distance proposal branch.
+    /// `cross(q,v) + d |v|` with the same offset and direction as the
+    /// [positive proposal](Self::PointLineSignedDistancePositiveProposal).
     PointLineSignedDistanceNegativeProposal,
-    /// Squared circle-incidence polynomial proof row.
+    /// Squared point-to-center separation minus squared radius. Replay also checks the radius sign.
     SquaredCircleIncidencePolynomial,
-    /// Exact unnormalized point-on-line collinearity proof row.
+    /// `cross(point − start, end − start)` on a planar support. Zero requires
+    /// a separate length check to establish incidence.
     PointLineIncidencePolynomial,
-    /// Exact projected point-on-line collinearity proof row.
+    /// The [incidence determinant](Self::PointLineIncidencePolynomial) in U/V.
+    /// Replay also checks the frame and excludes a collapsed projection.
     ProjectedPointLineIncidencePolynomial,
     /// Squared determinant of the center offset and projected line direction minus
     /// the squared radius times the squared projected direction length. Separate
@@ -2073,7 +2106,8 @@ pub enum SketchResidualFormKind {
     ProjectedArcIncidenceSweepBranchPredicate,
     /// Projected point-on-arc retained point branch predicate.
     ProjectedArcIncidencePointBranchPredicate,
-    /// True radial circle-incidence proposal form.
+    /// Distance to the center minus the unsquared radius. A point at the center
+    /// gives the negated radius.
     CircleRadialDistanceProposal,
     /// Difference of the two squared cosines after clearing the four squared direction
     /// lengths. Replay requires zero, four positive squared lengths, and matching cosine signs.
@@ -2289,7 +2323,8 @@ pub enum SketchResidualFormKind {
 pub enum SketchResidualFormRole {
     /// An equation or inequality to evaluate at the candidate using its required comparison.
     ExactProof,
-    /// The form is retained for proposal or UI compatibility only.
+    /// Alternative expression for proposing a candidate. Lowering emits no
+    /// solver row for this form, and a zero proposal cannot certify the candidate.
     ProposalOnly,
 }
 
@@ -2528,7 +2563,8 @@ impl SketchSolveProblem {
     }
 
     /// Retain [`SketchConstraintKind::ProjectedPointLineDistance`] and return its source handle.
-    /// The supporting direction must have positive squared length at replay.
+    /// Both [signed proposals](SketchResidualFormKind#signed-proposals-for-an-unsigned-distance)
+    /// use U/V coordinates. Replay requires positive projected support length.
     pub fn add_projected_point_line_distance(
         &mut self,
         name: impl Into<String>,
@@ -2716,6 +2752,8 @@ impl SketchSolveProblem {
 
     /// Retain [`SketchConstraintKind::PointLineDistance2`] and return its source handle.
     /// Both sides of the infinite supporting line use the same nonnegative target.
+    /// See the [signed proposals](SketchResidualFormKind#signed-proposals-for-an-unsigned-distance)
+    /// for the determinant order and scaling.
     pub fn add_point_line_distance2(
         &mut self,
         name: impl Into<String>,
@@ -3673,7 +3711,8 @@ impl SketchSolveProblem {
     /// Return retained residual forms for a high-level sketch constraint.
     ///
     /// Proof expressions include geometric equations and their domain guards.
-    /// Some families also expose proposal residuals, such as a signed distance
+    /// Some families also expose proposal residuals, such as a
+    /// [scaled determinant](SketchResidualFormKind#signed-proposals-for-an-unsigned-distance)
     /// or an unsigned angle evaluated with inverse cosine. Use
     /// [`Self::lower_to_problem`] for executable row comparisons and candidate
     /// replay. Filtering to [`SketchResidualFormRole::ExactProof`] preserves

@@ -8,9 +8,11 @@ use hypersolve::{
 /// Scalar input to one of the two ordered length relations under test.
 #[derive(Clone, Copy)]
 enum Metric {
-    /// Quotient with the given numerator and a scalar denominator of one.
+    /// Quotient with a nonnegative numerator and a positive scalar denominator.
     Ratio(
         /// Exact numerator of the expected length quotient.
+        i32,
+        /// Exact denominator, independent of the second measured length.
         i32,
     ),
     /// Nonnegative difference between the first length and the second.
@@ -40,23 +42,23 @@ fn check_metrics(first: i32, second: i32, metric: Metric, valid: bool) {
     let plane = spatial.add_workplane("XY", q, normal);
     let mut pairs = spatial.clone();
     let (planar_handle, spatial_handle, pair_handle) = match metric {
-        Metric::Ratio(value) => (
-            planar.add_length_ratio_lines2("ratio", line1, line2, value.into(), 1.into()),
+        Metric::Ratio(num, den) => (
+            planar.add_length_ratio_lines2("ratio", line1, line2, num.into(), den.into()),
             spatial.add_projected_length_ratio_lines3(
                 "ratio",
                 plane,
                 line3,
                 line4,
-                value.into(),
-                1.into(),
+                num.into(),
+                den.into(),
             ),
             pairs.add_projected_point_distance_ratio3(
                 "ratio",
                 plane,
                 (q, u),
                 (q, v),
-                value.into(),
-                1.into(),
+                num.into(),
+                den.into(),
             ),
         ),
         Metric::Difference(value) => {
@@ -105,46 +107,80 @@ fn check_metrics(first: i32, second: i32, metric: Metric, valid: bool) {
         assert_eq!(
             guard.kind,
             match metric {
-                Metric::Ratio(_) => ConstraintKind::GreaterThan,
+                Metric::Ratio(..) => ConstraintKind::GreaterThan,
                 Metric::Difference(_) => ConstraintKind::GreaterOrEqual,
             }
         );
-        if projected {
-            let forms = sketch.residual_forms_for_constraint(handle);
-            assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-            assert_eq!(forms.forms.len(), rows.len());
-            let proof = forms.forms.last().unwrap();
-            assert_eq!(proof.residual, guard.residual);
-            assert_eq!(proof.role, hypersolve::SketchResidualFormRole::ExactProof);
+        let forms = sketch.residual_forms_for_constraint(handle);
+        assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
+        assert_eq!(forms.forms.len(), rows.len());
+        let replay = certificate.residual_replay();
+        assert_eq!(
+            replay.certified_satisfied_rows + replay.certified_violation_rows,
+            rows.len()
+        );
+        let index = usize::from(projected);
+        // Evaluate the factored polynomial on the known lengths. The solver
+        // constructs it from squared lengths without extracting square roots.
+        let expected = match metric {
+            Metric::Ratio(n, d) => (first * d - second * n) * (first * d + second * n),
+            Metric::Difference(d) => {
+                ((first - second).pow(2) - d * d) * ((first + second).pow(2) - d * d)
+            }
+        };
+        assert_eq!(rows[index].kind, ConstraintKind::Equality);
+        assert_eq!(replay.rows[index].signed_residual, Some(expected.into()));
+        if let Metric::Difference(d) = metric {
+            let branch = first * first - second * second - d * d;
+            assert_eq!(rows[index + 1].kind, ConstraintKind::GreaterOrEqual);
             assert_eq!(
-                proof.kind,
-                match metric {
-                    Metric::Ratio(_) =>
-                        hypersolve::SketchResidualFormKind::PositiveDenominatorLengthSquared,
-                    Metric::Difference(_) =>
-                        hypersolve::SketchResidualFormKind::NonnegativeLengthDifference,
-                }
+                replay.rows[index + 1].signed_residual,
+                Some((-branch).into())
+            );
+            assert_eq!(
+                replay.rows[index + 1].status.is_certified_violation(),
+                branch < 0
             );
         }
+        for (form, row) in forms.forms.iter().zip(rows) {
+            assert_eq!(form.role, hypersolve::SketchResidualFormRole::ExactProof);
+            assert_eq!(form.residual, row.residual);
+        }
+        let proof = forms.forms.last().unwrap();
+        assert_eq!(
+            proof.kind,
+            match metric {
+                Metric::Ratio(..) =>
+                    hypersolve::SketchResidualFormKind::PositiveDenominatorLengthSquared,
+                Metric::Difference(_) =>
+                    hypersolve::SketchResidualFormKind::NonnegativeLengthDifference,
+            }
+        );
     }
 }
 
 /// Zero over zero makes the squared equality vanish for every ratio, including zero.
 #[test]
 fn ratios_require_positive_denominator_length() {
-    check_metrics(0, 0, Metric::Ratio(1), false);
-    check_metrics(0, 0, Metric::Ratio(0), false);
-    check_metrics(0, 3, Metric::Ratio(0), true);
-    check_metrics(1, 1, Metric::Ratio(0), false);
-    check_metrics(6, 3, Metric::Ratio(2), true);
+    check_metrics(0, 0, Metric::Ratio(1, 1), false);
+    check_metrics(0, 0, Metric::Ratio(0, 1), false);
+    check_metrics(0, 3, Metric::Ratio(0, 1), true);
+    check_metrics(1, 1, Metric::Ratio(0, 1), false);
+    check_metrics(6, 3, Metric::Ratio(2, 1), true);
+    check_metrics(6, 4, Metric::Ratio(3, 2), true);
+    check_metrics(5, 4, Metric::Ratio(3, 2), false);
 }
 
 /// Lengths 7 and 4 have the ordered difference +3. Squaring alone also admits −3.
+/// The same polynomial vanishes at the sum 11 and after reversing the operands.
 /// Equal lengths and a zero shorter length are valid domain boundaries.
 #[test]
 fn ordered_differences_require_nonnegative_distance() {
     check_metrics(7, 4, Metric::Difference(-3), false);
     check_metrics(7, 4, Metric::Difference(3), true);
+    check_metrics(7, 4, Metric::Difference(11), false);
+    check_metrics(4, 7, Metric::Difference(3), false);
+    check_metrics(7, 4, Metric::Difference(2), false);
     check_metrics(4, 4, Metric::Difference(0), true);
     check_metrics(4, 0, Metric::Difference(4), true);
 }

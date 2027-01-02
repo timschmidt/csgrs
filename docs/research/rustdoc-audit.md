@@ -67058,10 +67058,10 @@ Hypersolve reviews cover
 [arc, circle and cubic–line contact](rustdoc-audit.part-6.md#endpoint-directions-in-sketch-contact-1-january-2027),
 [tangent inequalities and Jacobian proposals](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
 and [benchmark checks](rustdoc-audit.part-6.md#solver-benchmark-checks-1-january-2027).
-The [cubic and residual review](rustdoc-audit.part-6.md#cubic-continuity-and-generated-residuals-1-january-2027)
-covers cubic pairs (G1, G2, C2) and all residual properties. Continue
-with the remaining `sketch.rs` forms, lowering and resolution, exports,
-algebraic unit tests, smoke, storage harness and certification driver.
+See [cubic joins and residuals](rustdoc-audit.part-6.md#cubic-continuity-and-generated-residuals-1-january-2027)
+and [metric equations](rustdoc-audit.part-6.md#sketch-metric-equations-and-proposal-signs-1-january-2027).
+Continue through `sketch.rs` angles, symmetry, incidence and resolution,
+then exports, algebraic tests, smoke, storage and certification.
 Review remaining uses of approximate component signs in extensions.
 Review caller construction of chord coefficient triples, work checks
 on the remaining tensor shortcuts and how consumers distinguish

@@ -33804,3 +33804,60 @@ digest `73985b7f5a02510ccfeaf3973d01bfd72269d496004f83b0b76eb8e7cc94ba92`).
 
 - Whole-file SHA-256 `crates/hypersolve/tests/residual_props.rs` `799a3c569262a03a480772e64948cebf892d667b605d4c6340d6c9fe17742ff7`
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_cubic_contact_domains.rs` `09a5414bdd757bd47ef4d608d80eb337def264b4fe67b05c7fbe579400da3553`
+
+## Sketch metric equations and proposal signs (1 January 2027)
+
+Hypersolve owns the retained expressions and their correspondence
+with executable rows (P19, P30, P35–P37). At `bd2bb9abc` the
+[sketch forms](../../crates/hypersolve/src/sketch.rs) described
+positive and negative distance branches without giving the determinant
+order or the scale. For point offset q and direction v, the branches
+are `cross(q,v) ∓ d |v|`. Their product is the equality checked at
+replay. A segment normal to the workplane makes both proposals vanish
+for every target. Its measured length fails the strict guard.
+
+- The [supporting-line tests](../../crates/hypersolve/tests/sketch_supporting_distances.rs)
+  now exercise the two proposals in XY and a rotated YZ frame with
+  reversal, scaling, collapse, a negative target and retry. At projected
+  support length five and distance ten, a radius of nine gives 475.
+  Comparing a length of nine to that distance gives −475. Comparing
+  with distance six on a second support of length two gives 6,400.
+- The [ordered metrics](../../crates/hypersolve/tests/sketch_metric_domains.rs)
+  now use a ratio of three halves and check the factored difference
+  polynomial for segments and projected point pairs. Seven and four
+  admit both three and eleven in the equality. The longer-side guard
+  excludes eleven and rejects reversing the operands at three.
+- In a disposable library copy, changed one projected proposal sign,
+  reversed the radius comparison, omitted the squared gap in the
+  planar branch and left the planar ratio denominator unsquared.
+  The two original suites passed. Four revised tests caught those
+  changes. The repository library changed only in Rustdoc.
+
+Read both test files, the affected form and strategy descriptions,
+paired extraction and lowering arms for 19 relations, planar ratio
+and difference lowering, and the supporting coordinate and metric
+helpers. A separate temporary probe compared 290 source constraints
+on each revision. The 179 generated cases covered all 81 constraint
+kinds and 163 form kinds. Each of 658 proof expressions matched its
+row and strategy. The 22 proposals had no strategy. Also checked
+102 invalid inputs, eight reference-only cases and one unresolved
+bound. This comparison cannot prove the equations independently or
+complete the line review of `sketch.rs` or `smoke.rs`.
+
+Stable passed 547 all-feature and 529 no-default executions. Rust
+1.95 and WASI each passed 14 metric tests and Hyperpath passed 115.
+Both Rustdoc views showed the formulas and three links from the
+methods. Checked 2,383 fields, links on 1,113 public and 2,542 private
+pages, 1,357 public and 1,692 private derived methods, and 14 expanded
+tests. Of 108,072 workspace declarations, 105,966 had literal docs
+including 1,299 locals. The rest used 2,102 module introductions
+and four README inclusions. Formatting, focused Clippy, release
+lockfiles and 115 integration digests passed. Full CI was waived.
+
+Local evidence branch `rustdoc-metric-signs-20270101` at
+`016975f89f46412453202c77a5c373cea3e239f4` retains
+`docs/evidence/2027-01-01-metric-signs` (68 files, 187,160 bytes,
+digest `aeee8ed113aa03fe0a0f31d560e61fc763adb21751b898cdb2fc937a2f44511c`).
+
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_metric_domains.rs` `30af3f0e38e02da63c098d38299785b53fb6d0ad08ec7233b9cd8601a665ea61`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_supporting_distances.rs` `dcdcbae7145a9487d9e4154670ce83cfbf4ec3c0fe66e44367274e071ed6016b`
