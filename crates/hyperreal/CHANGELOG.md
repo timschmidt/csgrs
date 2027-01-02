@@ -2,6 +2,13 @@
 
 ## [0.14.0] - Unreleased
 
+`Real::integer` now shares the signed small-integer pool with
+primitive constructors. Larger integers retain their full magnitude
+and sign, including quotients used in Euclidean remainders.
+Rounding an exact rational to a signed integer now uses its canonical
+denominator to decide whether truncation needs a one-unit correction.
+This avoids allocating a temporary rational for the integer part.
+
 `Real::sum_results` streams fallible terms in order and propagates the
 first error. Long and unknown-length streams use balanced addition.
 

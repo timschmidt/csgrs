@@ -1,7 +1,8 @@
 //! Retained NURBS carrier with policy-isolated exact decomposition caches.
 
 use crate::bspline::{
-    RationalBSplineCurve2, SpanParameterLocation, require_matching_span_points, select_span_indices,
+    RationalBSplineCurve2, SpanParameterLocation, knot_difference, parameter_difference,
+    require_matching_span_points, select_span_indices,
 };
 use crate::{HomogeneousControl2, storage};
 use std::sync::OnceLock;
@@ -439,7 +440,8 @@ impl NurbsCurve2 {
         self.data.retained.knots()
     }
 
-    /// Returns the exact active source-parameter domain `[U[p], U[n+1]]`.
+    /// Borrow the closed domain `[U[p], U[c]]` in the zero-based knot
+    /// vector. Here `p` is the degree and `c` is the expanded control count.
     pub fn parameter_domain(&self) -> (&Real, &Real) {
         let knots = self.knots();
         (
@@ -1146,7 +1148,7 @@ impl NurbsCurve2 {
             self.knots()
                 .iter()
                 .rev()
-                .map(|knot| crate::bspline::knot_difference(&knot_sum, knot)),
+                .map(|knot| knot_difference(&knot_sum, knot)),
         );
         Self::from_homogeneous_raw(
             self.degree(),
@@ -1607,6 +1609,9 @@ impl NurbsCurve2 {
     /// For a positive order at a joint, the one-sided positions and all derivatives through
     /// `max_order` must agree. Use [`Self::derivatives_at_side`] for a one-sided jet.
     /// A refused derivative row blocks evaluation with [`UncertaintyReason::StorageUnavailable`].
+    /// A work stop observed after scaling blocks the entire row with
+    /// [`UncertaintyReason::BudgetExhausted`]. Order zero returns an empty
+    /// row after checking the parameter and selecting its spans.
     pub fn derivatives_at(
         &self,
         parameter: &Real,
@@ -1834,7 +1839,8 @@ impl NurbsCurve2 {
     }
 
     /// Use the local rational derivative kernel, then multiply derivative k by the inverse
-    /// knot-span width to the power k.
+    /// knot-span width to the power k. Poll shared work before returning
+    /// even a one-element row whose allocation completed during cancellation.
     fn derivatives_on_span(
         &self,
         span_index: usize,
@@ -1865,7 +1871,7 @@ impl NurbsCurve2 {
             )?
         };
         let (start, end) = span.knot_interval();
-        let inverse_width = (Real::one() / (end - start)).map_err(|cause| {
+        let inverse_width = (Real::one() / parameter_difference(end, start)).map_err(|cause| {
             ExactCurveError::invalid(
                 CurveOperation2::Evaluation,
                 CurveFamily2::Nurbs,
@@ -1877,7 +1883,10 @@ impl NurbsCurve2 {
             scale *= &inverse_width;
             *derivative = derivative.scaled(&scale);
         }
-        Ok(local_derivatives)
+        require_classification(
+            crate::policy::decided_after_work(local_derivatives),
+            CurveOperation2::Evaluation,
+        )
     }
 
     /// Compare the two finite endpoint coordinates for a periodic carrier. Report an invalid seam
@@ -2190,11 +2199,12 @@ fn matching_nurbs_derivatives(
 }
 
 /// Map the authored parameter affinely to the local unit interval using the nonempty knot-span
-/// width.
+/// width. Compute the width before the displacement. A lower knot of
+/// one permits both integer differences to reuse published values.
 fn local_span_parameter(span: &RationalBezierSpan2, parameter: &Real) -> ExactCurveResult<Real> {
     let (start, end) = span.knot_interval();
-    let width = end - start;
-    ((parameter - start) / width).map_err(|cause| {
+    let width = parameter_difference(end, start);
+    (parameter_difference(parameter, start) / width).map_err(|cause| {
         ExactCurveError::invalid(
             CurveOperation2::Evaluation,
             CurveFamily2::Nurbs,

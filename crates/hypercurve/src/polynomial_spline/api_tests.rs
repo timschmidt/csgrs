@@ -1096,3 +1096,116 @@ fn polynomial_spline_owner_retry() {
         }
     }
 }
+
+/// Warm the operation, then count the reused integer differences
+/// for this operation independently of the coordinate checks.
+fn shifted<T>(count: u64, query: impl Fn() -> T) -> T {
+    drop(query());
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace as trace;
+        trace::reset();
+        let answer = trace::with_recording(query);
+        let events = trace::take_trace();
+        assert_eq!(
+            events.path_count("rational", "unit-shift", "published-integer"),
+            count
+        );
+        assert_eq!(events.correlation_summary().approximation_events, 0);
+        answer
+    }
+    #[cfg(not(feature = "dispatch-trace"))]
+    {
+        let _ = count;
+        query()
+    }
+}
+
+/// On [1,5] use u = (t − 1)/4. The quadratic has x = 8u and
+/// y = 16u(1 − u). Its first derivative is (2, 4 − 8u) and its
+/// second is (0, −2). Exercise both carriers on the same chart.
+#[test]
+fn translated_knot_arithmetic() {
+    let points = vec![p(0, 0), p(4, 8), p(8, 0)];
+    let knots = [1, 1, 1, 5, 5, 5].map(r);
+    let polynomial = PolynomialSplineCurve2::try_new(2, points.clone(), knots.to_vec()).unwrap();
+    let weighted = crate::NurbsCurve2::try_new(2, points, vec![r(1); 3], knots.to_vec()).unwrap();
+    for policy in [
+        crate::PredicatePolicy::STRICT,
+        crate::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        crate::evaluate_under(policy, || {
+            // One addition forms the reflection sum. Each of the three
+            // unit knots then reflects to five.
+            let reversed = shifted(4, || polynomial.reversed().unwrap());
+            assert_eq!(reversed.knots(), knots);
+            assert_eq!(reversed.control_points(), [p(8, 0), p(4, 8), p(0, 0)]);
+            assert_eq!(reversed.point_at(&r(2)).unwrap(), p(6, 3));
+            assert_eq!(reversed.reversed().unwrap(), polynomial);
+            let t = r(3);
+            for mid in [
+                shifted(2, || polynomial.point_at(&t).unwrap()),
+                shifted(2, || weighted.point_at(&t).unwrap()),
+            ] {
+                assert_eq!(mid, p(4, 4));
+            }
+            for (t, dy, count) in [(1, 4, 1), (3, 0, 3), (5, -4, 1)] {
+                let t = r(t);
+                for row in [
+                    shifted(count, || polynomial.derivatives_at(&t, 2).unwrap()),
+                    shifted(count, || weighted.derivatives_at(&t, 2).unwrap()),
+                ] {
+                    assert_eq!(row.len(), 2);
+                    assert_eq!((row[0].dx(), row[0].dy()), (&r(2), &r(dy)));
+                    assert_eq!((row[1].dx(), row[1].dy()), (&r(0), &r(-2)));
+                }
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
+/// A degree-one periodic out-and-back chart closes at 1 and 5.
+/// Parameter 9 reaches the seam two periods after the start. The two
+/// one-sided velocities are opposite and have no automatic value.
+#[test]
+fn translated_periodic_seam() {
+    use CurveParameterSide2::{Left, Right};
+    for policy in [
+        crate::PredicatePolicy::STRICT,
+        crate::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        crate::evaluate_under(policy, || {
+            let build = || {
+                PolynomialSplineCurve2::try_new_periodic(
+                    1,
+                    vec![p(0, 0), p(2, 0)],
+                    vec![r(1), r(3), r(5)],
+                )
+                .unwrap()
+            };
+            let curve = shifted(2, build);
+            assert_eq!(curve.knots(), [-1, 1, 3, 5, 7].map(r));
+            assert_eq!(curve.period(), Some(&r(4)));
+            let t = r(9);
+            assert_eq!(shifted(1, || curve.point_at_wrapped(&t).unwrap()), p(0, 0));
+            for (side, dx) in [(Left, -1), (Right, 1)] {
+                let tangent = curve.derivative_at_wrapped_side(&t, side).unwrap();
+                assert_eq!((tangent.dx(), tangent.dy()), (&r(dx), &r(0)));
+            }
+            assert_eq!(
+                curve.derivative_at_wrapped(&t).unwrap_err(),
+                ExactCurveError::blocked(
+                    CurveOperation2::Evaluation,
+                    CurveFamily2::PolynomialBSpline,
+                    crate::UncertaintyReason::Boundary
+                )
+            );
+            assert_eq!(curve.point_at_wrapped(&r(11)).unwrap(), p(2, 0));
+            assert_eq!(curve.point_at_wrapped(&r(-2)).unwrap(), p(1, 0));
+        })
+        .certified()
+        .unwrap();
+    }
+}

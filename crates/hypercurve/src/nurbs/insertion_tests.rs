@@ -515,3 +515,30 @@ fn assembly_dispatch() {
         outcome.certified().unwrap();
     }
 }
+
+/// Cancellation signalled while storing the one-element derivative
+/// row must reach the evaluation result before any scaled jet escapes.
+/// Clearing the scope permits a retry from the same extracted span.
+#[test]
+fn derivative_publication_observes_cancellation() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = weighted().unwrap();
+        let jet = || source.derivative_at_with_policy(&r(1), &policy);
+        let token = crate::CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            let result =
+                interrupt_workspace_for::<CurveDerivative2, _>(1, 0, Some(token.clone()), jet);
+            assert_eq!(
+                result.unwrap_err(),
+                ExactCurveError::blocked(
+                    CurveOperation2::Evaluation,
+                    CurveFamily2::Nurbs,
+                    UncertaintyReason::BudgetExhausted,
+                )
+            );
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let first = certified(jet().unwrap());
+        assert_eq!((first.dx(), first.dy()), (&ratio(4, 3), &r(0)));
+    }
+}

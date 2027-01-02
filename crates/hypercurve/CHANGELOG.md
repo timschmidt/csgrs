@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Reuse small integer differences when evaluating translated
+  polynomial splines and NURBS, reversing polynomial knots and
+  wrapping periodic parameters. A cancellation during NURBS
+  derivative storage now blocks the result before it reaches the caller.
 - Reuse small signed integers in point displacements. Report storage
   refusal when retaining a selected point's line parameter, copying a
   denominator for root isolation or assembling roots from both rays.

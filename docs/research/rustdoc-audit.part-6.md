@@ -32267,3 +32267,149 @@ digest `514b0481396bc91fc9bf1217013d7bd526e751845bdd2f093072cbab2b718080`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/projection_tests.rs` `e5d2045fd3ea11f704f2d3c3a26a8a7fd18944e619abeefe25666486f34a3b31`
 - Whole-file SHA-256 `crates/hypersolve/src/integer_interpolation.rs` `6ae31cb3b6c50b4ac403226ed2fe65f9d85475817da4b1a691f50c6c7c2adeb8`
 - Whole-file SHA-256 `crates/hypersolve/src/integer_interpolation/tests.rs` `7e91953ef3849c7a4ee8d60d1a4f8a0aafed863bb9019d679549f5109f8394a6`
+
+## Translated spline charts (1 January 2027)
+
+Against `13fd28d2926b844e35cc80cff2f920b0bf1396f5`, checked
+Hypercurve's parameter charts and Hyperreal's signed integer input
+(P1, P4, P6, P14–P15 and P19–P20). Read NURBS construction,
+decomposition, refinement, sided evaluation and transformations,
+its insertion tests, polynomial API tests, periodic expansion and the
+cancellation integration suite. Followed the scalar implementation
+through integer rounding and Euclidean remainder. Refreshed the
+previous whole-file reviews of B-splines, polynomial splines, points
+and public numeric tests against their edits. Six additional files
+and four refreshed versions bring the current total to 2,132 of
+3,792. There are 1,660 open files.
+
+### Geometry and failure witnesses
+
+- In the quadratic on `[1,5]`, write `u = (t−1)/4`. The curve
+  `(8u,16u(1−u))` has first derivative `(2,4−8u)` and second
+  derivative `(0,−2)`. Checked the midpoint and both ends in source
+  units for the polynomial and unit-weight rational forms. Reflection
+  sends 2 to 4, giving position `(6,3)`. Reversing twice recovers
+  the source. Polynomial reversal originally reused one signed
+  integer where the regression requires four.
+- Keep subtraction order in each local chart. The polynomial numerator
+  precedes its width, while NURBS computes width first. For an integer
+  minus one allow the shared pool to fill a cold slot during evaluation.
+  Reversal and refinement can borrow an existing slot. An outer
+  reuse-only scope still wins. Derivative order k scales by the
+  inverse width raised to k. With weights `[1,2,1]` on `[0,2]`,
+  cancellation during allocation of the first derivative row used to
+  return `(4/3,0)`. A final work check now blocks publication, reports
+  evaluation exhaustion and preserves the cancellation signal. Retry
+  on the same curve certifies that vector.
+- The periodicity enum declares a period. The constructor checks
+  positivity, width and endpoint agreement under the policy. For
+  controls `(0,0),(2,0)` and period knots `[1,3,5]`, expansion
+  yields `[−1,1,3,5,7]`. Wrapping 9 returns the start, with left
+  and right x derivatives −1 and 1. The unsided derivative reports
+  a boundary conflict. Wrapping −2 returns `(1,0)`.
+  Wrapping 11 reaches the opposite knot at `(2,0)`. Construction
+  originally missed both shared integer shifts.
+- The Euclidean quotient 2 reached a private allocation in
+  `Real::integer`. Preserve the signed magnitude and use the
+  primitive constructor through `u128::MAX`, transferring larger
+  payloads intact. The old identity check failed at −64. Checked
+  reuse across the signed pool and values on both sides of its
+  boundary and the 128-bit cutoff, through ±(2^521 + 3).
+  The trace still records the BigInt constructor. This change does
+  not make arbitrary-width construction fallible.
+
+### Allocation audit
+
+The release probes check exact answers and retry after each surviving
+refusal in a fresh process per request index. A first call follows
+fixture setup. The periodic probe constructs a source even before
+the measured construction and moves prepared vectors into its closure.
+Dropping those inputs can give a negative live-byte change. Each
+policy yielded the counts below. A completion after refusal had to
+satisfy the same exact expectations.
+
+| Cases | State | First blocked / completed / aborted | Warm blocked / completed / aborted |
+| --- | --- | ---: | ---: |
+| Eleven spline calls | Parent | 138 / 18 / 17 | 43 / 0 / 17 |
+| Same calls | Reuse only | 138 / 18 / 4 | 43 / 0 / 0 |
+| Same calls | Final | 138 / 18 / 0 | 43 / 0 / 0 |
+| Periodic build, wrap and left derivative | Parent | 27 / 2 / 6 | 13 / 3 / 6 |
+| Same periodic calls | Final | 27 / 1 / 0 | 13 / 0 / 0 |
+| Wrap 11 | Parent | 0 / 0 / 3 | 0 / 1 / 3 |
+| Wrap 11 | Final | 0 / 0 / 0 | 0 / 0 / 0 |
+
+Wrapping 11 needed no allocation in the final probe. Across two
+policies the parent had 104 aborts. All 480 final refusals produced
+442 typed storage failures and 38 verified completions, each followed
+by successful retry. The intermediate attempt missed the first
+midpoint position and jet
+in both families. Strict abort stacks point to subtraction of one
+and to constructing and truncating periodic quotients. Both
+policies certified all
+uninterrupted calls. Compared every recorded dispatch count against
+the parent. Changes were confined to rational integer shifts and
+the associated retained arithmetic, word results and reuse events.
+See the [cost measurements](feature-tradeoffs.md#translated-spline-charts-1-january-2027).
+
+The first fix kept an extra arithmetic link during the first wrapped
+derivative. Running the whole reduction with transient arithmetic
+removed that link but forced a private division result for 10/4.
+Keep division and floor in the caller's scope. For integer operands
+only, restrict new arithmetic links while multiplying back and
+subtracting. The floor of 5/2 had also built a temporary rational
+for the integer 2. Truncate directly into a signed integer. A
+canonical denominator other than one proves that the fractional
+part is nonzero and determines whether to adjust for sign and
+direction. A seven-value test caught four redundant remainder
+calculations. Compared floor, ceiling, truncation and Euclidean
+remainder against integer division for 18,007 signed cases on each
+revision, including exact multiples and wide divisors. The largest
+power of two used in the input generator is 2^4096.
+
+These fixtures leave wider scalars, other knot translations, exterior
+knot arithmetic, terminal periodic fallback and general division
+storage open. No CORE call or new upstream defect was involved.
+
+### Review and checks
+
+- Native all-feature and no-default builds passed 126 and 125
+  spline library cases, nine interpolation and nine cancellation
+  integration tests each, 18 and 17 public numeric tests, 14 rational
+  oracles each and 62 and 59 selected Hyperreal library tests.
+  Both runs retained the existing ignored two-billion-bit case.
+  Downstream checks covered 20 Hyperbrep geometry and wire tests,
+  34 Hypercircuit board and event tests, 40 Hypersolve interpolation
+  and Sturm tests and two csgrs storage tests.
+- On WASI Preview 1, the no-default spline run passed 123 library
+  and 18 integration cases. The original Hyperreal Cargo test build
+  stopped at the GMP development dependency's cross-build check.
+  A temporary manifest using the same test sources, local Hyperreal,
+  num and proptest with std ran 17 public numeric and 14 oracle
+  cases there. Both private documentation builds passed on WASI.
+- Workspace formatting, native Clippy on both libraries and their
+  tests, private docs with warnings denied and paired public/private
+  fields, links and derived methods passed in both feature modes.
+  The expanded test inventory found full documentation for
+  Hypercurve (4,051 and 3,926), Hyperreal (1,336 and 1,200) and the
+  three integration targets above. The source inventory resolved
+  105,835 directly documented declarations, 2,095 inner module
+  comments and four README inclusions. All 1,296 local declarations,
+  115 integration digests and the release lockfile check passed.
+  The owner waived full CI. Inventory counts do not certify
+  semantic coverage of the remaining sources.
+
+Local evidence branch `rustdoc-knots-20270101` at
+`b994feee9a917e8a73f6dd4734b3b642e87f2ff7` retains
+`docs/evidence/2027-01-01-knots` (465 files, 767,648 bytes,
+digest `88f385551119560b4b051d095c3c5dda6a0f36d786216d2b7f96b50c72f55ec9`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/nurbs.rs` `bf5f71ce5bd5d64786b88c8ebbf96dfcda8b23657a821c6390fba2cccd5a973c`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_spline/api_tests.rs` `e1e3994b8f2897ea8318836d50e5bebe177d92eb43f4054f66bb2a908502be92`
+- Whole-file SHA-256 `crates/hypercurve/src/spline_periodic.rs` `7ec038fb9bfe7e37c9f4f8960cca0c7df0e40149ad7c6b5bc44306d327807320`
+- Whole-file SHA-256 `crates/hypercurve/tests/spline_cancellation.rs` `dbdb85e826661a35e37ad3776b4306bc758fba7ff551478258cf0225f7c78011`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/representation.rs` `ed6f05e5c561dd8b7e0dee655e4b28f745d2b17d94c0f70ee3447b6db7b73770`
+- Whole-file SHA-256 `crates/hypercurve/src/nurbs/insertion_tests.rs` `1533ffdaa3d534d47faa588bc594eb1c0b5dffdeb2d0ac71150ca4041638730d`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_spline.rs` `0b1ad2de0d8cebc01e777e7e88893bd7b9faa713ca18bfd283ccb9b067c0e618`
+- Whole-file SHA-256 `crates/hypercurve/src/bspline.rs` `8e4055b192b1f2c9b06641919ea484d9598bbbd26235158e59485ee936404ac6`
+- Whole-file SHA-256 `crates/hypercurve/src/point.rs` `b9ff9c59bbc7c6758befcf09961ca9b197ffea9c6338386d611e9196bbc4af63`
+- Whole-file SHA-256 `crates/hyperreal/tests/public_numeric_semantics.rs` `c99d47a09914b357ff375eae29169083533876aea5b4493a5666bcbb48d8480e`

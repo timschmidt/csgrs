@@ -412,14 +412,19 @@ impl Real {
         Self::exact_rational_unchecked(rational)
     }
 
-    /// Wrap an arbitrary-size signed integer over denominator one, with no float conversion.
-    /// Construction expects the constant nonzero-denominator invariant.
+    /// Store an arbitrary signed integer over denominator one.
+    ///
+    /// A magnitude that fits in `u128` follows the exact primitive
+    /// constructor, including its signed small-integer pool. Larger
+    /// magnitudes transfer intact. Unpooled values and cold misses in
+    /// a reuse-only scope can still require private rational storage.
     pub fn integer(integer: BigInt) -> Real {
         crate::trace_dispatch!("real", "constructor", "bigint");
-        Self::exact_rational_unchecked(
-            Rational::from_bigint_fraction(integer, BigUint::from(1_u8))
-                .expect("integer denominator is nonzero"),
-        )
+        let rational = match integer.magnitude().to_u128() {
+            Some(magnitude) => Rational::from_primitive_integer(integer.sign(), magnitude),
+            None => Rational::from_bigint(integer),
+        };
+        Self::exact_rational_unchecked(rational)
     }
 
     /// Returns the exact sum of owned Real values.
@@ -483,27 +488,30 @@ impl Real {
         }
     }
 
-    /// Truncate the exact rational and subtract one only for a negative noninteger.
-    /// The BigInt conversion expects the invariant that truncation returns an integer.
+    /// Divide canonical unsigned magnitudes and restore the sign, so
+    /// fractions between −1 and 1 truncate to zero. Skip division for
+    /// integers. Canonicalization and wide limbs can still allocate.
+    fn exact_rational_trunc(rational: &Rational) -> BigInt {
+        rational.to_big_integer().unwrap_or_else(|| {
+            BigInt::from_biguint(rational.sign(), rational.numerator() / rational.denominator())
+        })
+    }
+
+    /// Subtract one only for a negative noninteger. The canonical
+    /// denominator already determines whether truncation was exact.
     fn exact_rational_floor(rational: &Rational) -> BigInt {
-        let mut value = rational
-            .trunc()
-            .to_big_integer()
-            .expect("truncated rational is an integer");
-        if rational.sign() == Sign::Minus && !rational.fract().is_zero() {
+        let mut value = Self::exact_rational_trunc(rational);
+        if rational.sign() == Sign::Minus && !rational.is_integer() {
             value -= 1;
         }
         value
     }
 
-    /// Truncate the exact rational and add one only for a positive noninteger.
-    /// This uses no approximate comparison; integer extraction is an internal invariant.
+    /// Add one only for a positive noninteger. As for the floor, the
+    /// canonical denominator avoids computing the fractional part.
     fn exact_rational_ceil(rational: &Rational) -> BigInt {
-        let mut value = rational
-            .trunc()
-            .to_big_integer()
-            .expect("truncated rational is an integer");
-        if rational.sign() == Sign::Plus && !rational.fract().is_zero() {
+        let mut value = Self::exact_rational_trunc(rational);
+        if rational.sign() == Sign::Plus && !rational.is_integer() {
             value += 1;
         }
         value
@@ -674,10 +682,7 @@ impl Real {
         self.with_rounding_signal(|| {
             if let Some(rational) = self.exact_rational_ref() {
                 crate::trace_dispatch!("real", "integer-rounding", "trunc-exact-rational");
-                return Ok(rational
-                    .trunc()
-                    .to_big_integer()
-                    .expect("truncated rational is an integer"));
+                return Ok(Self::exact_rational_trunc(rational));
             }
 
             crate::trace_dispatch!("real", "integer-rounding", "trunc-certified");
@@ -749,6 +754,9 @@ impl Real {
     /// Check modulus > 0 first at -1024: proved nonpositive gives NotANumber,
     /// unresolved order gives Exhausted. Then propagate division/floor failures.
     /// Successful valid evaluation lies in [0, modulus); no approximate quotient is used.
+    /// With integer operands the quotient may still be fractional.
+    /// Keep division in the caller's scope and limit new arithmetic
+    /// links on pooled integers only while reconstructing the remainder.
     /// Apply the cancellation rules of [`Self::floor_certified`] to the modulus
     /// throughout and to the dividend after establishing a positive modulus.
     /// A cancelled decision must not be used to select an approximate quotient.
@@ -769,7 +777,12 @@ impl Real {
             self.with_rounding_signal(|| {
                 let quotient = (self / modulus)?;
                 let quotient_floor = Self::integer(quotient.floor_certified()?);
-                Ok(self - &(&quotient_floor * modulus))
+                let remainder = || self - &(&quotient_floor * modulus);
+                Ok(if self.is_integer() && modulus.is_integer() {
+                    crate::TransientArithmetic::InternIntegers.run(remainder)
+                } else {
+                    remainder()
+                })
             })
         })
     }

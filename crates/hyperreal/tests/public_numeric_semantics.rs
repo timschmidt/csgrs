@@ -609,3 +609,83 @@ fn signal_preserves_exponential_and_logarithm_dispatch() {
         }
     }
 }
+
+/// Exact integer quotients used in periodic reduction can borrow a
+/// published signed slot. Outside the pool, retain every magnitude bit
+/// including both neighbors of the unsigned word limit.
+#[test]
+fn integer_payloads_preserve_sign_and_width() {
+    use hyperreal::TransientArithmetic;
+    for n in -64..=64 {
+        let pooled = Rational::new(n);
+        let build = || Real::integer(BigInt::from(n));
+        for value in [build(), TransientArithmetic::ReuseOnly.run(build)] {
+            let actual = value.exact_rational_ref().unwrap();
+            assert_eq!(actual, &pooled);
+            assert_eq!(actual.storage_identity(), pooled.storage_identity());
+        }
+    }
+    for n in [
+        BigInt::from(65),
+        BigInt::from(u128::MAX),
+        BigInt::from(1) << 128_usize,
+        (BigInt::from(1) << 521_usize) + 3_u8,
+    ] {
+        for signed in [-&n, n] {
+            let value = Real::integer(signed.clone());
+            assert_eq!(
+                value.exact_rational_ref().unwrap().to_big_integer(),
+                Some(signed)
+            );
+        }
+    }
+}
+
+/// Truncation divides unsigned magnitudes. Only a noninteger needs
+/// the one-step correction toward the requested infinity. A reduced
+/// denominator decides that correction without a second remainder.
+#[test]
+fn signed_integer_rounding_uses_one_quotient() {
+    let check = || {
+        for (n, floor, trunc, ceil) in [
+            (-10, -3, -2, -2),
+            (-8, -2, -2, -2),
+            (-1, -1, 0, 0),
+            (0, 0, 0, 0),
+            (1, 0, 0, 1),
+            (8, 2, 2, 2),
+            (10, 2, 2, 3),
+        ] {
+            let x = r(n, 4);
+            assert_eq!(x.floor_certified().unwrap(), BigInt::from(floor));
+            assert_eq!(x.trunc_certified().unwrap(), BigInt::from(trunc));
+            assert_eq!(x.ceil_certified().unwrap(), BigInt::from(ceil));
+        }
+    };
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace as trace;
+        trace::reset();
+        trace::with_recording(check);
+        let events = trace::take_trace();
+        for path in [
+            "floor-exact-rational",
+            "trunc-exact-rational",
+            "ceil-exact-rational",
+        ] {
+            assert_eq!(events.path_count("real", "integer-rounding", path), 7);
+        }
+        assert_eq!(
+            events.operation_count("rational_algorithm", "exact-fractional-remainder"),
+            0
+        );
+    }
+    #[cfg(not(feature = "dispatch-trace"))]
+    check();
+    for (n, expected) in [(10, 2), (-10, 2), (9, 1), (-9, 3)] {
+        assert_eq!(
+            Real::from(n).rem_euclid_certified(&Real::from(4)).unwrap(),
+            Real::from(expected)
+        );
+    }
+}

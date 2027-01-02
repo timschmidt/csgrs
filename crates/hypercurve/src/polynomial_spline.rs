@@ -1,8 +1,8 @@
 //! Retained polynomial B-spline carrier with policy-isolated exact caches.
 
 use crate::bspline::{
-    PolynomialBSplineCurve2, SpanParameterLocation, require_matching_span_points,
-    select_span_indices,
+    PolynomialBSplineCurve2, SpanParameterLocation, knot_difference, parameter_difference,
+    require_matching_span_points, select_span_indices,
 };
 use std::cmp::Ordering;
 use triomphe::Arc;
@@ -500,7 +500,8 @@ impl PolynomialSplineCurve2 {
     }
 
     /// Reverse the planar controls and reflect the expanded knots about the active-domain
-    /// midpoint.
+    /// midpoint. Repeated integer knots at one can borrow the reflected
+    /// value from the signed integer pool. Other scalar results may allocate.
     pub(crate) fn reversed_raw(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         let (start, end) = self.parameter_domain();
         let knot_sum = start + end;
@@ -509,7 +510,12 @@ impl PolynomialSplineCurve2 {
             require_classification(storage::copy(self.control_points()), operation)?;
         control_points.reverse();
         let mut knots = require_classification(storage::workspace(self.knots().len()), operation)?;
-        knots.extend(self.knots().iter().rev().map(|knot| &knot_sum - knot));
+        knots.extend(
+            self.knots()
+                .iter()
+                .rev()
+                .map(|knot| knot_difference(&knot_sum, knot)),
+        );
         Self::try_new_expanded_with_policy(
             self.degree(),
             control_points,
@@ -757,8 +763,7 @@ impl PolynomialSplineCurve2 {
         let first_interval = &decomposition.intervals()[first.index];
         let first_point = evaluate_span(
             &decomposition.native_spans()[first.index],
-            &first_interval.0,
-            &first_interval.1,
+            first_interval,
             parameter,
             first.location,
             policy,
@@ -769,8 +774,7 @@ impl PolynomialSplineCurve2 {
         let last_interval = &decomposition.intervals()[last.index];
         let last_point = evaluate_span(
             &decomposition.native_spans()[last.index],
-            &last_interval.0,
-            &last_interval.1,
+            last_interval,
             parameter,
             last.location,
             policy,
@@ -1141,13 +1145,14 @@ impl PolynomialSplineCurve2 {
         } else {
             exact_classification(evaluator.derivatives_at_classified(&local, max_order, policy))?
         };
-        let inverse_width = (Real::one() / (&interval.1 - &interval.0)).map_err(|cause| {
-            ExactCurveError::invalid(
-                CurveOperation2::Evaluation,
-                CurveFamily2::PolynomialBSpline,
-                cause.into(),
-            )
-        })?;
+        let inverse_width = (Real::one() / parameter_difference(&interval.1, &interval.0))
+            .map_err(|cause| {
+                ExactCurveError::invalid(
+                    CurveOperation2::Evaluation,
+                    CurveFamily2::PolynomialBSpline,
+                    cause.into(),
+                )
+            })?;
         let mut scale = Real::one();
         for derivative in &mut derivatives {
             scale *= &inverse_width;
@@ -1343,8 +1348,7 @@ fn has_clamped_endpoints(
 /// rational evaluation blockers.
 fn evaluate_span(
     span: &BezierSubcurve2,
-    start: &Real,
-    end: &Real,
+    interval: &(Real, Real),
     parameter: &Real,
     location: SpanParameterLocation,
     policy: &CurveContext,
@@ -1354,13 +1358,7 @@ fn evaluate_span(
         SpanParameterLocation::End => return Ok(span.end().clone()),
         SpanParameterLocation::Interior => {}
     }
-    let local = ((parameter - start) / (end - start)).map_err(|cause| {
-        ExactCurveError::invalid(
-            CurveOperation2::Evaluation,
-            CurveFamily2::PolynomialBSpline,
-            cause.into(),
-        )
-    })?;
+    let local = local_span_parameter(interval, parameter)?;
     ExactCurveError::decided_for(
         CurveOperation2::Evaluation,
         CurveFamily2::PolynomialBSpline,
@@ -1369,15 +1367,18 @@ fn evaluate_span(
 }
 
 /// Map the authored parameter affinely to the local unit interval using the nonempty
-/// knot-span width.
+/// knot-span width. Compute the displacement first, then the width, for
+/// both points and derivatives. At an integer parameter with lower knot
+/// one, a published predecessor can serve as the exact displacement.
 fn local_span_parameter(interval: &(Real, Real), parameter: &Real) -> ExactCurveResult<Real> {
-    ((parameter - &interval.0) / (&interval.1 - &interval.0)).map_err(|cause| {
-        ExactCurveError::invalid(
-            CurveOperation2::Evaluation,
-            CurveFamily2::PolynomialBSpline,
-            cause.into(),
-        )
-    })
+    (parameter_difference(parameter, &interval.0) / parameter_difference(&interval.1, &interval.0))
+        .map_err(|cause| {
+            ExactCurveError::invalid(
+                CurveOperation2::Evaluation,
+                CurveFamily2::PolynomialBSpline,
+                cause.into(),
+            )
+        })
 }
 
 /// Require a decided derivative and attribute an unresolved predicate to polynomial spline

@@ -14,6 +14,57 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Translated spline charts (1 January 2027)
+
+Keep the [integer and derivative fixes](rustdoc-audit.part-6.md#translated-spline-charts-1-january-2027).
+In eleven release probes per policy, first-call allocations fell
+from 173 to 156 and warm allocations from 60 to 43. Both sets
+requested 1,768 fewer bytes. The 17 removed requests in each set
+had aborted when refused. Polynomial reversal on `[1,5]` saved
+312 peak and live bytes. Warm midpoint position saved 104 peak
+bytes in each family. No measured peak or live count rose.
+
+For periodic construction, wrapping 9 and taking its left derivative,
+first requests fell from 35 to 28 (6,296 to 5,496 bytes), warm
+from 22 to 13 (3,784 to 2,632 bytes). An intermediate build
+retained an extra 176 bytes during the first left derivative.
+Restricting arithmetic links during remainder reconstruction
+removed that increase. Extending the restriction to division had
+introduced a private fraction on wrapping 11. With ordinary division
+and direct integer rounding, wrapping 11 fell from three first and
+four warm requests to zero. In separate lifetime measurements from
+input preparation through cleanup, none of the three periodic cases
+increased peak or retained bytes at 1, 2 or 128 calls. For one left
+derivative the peak fell from 5,824 to 5,720 bytes and the live
+delta after cleanup from 456 to 352.
+
+Medians below are nanoseconds per certified warm call. Each cell
+uses 144 groups of 24 calls, alternating versions in ABBA order
+on CPU 17 during other checks. Two derivatives were requested
+together. All permitted-approximation calls completed exactly.
+
+| Call | Strict before | Strict after | Approximate permitted before | Approximate permitted after |
+| --- | ---: | ---: | ---: | ---: |
+| Polynomial reversal [1,5] | 997 | 802 | 1,002 | 803.5 |
+| Polynomial reversal [−5,−1] | 660 | 720 | 665 | 722 |
+| NURBS reversal | 1,145.5 | 1,140 | 1,162 | 1,144 |
+| Polynomial midpoint | 1,495.5 | 1,382 | 1,506.5 | 1,389.5 |
+| NURBS midpoint | 1,130 | 1,020 | 1,151.5 | 1,054.5 |
+| Polynomial midpoint derivatives | 3,858 | 3,708 | 3,872 | 3,697 |
+| NURBS midpoint derivatives | 3,752.5 | 3,631 | 3,747 | 3,639.5 |
+| Polynomial start derivatives | 3,282 | 3,279.5 | 3,284 | 3,279.5 |
+| NURBS start derivatives | 3,178.5 | 3,167.5 | 3,181.5 | 3,166 |
+| Polynomial end derivatives | 3,302.5 | 3,294.5 | 3,328.5 | 3,295 |
+| NURBS end derivatives | 3,194.5 | 3,191 | 3,210.5 | 3,198.5 |
+
+The negative-domain polynomial reversal paid for the shift check
+without finding a unit knot. Its median rose by 9.1% under strict
+evaluation and 8.6% with approximation permitted. Retest this case
+on a quiet host before changing the dispatch. The other ten medians
+fell under both policies. The spline and periodic development
+executables grew by 88 and 920 bytes respectively. These measurements
+do not establish a general speedup or shipped binary size.
+
 ### Integer storage in path intersections (1 January 2027)
 
 Keep the [signed integer reuse and checked root storage](rustdoc-audit.part-6.md#integer-storage-in-path-intersections-1-january-2027).

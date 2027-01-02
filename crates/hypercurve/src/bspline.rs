@@ -794,6 +794,18 @@ pub(crate) fn knot_difference(value: &Real, origin: &Real) -> Real {
     crate::point::coordinate_difference(value, origin, hyperreal::TransientArithmetic::ReuseOnly)
 }
 
+/// Form a displacement or width in an evaluation chart. Repeated
+/// parameters need a stable small integer even on the first query.
+/// Allow a cold slot to be filled unless the caller forbids it.
+/// Refinement and reversal instead use [`knot_difference`].
+pub(crate) fn parameter_difference(value: &Real, origin: &Real) -> Real {
+    crate::point::coordinate_difference(
+        value,
+        origin,
+        hyperreal::TransientArithmetic::InternIntegers,
+    )
+}
+
 impl HomogeneousBSplineWorkingCurve {
     /// Perform the same Boehm refinement on all three homogeneous coordinates before projecting
     /// any point.
@@ -1020,7 +1032,7 @@ fn validate_spline_periodicity(
         Some(_) => return Err(CurveError::InvalidPeriodicSpline),
         None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
     }
-    let domain_width = &knots[control_count] - &knots[degree];
+    let domain_width = parameter_difference(&knots[control_count], &knots[degree]);
     match compare_reals(&domain_width, period, policy) {
         Some(Ordering::Equal) => Ok(Classification::Decided(())),
         Some(_) => Err(CurveError::InvalidPeriodicSpline),

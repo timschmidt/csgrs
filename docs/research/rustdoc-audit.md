@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,126 Rust files match explicit versions and 1,666
+At this checkpoint 2,132 Rust files match explicit versions and 1,660
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67022,6 +67022,9 @@ qualification of independent constructions on the same thread.
 The [integer and spline review](rustdoc-audit.part-6.md#integer-storage-in-path-intersections-1-january-2027)
 covers path allocation refusals, denominator guards, selected line
 locations and the extracted endpoints of unclamped splines.
+The [translated spline review](rustdoc-audit.part-6.md#translated-spline-charts-1-january-2027)
+covers periodic seams, integer rounding, derivative cancellation
+and storage during reversal and evaluation.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
@@ -67890,9 +67893,10 @@ refusal rows for the warm paths, cold paths and spline respectively.
 Exercise private rationals beyond the signed pool, cold reuse-only
 scopes and wider integer limbs. Follow normalization and subresultant
 output conversions separately from `integer_interpolation::real_row`.
-On polynomial splines, check reversal of translated knot vectors,
-the local chart divisions and derivative scaling on nonunit spans.
-Keep the periodic seam and one-sided requests in the retry corpus.
+Keep the translated spline charts in `2027-01-01-knots` as
+callers. Exercise exterior knot translations, nonunit origins,
+unpooled division results and terminal periodic reduction, including
+side selection, interruption and exact retry.
 In `bezier_offset/represented.rs`, test resource failures during
 tensor dot and cross construction, isolator clipping and diameter
 cache copies. Check the remaining chord and cusp grid operations

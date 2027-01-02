@@ -6,8 +6,9 @@ use std::fmt;
 use triomphe::Arc;
 
 /// Subtract Cartesian or knot coordinates. For an integer translated
-/// by −1, reuse the bounded signed integer pool. Point differences can
-/// fill an integer slot. Knot shifts only read published entries.
+/// by −1, reuse the bounded signed integer pool. Point and parameter
+/// differences can fill an integer slot. Knot refinement and reflection
+/// only read published entries.
 /// An enclosing reuse-only scope always wins.
 /// Fractions and symbolic values keep the caller's retention mode so
 /// an existing arithmetic link remains available.

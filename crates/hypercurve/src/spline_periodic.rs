@@ -1,12 +1,18 @@
 //! Exact periodic spline construction and parameter normalization.
 
+use crate::bspline::parameter_difference;
 use crate::curve::curve_evaluation::with_parameter_signal;
 use crate::{
     CurveContext, CurveError, CurveFamily2, CurveOperation2, CurveParameterSide2, ExactCurveError,
     ExactCurveResult, Point2, Real, UncertaintyReason,
 };
 
-/// Exact periodicity evidence retained by a spline carrier.
+/// Periodicity declared for an expanded spline chart.
+///
+/// The enum alone does not validate its data. A spline constructor checks
+/// that the period is positive, equals the active knot width and joins
+/// coincident endpoint positions under its predicate policy. Derivatives
+/// can still differ at the seam and require a side selection.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SplinePeriodicity2 {
     /// The spline is evaluated only over its finite active knot domain.
@@ -29,12 +35,12 @@ pub(crate) struct PeriodicSplineExpansion2 {
 }
 
 impl SplinePeriodicity2 {
-    /// Returns whether this spline carries certified periodic semantics.
+    /// Inspect the variant without checking a knot vector or endpoint positions.
     pub const fn is_periodic(&self) -> bool {
         matches!(self, Self::Periodic { .. })
     }
 
-    /// Returns the exact period when this spline is periodic.
+    /// Borrow the declared period. An open chart has none.
     pub const fn period(&self) -> Option<&Real> {
         match self {
             Self::NonPeriodic => None,
@@ -103,10 +109,12 @@ pub(crate) fn expand_periodic_spline(
         }
     }
 
-    let period = period_knots
-        .last()
-        .expect("validated periodic knot sequence is nonempty")
-        - &period_knots[0];
+    let period = parameter_difference(
+        period_knots
+            .last()
+            .expect("validated periodic knot sequence is nonempty"),
+        &period_knots[0],
+    );
     match crate::classify::compare_reals(&Real::zero(), &period, policy) {
         Some(std::cmp::Ordering::Less) => {}
         Some(_) => {
@@ -169,7 +177,7 @@ fn wrap_periodic_parameter(
     family: CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Real> {
-    let displacement = parameter - domain_start;
+    let displacement = parameter_difference(parameter, domain_start);
     let remainder = match displacement.rem_euclid_certified(period) {
         Ok(remainder) => remainder,
         Err(problem @ hyperreal::Problem::Cancelled) => {
