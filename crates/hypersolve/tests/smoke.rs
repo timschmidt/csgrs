@@ -4,6 +4,10 @@
 
 #[path = "../../hyperreal/tests/support/real_order.rs"]
 mod fixture_order;
+#[path = "support/sketch_comparison.rs"]
+mod sketch_comparison;
+include!("support/hidden_positive.rs");
+
 use fixture_order::real_order;
 
 use hyperreal::{Rational, Real, SymbolicDependencyMask};
@@ -66,6 +70,149 @@ fn edge_real(value: f64) -> Real {
     Real::try_from(value).unwrap()
 }
 
+/// Match each retained form to the corresponding row across the entire sketch.
+/// Diagnostics and proposals must never shift a later proof's solver index.
+/// Extraction can reuse lowering internally, so the fixtures still need their
+/// own geometric expectations for the expressions and candidate verdicts.
+#[track_caller]
+fn lower_and_check_forms(sketch: &SketchSolveProblem) -> hypersolve::SketchLoweringReport {
+    use SketchGeneratedRowStatus as Row;
+    use SketchResidualFormsStatus as Status;
+
+    let lowered = sketch.lower_to_problem();
+    let mut remaining = lowered.rows.as_slice();
+    let mut next_index = 0;
+    for source in sketch.constraints() {
+        let report = sketch.residual_forms_for_constraint(source.handle);
+        assert_eq!(report.constraint, source.handle);
+        let count = remaining
+            .iter()
+            .take_while(|row| row.constraint == source.handle)
+            .count();
+        assert_ne!(count, 0, "missing source rows for {}", source.name);
+        let (rows, rest) = remaining.split_at(count);
+        remaining = rest;
+        match report.status {
+            Status::Generated => {
+                assert!(report.diagnostics.is_empty());
+                let mut rows = rows.iter();
+                for form in report.forms {
+                    let Some(expected) = sketch_comparison::comparison(form.kind) else {
+                        assert_eq!(form.role, SketchResidualFormRole::ProposalOnly);
+                        assert!(form.strategy.is_none());
+                        continue;
+                    };
+                    assert_eq!(form.role, SketchResidualFormRole::ExactProof);
+                    assert!(form.strategy.is_some());
+                    let row = rows.next().expect("proof without a source row");
+                    assert_eq!(row.status, Row::Generated);
+                    assert_eq!(row.strategy, form.strategy);
+                    assert_eq!(row.residual_index, Some(next_index));
+                    let solver = &lowered.problem.constraints[next_index];
+                    assert_eq!(solver.name, row.name);
+                    assert_eq!(solver.active, source.active);
+                    let weight = match &source.kind {
+                        SketchConstraintKind::StayNearParameter { weight, .. } => weight,
+                        _ => &Real::one(),
+                    };
+                    assert_eq!(&solver.weight, weight);
+                    assert_eq!(solver.kind, expected, "{:?}", form.kind);
+                    assert_eq!(solver.residual, form.residual, "{:?}", form.kind);
+                    next_index += 1;
+                }
+                assert!(rows.next().is_none(), "extra row for {}", source.name);
+            }
+            Status::ReferenceOnly => {
+                assert!(report.forms.is_empty() && report.diagnostics.is_empty());
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].status, Row::ReferenceOnly);
+                assert!(rows[0].residual_index.is_none());
+            }
+            Status::InvalidInputs | Status::UnresolvedExactBound => {
+                assert!(report.forms.is_empty());
+                assert_eq!(report.diagnostics, rows);
+                for row in rows {
+                    assert!(row.residual_index.is_none());
+                    match report.status {
+                        Status::UnresolvedExactBound => {
+                            assert_eq!(row.status, Row::UnresolvedExactBound)
+                        }
+                        _ => assert!(matches!(
+                            row.status,
+                            Row::MissingEntity(_)
+                                | Row::WrongEntityKind { .. }
+                                | Row::MissingParameter(_)
+                                | Row::InvalidExactBound
+                        )),
+                    }
+                }
+            }
+            Status::MissingConstraint(handle) => panic!("lost source {handle:?}"),
+        }
+    }
+    assert!(remaining.is_empty());
+    assert_eq!(next_index, lowered.problem.constraints.len());
+    lowered
+}
+
+/// Reference constraints skip handle lookup. An unresolved ratio also consumes
+/// no solver index, while an inactive soft objective occupies a slot skipped
+/// during replay. The upper bound must still report its original solver index.
+#[test]
+fn sketch_diagnostics_and_inactive_rows_preserve_replay_indices() {
+    let mut sketch = SketchSolveProblem::new();
+    let a = sketch.add_point2d("a", real(1), real(2));
+    let b = sketch.add_point2d("b", real(1), real(4));
+    let line = sketch.add_line_segment2("line", a, b);
+    let parameter = sketch.add_parameter("t", real(3));
+    sketch.add_vertical("vertical", line);
+    sketch.add_constraint(
+        "reference",
+        SketchConstraintKind::Vertical {
+            line: SketchEntityHandle(999),
+        },
+        true,
+        true,
+    );
+    sketch.add_length_ratio_lines2("ratio", line, line, hidden_positive(), real(1));
+    sketch.add_constraint(
+        "inactive",
+        SketchConstraintKind::StayNearParameter {
+            parameter,
+            target: real(0),
+            weight: real(7),
+        },
+        false,
+        false,
+    );
+    sketch.add_parameter_range("limit", parameter, None, Some(real(2)));
+
+    let lowered = lower_and_check_forms(&sketch);
+    assert_eq!(lowered.rows.len(), 5);
+    assert_eq!(
+        lowered.rows[1].status,
+        SketchGeneratedRowStatus::ReferenceOnly
+    );
+    assert_eq!(
+        lowered.rows[2].status,
+        SketchGeneratedRowStatus::UnresolvedExactBound
+    );
+    assert_eq!(lowered.problem.constraints.len(), 3);
+    let replay = certify_candidate(
+        &lowered.problem.analyze(),
+        &context_from_problem(&lowered.problem),
+    );
+    assert_eq!(replay.rows.len(), 2);
+    assert_eq!(replay.rows[0].constraint_index, 0);
+    assert_eq!(replay.rows[0].signed_residual, Some(real(0)));
+    assert_eq!(replay.rows[1].constraint_index, 2);
+    assert_eq!(replay.rows[1].signed_residual, Some(real(1)));
+    assert!(matches!(
+        replay.rows[1].status,
+        CertifiedCandidateStatus::CertifiedViolation { .. }
+    ));
+}
+
 /// A 3–4–5 triangle satisfies the distance, horizontal and circle rows. Its last two
 /// vertices share x but differ by −4 in the ordered y coincidence residual.
 #[test]
@@ -83,7 +230,7 @@ fn sketch_problem_lowers_semantic_constraints_to_exact_replay_rows() {
     let horizontal = sketch.add_horizontal("base horizontal", line);
     let incidence = sketch.add_point_on_circle("b on circle", b, circle);
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert!(report.all_generated());
     assert_eq!(report.problem.variables.len(), 7);
@@ -116,6 +263,8 @@ fn sketch_problem_lowers_semantic_constraints_to_exact_replay_rows() {
         &report.problem.analyze(),
         &context_from_problem(&report.problem),
     );
+    assert_eq!(certification.certified_satisfied_rows, 5);
+    assert_eq!(certification.rows[1].signed_residual, Some(real(-4)));
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
@@ -142,7 +291,7 @@ fn sketch_problem_lowers_semantic_constraints_to_exact_replay_rows() {
 }
 
 /// A reference dimension, a missing point and a distance used as a line each produce
-/// their own diagnostic and leave the executable problem empty.
+/// their own report row without adding any executable constraints.
 #[test]
 fn sketch_lowering_reports_bad_handles_and_reference_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -161,7 +310,7 @@ fn sketch_lowering_reports_bad_handles_and_reference_rows() {
     sketch.add_points_coincident("missing point", point, SketchEntityHandle(999));
     sketch.add_horizontal("wrong entity", distance);
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(report.problem.constraints.len(), 0);
     assert_eq!(report.rows.len(), 3);
@@ -213,7 +362,7 @@ fn sketch_retains_extended_solvespace_entity_carriers_without_forcing_rows() {
         SketchEntityKind::Normal2D(_)
     ));
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.variables.len(), sketch.parameters().len());
     assert_eq!(lowered.problem.constraints.len(), 0);
@@ -248,7 +397,7 @@ fn sketch_family_builders_report_strategy_and_lower_to_matching_rows() {
     );
     assert_eq!(incidence.strategy, SketchResidualStrategy::SquaredIncidence);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert!(lowered.all_generated());
     assert_eq!(
@@ -315,7 +464,7 @@ fn sketch_distance_constraints_retain_exact_and_proposal_residual_forms() {
     assert_eq!(forms.forms[1].role, SketchResidualFormRole::ProposalOnly);
     assert_eq!(forms.forms[1].strategy, None);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let mut context = context_from_problem(&lowered.problem);
     assert_eq!(
         forms.forms[0]
@@ -397,7 +546,7 @@ fn sketch_point_line_distance_constraints_retain_signed_distance_forms() {
     );
     assert_eq!(forms.forms[2].role, SketchResidualFormRole::ProposalOnly);
 
-    let context = context_from_problem(&sketch.lower_to_problem().problem);
+    let context = context_from_problem(&lower_and_check_forms(&sketch).problem);
     assert_eq!(
         forms.forms[0]
             .residual
@@ -454,7 +603,7 @@ fn sketch_point_on_circle_constraints_retain_exact_and_radial_forms() {
     assert_eq!(forms.forms[1].role, SketchResidualFormRole::ProposalOnly);
     assert_eq!(forms.forms[1].strategy, None);
 
-    let context = context_from_problem(&sketch.lower_to_problem().problem);
+    let context = context_from_problem(&lower_and_check_forms(&sketch).problem);
     assert_eq!(
         forms.forms[0]
             .residual
@@ -478,7 +627,8 @@ fn sketch_point_on_circle_constraints_retain_exact_and_radial_forms() {
     );
 }
 
-/// Check the original determinant, supporting-direction guard and invalid-operand diagnostic.
+/// A unit vertical displacement gives determinant −6 against direction
+/// (6, 3). Check the squared-length guard and the wrong line type as well.
 #[test]
 fn sketch_point_on_line_replays_unnormalized_collinearity_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -496,7 +646,7 @@ fn sketch_point_on_line_replays_unnormalized_collinearity_rows() {
     assert_eq!(valid.family, hypersolve::SketchConstraintFamily::Incidence);
     assert_eq!(valid.strategy, SketchResidualStrategy::PointLineIncidence);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -524,6 +674,8 @@ fn sketch_point_on_line_replays_unnormalized_collinearity_rows() {
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
+    assert_eq!(certification.rows[2].signed_residual, Some(real(-6)));
+    assert_eq!(certification.rows[3].signed_residual, Some(real(-45)));
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert_eq!(forms.forms.len(), 2);
@@ -588,7 +740,7 @@ fn sketch_point_on_cubic_constraints_retain_exact_bernstein_rows() {
         parameter,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let forms = sketch.residual_forms_for_constraint(relation.handle);
     let context = context_from_problem(&lowered.problem);
 
@@ -670,7 +822,7 @@ fn sketch_projected_point_on_cubic_replays_workplane_and_bernstein_rows() {
         SketchResidualStrategy::ProjectedCubicBezierIncidence
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
@@ -775,7 +927,7 @@ fn sketch_projected_point_on_cubic_curve3_replays_projected_control_net_rows() {
         SketchResidualStrategy::ProjectedCubicCurveIncidence
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     let context = context_from_problem(&lowered.problem);
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
@@ -863,7 +1015,7 @@ fn sketch_cubic_line_tangent_lowers_exact_derivative_branch_rows() {
     assert_eq!(valid.family, hypersolve::SketchConstraintFamily::Tangency);
     assert_eq!(valid.strategy, SketchResidualStrategy::CubicLineTangent);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -981,7 +1133,7 @@ fn sketch_projected_cubic_line_tangent_replays_workplane_endpoint_and_branch_row
         SketchResidualStrategy::ProjectedCubicLineTangent
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let context = context_from_problem(&lowered.problem);
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
@@ -1107,7 +1259,7 @@ fn sketch_projected_cubic_curve_line_tangent_replays_projected_control_net_and_b
         SketchResidualStrategy::ProjectedCubicCurveLineTangent
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let context = context_from_problem(&lowered.problem);
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
@@ -1238,7 +1390,7 @@ fn sketch_projected_cubic_curve_cubic_curve_tangent_replays_projected_control_ne
         SketchResidualStrategy::ProjectedCubicCurveCubicCurveTangent
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let context = context_from_problem(&lowered.problem);
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
@@ -1368,7 +1520,7 @@ fn sketch_projected_cubic_curve_cubic_curve_c2_replays_projected_second_derivati
         SketchResidualStrategy::ProjectedCubicCurveCubicCurveC2Continuity
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let context = context_from_problem(&lowered.problem);
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
@@ -1490,7 +1642,7 @@ fn sketch_projected_cubic_curve_cubic_curve_g2_replays_projected_curvature_rows(
         SketchResidualStrategy::ProjectedCubicCurveCubicCurveG2Continuity
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let context = context_from_problem(&lowered.problem);
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
@@ -1606,7 +1758,7 @@ fn sketch_cubic_cubic_tangent_lowers_exact_derivative_branch_rows() {
     assert_eq!(valid.family, hypersolve::SketchConstraintFamily::Tangency);
     assert_eq!(valid.strategy, SketchResidualStrategy::CubicCubicTangent);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -1710,7 +1862,7 @@ fn sketch_arc_cubic_tangent_lowers_exact_derivative_branch_rows() {
     assert_eq!(valid.family, hypersolve::SketchConstraintFamily::Tangency);
     assert_eq!(valid.strategy, SketchResidualStrategy::ArcCubicTangent);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -1838,7 +1990,7 @@ fn sketch_projected_arc_cubic_curve_tangent_replays_projected_control_net_and_br
         SketchResidualStrategy::ProjectedArcCubicCurveTangent
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let context = context_from_problem(&lowered.problem);
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
@@ -1974,7 +2126,7 @@ fn sketch_projected_arc_cubic_curve_second_order_contact_replays_projected_circl
         SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let context = context_from_problem(&lowered.problem);
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
@@ -2088,7 +2240,7 @@ fn sketch_cubic_cubic_g2_lowers_exact_curvature_branch_rows() {
         SketchResidualStrategy::CubicCubicG2Continuity
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -2202,7 +2354,7 @@ fn sketch_arc_cubic_second_order_contact_lowers_exact_curvature_row() {
         SketchResidualStrategy::ArcCubicSecondOrderContact
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -2336,7 +2488,7 @@ fn sketch_arc_arc_tangent_lowers_exact_radius_branch_rows() {
     assert_eq!(valid.family, hypersolve::SketchConstraintFamily::Tangency);
     assert_eq!(valid.strategy, SketchResidualStrategy::ArcArcTangent);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -2444,7 +2596,7 @@ fn sketch_cubic_cubic_c2_lowers_exact_second_derivative_rows() {
         SketchResidualStrategy::CubicCubicC2Continuity
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -2542,7 +2694,7 @@ fn sketch_equal_angle_constraints_retain_exact_and_proposal_residual_forms() {
     assert_eq!(forms.forms[1].role, SketchResidualFormRole::ProposalOnly);
     assert_eq!(forms.forms[1].strategy, None);
 
-    let context = context_from_problem(&sketch.lower_to_problem().problem);
+    let context = context_from_problem(&lower_and_check_forms(&sketch).problem);
     assert_eq!(
         forms.forms[0]
             .residual
@@ -2577,7 +2729,7 @@ fn sketch_oriented_angle_constraints_retain_exact_branch_residual_forms() {
     );
 
     let forms = sketch.residual_forms_for_constraint(angle.handle);
-    let context = context_from_problem(&sketch.lower_to_problem().problem);
+    let context = context_from_problem(&lower_and_check_forms(&sketch).problem);
 
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert!(forms.diagnostics.is_empty());
@@ -2660,7 +2812,7 @@ fn sketch_tangent_constraints_retain_exact_predicate_residual_forms() {
         Some(SketchResidualStrategy::TangentSameDirection)
     );
 
-    let context = context_from_problem(&sketch.lower_to_problem().problem);
+    let context = context_from_problem(&lower_and_check_forms(&sketch).problem);
     assert_eq!(
         forms.forms[0]
             .residual
@@ -3034,7 +3186,7 @@ fn sketch_round_trip_metadata_preserves_editor_fields_without_forcing_proof_rows
         Some("SolveSpace-compatible UI dimension")
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 1);
@@ -3049,7 +3201,12 @@ fn sketch_round_trip_metadata_preserves_editor_fields_without_forcing_proof_rows
         sketch.residual_forms_for_constraint(constraint).status,
         SketchResidualFormsStatus::ReferenceOnly
     );
-    assert!(sketch.lower_to_problem().problem.constraints.is_empty());
+    assert!(
+        lower_and_check_forms(&sketch)
+            .problem
+            .constraints
+            .is_empty()
+    );
 }
 
 /// Trace units and declared tolerances back to their parameter, entity or constraint.
@@ -3160,7 +3317,7 @@ fn sketch_range_and_soft_objective_builders_lower_to_exact_row_kinds() {
         hypersolve::SketchConstraintFamily::Objective
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 4);
     assert_eq!(lowered.rows.len(), 4);
@@ -3209,7 +3366,7 @@ fn sketch_parameter_ordering_reports_violations_and_stale_parameters_explicitly(
     sketch.add_parameter_ordering("violated", high, low);
     sketch.add_parameter_ordering("stale", high, hypersolve::SketchParameterHandle(999));
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 1);
     assert_eq!(lowered.rows.len(), 2);
@@ -3258,7 +3415,7 @@ fn sketch_parameter_margins_validate_exact_inputs_and_replay_candidates() {
 
     assert_eq!(valid.strategy, SketchResidualStrategy::ParameterMargin);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 2);
     assert_eq!(lowered.rows.len(), 4);
@@ -3304,7 +3461,7 @@ fn sketch_parameter_ranges_report_empty_ranges_and_stale_parameters_explicitly()
         None,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 2);
@@ -3359,7 +3516,7 @@ fn sketch_line_orientation_relations_lower_to_exact_dot_and_cross_rows() {
         SketchResidualStrategy::DirectionDotProduct
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -3400,7 +3557,7 @@ fn sketch_line_orientation_relations_report_stale_and_wrong_inputs() {
     sketch.add_parallel_lines2("missing line", line, SketchEntityHandle(999));
     sketch.add_perpendicular_lines2("wrong family", line, p);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 2);
@@ -3443,7 +3600,7 @@ fn sketch_same_direction_relations_lower_to_parallel_and_orientation_rows() {
         SketchResidualStrategy::DirectionSameOrientation
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -3487,7 +3644,7 @@ fn sketch_same_direction_relations_report_stale_and_wrong_inputs() {
     sketch.add_same_direction_lines2("missing line", line, SketchEntityHandle(999));
     sketch.add_same_direction_lines2("wrong family", line, p);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 2);
@@ -3504,7 +3661,8 @@ fn sketch_same_direction_relations_report_stale_and_wrong_inputs() {
     );
 }
 
-/// Replay the support and orientation rows for equally oriented and reversed tangent carriers.
+/// Parallel directions pass the cross-product test even on different lines.
+/// Reversing one direction violates the strict dot-product guard.
 #[test]
 fn sketch_tangent_same_direction_relations_lower_to_g1_predicate_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -3531,7 +3689,7 @@ fn sketch_tangent_same_direction_relations_lower_to_g1_predicate_rows() {
         SketchResidualStrategy::TangentSameDirection
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -3576,7 +3734,7 @@ fn sketch_tangent_same_direction_relations_report_stale_wrong_and_non_2d_inputs(
     sketch.add_tangent_same_direction_lines2("non 2d tangent", line, non_2d);
     sketch.add_tangent_same_direction_lines2("valid control", line, line);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 2);
     assert_eq!(lowered.rows.len(), 5);
@@ -3654,7 +3812,7 @@ fn sketch_arc_line_tangent_relations_lower_endpoint_radius_and_orientation_rows(
     assert_eq!(valid.family, hypersolve::SketchConstraintFamily::Tangency);
     assert_eq!(valid.strategy, SketchResidualStrategy::ArcLineTangent);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -3764,7 +3922,7 @@ fn sketch_projected_arc_line_tangent_replays_workplane_endpoint_and_orientation_
         SketchTangentOrientation::CounterClockwise,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.strategy,
@@ -3852,7 +4010,7 @@ fn sketch_arc_line_tangent_supports_end_endpoint_and_line_end_orientation() {
         SketchTangentOrientation::CounterClockwise,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -3923,7 +4081,7 @@ fn sketch_arc_line_tangent_relations_report_stale_wrong_and_non_2d_inputs() {
         SketchTangentOrientation::CounterClockwise,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 6);
     assert_eq!(lowered.rows.len(), 10);
@@ -3978,7 +4136,7 @@ fn sketch_arc_line_tangent_rejects_inconsistent_arc_radius() {
         SketchTangentOrientation::CounterClockwise,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -4031,7 +4189,7 @@ fn sketch_equal_angle_relations_lower_to_exact_squared_cosine_rows() {
         SketchResidualStrategy::SquaredCosineAngleEquality
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -4108,7 +4266,7 @@ fn sketch_oriented_angle_relations_lower_to_exact_branch_rows() {
         SketchResidualStrategy::OrientedAngleEquality
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -4173,7 +4331,7 @@ fn sketch_equal_angle_relations_report_stale_wrong_and_non_2d_inputs() {
     sketch.add_equal_angle_lines2("wrong family", line, other, line, p);
     sketch.add_equal_angle_lines2("not 2d", line, other, line, not_2d);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 3);
@@ -4212,7 +4370,7 @@ fn sketch_oriented_angle_relations_report_stale_wrong_and_non_2d_inputs() {
     sketch.add_equal_oriented_angle_lines2("wrong family", line, other, line, p);
     sketch.add_equal_oriented_angle_lines2("not 2d", line, other, line, not_2d);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 3);
@@ -4257,7 +4415,7 @@ fn sketch_midpoint_relations_lower_to_exact_linear_rows() {
         SketchResidualStrategy::MidpointCoordinateEquality
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -4304,7 +4462,7 @@ fn sketch_midpoint_relations_report_stale_wrong_and_non_2d_inputs() {
     sketch.add_at_midpoint2("wrong family", p, q, distance);
     sketch.add_at_midpoint2("not 2d", p, q, point3);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 3);
@@ -4366,7 +4524,7 @@ fn sketch_axis_symmetry_relations_lower_to_exact_linear_rows() {
         SketchResidualStrategy::AxisSymmetryCoordinateEquality
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -4405,7 +4563,8 @@ fn sketch_axis_symmetry_relations_lower_to_exact_linear_rows() {
     ));
 }
 
-/// Three invalid source references retain diagnostics while a valid vertical reflection still emits both rows.
+/// After three source diagnostics the well-typed vertical reflection still
+/// emits both equations, even though (0, 0) and (1, 1) fail the reflection.
 #[test]
 fn sketch_axis_symmetry_relations_report_stale_wrong_and_non_2d_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -4418,7 +4577,7 @@ fn sketch_axis_symmetry_relations_report_stale_wrong_and_non_2d_inputs() {
     sketch.add_symmetric_horizontal2("not 2d", p, point3, real(0));
     sketch.add_symmetric_vertical2("valid control", p, q, real(0));
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 2);
     assert_eq!(lowered.rows.len(), 5);
@@ -4464,7 +4623,7 @@ fn sketch_line_symmetry_relations_lower_to_exact_polynomial_rows() {
         SketchResidualStrategy::LineSymmetryPolynomial
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -4492,7 +4651,8 @@ fn sketch_line_symmetry_relations_lower_to_exact_polynomial_rows() {
     ));
 }
 
-/// Lower the valid mirror while retaining the three distinct invalid-axis diagnostics.
+/// A well-typed axis allows lowering even when the supplied points fail
+/// the reflection. Preserve each preceding invalid-axis diagnostic.
 #[test]
 fn sketch_line_symmetry_relations_report_stale_wrong_and_non_2d_inputs() {
     let mut sketch = SketchSolveProblem::new();
@@ -4508,7 +4668,7 @@ fn sketch_line_symmetry_relations_report_stale_wrong_and_non_2d_inputs() {
     sketch.add_symmetric_line2("non 2d axis", p, q, non_2d_axis);
     sketch.add_symmetric_line2("valid control", p, q, axis);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 3);
     assert_eq!(lowered.rows.len(), 6);
@@ -4578,7 +4738,7 @@ fn sketch_projected_line_symmetry_replays_workplane_midpoint_and_perpendicular_r
         SketchResidualStrategy::ProjectedLineSymmetryPolynomial
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -4659,7 +4819,7 @@ fn sketch_workplane_symmetry_relations_lower_to_exact_polynomial_rows() {
         SketchResidualStrategy::WorkplaneSymmetryPolynomial
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -4731,7 +4891,7 @@ fn sketch_workplane_symmetry_relations_report_stale_wrong_and_non_3d_inputs() {
     sketch.add_symmetric_workplane3("non 3d point", point2, b, workplane);
     sketch.add_symmetric_workplane3("valid control", a, b, workplane);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 5);
     assert_eq!(lowered.rows.len(), 8);
@@ -4776,7 +4936,7 @@ fn sketch_workplane_symmetry_keeps_nonunit_frame_as_proof_row() {
     let b = sketch.add_point3d("b", real(0), real(0), real(-3));
     sketch.add_symmetric_workplane3("nonunit symmetry", a, b, workplane);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     assert!(lowered.all_generated());
     assert_eq!(
         lowered.rows[0].strategy,
@@ -4815,7 +4975,7 @@ fn sketch_point_distance_ranges_lower_to_exact_squared_inequalities() {
         SketchResidualStrategy::BoundedSquaredDistance
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 2);
     assert_eq!(lowered.rows.len(), 2);
@@ -4868,7 +5028,7 @@ fn sketch_point_distance_ranges_report_invalid_empty_and_stale_inputs() {
         Some(real(2)),
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 4);
@@ -4930,7 +5090,7 @@ fn sketch_equal_length_and_radius_relations_lower_to_exact_rows() {
         SketchResidualStrategy::RadiusEquality
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -4985,7 +5145,7 @@ fn sketch_concentric_relations_lower_to_exact_center_rows() {
     assert_eq!(valid.family, hypersolve::SketchConstraintFamily::Distance);
     assert_eq!(valid.strategy, SketchResidualStrategy::Concentricity);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let context = context_from_problem(&lowered.problem);
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
@@ -5056,7 +5216,7 @@ fn sketch_equal_length_and_radius_relations_report_bad_inputs() {
     sketch.add_concentric2("missing concentric", circle, SketchEntityHandle(999));
     sketch.add_concentric2("wrong concentric", circle, line);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 7);
@@ -5146,7 +5306,7 @@ fn sketch_length_ratio_and_point_line_distance_lower_to_exact_rows() {
         SketchResidualStrategy::SquaredPointLineDistance
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -5207,7 +5367,7 @@ fn sketch_length_ratio_and_point_line_distance_report_bad_inputs() {
     sketch.add_point_line_distance2("wrong point", line, line, distance);
     sketch.add_point_line_distance2("wrong distance", p, line, line);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 7);
@@ -5280,7 +5440,7 @@ fn sketch_length_difference_relations_lower_to_exact_polynomial_and_branch_rows(
         SketchResidualStrategy::SquaredLineLengthDifference
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -5337,7 +5497,7 @@ fn sketch_length_difference_relations_report_bad_inputs() {
     sketch.add_length_difference_lines2("wrong shorter", line, p, distance);
     sketch.add_length_difference_lines2("wrong distance", line, line, line);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 3);
@@ -5415,7 +5575,7 @@ fn sketch_equal_point_line_distance_relations_lower_to_exact_rows() {
         SketchResidualStrategy::SquaredEqualPointLineDistances
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -5482,7 +5642,7 @@ fn sketch_equal_point_line_distance_relations_report_bad_inputs() {
     sketch.add_equal_point_line_distances2("wrong second point", p, line, line, line);
     sketch.add_equal_point_line_distances2("wrong second line", p, line, q, q);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 7);
@@ -5621,7 +5781,7 @@ fn sketch_parameter_domain_lock_marks_lowered_variable_fixed() {
     assert!(sketch.lock_parameter(parameter));
     assert!(!sketch.lock_parameter(hypersolve::SketchParameterHandle(999)));
     let report = preflight_sketch_parameter_domains(&sketch);
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(report.checks.len(), 1);
     assert_eq!(report.checks[0].kind, SketchParameterDomainKind::Locked);
@@ -5819,7 +5979,7 @@ fn sketch_projected_distance_lowers_unit_guard_and_exact_projection_rows() {
     let constraint =
         sketch.add_projected_point_point_distance("projected distance", workplane, a, b, distance);
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert!(report.all_generated());
     assert_eq!(report.problem.constraints.len(), 2);
@@ -5905,7 +6065,7 @@ fn sketch_projected_equal_point_point_distances3_lowers_exact_workplane_rows() {
         bad,
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.strategy,
@@ -6013,7 +6173,7 @@ fn sketch_projected_point_radius_equality_lowers_exact_workplane_rows() {
         }
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &report.problem.analyze(),
         &context_from_problem(&report.problem),
@@ -6097,7 +6257,7 @@ fn sketch_projected_distance_ranges_lower_to_exact_squared_inequalities() {
         Some(real(6)),
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(range.family, hypersolve::SketchConstraintFamily::Distance);
     assert_eq!(
@@ -6193,7 +6353,7 @@ fn sketch_projected_distance_ranges_report_invalid_empty_and_stale_inputs() {
         Some(real(2)),
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 4);
@@ -6232,7 +6392,7 @@ fn sketch_projected_distance_reports_bad_workplanes_and_nonunit_frames() {
     let distance = sketch.add_distance("d", real(3));
     sketch.add_projected_point_point_distance("nonunit projected", workplane, a, b, distance);
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
     assert!(report.all_generated());
     assert_eq!(
         report.rows[0].strategy,
@@ -6255,7 +6415,7 @@ fn sketch_projected_distance_reports_bad_workplanes_and_nonunit_frames() {
         b,
         distance,
     );
-    let wrong = sketch.lower_to_problem();
+    let wrong = lower_and_check_forms(&sketch);
     assert!(wrong.rows.iter().any(|row| {
         matches!(
             row.status,
@@ -6296,7 +6456,7 @@ fn sketch_projected_point_line_distance_lowers_exact_workplane_rows() {
         distance,
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.family,
@@ -6429,7 +6589,7 @@ fn sketch_projected_point_line_radius_equality_lowers_exact_workplane_rows() {
         }
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &report.problem.analyze(),
         &context_from_problem(&report.problem),
@@ -6514,7 +6674,7 @@ fn sketch_projected_point_line_distance_ranges_lower_to_exact_inequalities() {
         Some(real(4)),
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.strategy,
@@ -6608,7 +6768,7 @@ fn sketch_projected_point_line_distance_ranges_report_invalid_empty_and_stale_in
         Some(real(2)),
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 4);
@@ -6660,7 +6820,7 @@ fn sketch_projected_equal_length_lines3_lowers_exact_workplane_rows() {
     );
     sketch.add_projected_equal_length_lines3("projected unequal length", workplane, a, bad);
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.strategy,
@@ -6773,7 +6933,7 @@ fn sketch_projected_line_radius_equality_lowers_exact_workplane_rows() {
         }
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &report.problem.analyze(),
         &context_from_problem(&report.problem),
@@ -6862,7 +7022,7 @@ fn sketch_projected_line_length_ranges_lower_to_exact_inequalities() {
         Some(real(6)),
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.strategy,
@@ -6952,7 +7112,7 @@ fn sketch_projected_line_length_ranges_report_invalid_empty_and_stale_inputs() {
         Some(real(2)),
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
 
     assert_eq!(lowered.problem.constraints.len(), 0);
     assert_eq!(lowered.rows.len(), 4);
@@ -6978,8 +7138,8 @@ fn sketch_projected_line_length_ranges_report_invalid_empty_and_stale_inputs() {
     );
 }
 
-/// Replay a spatial segment ratio in a unit frame and retain distinct diagnostics for a negative
-/// scalar numerator.
+/// Compare projected lengths ten and five, then five and six, at ratio
+/// two to one. A negative numerator fails before any solver row is built.
 #[test]
 fn sketch_projected_length_ratio_lines3_lowers_exact_workplane_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -7021,7 +7181,7 @@ fn sketch_projected_length_ratio_lines3_lowers_exact_workplane_rows() {
         real(1),
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.strategy,
@@ -7116,7 +7276,7 @@ fn sketch_projected_point_distance_ratio3_lowers_exact_workplane_rows() {
         real(1),
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.strategy,
@@ -7209,7 +7369,7 @@ fn sketch_projected_length_difference_lines3_lowers_exact_workplane_rows() {
         difference,
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.strategy,
@@ -7317,7 +7477,7 @@ fn sketch_projected_point_distance_difference3_lowers_exact_workplane_rows() {
         }
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &report.problem.analyze(),
         &context_from_problem(&report.problem),
@@ -7406,7 +7566,7 @@ fn sketch_projected_equal_length_point_line_distance3_lowers_exact_workplane_row
         distance_line,
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.strategy,
@@ -7502,7 +7662,7 @@ fn sketch_projected_equal_point_distance_point_line_distance3_lowers_exact_workp
         }
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &report.problem.analyze(),
         &context_from_problem(&report.problem),
@@ -7583,7 +7743,7 @@ fn sketch_projected_equal_point_line_distances3_lowers_exact_workplane_rows() {
         b_line,
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.strategy,
@@ -7660,7 +7820,7 @@ fn sketch_projected_oriented_angle_lowers_exact_workplane_branch_rows() {
         bad_d,
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         valid.family,
@@ -7791,7 +7951,7 @@ fn sketch_projected_line_orientation_lowers_exact_workplane_rows() {
         reversed_x,
     );
 
-    let report = sketch.lower_to_problem();
+    let report = lower_and_check_forms(&sketch);
 
     assert_eq!(
         parallel.family,
@@ -7942,7 +8102,7 @@ fn sketch_line_arc_length_replays_endpoint_radius_and_transcendental_length() {
         true,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     assert_eq!(lowered.problem.constraints.len(), 8);
     assert_eq!(
         lowered
@@ -8012,7 +8172,8 @@ fn sketch_line_arc_length_replays_endpoint_radius_and_transcendental_length() {
     );
 }
 
-/// Check minor and major quarter-turn lengths and the signed orientation row of a reversed selection.
+/// Compare the counterclockwise quarter turn and clockwise three-quarter turn.
+/// Choosing clockwise minor violates both orientation and the supplied full-turn length.
 #[test]
 fn sketch_line_arc_sweep_length_replays_major_minor_orientation_branches() {
     let mut sketch = SketchSolveProblem::new();
@@ -8049,7 +8210,7 @@ fn sketch_line_arc_sweep_length_replays_major_minor_orientation_branches() {
         SketchArcLengthSweep::ClockwiseMinor,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     assert!(lowered.all_generated());
     assert_eq!(lowered.problem.constraints.len(), 15);
     assert!(lowered.rows.iter().all(|row| {
@@ -8145,7 +8306,7 @@ fn sketch_projected_line_arc_sweep_length_replays_workplane_and_branch_rows() {
         true,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     assert_eq!(lowered.problem.constraints.len(), 12);
     assert_eq!(
         lowered
@@ -8203,8 +8364,9 @@ fn sketch_projected_line_arc_sweep_length_replays_workplane_and_branch_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
-/// Replay projected point incidence against a circle on an identity workplane. Check an
-/// off-circle point and the diagnostic for a wrong circle operand.
+/// Translate the XY frame to (1, 2, 3). The projected points (3, 4) and
+/// (6, 0) distinguish incidence from a miss on a radius-five circle.
+/// A distance handle in the circle slot must produce a diagnostic.
 #[test]
 fn sketch_projected_point_on_circle_replays_workplane_and_incidence_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -8239,7 +8401,7 @@ fn sketch_projected_point_on_circle_replays_workplane_and_incidence_rows() {
         true,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     assert_eq!(lowered.problem.constraints.len(), 6);
     assert_eq!(
         lowered
@@ -8346,7 +8508,7 @@ fn sketch_projected_point_concentric_replays_workplane_and_center_rows() {
         }
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -8412,7 +8574,8 @@ fn sketch_projected_point_concentric_replays_workplane_and_center_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
-/// Check the original determinant, supporting-direction guard and invalid-operand diagnostic.
+/// Project away the different heights. The displaced point still gives
+/// determinant −6 and the projected direction has squared length 45.
 #[test]
 fn sketch_projected_point_on_line_replays_workplane_and_collinearity_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -8442,7 +8605,7 @@ fn sketch_projected_point_on_line_replays_workplane_and_collinearity_rows() {
         SketchResidualStrategy::ProjectedPointLineIncidence
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -8474,6 +8637,8 @@ fn sketch_projected_point_on_line_replays_workplane_and_collinearity_rows() {
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
+    assert_eq!(certification.rows[4].signed_residual, Some(real(-6)));
+    assert_eq!(certification.rows[5].signed_residual, Some(real(-45)));
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert_eq!(forms.forms.len(), 3);
@@ -8548,7 +8713,7 @@ fn sketch_projected_line_circle_tangent_replays_workplane_and_tangency_rows() {
         true,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     assert_eq!(
         valid.strategy,
         SketchResidualStrategy::ProjectedLineCircleTangency
@@ -8596,7 +8761,10 @@ fn sketch_projected_line_circle_tangent_replays_workplane_and_tangency_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
-/// Check both single-contact branches, a separated circle and a noncircle operand.
+/// For radii five and three, center distances eight and two give external
+/// and internal tangency. Moving the third comparison from distance seven
+/// to nine crosses from two intersections to separation. Both violate the
+/// external equation, with opposite signs. A distance cannot supply a circle.
 #[test]
 fn sketch_circle_circle_tangent_replays_internal_external_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -8639,7 +8807,7 @@ fn sketch_circle_circle_tangent_replays_internal_external_branch_rows() {
     assert_eq!(valid.family, hypersolve::SketchConstraintFamily::Tangency);
     assert_eq!(valid.strategy, SketchResidualStrategy::CircleCircleTangency);
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     let certification = certify_candidate(
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
@@ -8671,6 +8839,23 @@ fn sketch_circle_circle_tangent_replays_internal_external_branch_rows() {
     ));
 
     let context = context_from_problem(&lowered.problem);
+    let center_x = lowered
+        .problem
+        .variables
+        .iter()
+        .find(|variable| variable.name == "bad center.x")
+        .unwrap()
+        .symbol;
+    let mut separated = context.clone();
+    separated.bind(center_x, real(9));
+    let replay = certify_candidate(&lowered.problem.analyze(), &separated);
+    // d² − (5 + 3)² changes sign across external tangency.
+    assert_eq!(certification.rows[7].signed_residual, Some(real(-15)));
+    assert_eq!(replay.rows[7].signed_residual, Some(real(17)));
+    assert!(replay.rows[7].status.is_certified_violation());
+    assert_eq!(certification.certified_satisfied_rows, 9);
+    assert_eq!(replay.certified_satisfied_rows, 9);
+
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert_eq!(forms.forms.len(), 3);
@@ -8725,7 +8910,7 @@ fn sketch_point_on_arc_replays_radius_and_branch_rows() {
         true,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     assert_eq!(lowered.problem.constraints.len(), 16);
     assert_eq!(
         lowered
@@ -8826,7 +9011,7 @@ fn sketch_projected_point_on_arc_replays_radius_and_branch_rows() {
         true,
     );
 
-    let lowered = sketch.lower_to_problem();
+    let lowered = lower_and_check_forms(&sketch);
     assert_eq!(lowered.problem.constraints.len(), 18);
     assert_eq!(
         lowered
@@ -10138,6 +10323,7 @@ fn failed_constraint_set_removal_search_reports_bounded_cardinality_resolutions(
     assert_eq!(triple_search.max_cardinality, 3);
     assert_eq!(triple_search.probes.len(), 7);
     assert_eq!(triple_search.clearing_removals, 1);
+    assert_eq!(triple_search.probes[6].constraint_indices, vec![0, 1, 2]);
     assert!(triple_search.has_removal_resolution());
     assert_eq!(
         triple_search
@@ -10455,10 +10641,10 @@ fn expression_facts_classify_affine_polynomial_and_transcendental_rows() {
     assert!(quadratic_facts.dependencies.contains(&SymbolId(1)));
 
     let non_polynomial = (x.clone() / (y + Expr::int(1))).sin();
-    assert_eq!(
-        non_polynomial.structural_facts().degree,
-        ExprDegree::NonPolynomial
-    );
+    let facts = non_polynomial.structural_facts();
+    assert_eq!(facts.degree, ExprDegree::NonPolynomial);
+    assert!(facts.dependencies.contains(&SymbolId(0)));
+    assert!(facts.dependencies.contains(&SymbolId(1)));
 }
 
 /// Classify π + x as degree one in x while retaining the symbolic constant’s dependency
@@ -11579,7 +11765,8 @@ fn candidate_certification_handles_inequality_active_sets_exactly() {
     ));
 }
 
-/// Certify √2 ≤ 2 when the signed residual has no immediate structural sign.
+/// Refine the sign of 103993/33102 − π. Certification retains the negative
+/// difference while the satisfied upper bound contributes zero proposal error.
 #[test]
 fn candidate_certification_refines_nonstructural_satisfied_inequality_signs() {
     let unresolved_negative = Real::new(Rational::fraction(103_993, 33_102).unwrap()) - Real::pi();
@@ -11587,9 +11774,9 @@ fn candidate_certification_refines_nonstructural_satisfied_inequality_signs() {
 
     let x = Expr::symbol(SymbolId(0), "x");
     let mut problem = Problem::default();
-    problem.add_variable("x", unresolved_negative);
+    problem.add_variable("x", unresolved_negative.clone());
     problem.add_constraint(Constraint {
-        name: "sqrt(2) <= 2".to_owned(),
+        name: "103993/33102 <= pi".to_owned(),
         kind: ConstraintKind::LessOrEqual,
         residual: x,
         weight: Real::one(),
@@ -11600,6 +11787,16 @@ fn candidate_certification_refines_nonstructural_satisfied_inequality_signs() {
     let context = context_from_problem(&problem);
     let report = certify_candidate(&prepared, &context);
 
+    let row = &report.rows[0];
+    assert_eq!(row.name.as_ref(), "103993/33102 <= pi");
+    assert_eq!(row.signed_residual.as_ref(), Some(&unresolved_negative));
+    assert!(matches!(
+        unresolved_negative.certified_sign_until(-128),
+        hyperreal::CertifiedRealSign::Known {
+            sign: hyperreal::RealSign::Negative,
+            ..
+        }
+    ));
     assert!(report.all_satisfied());
     assert!(matches!(
         report.rows[0].status,
@@ -12024,8 +12221,8 @@ fn quadratic_interval_candidate_certifies_zero_radius_root() {
     ));
 }
 
-/// Enclose xy with both coordinates centered at ten and radii one. A strictly positive range
-/// proves violation.
+/// Enclose xy − 50 with both coordinates in [9, 11]. The product is at
+/// least 81, so the whole box violates the equality.
 #[test]
 fn multivariate_quadratic_interval_candidate_certifies_cross_term_ball() {
     let x = Expr::symbol(SymbolId(0), "x");
@@ -12057,6 +12254,7 @@ fn multivariate_quadratic_interval_candidate_certifies_cross_term_ball() {
     )
     .expect("multivariate quadratic interval certification should be valid");
 
+    assert_eq!(report.rows[0].signed_residual, Some(real(50)));
     assert_eq!(report.certified_violation_rows, 1);
     assert!(matches!(
         report.rows[0].status,

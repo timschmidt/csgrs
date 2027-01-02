@@ -33996,3 +33996,60 @@ digest `57b6410aff406982ac328b8105ffc0aa9dc33dcc7ead231fd9c6476438fbbe52`).
 
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic.rs` `ad0950a95ff3d08e3f6e98701b8cee7427025924df98b6659b224516ff039160`
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic/tests.rs` `e5e92f8457c2103d8191df090e0ee1cc8fb118679babddf539e64921dbdc3bb5`
+
+## Sketch forms and executable rows (1 January 2027)
+
+Reviewed all 13,113 lines of [smoke.rs](../../crates/hypersolve/tests/smoke.rs),
+the [contact replay helper](../../crates/hypersolve/tests/support/sketch_contact.rs)
+and the [comparison table](../../crates/hypersolve/tests/support/sketch_comparison.rs).
+P6, P8, P9, P19, P30 and P35–P37 apply to proof and proposal roles,
+diagnostics and replay. This change affects tests and documentation only.
+
+All 105 existing smoke calls to sketch lowering now check the ordered
+source rows against per-constraint extraction. A new mixed sketch
+interleaves a vertical line, a reference with a stale handle, a ratio
+whose numerator lacks an immediate sign, an inactive objective and a
+violated upper bound. The last row retains solver index two and active
+ordinal one. The reference and unresolved ratio consume no solver slots.
+
+An instrumented run visited all 81 source kinds in 293 visits and all
+163 form kinds in 682 visits. The exhaustive comparison table covers
+104 equalities, 24 strict lower guards, 21 inclusive lower guards, five
+inclusive upper bounds, one soft objective and eight proposals. The
+forms can reuse lowering. Agreement checks correspondence, while
+independent fixture values check the equations. In a disposable build
+all 220 original smoke tests passed with a weakened tangent inequality,
+a changed horizontal weight and shifted cubic incidence indices.
+The revised suite caught each fault in its corresponding fixture.
+
+For radii five and three the external residual is d² − 64.
+Distance seven gives two intersections and residual −15. Rebinding
+to nine gives separated circles and residual 17. The inequality
+fixture uses 103993/33102 − π. Its signed residual is strictly negative
+even though the proposal error is zero. Both point-on-line tests
+check determinant −6 and normalized guard −45. The remaining review
+covered preflight, proposal backends, removal probes, dependency
+analysis, root and interval certificates, substitutions and domains.
+
+Stable passed 536 focused executions with all features and 520 without
+defaults, including 131 residual properties and 45 doctests per run.
+Rust 1.95 and WASI each passed the same 250 affected tests. Checked
+all 250 expanded tests for documentation. Hyperpath passed 115 tests.
+Formatting, focused Clippy, release lockfiles and 115 integration
+digests passed. Full CI was waived.
+
+The library checks covered 2,383 fields, links on 1,113 public and
+2,542 private pages and 1,357 public and 1,692 private derived methods.
+Of 108,082 workspace declarations, 105,974 had literal documentation,
+including 1,299 locals. The rest used 2,104 module introductions and
+four README inclusions. These counts do not establish semantic review
+of other files or unbuilt configurations.
+
+Local evidence branch `rustdoc-solve-smoke-20270101` at
+`35b2e755907d05fb7c22e035265cb4915664d81d` retains
+`docs/evidence/2027-01-01-solve-smoke` (49 files, 143,885 bytes,
+digest `414a563d22b43e7978e5216a2e4388f2acc487c394d4489942ee923d37c178a3`).
+
+- Whole-file SHA-256 `crates/hypersolve/tests/smoke.rs` `bde4985eed6fc47d2bc48d3930c194d13485ae082218bbef9f6088e1f532afe7`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/sketch_contact.rs` `f5d7722b2a6f50de35abf258813fb495258cf277b8c295491b94820557a56cbb`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/sketch_comparison.rs` `268e3a84232f90cd5cec1368b604c0764028785e3411d824caa5913bbe74ffdf`
