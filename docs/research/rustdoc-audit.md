@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,274 Rust files match explicit versions and 1,523
+At this checkpoint 2,276 Rust files match explicit versions and 1,523
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67052,8 +67052,12 @@ Revisit repeated constant folds in nested divisors with evidence for
 dispatch order, typed failures and memory use.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
-Continue with the remaining sketch module, smoke tests, storage harness
-and certification driver.
+The [sketch authoring review](rustdoc-audit.part-6.md#sketch-authoring-and-diagnostic-constraints-1-january-2027)
+covers insertion, handle capacity and annotation effects. Continue in
+`sketch.rs` with `SketchConstraintKind`, proof and proposal forms and
+their corresponding lowering and resolution paths. Finish the algebraic
+unit tests, smoke and residual properties, storage harness and certification
+driver.
 The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
 covers the symbolic builder, variable capacity and Jacobian proposals.
 The [benchmark review](rustdoc-audit.part-6.md#solver-benchmark-checks-1-january-2027)

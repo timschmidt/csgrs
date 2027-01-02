@@ -895,6 +895,10 @@ comparison.
   `Generated` report can still describe a violated constraint. For example,
   the numerator of a ratio can vanish, but the denominator length must
   remain positive. Candidate replay checks both rows.
+- Set a constraint's role to `DiagnosticOnly` or `ReferenceDimension` to
+  keep its name and metadata without generating equations. Both set the
+  reference flag permanently. Adding a comment or editing the role of a
+  parameter or entity leaves driving equations in place.
 - Sketch preflight functions audit entity domains, workplanes, unit/tolerance
   declarations, degeneracy, compatibility fixtures, construction
   certificates, and failed constraints.

@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sketch annotations (1 January 2027)
+
+Keep the [reference-only treatment of sketch diagnostics](rustdoc-audit.part-6.md#sketch-authoring-and-diagnostic-constraints-1-january-2027).
+At `5252c0f54` the diagnostic coincidence of two distinct planar
+points added two unwanted equations beside a satisfied range. Removing
+those obligations changed the verdict from rejected to certified.
+Three Linux x86-64 release trials each measured construction, form
+extraction, construction replay and drop. Fresh allocations fell from
+104 to 51, reallocations from 14 to three and peak requested heap from
+11,747 to 8,400 bytes. No bytes remained after drop. The reference
+dimension used the same resources as the corrected diagnostic.
+
+The driving and construction roles still reject the conflict, with
+unchanged allocation counts and peaks. The linked development probe
+grew by 336 bytes, including 32 bytes of text. Recheck the distinction
+between editor roles and driving constraints at phase close.
+
 ### Iterative GP expressions (1 January 2027)
 
 Keep the [flat expression tree](rustdoc-audit.part-6.md#iterative-gp-expressions-1-january-2027).

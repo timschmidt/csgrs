@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Keep `DiagnosticOnly` sketch constraints out of residual extraction and
+  candidate replay. The diagnostic and its metadata remain available in
+  the construction certificate.
+
 - Reuse small signed integers when an upper-triangular equation
   subtracts one from an integer right-hand side. This applies to
   dense, batched and sparse Bareiss back substitution.

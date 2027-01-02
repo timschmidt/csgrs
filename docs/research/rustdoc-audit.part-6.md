@@ -33489,3 +33489,88 @@ digest `89b3ff4af69b407be3fe0a987f563c128797ac47caa2ffb2489a7c81ed530ba9`).
 - Whole-file SHA-256 `crates/hyperevolution/tests/dispatch_trace.rs` `36a3b7f6da8585c32134179dc74c828b1d79a86136a1f04397c7ac95b91fd1c3`
 - Whole-file SHA-256 `crates/hyperevolution/tests/fitness.rs` `5a8d302fa372c0afc760211d58628c53ee68f5c22f31751ed12ffc9fe5dd1d68`
 - Whole-file SHA-256 `crates/hyperevolution/tests/gp.rs` `6e76f947092cf23077b3b21bbc2bff7aee2d3d6f392876e3d8d9de7c8ccb9521`
+
+## Sketch authoring and diagnostic constraints (1 January 2027)
+
+Hypersolve owns the transition from editor annotations to driving rows.
+For P6, P18–P19 and P30 a comment must retain its source identity
+without supplying a proof or changing a candidate's feasibility.
+P35–P37 apply to the regressions and measured results below.
+
+### What changed
+
+At `5252c0f54` assigning `DiagnosticOnly` to a constraint left it
+driving. All three [regressions](../../crates/hypersolve/tests/sketch_metadata.rs)
+failed. Ordering a scalar against itself certified an otherwise empty
+replay. A stale handle made form extraction return invalid inputs.
+A diagnostic coincidence between distinct points rejected a sketch
+whose only driving bound was satisfied.
+
+The [metadata setter](../../crates/hypersolve/src/sketch/authoring.rs)
+now marks both diagnostic constraints and reference dimensions as
+references. Later metadata replacement preserves that choice. Extraction
+skips operand lookup. Lowering keeps the name and handle in a single
+reference row without a residual index. The next driving row receives
+index zero in the stale-handle fixture. Construction provenance still
+contains the comment and adapter label. The separate unit audit still
+checks the declared tolerance. A diagnostic by itself leaves the active
+replay empty, so construction certification rejects it.
+
+Normal and construction roles leave a driving constraint in force.
+Neither a large declared tolerance nor a role on an entity or parameter
+suppresses its equations. A parameter lock domain checks the retained
+value. Only the locking method also sets the solver's fixed flag.
+Both predicate policies detected the mismatched lock alongside the
+valid fixed parameter, including the grouped parameter in the model.
+
+### Review boundaries
+
+Read the complete authoring implementation and the new regression
+suite. Handles are local insertion indices. Compound constructors check
+space for the full component list and the entity before the first
+insertion. That check covers handle and host length overflow. It
+cannot reserve memory or validate references. Segment, circle, arc,
+cubic and frame constructors retain handles for later resolution.
+
+The [main module](../../crates/hypersolve/src/sketch.rs) has a partial
+review. Traced handles, metadata, parameter and entity definitions,
+reference checks, variable creation and row attribution. A source
+comparison of 201 matched method definitions found one changed body,
+the metadata setter. All 81 constraint convenience methods forward
+the named operands in order to their corresponding builders. This
+mechanical check leaves the individual mathematical contracts and
+their lowering paths open for the full file review.
+
+### Checks and costs
+
+- Stable passed 1,186 Hypersolve test executions with all features and
+  1,170 without defaults, including doctests. Rust 1.95 and WASI each
+  passed 20 focused tests. Selected Hyperpath suites passed 115.
+  Formatting, focused Clippy, package inclusion, the release lockfile
+  check and compilation of 53 sketch fuzz targets passed. No fuzz
+  campaign ran. The owner waived full CI.
+- Both feature sets passed 188 filtered Criterion cases each. Twelve
+  dispatch summaries matched the parent. The negative-margin regression
+  recorded zero events during extraction and only the variable's unit
+  scale constructor during lowering. All six catalog replays and their
+  parameter preflight reports under both policies matched in debug output
+  across release builds. See [allocation measurements](feature-tradeoffs.md#sketch-annotations-1-january-2027)
+  for the four annotation roles.
+- Confirmed 27 public authoring methods and the private component helper
+  in the paired documentation. The library inventory had 9,945 records,
+  including 1,527 derived entries. Checked 2,383 fields, links on 1,113
+  public and 2,542 private pages and 1,357 public and 1,692 private
+  derived methods. Expanded registrations had documentation for all
+  five metadata, two capacity, six diagnostic and 220 smoke tests.
+- The workspace scan found literal documentation on 105,952 of 108,052
+  parsed declarations, including all 1,299 block-local declarations.
+  Resolved 2,096 module introductions and four README inclusions.
+  All 115 integration digests matched.
+
+Local evidence branch `rustdoc-solver-20270101` at
+`7a85ac3bed63010d155410944cbd3c7edee3f7ef` retains
+`docs/evidence/2027-01-01-solver` (68 files, 250,377 bytes,
+digest `4a7a654d59db4c19a8229bb166c51fde0d38ba468b4f3eb12332d6f3fd384d83`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/sketch/authoring.rs` `9acbcfbeac72df40239c2f78749afe47a6ab270f4c663b45654c5c98fe34c001`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_metadata.rs` `4f2c570a7b2e495936fe2ff37640e37de4f648084281ac51ee1ff50c31d7f732`
