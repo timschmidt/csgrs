@@ -34721,3 +34721,83 @@ digest `f2d3a68991f032145d8f9f1353dfc13a1df0eafedb485add38d0e9a6dae30146`).
 
 - Whole-file SHA-256 `crates/hypercurve/tests/polynomial_closure_composition.rs` `e89354d669b256e1fc0bdfbe41dd59a6fc73439fa0fc2b6fcd3be1997094b2b7`
 - Whole-file SHA-256 `crates/hypercurve/tests/polynomial_region_admission.rs` `86a9e05b5362f495fbaa3fea713bb80e48c31ea2018371c95af45aadee449a2e`
+
+## Boolean reconstruction and probe selection (2 January 2027)
+
+Reviewed Hypercurve's line-run, oblique-probe and sector test modules
+line by line from `8950fe65e464ac147c76e1bfd4a81e1088387909` through
+the versions below. Reviewed the affected reconstruction, validation,
+fault injection and winding paths in the larger parent modules without
+crediting those files as complete. The contracts are winding and material
+ownership, typed failure, provenance, composition and evidence
+(P12–P20, P35–P37).
+
+All 25 tests in the three modules passed on the parent. A new five-edge
+square split across the closing junction reproduced a missed reservation
+and an overflow panic with a synthetic maximum arrangement ID. The IDs
+are internal evidence. No public route for supplying those indices was
+assumed. The merger now reserves the output loops, fragment rows and
+source lists. Per-loop and region validation share a checked count and
+scratch row for sorting the IDs. Refusal or cancellation of shared work
+belongs to the Boolean operation. Payload allocations have separate limits.
+
+Four new IDs fit above `usize::MAX - 4`. One fewer slot blocks the
+merge, while an already coalesced square needs no successor. The retry
+checks all directed edges, provenance, filled-left topology and empty
+symmetric difference. A second square with shuffled IDs exercises both
+cross-loop validation and preservation of an unchanged component.
+The [tradeoff ledger](feature-tradeoffs.md#boolean-line-reconstruction-2-january-2027)
+records allocation traffic and test executable size.
+
+For both face selection and parity, test every available direction on
+the three-carrier parabola and cubic fixtures, plus a missing index.
+At the upper corner of the parabola cap, opposite signs at one parameter
+leave parity unchanged while the conflicting face labels block that
+direction. The tight cubic's third-order crossing must also decline.
+At the tangent lobes check both curved boundaries. On the clockwise
+square compare the certified shortcut with the winding walk and verify
+that normalization places material on the left.
+
+Two older fault tests failed identically on a clean parent build.
+The square uses direct line contacts. Target the two contact records
+by type and test projective source and point storage on the curved bows
+that still require both. The four rows embedding coefficients into
+a joint field belong to the pair. The expanded refusal sweep retains
+the individual bow checks and verifies successful clockwise retries.
+
+**Final checks.** Passed 221 selected library tests with all features,
+107 integration tests including 12 promotion cases and seven saved or
+deterministic fuzz cases, and 22 doctests. HyperBREP, Hypercircuit and
+HyperDRC passed 48 downstream tests. The narrower selection passed
+38 tests each on Rust 1.95 and WASI and 36 without default features.
+Formatting, scoped Clippy, private docs and source inventories passed.
+The complete workflow matrix was waived for this session.
+
+Nightly checked 603 public and 4,224 private library pages and 5,154
+expanded unit pages for links. All 4,086 test registrations had prose.
+Both library inventories passed the derived-method check. The expanded
+test pages lack raw prose for 46 compiler-generated equality checks.
+Verified the supplementary notes against the annotated pages. The source
+scan found literal docs on 106,039 of 108,151 declarations, inner docs
+for 2,108 modules and four README inclusions. All 1,299 block-local
+declarations had literal docs.
+
+Supplementary builds began before the last cancellation attribution edit.
+Release passed 204 cases including 109 promotion tests. Stopped the
+duplicate debug promotion run after matching all 107 completed cases
+and the two still running against the successful release cases. Both
+pending cases exercised analytic parallel fillet extensions with trimming
+or extension, one per policy. The final checks above are independent.
+
+The audit now covers 2,321 of 3,807 Rust files, including 437 of 609 in
+Hypercurve. Continue with the remaining Boolean and region modules,
+including the certified successor tests. No new CORE fault surfaced.
+
+Local evidence branch `rustdoc-boolean-20270102` at
+`8d0897541cf908921b3b94a219219637c109a7f5` retains
+`docs/evidence/2027-01-02-boolean` (99 files, 233,748 bytes,
+digest `8786785e211c4730c8f12aa4aa14f4fe22e6fe811b868b067779de95a5892789`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/line_run_tests.rs` `68f774acea048ce8e3b75044f61d1d9cf53b825dca4de587327d6242d86ad904`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/oblique_probe_tests.rs` `095334385f9f3b5461c3b422f3112943867636f78eb7591145a1c9c0cf67de7a`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/sector_tests.rs` `a6c4bdcd0436a0b216c4de161c56016e246cfd18043b9fcfcfdd6707f67d6702`

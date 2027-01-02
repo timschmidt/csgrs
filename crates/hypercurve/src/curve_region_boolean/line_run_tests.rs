@@ -1,4 +1,8 @@
-//! Retained Boolean line-run reconstruction under denied and renewed work.
+//! Reconstruct line runs from retained chords and materialized Béziers.
+//!
+//! A geometric decline can preserve an input boundary. A refused proof,
+//! exhausted ID range or interrupted operation must withhold the result.
+//! Check directed edges and source ownership before reusing a merged loop.
 
 use super::certified_successor_tests::square_region;
 use super::*;
@@ -658,6 +662,226 @@ fn axis_chord_retains_parallel_contact() {
                 chord.parallel_tangent_contacts(),
                 std::slice::from_ref(&contact)
             );
+        }
+    }
+}
+
+/// Split the bottom edge of `[0, 3]²` across the end of the stored cycle.
+/// The first four source IDs are 0 through 3. The last ID can be sparse.
+fn split_square(last: usize, retained: bool) -> CurveRegion2 {
+    let square = square_region(0, 0, 3, 3);
+    let mut edges = square.boundary_loops()[0].fragments().to_vec();
+    edges[0] = piece(1, 3, retained);
+    edges.push(piece(0, 1, retained));
+    let sources = [0, 1, 2, 3, last]
+        .into_iter()
+        .map(|i| crate::CurveRegionFragmentSource2::new(i, i, 0))
+        .collect();
+    let boundary = crate::CurveRegionBoundaryLoop2::try_new_from_certified_connected_chain(
+        edges,
+        Some(sources),
+        &CurveContext::STRICT,
+    )
+    .unwrap();
+    CurveRegion2::new(vec![boundary]).unwrap()
+}
+
+/// A successful wraparound merge restores the four directed sides and
+/// gives the new fragments distinct IDs beyond all the input IDs.
+fn check_coalesced_square(region: &CurveRegion2, last: usize, policy: &CurveContext) {
+    assert!(region.has_regularized_filled_left_topology(policy));
+    let [boundary] = region.boundary_loops() else {
+        panic!("expected one square")
+    };
+    assert_eq!(boundary.len(), 4);
+    let points = [pt!(0, 0), pt!(3, 0), pt!(3, 3), pt!(0, 3)];
+    for (i, fragment) in boundary.fragments().iter().enumerate() {
+        let line = decided_ok(crate::bezier_region::retained_line_fragment_segment(
+            fragment, policy,
+        ));
+        assert_eq!(line.start(), &points[i]);
+        assert_eq!(line.end(), &points[(i + 1) % 4]);
+        assert_eq!(
+            boundary.arrangement_sources().unwrap()[i].arrangement_fragment_index(),
+            last + (i + 1)
+        );
+    }
+}
+
+/// A refused loop, fragment or provenance row must withhold the entire
+/// region. Retry the same input and consume the completed square again.
+#[test]
+fn coalescing_wraparound_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for retained in [false, true] {
+            let region = split_square(9, retained);
+            let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+            let query = || context.coalesce_certified_boolean_line_runs(region.clone());
+            expect_storage(storage::refuse_workspace_for::<
+                crate::CurveRegionBoundaryLoop2,
+                _,
+            >(1, query));
+            expect_storage(storage::refuse_workspace_for::<BezierSplitFragment2, _>(
+                5, query,
+            ));
+            expect_storage(storage::refuse_workspace_for::<
+                crate::CurveRegionFragmentSource2,
+                _,
+            >(4, query));
+            // Loop validation and the final check across loops each sort an ID copy.
+            for skip in 0..2 {
+                expect_storage(storage::interrupt_workspace_for::<usize, _>(
+                    4, skip, None, query,
+                ));
+            }
+            let token = crate::CancellationToken::new();
+            let attempt = crate::evaluate_with_cancellable_budget(
+                policy.predicate_policy(),
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let interrupted = storage::interrupt_workspace_for::<usize, _>(
+                        4,
+                        1,
+                        Some(token.clone()),
+                        query,
+                    );
+                    assert_eq!(
+                        interrupted.unwrap_err(),
+                        ExactCurveError::blocked_unattributed(
+                            CurveOperation2::Boolean,
+                            UncertaintyReason::BudgetExhausted
+                        )
+                    );
+                },
+            );
+            assert_eq!(
+                attempt.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            let output = query().unwrap();
+            check_coalesced_square(&output, 9, &policy);
+            let again = context
+                .coalesce_certified_boolean_line_runs(output.clone())
+                .unwrap();
+            check_coalesced_square(&again, 9, &policy);
+            assert!(
+                output
+                    .boolean_region(&square_region(0, 0, 3, 3), BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+}
+
+/// An untouched second component owns the largest ID. The merged first
+/// component must skip all its IDs, and validation must cover both loops.
+#[test]
+fn coalescing_disjoint_source_ownership() {
+    let split = split_square(9, true);
+    let other = square_region(5, 0, 8, 3);
+    let sources =
+        [12, 10, 11, 13].map(|index| crate::CurveRegionFragmentSource2::new(index, index, 0));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        // Materialize the retained chords first. Conversion itself changes
+        // a loop and would legitimately replace its arrangement records.
+        let prepared = CurveRegionBooleanContext::try_new_unary(&other, &policy)
+            .unwrap()
+            .coalesce_certified_boolean_line_runs(other.clone())
+            .unwrap();
+        let other_loop = crate::CurveRegionBoundaryLoop2::try_new_from_certified_connected_chain(
+            prepared.boundary_loops()[0].fragments().to_vec(),
+            Some(sources.to_vec()),
+            &policy,
+        )
+        .unwrap();
+        let region =
+            CurveRegion2::new(vec![split.boundary_loops()[0].clone(), other_loop]).unwrap();
+        let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+        let query = || context.coalesce_certified_boolean_line_runs(region.clone());
+        expect_storage(storage::refuse_workspace_for::<usize, _>(8, query));
+        let output = query().unwrap();
+        let [changed, unchanged] = output.boundary_loops() else {
+            panic!("two disjoint squares")
+        };
+        assert_eq!(unchanged.arrangement_sources(), Some(sources.as_slice()));
+        assert_eq!(
+            changed
+                .arrangement_sources()
+                .unwrap()
+                .iter()
+                .map(|s| s.arrangement_fragment_index())
+                .collect::<Vec<_>>(),
+            [14, 15, 16, 17]
+        );
+        let union = square_region(0, 0, 3, 3)
+            .boolean_region(&other, BooleanOp::Union)
+            .unwrap();
+        assert!(
+            output
+                .boolean_region(&union, BooleanOp::Xor)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+/// Four IDs fit above MAX−4. A higher occupied ID leaves too few
+/// successors, even when the source list itself has only five entries.
+#[test]
+fn coalescing_index_limits() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for last in [usize::MAX, usize::MAX - 3, usize::MAX - 4] {
+            let region = split_square(last, false);
+            let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+            let result = context.coalesce_certified_boolean_line_runs(region.clone());
+            if last == usize::MAX - 4 {
+                let square = result.unwrap();
+                check_coalesced_square(&square, last, &policy);
+                // With no merge there is no need for a further ID.
+                check_coalesced_square(
+                    &context
+                        .coalesce_certified_boolean_line_runs(square)
+                        .unwrap(),
+                    last,
+                    &policy,
+                );
+            } else {
+                expect_storage(result);
+            }
+        }
+    }
+}
+
+/// Merging the two split edges admits four exact line images. Only
+/// materialized segments need the determinant filter for that junction.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn coalescing_wraparound_trace() {
+    use hyperreal::dispatch_trace as trace;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for retained in [false, true] {
+            let region = split_square(9, retained);
+            let context = CurveRegionBooleanContext::try_new_unary(&region, &policy).unwrap();
+            for _ in 0..2 {
+                trace::reset();
+                let result = trace::with_recording(|| {
+                    crate::evaluate_under(policy.predicate_policy(), || {
+                        context.coalesce_certified_boolean_line_runs(region.clone())
+                    })
+                });
+                let counts = trace::take_trace();
+                assert_eq!(
+                    counts.path_count("hypercurve", "line-endpoint-admission", "distinct-rational"),
+                    12
+                );
+                assert_eq!(
+                    counts.path_count("hyperlimit", "orient2d", "exact-word-rational-det2-filter"),
+                    u64::from(!retained)
+                );
+                check_coalesced_square(&result.certified().unwrap().unwrap(), 9, &policy);
+            }
         }
     }
 }

@@ -4299,21 +4299,35 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Merge forward runs, including the last-to-first junction, and
     /// materialize surviving certified lines. Rebuild source indices only
     /// for changed loops. Recompute filled-left topology after any change.
+    ///
+    /// Reserve each loop, fragment and provenance table before filling it.
+    /// Fresh IDs follow the largest input ID, including IDs on unchanged
+    /// loops. A refused table or missing successor blocks the whole result
+    /// with `StorageUnavailable`. Keeping an unchanged loop needs no new ID.
+    /// Cloned fragments may allocate their own payloads.
     fn coalesce_certified_boolean_line_runs(
         &self,
         region: CurveRegion2,
     ) -> ExactCurveResult<CurveRegion2> {
         Self::check_reconstruction_work()?;
+        // A table may belong to multiple carriers. Refusal or cancellation
+        // while validating it cannot be attributed to the first input.
+        let reconstruction_error = |cause| match cause {
+            CurveError::StorageUnavailable
+            | CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted,
+            } => ExactCurveError::invalid_unattributed(CurveOperation2::Boolean, cause),
+            _ => self.invalid(0, cause),
+        };
         let mut changed = false;
-        let mut boundaries = Vec::with_capacity(region.boundary_loops().len());
-        let mut next_arrangement_fragment = region
+        let mut boundaries = boolean_workspace(region.len())?;
+        let mut last_arrangement_fragment = region
             .boundary_loops()
             .iter()
             .filter_map(|boundary| boundary.arrangement_sources())
             .flatten()
             .map(|source| source.arrangement_fragment_index())
-            .max()
-            .map_or(0, |index| index.saturating_add(1));
+            .max();
         for boundary in region.boundary_loops() {
             let mut boundary_changed = false;
             let mut source = boundary.fragments().iter().cloned();
@@ -4323,7 +4337,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     CurveError::Topology("a retained Boolean loop was empty".into()),
                 ));
             };
-            let mut fragments = Vec::with_capacity(boundary.len());
+            let mut fragments = boolean_workspace(boundary.len())?;
             for next in source {
                 if let Some(merged) =
                     self.merge_certified_boolean_line_fragments(&current, &next)?
@@ -4382,30 +4396,34 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 boundaries.push(boundary.clone());
                 continue;
             }
-            let arrangement_sources = (0..fragments.len())
-                .map(|source_fragment_index| {
-                    let arrangement_fragment_index = next_arrangement_fragment;
-                    next_arrangement_fragment += 1;
-                    crate::CurveRegionFragmentSource2::new(
-                        arrangement_fragment_index,
-                        arrangement_fragment_index,
-                        source_fragment_index,
-                    )
-                })
-                .collect();
+            let mut arrangement_sources = boolean_workspace(fragments.len())?;
+            for source_fragment_index in 0..fragments.len() {
+                let index = match last_arrangement_fragment {
+                    None => 0,
+                    Some(last) => last
+                        .checked_add(1)
+                        .ok_or_else(regularization::index_overflow)?,
+                };
+                arrangement_sources.push(crate::CurveRegionFragmentSource2::new(
+                    index,
+                    index,
+                    source_fragment_index,
+                ));
+                last_arrangement_fragment = Some(index);
+            }
             boundaries.push(
                 crate::CurveRegionBoundaryLoop2::try_new_from_certified_connected_chain(
                     fragments,
                     Some(arrangement_sources),
                     &self.data.policy,
                 )
-                .map_err(|cause| self.invalid(0, cause))?,
+                .map_err(reconstruction_error)?,
             );
         }
         let result = if changed {
             CurveRegion2::new(boundaries)
                 .and_then(|region| region.with_regularized_filled_left_topology(&self.data.policy))
-                .map_err(|cause| self.invalid(0, cause))?
+                .map_err(reconstruction_error)?
         } else {
             region
         };

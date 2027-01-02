@@ -83,6 +83,15 @@ fn tangent_lobes_need_curvature_before_winding() {
                 .unwrap();
             assert_eq!(certified(outcome), Classification::Decided(expected));
         }
+        // The curves are y = ±x²/2. At x = 1 each ordinate lies
+        // strictly between the common tangent and its horizontal cap.
+        for sign in [-1, 1] {
+            let point = crate::Point2::new(Real::one(), crate::test_support::ratio(sign, 2));
+            let outcome = region
+                .classify_point_with_policy(&point.into(), &policy)
+                .unwrap();
+            assert_eq!(certified(outcome), Classification::Decided(Boundary));
+        }
         // A straight ray merges its sides with an identical ray, never
         // creating a successor sector between the two traversals.
         let offsets = [0, 1, 2, 3, 4, 5];
@@ -252,5 +261,45 @@ fn square_selection_trace() {
                 u64::from(side.is_none())
             );
         }
+    }
+}
+
+/// The clockwise square has material on the right. Compare the certified
+/// shortcut and the winding walk before regularization reverses all edges.
+#[test]
+fn clockwise_square_keeps_material_on_the_left_after_selection() {
+    let square = super::certified_successor_tests::square_region(0, 0, 2, 2);
+    let path = square.boundary_paths().unwrap()[0].reversed().unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let raw = CurveRegion2::try_from_boundary_paths_raw(std::slice::from_ref(&path), &policy)
+            .unwrap();
+        let context = CurveRegionBooleanContext::try_new_unary(&raw, &policy).unwrap();
+        let topology = context.build_split_topology().unwrap();
+        let side = context
+            .certified_simple_single_loop_filled_side(&topology)
+            .unwrap();
+        assert_eq!(side, Some(false));
+        for proof in [side, None] {
+            let selected = context
+                .regularized_fragment_actions(&topology, proof)
+                .unwrap();
+            assert_eq!(selected.actions, [[RegionFragmentAction::KeepReversed]; 4]);
+            assert_eq!(selected.successor_edge_ids, [NO_REGULARIZED_EDGE; 4]);
+        }
+        let normalized = certified(
+            CurveRegion2::try_from_boundary_paths_with_policy(
+                std::slice::from_ref(&path),
+                FillRule::NonZero,
+                &policy,
+            )
+            .unwrap(),
+        );
+        assert_eq!(normalized.filled_side_is_left().unwrap(), [true]);
+        assert!(
+            normalized
+                .boolean_region(&square, BooleanOp::Xor)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

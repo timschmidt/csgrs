@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Boolean line reconstruction (2 January 2027)
+
+Keep the [checked line merge and ID validation](rustdoc-audit.part-6.md#boolean-reconstruction-and-probe-selection-2-january-2027).
+On the square split across the closing edge, both policies produced
+the same four directed sides and fresh IDs as `8950fe65e`. First and
+repeat dispatch counts matched on every recorded path. After those two
+calls the measured merge made 20 allocation or resize requests on the
+calling thread in each build. Requested bytes were 3,176 for materialized
+edges and 3,232 for retained chords. A refused table, exhausted ID range
+or cancellation now stops reconstruction before publication.
+
+The unoptimized library test executable with temporary probes grew from
+139,114,296 to 139,116,984 bytes. The final probe used a separate source
+directory, so the 2,688-byte difference includes any path effects. These
+measurements cover one completed merge. Shipped size, elapsed time and
+peak memory remain unmeasured. Recheck when changing arrangement source
+records or line materialization.
+
 ### Polynomial tangent storage (2 January 2027)
 
 Keep the [checked tangent constructions and line admission](rustdoc-audit.part-6.md#polynomial-tangent-storage-and-line-admission-2-january-2027).

@@ -1806,23 +1806,15 @@ fn validate_retained_source_endpoint_image(
     Ok(())
 }
 
-/// Reject a repeated arrangement fragment index within one loop after sorting a
-/// temporary copy of the indices.
+/// Check one loop's arrangement IDs without reordering its source records.
+/// Refused scratch space leaves the chain unvalidated.
 fn validate_retained_boundary_loop_sources(
     arrangement_sources: &[CurveRegionFragmentSource2],
 ) -> CurveResult<()> {
-    let mut indices = arrangement_sources
-        .iter()
-        .map(|source| source.arrangement_fragment_index())
-        .collect::<Vec<_>>();
-    indices.sort_unstable();
-    if indices.windows(2).any(|window| window[0] == window[1]) {
-        return Err(CurveError::Topology(
-            "retained boundary loop source provenance must not reuse arrangement fragments"
-                .to_owned(),
-        ));
-    }
-    Ok(())
+    validate_unique_arrangement_source_indices(
+        std::iter::once(arrangement_sources),
+        "retained boundary loop source provenance must not reuse arrangement fragments",
+    )
 }
 
 /// Reject duplicate fragment and source sequences, then check arrangement index
@@ -1846,18 +1838,10 @@ fn validate_retained_region_loops(boundary_loops: &[CurveRegionBoundaryLoop2]) -
 fn validate_retained_region_arrangement_sources(
     boundary_loops: &[CurveRegionBoundaryLoop2],
 ) -> CurveResult<()> {
-    let mut indices = Vec::new();
-    for boundary_loop in boundary_loops {
-        if let Some(sources) = boundary_loop.arrangement_sources() {
-            indices.extend(
-                sources
-                    .iter()
-                    .map(|source| source.arrangement_fragment_index()),
-            );
-        }
-    }
     validate_unique_arrangement_source_indices(
-        indices,
+        boundary_loops
+            .iter()
+            .filter_map(CurveRegionBoundaryLoop2::arrangement_sources),
         "retained Bezier region boundary loops must not reuse arrangement source fragments",
     )
 }
@@ -7325,12 +7309,24 @@ fn filled_sides_from_roles_and_areas(
     Ok(storage::share_slice(sides))
 }
 
-/// Sort the collected arrangement indices and reject a repeated index with the supplied
-/// topology diagnostic.
-fn validate_unique_arrangement_source_indices(
-    mut indices: Vec<usize>,
+/// Reserve one scratch slot per source across the supplied loops, then
+/// sort only the IDs. A repeated ID is a topology error. Count overflow
+/// and reservation failure return `StorageUnavailable` before comparison.
+fn validate_unique_arrangement_source_indices<'a>(
+    sources: impl Iterator<Item = &'a [CurveRegionFragmentSource2]> + Clone,
     error: &str,
 ) -> CurveResult<()> {
+    let count = sources
+        .clone()
+        .try_fold(0usize, |sum, row| sum.checked_add(row.len()))
+        .ok_or(CurveError::StorageUnavailable)?;
+    if count < 2 {
+        return Ok(());
+    }
+    let mut indices = storage::require_slots(storage::workspace(count))?;
+    for row in sources {
+        indices.extend(row.iter().map(|source| source.arrangement_fragment_index()));
+    }
     indices.sort_unstable();
     if indices.windows(2).any(|window| window[0] == window[1]) {
         return Err(CurveError::Topology(error.into()));

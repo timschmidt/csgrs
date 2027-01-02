@@ -5941,6 +5941,18 @@ pub(crate) fn refuse_chord<T>(skip: usize, query: impl FnOnce() -> T) -> T {
     crate::storage::interrupt_owner::<BezierAlgebraicChordData2, _>(skip, None, query)
 }
 
+/// Refuse the first projective chord endpoint source row and then the
+/// corresponding embedded point row in independent calls. Match their
+/// private types so unrelated two-slot tables cannot intercept the fault.
+#[cfg(test)]
+pub(crate) fn refuse_projective_chord_rows<T>(query: impl Fn() -> T) -> [T; 2] {
+    use crate::storage::refuse_workspace_for;
+    [
+        refuse_workspace_for::<BezierRecursiveProjectivePointSource2, _>(2, &query),
+        refuse_workspace_for::<BezierRecursiveQuadraticProjectivePoint2, _>(2, query),
+    ]
+}
+
 /// An endpoint or contact displaced along an exact unit direction of a retained chord.
 ///
 /// The shared carrier keeps the two independently selected source endpoints

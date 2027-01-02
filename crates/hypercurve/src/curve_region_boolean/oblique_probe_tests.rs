@@ -6,22 +6,19 @@
 //! meeting uncertified contacts: for y^2 <= x <= 1/4, a line through the branch
 //! junction at the origin; below y = x^3 + 2x, the line y = 2x, which crosses
 //! the graph in an odd-order contact at the origin. Skipping such a contact
-//! drops a crossing. Each candidate may refuse, but none may misclassify.
+//! drops a crossing. Check all fifteen directions for the three-carrier
+//! paths, including the precise reason for each declined probe.
 use super::fragment_location::FORCED_PROBE_CANDIDATE;
 use super::{
     CurveRegionBooleanContext, CurveRegionBooleanOperand2, RetainedPointProbeClassification,
 };
+use crate::test_support::ratio as q;
 use crate::{
     Classification, Curve2, CurveContext, CurveParameterRange2, CurvePath2, CurveRegion2, FillRule,
     LineSeg2, Point2, PolynomialCurveSet2, Real, RegionPointLocation,
 };
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
-
-/// Construct an exact rational coordinate with a nonzero denominator.
-fn q(n: i32, d: i32) -> Real {
-    (Real::from(n) / Real::from(d)).unwrap()
-}
 
 /// Retain the selected graph branches over the fixture abscissas from −1 to 1.
 fn branches(equation: BivariatePolynomial, y: [i32; 2]) -> PolynomialCurveSet2 {
@@ -42,7 +39,7 @@ fn line(start: Point2, end: Point2) -> Curve2 {
     LineSeg2::try_new(start, end).unwrap().try_into().unwrap()
 }
 
-/// y^2 <= x <= 1/4.
+/// Traverse the lower and upper sheets of y² = x, closed at x = 1/4.
 fn parabola_path() -> CurvePath2 {
     let source = branches(
         BivariatePolynomial::new(vec![vec![0.into(), 0.into(), 1.into()], vec![(-1).into()]]),
@@ -83,7 +80,8 @@ fn cubic_path(y: [i32; 2]) -> CurvePath2 {
     .unwrap()
 }
 
-/// Classifies `point` using only probe candidate `index`.
+/// Restrict one strict classification to the specified exterior candidate.
+/// An out-of-range index leaves no chord and returns `Unsupported`.
 fn probe_once(
     path: &CurvePath2,
     point: &Point2,
@@ -106,43 +104,74 @@ fn probe_once(
     location.unwrap()
 }
 
+/// Exercise the four corners, seven fallback points and four axes.
+/// A missing candidate must decline rather than leaking the default search.
+fn check_directions(
+    path: &CurvePath2,
+    point: &Point2,
+    expected: RegionPointLocation,
+    face_declines: &[usize],
+    parity_declines: &[usize],
+) {
+    use crate::UncertaintyReason::{Boundary, Unsupported};
+    use RetainedPointProbeClassification::{FilledRegion, LoopParity};
+    for (kind, declined) in [(FilledRegion, face_declines), (LoopParity, parity_declines)] {
+        for index in 0..=15 {
+            let want = if index == 15 {
+                Classification::Uncertain(Unsupported)
+            } else if declined.contains(&index) {
+                Classification::Uncertain(Boundary)
+            } else {
+                Classification::Decided(expected)
+            };
+            assert_eq!(
+                probe_once(path, point, index, kind),
+                want,
+                "probe {index} at {point:?}"
+            );
+        }
+    }
+}
+
 /// Check each exterior direction against analytically interior points, including reversed traversal.
 #[test]
 fn no_single_probe_direction_misclassifies_polynomial_interiors() {
-    // Independently: (3/16)^2 = 9/256 < 1/8 < 1/4, and
-    // -3 < 1 < (1/2)^3 + 2(1/2) = 9/8 with -1 < 1/2 < 1.
-    let parabola_inside = Point2::new(q(1, 8), q(3, 16));
-    let cubic_inside = Point2::new(q(1, 2), 1.into());
-    let cases = [
-        ("parabola", parabola_path(), parabola_inside.clone()),
-        (
-            "reversed parabola",
-            parabola_path().reversed().unwrap(),
-            parabola_inside,
-        ),
-        ("tight cubic", cubic_path([-3, 3]), cubic_inside.clone()),
-        ("loose cubic", cubic_path([-4, 4]), cubic_inside),
-    ];
-    for (label, path, inside) in cases {
-        for kind in [
-            RetainedPointProbeClassification::FilledRegion,
-            RetainedPointProbeClassification::LoopParity,
-        ] {
-            let mut decided = 0;
-            // Each path has three carriers: 2*3+1 fallbacks, four corners and
-            // four axis probes. Indices past the last candidate are empty.
-            for index in 0..16 {
-                match probe_once(&path, &inside, index, kind) {
-                    Classification::Decided(RegionPointLocation::Inside) => decided += 1,
-                    Classification::Decided(location) => {
-                        panic!("{label}: probe candidate {index} classified {location:?}")
-                    }
-                    Classification::Uncertain(_) => {}
-                }
-            }
-            assert!(decided > 0, "{label}: some probe direction must decide");
-        }
-    }
+    use RegionPointLocation::Inside;
+    // (3/16)² = 9/256 < 1/8 < 1/4.
+    let inside = Point2::new(q(1, 8), q(3, 16));
+    let cap = parabola_path();
+    check_directions(&cap, &inside, Inside, &[], &[]);
+    check_directions(&cap.reversed().unwrap(), &inside, Inside, &[], &[]);
+    // At x = 1/2 the graph lies at 9/8. Only the tight enclosure's
+    // first corner produces the third-order contact below.
+    let inside = Point2::new(q(1, 2), 1.into());
+    check_directions(&cubic_path([-3, 3]), &inside, Inside, &[0], &[0]);
+    check_directions(&cubic_path([-4, 4]), &inside, Inside, &[], &[]);
+}
+
+/// A probe can cross into material and leave again. Verify that parity
+/// and the last crossing agree on points above both upper graphs.
+#[test]
+fn exterior_probes_keep_the_exit_crossing() {
+    // (1/2)² > 1/8. Probe 4 hits the branch junction. Probe 14 runs
+    // left along y = 1/2 through the upper corner. Its two opposite
+    // crossing signs leave parity unchanged, but their conflicting face
+    // labels cannot certify a last crossing.
+    check_directions(
+        &parabola_path(),
+        &Point2::new(q(1, 8), q(1, 2)),
+        RegionPointLocation::Outside,
+        &[4, 14],
+        &[4],
+    );
+    // 5/4 > 9/8 even though the target lies inside the cubic's box.
+    check_directions(
+        &cubic_path([-3, 3]),
+        &Point2::new(q(1, 2), q(5, 4)),
+        RegionPointLocation::Outside,
+        &[],
+        &[],
+    );
 }
 
 /// Require the oblique probe meeting the cubic with third-order contact to decline.
@@ -155,15 +184,15 @@ fn original_oblique_cubic_probe_refuses_its_odd_order_contact() {
         RetainedPointProbeClassification::FilledRegion,
         RetainedPointProbeClassification::LoopParity,
     ] {
-        assert!(matches!(
+        assert_eq!(
             probe_once(
                 &cubic_path([-3, 3]),
                 &Point2::new(q(1, 2), 1.into()),
                 0,
                 kind
             ),
-            Classification::Uncertain(_)
-        ));
+            Classification::Uncertain(crate::UncertaintyReason::Boundary)
+        );
     }
 }
 

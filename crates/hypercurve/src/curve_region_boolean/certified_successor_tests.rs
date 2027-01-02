@@ -10873,21 +10873,24 @@ fn orientation_preserves_witness_refusals() {
     use crate::storage::with_refused_workspace;
     use crate::{CurveLoopOrientation2, PredicatePolicy, evaluate_under};
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        for (curve, slots, skips) in [
+        for (curve, slots, skips, pair_rows) in [
             // Two promotions precede the three chord-pair power rows.
-            // Then come two more promotions, the derivative power rows
-            // and the left and right side-ray workspaces.
+            // Four more rows embed coefficients in the selected field.
+            // Two further promotions, the derivative rows and both side
+            // rays belong to the bow alone.
             (
                 Curve2::try_from(QuadraticBezier2::new(pt!(0, 0), pt!(2, 3), pt!(4, 0))).unwrap(),
                 3,
-                0..20,
+                0..26,
+                6..13,
             ),
-            // The unary pair table needs four slots before replay
-            // reaches the winding proof for the retained power basis.
+            // After the unary pair table, four field rows belong to the
+            // cubic/chord pair. The next row belongs to the cubic alone.
             (
                 crate::test_support::weighted_cubic().try_into().unwrap(),
                 4,
-                1..2,
+                1..6,
+                1..5,
             ),
         ] {
             let family = curve.family();
@@ -10916,9 +10919,23 @@ fn orientation_preserves_witness_refusals() {
                 );
                 assert_eq!(query(), expected);
             }
+            // Both bow encodings consume the projective endpoints of
+            // the closing chord before they can certify orientation.
+            for result in crate::bezier_offset::refuse_projective_chord_rows(query) {
+                assert_eq!(
+                    result,
+                    Err(ExactCurveError::blocked_pair(
+                        CurveOperation2::Boolean,
+                        family,
+                        CurveFamily2::Line,
+                        UncertaintyReason::StorageUnavailable,
+                    ))
+                );
+                assert_eq!(query(), expected);
+            }
             for skip in skips {
                 let refused = UncertaintyReason::StorageUnavailable;
-                let blocker = if family == CurveFamily2::QuadraticBezier && (6..9).contains(&skip) {
+                let blocker = if pair_rows.contains(&skip) {
                     ExactCurveError::blocked_pair(
                         CurveOperation2::Boolean,
                         family,
@@ -11793,23 +11810,25 @@ fn boundary_probe_corner_winding_retry() {
         };
         let operation = CurveOperation2::Boolean;
         let reason = UncertaintyReason::StorageUnavailable;
-        // The first two length-two buffers belong to a line pair's
-        // projective sources and points, before grouping the crossings.
+        // The two lines at the corner each publish a contact. Their
+        // represented endpoints need no projective coordinate rows.
         for skip in 0..2 {
             assert_eq!(
-                crate::storage::with_refused_workspace(2, skip, query).unwrap_err(),
+                crate::storage::interrupt_workspace_for::<RegionPairContactEvidence, _>(
+                    1, skip, None, query
+                )
+                .unwrap_err(),
                 ExactCurveError::blocked_pair(
                     operation,
                     CurveFamily2::Line,
                     CurveFamily2::Line,
                     reason
                 ),
-                "projective row {skip}"
+                "line pair contact {skip}"
             );
         }
-        // The contact slice precedes the three crossing slots. Select
-        // the two roles and pairing flags at (0,0) by type so earlier
-        // projective buffers cannot intercept either refusal.
+        // Grouping the crossing at the shared vertex needs two roles
+        // and two pairing flags. These belong to the whole probe.
         let group_blocker = ExactCurveError::blocked_unattributed(operation, reason);
         assert_eq!(
             crate::storage::with_refused_workspace(3, 1, query).unwrap_err(),
