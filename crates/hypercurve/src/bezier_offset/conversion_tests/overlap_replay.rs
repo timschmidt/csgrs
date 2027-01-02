@@ -1246,3 +1246,152 @@ fn mapped_cache_shared_inverse() {
         );
     }
 }
+
+/// The only preimage of (1,1) on (2t,1) is the midpoint. Refusing
+/// the region parameter row or cancelling its allocation must not
+/// turn that visit into a miss.
+#[test]
+fn cusp_collection_exact_inverse() {
+    let parallel = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0))
+        .parallel_left(Real::one())
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            one_field_point_parameter_candidates(
+                &pt!(1, 1).into(),
+                &parallel,
+                &CurveParameterRange2::unit(),
+                &policy,
+            )
+        };
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<CurveParameter2, _>(1, query),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let token = crate::CancellationToken::new();
+        let cancelled =
+            hypersolve::work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                assert!(matches!(
+                    crate::storage::interrupt_workspace_for::<CurveParameter2, _>(
+                        1,
+                        0,
+                        Some(token.clone()),
+                        query
+                    ),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            });
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert_eq!(
+            decided_ok(query()).unwrap(),
+            [CurveParameter2::from(r!(1 / 2))]
+        );
+    }
+}
+
+/// Keep repeated isolated visits in order. A refused first slot
+/// or cancellation during growth discards the list. Retry recovers
+/// the repeated parameters on either side of the middle visit.
+#[test]
+fn cusp_collection_isolated() {
+    use BezierAlgebraicCuspSemicircleContactLocation2::{End, Start};
+    let query = || {
+        mapped_parameters_for_cusp_endpoint(
+            [
+                (Start, r!(2 / 3)),
+                (End, r!(1)),
+                (Start, r!(1 / 3)),
+                (Start, r!(2 / 3)),
+            ]
+            .into_iter()
+            .map(|(location, t)| (location, CurveParameter2::from(t))),
+            vec![],
+            &Real::zero(),
+            &CurveContext::STRICT,
+        )
+    };
+    assert!(matches!(
+        crate::storage::interrupt_growth::<CurveParameter2, _>(0, None, query),
+        Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable
+        ))
+    ));
+    let token = crate::CancellationToken::new();
+    let cancelled =
+        hypersolve::work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            assert!(matches!(
+                crate::storage::interrupt_growth::<CurveParameter2, _>(
+                    0,
+                    Some(token.clone()),
+                    query
+                ),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+        });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(
+        decided_ok(query()),
+        [r!(2 / 3), r!(1 / 3), r!(2 / 3)].map(CurveParameter2::from)
+    );
+}
+
+/// The first quadrant contains the start of the semicircle. Its
+/// parameter is zero on the quarter and one on the reversed quarter.
+/// Inverting a second copy of the cell adds no new visit.
+#[test]
+fn cusp_collection_overlap() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (_, _, quarter) = general_analytic_circle_overlap(&policy);
+        for (cell, t) in [(&quarter, r!(0)), (&reversed_quarter(&quarter), r!(1))] {
+            let query = || {
+                mapped_parameters_for_cusp_endpoint(
+                    std::iter::empty(),
+                    vec![cell.clone(), cell.clone()],
+                    &Real::zero(),
+                    &policy,
+                )
+            };
+            assert!(matches!(
+                crate::storage::interrupt_growth::<CurveParameter2, _>(0, None, query),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert_eq!(decided_ok(query()), [CurveParameter2::from(t)]);
+        }
+    }
+}
+
+/// A cancelled iterator with no matching contact cannot certify a
+/// miss. Stop before fetching any more input, even on the wrong side.
+#[test]
+fn cusp_collection_cancelled() {
+    use BezierAlgebraicCuspSemicircleContactLocation2::End;
+    let token = crate::CancellationToken::new();
+    let result =
+        hypersolve::work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            let contacts = std::iter::once_with(|| {
+                token.cancel();
+                (End, CurveParameter2::from(r!(1)))
+            })
+            .chain(std::iter::once_with(|| panic!("read after cancellation")));
+            assert!(matches!(
+                mapped_parameters_for_cusp_endpoint(
+                    contacts,
+                    vec![],
+                    &Real::zero(),
+                    &CurveContext::STRICT
+                ),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+        });
+    assert_eq!(result.result.unwrap_err().kind(), WorkKind::Cancellation);
+}

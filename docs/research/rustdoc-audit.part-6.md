@@ -36416,3 +36416,124 @@ digest `baac59a0a4e9104355ba65cd2214fcb53a99e941cc49fafa43f2d126fbbc93d0`).
 - Whole-file SHA-256 `crates/hypercurve/tests/fiber_point_incidence.rs` `8c205989b016ef20c1ea5b7f692c6687cee4acd44c196731aba8118d5fb9c65c`
 - Whole-file SHA-256 `crates/hypercurve/tests/selected_point_definitions.rs` `5eb801aa9e377a8077267141351a89795b59265f78dfe2292dff96b444990bd9`
 - Whole-file SHA-256 `crates/hypercurve/tests/selected_query_derivatives.rs` `3ea2cb12d74e0346c3ab38425a82e536299575c880cc6be310ba47dc025000f8`
+
+## Collecting circle cuts and inverse parameters (2 January 2027)
+
+Reviewed thirteen additional Hypercurve files line by line (9,680 lines)
+and refreshed the changed overlap and selected fiber budget records against
+`344cdf9d71ac0d14e77fb73bd6a0f8da879248bd`. The two larger offset and
+semicircle modules receive section review only. Matching versions now cover
+535 of 612 Hypercurve files and 2,425 of 3,810 Rust files overall. The
+1,385 open files and generated documentation still require review.
+
+### Inverse and overlap collection
+
+Hypercurve owns replay of circle visits, branch selection and publication
+of the resulting parameter list (P4, P6, P8–P10, P14–P20, P30, P37).
+On the parent five storage probes failed to reach the required checked
+reservation. A sixth case read a second contact after the first cancelled
+the query. These tests inject refusal without exhausting the host.
+
+- Seven overlap callers now pass native cuts directly to the unique
+  inverse search. Each cut enters the region chart in solver order.
+  Selected polynomial roots are filtered in their own buffer, retaining
+  the original relation, guards, order and multiplicity.
+- Exact point, tangent and chamfer inverses that need a complete list
+  reserve it fallibly. The one-field common-zero search reserves its row
+  before branch replay. A refusal stops the search across elimination
+  orders. An entire component remains distinct from an empty list.
+- An endpoint collects matching isolated visits in order, including
+  2/3, 1/3, 2/3. Only distinct inverse visits from overlap cells are
+  appended. A duplicate quarter returns just 0, or 1 after reversal.
+  Cancellation during growth, reservation or a scan with no hits
+  withholds the result. See the [caller guidance](../MIGRATIONS.md#collecting-circle-cuts-2027-01-02).
+
+All six regressions now pass on four configurations and in release.
+Retry recovers t = 1/2 for (1,1) on (2t,1). For the positive root
+of 2α² = 1 the selected factor of (u−α)(u+1)² excludes the double
+root at −1. The cross product of (1,u) and (1,v) vanishes on the
+diagonal. Both tangent inversion and the paired common-zero query
+recover the original selection. These reservations cover individual
+buffers. Total memory and operation work remain separate obligations.
+
+### Replay and benchmark review
+
+Traced circle cuts through reversal, nested trims, carrier transforms,
+reconstruction and later operations. The nested overlap maps 8/15 to
+23/30. The transverse quadratic has midpoint (3/10,−3/5) and derivative
+(3,4), giving (−1/2,0) after a unit left offset. A horizontal parallel
+restricted to x in [1,3] gives x = 3/2 at one quarter and 5/2 on
+reversal. Reviewed signed radius, tangent and component checks during
+native replay, including collapsed loci, and the distinction between
+supporting lines and bounded chords in point classification. The
+qualified enclosure path retains its policy cost.
+
+The [comparison guide](../../crates/hypercurve/COMPARATIVE_BENCHMARKS.md)
+now explains a false equality in the interpolation fixture. Chords 1,
+4 and 9 give an exact interior knot of 3/14. Curvo 0.1.92 averages
+two rounded binary64 fractions, exceeding that value by
+1/63050394783186944. The preflight checks both knots and the smoke
+script requires both named rows. Each returns four controls.
+
+Reviewed timing filters, calibration, refusal after warm-up, qualified
+results and legitimate zero checksums. Five exact offset modes and nine
+Cavalier modes completed one iteration each. Their counts describe
+different output representations. The 67-cell native fixture passed all
+268 Boolean selections. A separate one-cell benchmark completed four
+native selections and four polygon operations on the projection with
+90 vertices per loop. Six samples per carrier share endpoints. The
+projection defines a new model. Tier names estimate retained input size.
+These runs establish neither timing parity nor a peak memory bound.
+
+### Checks and remaining work
+
+- Passed 373 focused library tests on stable and Rust 1.95, 372 on WASI
+  and 370 with minimal features. The archive lists one host-only storage
+  check and three dispatch checks excluded by configuration. Also passed
+  75 native integration cases, 268 release cases, 51 replay and 41
+  procedural or manual cases, 83 selected integration tests, six chains,
+  four consumers, eight algebraic cases and 22 doctests. Groups overlap.
+  Downstream checks passed in csgrs (4), Hyperdrc (78), Hyperbrep (13)
+  and the UI (6). The runner's four regressions and the peer completion
+  test passed. Ran 13 intersection and split cases plus 11 parameter benchmarks.
+- Formatting, scoped Clippy, lockfile and source checks passed. Verified
+  115 integration digests. The source inventory finds literal docs on
+  106,225 of 108,340 declarations and all 1,305 block-local declarations.
+  The other entries comprise 2,111 inner docs and four README inclusions.
+- Public and private library Rustdoc passed link checks across 603 and
+  4,231 pages and derived checks for 671 and 2,321 methods respectively.
+  Checked 153 rendered passages. The expanded unit target has 4,217
+  documented tests and 5,176 pages with valid links. Its raw check
+  still reports 46 compiler-generated `Eq::assert_fields_are_eq` methods
+  without inline prose among 1,720 methods. Verified their separate
+  notes. Six related targets contributed 137 checked pages, and five
+  comparison and pathological targets contributed 237 more. Full CI
+  was waived for this session. No new CORE defect was reproduced.
+
+Follow up on resource uncertainty across component and derivative-scale
+fallbacks in `replay_parallel_normal_contact`, work admission for exact
+native cuts, the represented oblique contact copy in `points.rs` and
+ownership of translated points. Check constant-axis policy propagation,
+open-end equality and strict exclusion in the overlap range and sorting
+paths. These are review questions pending targeted witnesses.
+
+Local evidence branch `rustdoc-cusp-20270102` at
+`755cdd713241d9ce7fcb3a97d8bfd1c1d6e92d72` retains
+`docs/evidence/2027-01-02-cusp` (111 files, 313,320 bytes,
+digest `e4f5bf4482809edc67aa8ab1ba3bb2c2e0f4c033d93aef13e70fe46c8197094f`).
+
+- Whole-file SHA-256 `crates/hypercurve/benches/common/comparative_runner.rs` `ddccfa6a878478cd06b8605a3b67362c0cf86f9fa35264a13ee05618d6b3c72b`
+- Whole-file SHA-256 `crates/hypercurve/benches/common/pathological.rs` `ca9997bba6dd45a1a0fea87cde0540bedb77c40e72af8fa38a50335c1af49745`
+- Whole-file SHA-256 `crates/hypercurve/benches/pathological_regions.rs` `5c4fab9d569425cf0e6f94bc8e8fcd3002ffcd513ed5bb328824793048dfe0ba`
+- Whole-file SHA-256 `crates/hypercurve/benchmarks/comparative.rs` `f108e26c9cb6fa8885a5a7956be07358dbceca51395ccf2d870a8c03c5a7a0ad`
+- Whole-file SHA-256 `crates/hypercurve/benchmarks/manual_offsets.rs` `0647f11c0f4bd956372247e158eecb820d945fffdc72ac3d9ef2fe16d4a519fd`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/carrier_replay.rs` `6d27f205c920fe5cd6148291ac702ccdaf5b533bb594aa5a34fff77bb906b493`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/manual_offsets.rs` `7f09b3e7180542778404a002bef986310d0d374804dba47f5ada1bed7d6d8552`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/overlap_replay.rs` `f10a3e18636a0e2ffeb25d7321159a4c047ea72604df7b09784d6326f248711f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/procedural_replay.rs` `a6f24e979233e88fa668d70a8f8ef79ee64aadd7402484183b012078e5f423bc`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_overlap.rs` `24de39450c96a6be11d6f25addafdcdf3813ef58d4164036043170ee2465a752`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/points.rs` `964da5ce121730c2d0a2b7898e73afa35095d2ddb855ae2fe703e7c8b7332b70`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/replay.rs` `eb42795a2cd979160412b31c3cb03c93ca6bb56819515a4e39542b78174f6111`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs` `c6b6e4a4c45830bc9becae5c829fcdc3b28a92bce8ae209192bdc98ab4e92f20`
+- Whole-file SHA-256 `crates/hypercurve/tests/comparative_benchmark.rs` `eb9b567a3e30f3d6bf270110ee4444b36097f2ff3ab5738b813c9faa1c2bc6bf`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/offset_bench.rs` `9af46ec8e6fc873001178a4000b3aa9ca661c08b4868fe51726289c4706166a7`

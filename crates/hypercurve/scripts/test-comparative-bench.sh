@@ -27,6 +27,7 @@ check_rows() {
 }
 check_rows polygon_boolean/star64_intersection hypercurve cavalier_contours i_overlay geo
 check_rows nurbs_evaluation/rational_cubic_three_parameters hypercurve curvo
+check_rows nurbs_interpolation/chord_length_collinear_degree_2 hypercurve_exact_strict_certified curvo_f64_numeric
 
 # A missing test filter also exits successfully. Require the original
 # single-iteration vertex count for each manual comparison.

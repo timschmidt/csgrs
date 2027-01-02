@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Collecting circle cuts (2027-01-02)
+
+When finding a circle overlap or recovering a parameter from a point,
+handle storage refusal and work exhaustion before using the result.
+A failed collection gives no usable prefix. Retry from the same
+geometry with available storage and a fresh work scope.
+
+A completed inverse can have no visits, isolated visits or an entire
+parameter interval. Keep those outcomes distinct when clipping to
+a finite range or reconstructing a boundary.
+
 ## Reusing selected parameters (2027-01-02)
 
 Inspect the certainty of each operation that uses a selected parameter.

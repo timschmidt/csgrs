@@ -1623,3 +1623,71 @@ fn admission_regression_overlap_receipt() {
         native
     );
 }
+
+/// Matching (1,u) against (1,v) has just the diagonal solution v=u.
+/// A refused tangent inverse must leave the original fiber reusable.
+#[test]
+fn cusp_collection_tangent() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = selected_parameter(&policy);
+        let tangent = [vec![Real::one()], vec![Real::zero(), Real::one()]];
+        let query = || {
+            mapped_circle_tangent_parameter_candidates(
+                BezierAlgebraicCuspSemicircleMappedPointParameterRef2::Selected(&source),
+                &tangent,
+                &tangent,
+                &CurveParameterRange2::unit(),
+                &policy,
+            )
+        };
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<CurveParameter2, _>(1, query),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let cuts = crate::test_support::decided_ok(query());
+        assert_eq!(cuts.len(), 1);
+        assert_eq!(
+            crate::test_support::decided_ok(cuts[0].cmp_by_refinement(
+                &CurveParameter2::from_selected_fiber(source.clone()),
+                &policy
+            )),
+            std::cmp::Ordering::Equal
+        );
+    }
+}
+
+/// Refuse the candidate row when both equations select the same
+/// diagonal. A second elimination order must not mask refused work.
+#[test]
+fn cusp_collection_common_zero() {
+    let policy = CurveContext::STRICT;
+    let source = selected_parameter(&policy);
+    let relation = crate::test_support::bivariate(&[&[0, -1], &[1]]);
+    let query = || {
+        one_field_common_zero_parameter_candidates(
+            BezierAlgebraicCuspSemicircleMappedPointParameterRef2::Selected(&source),
+            &relation,
+            &relation,
+            None,
+            &CurveParameterRange2::unit(),
+            &policy,
+        )
+    };
+    assert!(matches!(
+        crate::storage::refuse_workspace_for::<CurveParameter2, _>(1, query),
+        Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable
+        ))
+    ));
+    let cuts = crate::test_support::decided_ok(query()).unwrap();
+    assert_eq!(cuts.len(), 1);
+    assert_eq!(
+        crate::test_support::decided_ok(cuts[0].cmp_by_refinement(
+            &CurveParameter2::from_selected_fiber(source.clone()),
+            &policy
+        )),
+        std::cmp::Ordering::Equal
+    );
+}

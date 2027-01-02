@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Stop collecting circle overlap cuts and inverse parameters on
+  cancellation or storage refusal. A retry can use the same source
+  geometry. Filtering selected roots reuses their original buffer.
+
 - Preserve the certainty of selected roots when reusing Bézier
   parameters in overlaps and region operations. Stop on denied work
   before a projection and withhold results on cancellation.

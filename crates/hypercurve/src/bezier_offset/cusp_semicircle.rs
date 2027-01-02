@@ -3479,7 +3479,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                     Ok
                 );
                 return retain_unique_overlap_parameter(
-                    curve_region_parameters_from_bezier(candidates),
+                    candidates,
                     &self.other_range,
                     self.map_reversed,
                     true,
@@ -7149,14 +7149,17 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
                 Classification::Decided(RealSign::Zero) => {}
                 Classification::Decided(RealSign::Negative | RealSign::Positive) => {
                     let direct_candidates = match data.chamfer_exact_point(policy)? {
-                        Classification::Decided(Some(point)) => self
+                        Classification::Decided(Some(point)) => match self
                             .map
                             .data
                             .curve
                             .retained_circle_point_parameters(&point, policy)?
-                            .map(|parameters| {
-                                Some(curve_region_parameters_from_bezier(parameters))
-                            }),
+                        {
+                            Classification::Decided(parameters) => {
+                                curve_region_parameters_from_bezier(parameters).map(Some)
+                            }
+                            Classification::Uncertain(reason) => Classification::Uncertain(reason),
+                        },
                         Classification::Decided(None) => Classification::Decided(None),
                         Classification::Uncertain(reason) => Classification::Uncertain(reason),
                     };

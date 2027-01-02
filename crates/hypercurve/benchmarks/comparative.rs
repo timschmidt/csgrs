@@ -1652,17 +1652,17 @@ fn benchmark_nurbs_evaluation(runner: &mut Runner) {
     });
 }
 
-/// Solve a degree-two chord-length interpolation through four collinear
-/// points. Setup compares control counts only. The peer solve is numeric.
+/// Interpolate four collinear points with a quadratic. Before timing, check
+/// the control counts and each solver's interior knot in its own arithmetic.
 fn benchmark_nurbs_interpolation(runner: &mut Runner) {
     let name = "nurbs_interpolation/chord_length_collinear_degree_2";
     if !runner.group_enabled(name) {
         return;
     }
 
-    // The collinear integer fixture gives both implementations the same exact
-    // chord parameters. The contracts still differ: Hypercurve certifies the
-    // exact solve and residuals; Curvo solves numerically in f64.
+    // Both solvers start with integer chords of lengths 1, 4 and 9.
+    // Normalization gives 1/14 and 5/14, which Curvo rounds in binary64
+    // before averaging them to form the interior knot.
     let coordinates = [[0.0, 0.0], [1.0, 0.0], [5.0, 0.0], [14.0, 0.0]];
     let hypercurve_points = coordinates
         .iter()
@@ -1681,6 +1681,10 @@ fn benchmark_nurbs_interpolation(runner: &mut Runner) {
         exact.homogeneous_controls().len(),
         numeric.control_points().len()
     );
+    assert_eq!(&exact.knots()[3] * Real::from(14), Real::from(3));
+    let rounded_average = (1.0_f64 / 14.0 + 5.0 / 14.0) / 2.0;
+    assert_eq!(numeric.knots()[3], rounded_average);
+    assert_ne!(real(numeric.knots()[3]), exact.knots()[3]);
 
     runner.measure(name, "hypercurve_exact_strict_certified", || {
         black_box(

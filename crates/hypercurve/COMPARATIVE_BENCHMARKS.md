@@ -37,7 +37,7 @@ cargo rustdoc --locked -p hypercurve-benchmarks --test manual_offsets -- --docum
 | Open cubic parallel | Hypercurve verifies an approximation at binary64 distance 0.1 with tolerance 0.05 and depth limit 14. Curvo uses distance −0.1 and heuristic normal and knot tolerances of 0.05. The Hypercurve certificate bounds approximation error. |
 | Cubic self-contact | Unit and projective weights describe the same image. Both solvers intersect disjoint outer pieces cut at 0.49 and 0.51. Only Hypercurve runs whole-curve self-contact and regularizes the closed loop. Setup checks one crossing and two regularized loops. |
 | Rational cubic NURBS evaluation | Both engines evaluate the same controls, weights and knots. Setup checks three finite projections to within 1e-12 per coordinate. Each call advances one parameter, including during warm-up and calibration. |
-| NURBS interpolation and editing | The collinear quadratic interpolation fixture compares control counts. Hypercurve replays retained refinement and degree elevation. Curvo recomputes both edits and clones its curve for refinement. |
+| NURBS interpolation and editing | Setup checks control counts and the quadratic's interior knot. Hypercurve averages the normalized chord parameters exactly to get 3/14. Curvo rounds 1/14 and 5/14 in binary64 before averaging. For editing, Hypercurve replays retained refinement and degree elevation. Curvo recomputes both edits and clones its curve for refinement. |
 | Optional mixed-family tiers | The four polygon adapters run union, intersection, difference and XOR on the same projected cells. Each pair contains a sampled path and its rotated mate. |
 
 For algebraic groups, `hypercurve_exact_evidence` consumes contacts and

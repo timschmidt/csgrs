@@ -123,7 +123,7 @@ pub(super) fn parallel_overlap_parameter_for_exact_cusp(
         }
     };
     retain_unique_overlap_parameter(
-        curve_region_parameters_from_bezier(candidates),
+        candidates,
         range,
         map_reversed,
         true,
@@ -1096,13 +1096,14 @@ pub(super) fn bivariate_orient_second_parameter<'a>(
     }
 }
 
+/// Lift one root at a time without allocating a second candidate list.
 /// Replay each candidate in the original map chart before reversing
 /// or clipping it. The caller supplies the branch predicate. Only its
 /// zeros in the requested cell count, optionally excluding both ends.
 /// A published regular cell must give exactly one match. A refused
 /// predicate cannot justify either a missing or a unique match.
 pub(super) fn retain_unique_overlap_parameter<F>(
-    candidates: Vec<CurveParameter2>,
+    candidates: Vec<impl Into<CurveParameter2>>,
     range: &CurveParameterRange2,
     map_reversed: bool,
     include_boundaries: bool,
@@ -1115,6 +1116,7 @@ where
     decided!(decided_after_work(()), Ok);
     let mut retained = None;
     for map_parameter in candidates {
+        let map_parameter = map_parameter.into();
         let sign = decided!(
             classification_after_work(predicate_sign(&map_parameter)?),
             Ok
@@ -1162,12 +1164,18 @@ where
     }
 }
 
-/// Lift isolated Bézier roots into region parameters in solver order,
-/// preserving each root and its selection without numeric conversion.
+/// Lift isolated Bézier roots in solver order when a caller needs all
+/// visits. Reserve the entire row before moving any roots. A refusal
+/// or cancellation withholds the list, including an empty result.
 pub(super) fn curve_region_parameters_from_bezier(
     parameters: Vec<BezierParameter2>,
-) -> Vec<CurveParameter2> {
-    parameters.into_iter().map(CurveParameter2::from).collect()
+) -> Classification<Vec<CurveParameter2>> {
+    crate::storage::collect_proof(
+        parameters
+            .into_iter()
+            .map(|cut| Ok(CurveParameter2::from(cut))),
+    )
+    .into()
 }
 
 /// Compare a region cut with both Bézier endpoints in either traversal.
@@ -1208,7 +1216,8 @@ pub(crate) fn overlap_parameter_is_in_range(
 /// Collect partner visits at the start (0) or end (1) of a semicircle.
 /// Keep isolated contacts in input order, then invert every covering
 /// cell and append only visits distinct from the accumulated parameters.
-/// Any other input is invalid. A failed comparison blocks the list.
+/// Any other input is invalid. A failed comparison, refused growth
+/// or cancellation discards the entire list, even for a miss.
 pub(super) fn mapped_parameters_for_cusp_endpoint(
     contacts: impl Iterator<
         Item = (
@@ -1229,10 +1238,16 @@ pub(super) fn mapped_parameters_for_cusp_endpoint(
         return Err(CurveError::InvalidCurveParameter);
     };
     let parameter = BezierAlgebraicCuspSemicircleParameter2::Exact(parameter.clone());
-    let mut candidates: Vec<CurveParameter2> = contacts
-        .filter_map(|(location, other)| (location == expected_location).then_some(other))
-        .collect();
+    let mut candidates = Vec::new();
+    for (location, other) in contacts {
+        decided!(crate::policy::poll_work(), Ok);
+        if location == expected_location {
+            decided!(crate::storage::push(&mut candidates, other), Ok);
+            decided!(crate::policy::poll_work(), Ok);
+        }
+    }
     for overlap in overlaps {
+        decided!(crate::policy::poll_work(), Ok);
         let after_start = match parameter.cmp_by_refinement(&overlap.cusp_start, policy)? {
             Classification::Decided(std::cmp::Ordering::Less) => false,
             Classification::Decided(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) => {
@@ -1267,10 +1282,10 @@ pub(super) fn mapped_parameters_for_cusp_endpoint(
             }
         }
         if !duplicate {
-            candidates.push(candidate);
+            decided!(crate::storage::push(&mut candidates, candidate), Ok);
         }
     }
-    Ok(Classification::Decided(candidates))
+    Ok(decided_after_work(candidates))
 }
 
 /// Find the rational carrier parameters of one circle endpoint on
@@ -1343,7 +1358,8 @@ pub(super) fn parallel_parameters_for_cusp_endpoint(
 /// Every local image candidate is replayed against the authored source/image
 /// pair on the requested finite range, so conjugate roots introduced by
 /// elimination never become geometry. Selected endpoints keep their policy
-/// identity and perform the final exact clipping.
+/// identity and perform the final exact clipping. Compact the solver
+/// buffer in place without allocating a second list of selected roots.
 pub(super) fn selected_fiber_polynomial_relation_parameters(
     source: &BezierAlgebraicSelectedFiberParameter2,
     relation: &BivariatePolynomial,
@@ -1404,19 +1420,10 @@ pub(super) fn selected_fiber_polynomial_relation_parameters(
     };
     let first = candidates.first().cloned();
     selected_fiber::strict_fiber_comparison(Some(source), first.as_ref(), policy, || {
-        let mut retained = Vec::with_capacity(candidates.len());
-        for candidate in candidates {
-            let sign =
-                algebraic_selected_fiber_pair_projected_root(source, &candidate, relation, policy)?;
-            match sign {
-                Classification::Decided(true) => retained.push(candidate),
-                Classification::Decided(false) => {}
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            }
-        }
-        Ok(Classification::Decided(Some(retained)))
+        Ok(retain_projected_parameters(candidates, |candidate| {
+            algebraic_selected_fiber_pair_projected_root(source, candidate, relation, policy)
+        })?
+        .map(Some))
     })
 }
 
@@ -1425,6 +1432,7 @@ pub(super) fn selected_fiber_polynomial_relation_parameters(
 /// point and its antipode. One published semicircle overlap range contains at
 /// most one of those interior points. `range` is expressed in the target's
 /// own chart, before any reversal in the overlap correspondence.
+/// Either chart can report refused storage for the final parameter row.
 pub(super) fn mapped_circle_tangent_parameter_candidates(
     source_parameter: BezierAlgebraicCuspSemicircleMappedPointParameterRef2<'_>,
     source_tangent: &[Vec<Real>; 2],
@@ -1466,12 +1474,12 @@ pub(super) fn mapped_circle_tangent_parameter_candidates(
                 match selected_fiber_polynomial_relation_parameters(
                     parameter, &incidence, range, policy,
                 )? {
-                    Classification::Decided(Some(parameters)) => Classification::Decided(
+                    Classification::Decided(Some(parameters)) => crate::storage::collect_proof(
                         parameters
                             .into_iter()
-                            .map(CurveParameter2::from_selected_fiber)
-                            .collect(),
-                    ),
+                            .map(|cut| Ok(CurveParameter2::from_selected_fiber(cut))),
+                    )
+                    .into(),
                     Classification::Decided(None) => {
                         Classification::Uncertain(UncertaintyReason::Unsupported)
                     }
@@ -1480,5 +1488,7 @@ pub(super) fn mapped_circle_tangent_parameter_candidates(
             );
         }
     };
-    Ok(candidates.map(curve_region_parameters_from_bezier))
+    Ok(curve_region_parameters_from_bezier(decided!(
+        candidates, Ok
+    )))
 }

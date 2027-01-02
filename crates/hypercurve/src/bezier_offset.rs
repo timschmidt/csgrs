@@ -1652,14 +1652,10 @@ fn rational_overlap_parameter_for_exact_cusp(
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             }
         };
-        let retained = retain_unique_overlap_parameter(
-            curve_region_parameters_from_bezier(candidates),
-            range,
-            map_reversed,
-            true,
-            policy,
-            |_| Ok(Classification::Decided(RealSign::Zero)),
-        )?;
+        let retained =
+            retain_unique_overlap_parameter(candidates, range, map_reversed, true, policy, |_| {
+                Ok(Classification::Decided(RealSign::Zero))
+            })?;
         if let Classification::Decided(candidate) = &retained
             && let Some(candidate) = candidate.as_bezier_parameter()
         {
@@ -1703,7 +1699,7 @@ fn rational_overlap_parameter_for_exact_cusp(
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         };
         return retain_unique_overlap_parameter(
-            curve_region_parameters_from_bezier(candidates),
+            candidates,
             range,
             map_reversed,
             true,
@@ -1754,7 +1750,7 @@ fn rational_overlap_parameter_for_exact_cusp(
             }
         };
         let retained = retain_unique_overlap_parameter(
-            curve_region_parameters_from_bezier(candidates),
+            candidates,
             range,
             map_reversed,
             true,
@@ -1846,14 +1842,10 @@ fn rational_overlap_parameter_for_exact_cusp(
                 return Ok(Classification::Uncertain(reason));
             }
         };
-        let retained = retain_unique_overlap_parameter(
-            curve_region_parameters_from_bezier(candidates),
-            range,
-            map_reversed,
-            true,
-            policy,
-            |_| Ok(Classification::Decided(RealSign::Zero)),
-        )?;
+        let retained =
+            retain_unique_overlap_parameter(candidates, range, map_reversed, true, policy, |_| {
+                Ok(Classification::Decided(RealSign::Zero))
+            })?;
         if let Classification::Decided(candidate) = &retained
             && let Some(candidate) = candidate.as_bezier_parameter()
         {
@@ -1938,14 +1930,10 @@ fn rational_overlap_parameter_for_exact_cusp(
             return Ok(Classification::Uncertain(reason));
         }
     };
-    let retained = retain_unique_overlap_parameter(
-        curve_region_parameters_from_bezier(candidates),
-        range,
-        map_reversed,
-        true,
-        policy,
-        |_| Ok(Classification::Decided(RealSign::Zero)),
-    )?;
+    let retained =
+        retain_unique_overlap_parameter(candidates, range, map_reversed, true, policy, |_| {
+            Ok(Classification::Decided(RealSign::Zero))
+        })?;
     if let Classification::Decided(candidate) = &retained
         && let Some(candidate) = candidate.as_bezier_parameter()
     {
@@ -5601,6 +5589,8 @@ fn analytic_parallel_point_bounds_over_interval_with_tangent(
 /// in the same correlated fiber, rejecting conjugate and repeated-coordinate
 /// roots without constructing a Cartesian primitive element. An optional
 /// positive branch predicate selects one sheet of an implicit carrier.
+/// Reserve one slot per candidate before replay. Refusal stops both
+/// elimination orders without publishing a partial inverse.
 fn one_field_common_zero_parameter_candidates(
     parameter: BezierAlgebraicCuspSemicircleMappedPointParameterRef2<'_>,
     first: &BivariatePolynomial,
@@ -5639,7 +5629,8 @@ fn one_field_common_zero_parameter_candidates(
                 continue;
             }
         };
-        let mut retained = Vec::with_capacity(candidates.len());
+        let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
+        decided!(crate::policy::poll_work(), Ok);
         let mut retry_reason = None;
         for candidate in candidates {
             // The desired sheet is strictly positive. Reject an unsigned
@@ -5756,14 +5747,14 @@ fn one_field_point_parameter_candidates(
     decided!(crate::policy::decided_after_work(()), Ok);
     if let CurvePoint2(CurvePointData2::Exact(point)) = point {
         // Keep the scalar GCD path for an already represented point.
-        return Ok(target.point_incidence(point, range, policy)?.map(
-            |incidence| match incidence {
+        return Ok(
+            match decided!(target.point_incidence(point, range, policy)?, Ok) {
                 BezierParallelIncidence2::Parameters(parameters) => {
-                    Some(curve_region_parameters_from_bezier(parameters))
+                    curve_region_parameters_from_bezier(parameters).map(Some)
                 }
-                BezierParallelIncidence2::EntireCurve => None,
+                BezierParallelIncidence2::EntireCurve => Classification::Decided(None),
             },
-        ));
+        );
     }
     let point = decided!(algebraic_axis_point_coordinates(point, policy)?, Ok);
     parametric_point_parameter_candidates(
@@ -9439,10 +9430,10 @@ fn dense_transverse_root(
 /// Replay projected candidates in isolation order, keeping the selected
 /// visits and their multiplicities in the original buffer. On error,
 /// cancellation or an undecided sign, discard the entire partial result.
-fn retain_projected_parameters(
-    mut candidates: Vec<BezierParameter2>,
-    mut belongs: impl FnMut(&BezierParameter2) -> CurveResult<Classification<bool>>,
-) -> CurveResult<Classification<Vec<BezierParameter2>>> {
+fn retain_projected_parameters<T>(
+    mut candidates: Vec<T>,
+    mut belongs: impl FnMut(&T) -> CurveResult<Classification<bool>>,
+) -> CurveResult<Classification<Vec<T>>> {
     let mut retained = 0;
     for index in 0..candidates.len() {
         if decided!(
