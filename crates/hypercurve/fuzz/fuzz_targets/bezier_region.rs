@@ -1,6 +1,9 @@
 //! Closes split quadratics with straight chords and queries admitted even–odd
-//! regions. Other cases query the loop roles of two nested squares and exercise
-//! signed area contributions of rational quadratics with positive middle weight.
+//! regions for up to eight complete eight-byte blocks. Require material and
+//! hole roles for two nested counterclockwise squares. Up to four nine-byte
+//! blocks also exercise area contributions with middle weight 1 through 31.
+//! Inputs shorter than eight bytes return. Generated splits, paths and area
+//! queries may fail without failing the fixed nested-square check.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
@@ -10,7 +13,8 @@ mod support;
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, Classification, Curve2, CurvePath2, CurvePoint2, CurveRegion2,
-    LineSeg2, Point2, PredicatePolicy, QuadraticBezier2, RationalQuadraticBezier2, Real,
+    CurveRegionLoopRole, LineSeg2, Point2, PredicatePolicy, QuadraticBezier2,
+    RationalQuadraticBezier2, Real,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -100,12 +104,24 @@ fn algebraic_sqrt_eighth(policy: &PredicatePolicy) -> Option<BezierParameter2> {
     Some(BezierParameter2::Algebraic(parameter))
 }
 
-/// Attempts to join two represented square vertices through the exact point-to-point line constructor.
-fn algebraic_chord(start: Point2, end: Point2, policy: &PredicatePolicy) -> Option<Curve2> {
-    support::under(policy, || {
-        Curve2::try_line(CurvePoint2::from(start), CurvePoint2::from(end))
-    })
-    .ok()
+/// Build one counterclockwise square with exact represented chords.
+/// The fixed positive half-widths give four distinct connected corners.
+fn square(radius: i32) -> CurvePath2 {
+    let corner = |index: usize| {
+        let (x, y) = [
+            (-radius, -radius),
+            (radius, -radius),
+            (radius, radius),
+            (-radius, radius),
+        ][index];
+        CurvePoint2::from(Point2::new(rational(x, 1), rational(y, 1)))
+    };
+    let edges = (0..4)
+        .map(|i| {
+            Curve2::try_line(corner(i), corner((i + 1) % 4)).expect("nondegenerate square side")
+        })
+        .collect();
+    CurvePath2::try_new(edges).expect("connected square")
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -153,58 +169,18 @@ fuzz_target!(|data: &[u8]| {
             }
         }
     }
-    let algebraic_outer = [
-        (
-            Point2::new(rational(-3, 1), rational(-3, 1)),
-            Point2::new(rational(3, 1), rational(-3, 1)),
-        ),
-        (
-            Point2::new(rational(3, 1), rational(-3, 1)),
-            Point2::new(rational(3, 1), rational(3, 1)),
-        ),
-        (
-            Point2::new(rational(3, 1), rational(3, 1)),
-            Point2::new(rational(-3, 1), rational(3, 1)),
-        ),
-        (
-            Point2::new(rational(-3, 1), rational(3, 1)),
-            Point2::new(rational(-3, 1), rational(-3, 1)),
-        ),
-    ];
-    let algebraic_inner = [
-        (
-            Point2::new(rational(-1, 1), rational(-1, 1)),
-            Point2::new(rational(1, 1), rational(-1, 1)),
-        ),
-        (
-            Point2::new(rational(1, 1), rational(-1, 1)),
-            Point2::new(rational(1, 1), rational(1, 1)),
-        ),
-        (
-            Point2::new(rational(1, 1), rational(1, 1)),
-            Point2::new(rational(-1, 1), rational(1, 1)),
-        ),
-        (
-            Point2::new(rational(-1, 1), rational(1, 1)),
-            Point2::new(rational(-1, 1), rational(-1, 1)),
-        ),
-    ];
-    let outer = algebraic_outer
-        .into_iter()
-        .filter_map(|(start, end)| algebraic_chord(start, end, &policy))
-        .collect::<Vec<_>>();
-    let inner = algebraic_inner
-        .into_iter()
-        .filter_map(|(start, end)| algebraic_chord(start, end, &policy))
-        .collect::<Vec<_>>();
-    if outer.len() == 4
-        && inner.len() == 4
-        && let (Ok(outer), Ok(inner)) = (CurvePath2::try_new(outer), CurvePath2::try_new(inner))
-        && let Ok(region) =
-            CurveRegion2::try_from_boundary_paths(&[outer, inner], hypercurve::FillRule::EvenOdd)
-    {
-        let _ = region.loop_roles();
-    }
+    let roles = support::certified_under(&policy, || {
+        CurveRegion2::try_from_boundary_paths(
+            &[square(3), square(1)],
+            hypercurve::FillRule::EvenOdd,
+        )?
+        .loop_roles()
+    })
+    .expect("nested square roles must be certified");
+    assert_eq!(
+        roles,
+        [CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole]
+    );
 
     for chunk in data.chunks(9).take(4) {
         if chunk.len() < 9 {

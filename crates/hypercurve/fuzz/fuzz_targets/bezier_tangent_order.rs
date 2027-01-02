@@ -1,6 +1,9 @@
 //! Checks even–odd fill between two parabolas sharing a horizontal tangent at
 //! the origin. The point halfway between the branches at `x = 1/2` must be
-//! inside, including after reflection below the axis.
+//! inside, the common origin on the boundary and the opposite half-plane
+//! outside. Require certification for either sign and either policy. The
+//! first two bytes select distinct magnitudes from 1 through 16 modulo 16.
+//! The third chooses reflection and policy. Short inputs and ties return.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
@@ -46,8 +49,8 @@ fuzz_target!(|data: &[u8]| {
     } else {
         PredicatePolicy::APPROXIMATE_512
     };
-    let lower = Curve2::try_from(parabola(&a)).unwrap();
-    let upper = support::under(&policy, || {
+    let outgoing = Curve2::try_from(parabola(&a)).unwrap();
+    let returning = support::certified_under(&policy, || {
         Curve2::try_from(parabola(&b)).unwrap().reversed()
     })
     .expect("reversal is exact");
@@ -56,9 +59,9 @@ fuzz_target!(|data: &[u8]| {
         Point2::new(Real::one(), b.clone()),
     )
     .expect("distinct curvatures give a nonzero closing segment");
-    let path = CurvePath2::try_new(vec![lower, closing.try_into().unwrap(), upper])
+    let path = CurvePath2::try_new(vec![outgoing, closing.try_into().unwrap(), returning])
         .expect("the lens boundary is connected");
-    let region = support::under(&policy, || {
+    let region = support::certified_under(&policy, || {
         CurveRegion2::try_from_boundary_paths(&[path], FillRule::EvenOdd)
     })
     .expect("a simple tangent lens must be admitted");
@@ -70,8 +73,12 @@ fuzz_target!(|data: &[u8]| {
     for (point, expected) in [
         (inside, RegionPointLocation::Inside),
         (outside, RegionPointLocation::Outside),
+        (
+            Point2::new(Real::zero(), Real::zero()),
+            RegionPointLocation::Boundary,
+        ),
     ] {
-        let location = support::under(&policy, || region.classify_point(&point.into()))
+        let location = support::certified_under(&policy, || region.classify_point(&point.into()))
             .expect("classification completes");
         assert_eq!(location, expected);
     }

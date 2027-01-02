@@ -1,6 +1,8 @@
-//! Checks endpoints, squared length and midpoint abscissa after translating a
+//! Checks endpoints, squared length and both midpoint coordinates after translating a
 //! quarter-turned unit segment by each pair of eight Hyperreal structural
-//! kinds. The fixed cases run independently of the input bytes.
+//! kinds. Reject certified inequality even for touching enclosures. Where
+//! equality is undecided, overlap is only a consistency check. The fixed
+//! cases run independently of the input bytes.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(_data: &[u8]) -> ()`")]
 #![no_main]
@@ -48,10 +50,11 @@ fuzz_target!(|_data: &[u8]| {
                 &Real::one()
             ));
 
+            let half = Real::new(Rational::fraction(1, 2).expect("valid rational"));
             let midpoint = transformed
-                .point_at(Real::new(Rational::fraction(1, 2).expect("valid rational")))
+                .point_at(half.clone())
                 .expect("line midpoint storage");
-            assert!(compatible_scalars(midpoint.x(), tx));
+            assert_compatible_points(&midpoint, &Point2::new(tx.clone(), ty + half));
         }
     }
 });

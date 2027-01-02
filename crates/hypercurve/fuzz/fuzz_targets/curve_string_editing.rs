@@ -1,6 +1,10 @@
 //! Exercises trimming, extension, linking and simplification on open integer
 //! polylines. Valid paths also exercise rectangle clipping, chord-setback chamfer
 //! and circular fillet at the first interior vertex with trimming only.
+//! The first sixteen bytes encode six points and four dimensions. The
+//! first four and last four points share one directed edge.
+//! Rejected strings skip their dependent edits. Edits may fail or remain
+//! undecided. The positive-size clipping rectangle must be admitted.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
@@ -39,7 +43,7 @@ fn curve_from_points(points: &[Point2]) -> Option<CurveString2> {
 }
 
 /// Builds a nonzero-fill clipping rectangle extending one to sixteen units along each positive axis.
-fn rectangle_region(origin: Point2, width: u8, height: u8) -> Option<CurveRegion2> {
+fn rectangle_region(origin: Point2, width: u8, height: u8) -> CurveRegion2 {
     let width = r((width % 16) as i32 + 1);
     let height = r((height % 16) as i32 + 1);
     let min_x = origin.x().clone();
@@ -52,17 +56,17 @@ fn rectangle_region(origin: Point2, width: u8, height: u8) -> Option<CurveRegion
         BulgeVertex2::new(Point2::new(max_x, max_y.clone()), Real::zero()),
         BulgeVertex2::new(Point2::new(min_x, max_y), Real::zero()),
     ];
-    hypercurve::Contour2::try_new_with_fill_rule(
+    let contour = hypercurve::Contour2::try_new_with_fill_rule(
         vertices
             .iter()
             .zip(vertices.iter().cycle().skip(1))
             .take(vertices.len())
-            .filter_map(|(start, end)| start.segment_to(end).ok())
+            .map(|(start, end)| start.segment_to(end).expect("positive side length"))
             .collect(),
         FillRule::NonZero,
     )
-    .ok()
-    .and_then(|contour| CurveRegion2::try_from_native_material_contours(vec![contour]).ok())
+    .expect("closed rectangle");
+    CurveRegion2::try_from_native_material_contours(vec![contour]).expect("material rectangle")
 }
 
 /// Exercises line cleanup and, on a nonempty string, trimming and endpoint extension
@@ -123,9 +127,8 @@ fuzz_target!(|data: &[u8]| {
         })
         .collect();
     if let Ok(path) = CurvePath2::try_new(curves) {
-        if let Some(region) = rectangle_region(points[0].clone(), data[12], data[13]) {
-            let _ = support::under(&policy, || path.trim_inside_region(&region));
-        }
+        let region = rectangle_region(points[0].clone(), data[12], data[13]);
+        let _ = support::under(&policy, || path.trim_inside_region(&region));
         let _ = support::under(&policy, || {
             path.chamfer_vertex_by_setbacks(1, q(data[14]), q(data[15]), CurveCornerMode2::TrimOnly)
         });

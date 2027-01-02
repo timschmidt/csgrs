@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,138 Rust files match explicit versions and 1,654
+At this checkpoint 2,149 Rust files match explicit versions and 1,645
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67028,6 +67028,9 @@ and storage during reversal and evaluation.
 The [NURBS interpolation review](rustdoc-audit.part-6.md#nurbs-interpolation-storage-1-january-2027)
 covers collocation, cache publication, integer pivots and recovery
 after storage refusal.
+The [Hypercurve fuzz review](rustdoc-audit.part-6.md#hypercurve-fuzz-drivers-1-january-2027)
+covers rectangle contacts, spline inputs, import normalization and
+the scope of the remaining generated checks.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness

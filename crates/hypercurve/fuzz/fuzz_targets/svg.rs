@@ -1,6 +1,8 @@
 //! Exercises SVG path-data and document parsing on inputs up to 16 KiB.
 //! Invalid UTF-8 is replaced for the text parsers. A successful document
-//! import also exercises export with bounded segment and extension sizes.
+//! import also attempts export with at most 4,096 segments per projected
+//! stroke or profile ring and 64 KiB of decoded data per extension. These
+//! limits do not bound aggregate work or guarantee a lossless round trip.
 //! A separate pair of documents places the original bytes, hex-encoded,
 //! in version 3 and 4 native path attributes on the same straight stroke.
 //! Parser and exporter errors are accepted by the harness.

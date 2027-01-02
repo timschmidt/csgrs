@@ -32550,3 +32550,122 @@ digest `3ccfe7320f9442f8e340ed57452d9d087867188dfec585135376bcc92c49bae6`).
 - Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/representation.rs` `43703da0c8f5a631043c7d0c873aec4b3d1d812a7c4209a350dda685a81b3f86`
 - Whole-file SHA-256 `crates/hyperreal/tests/rational_oracle.rs` `827fda3485289cc18e58d4426a2f1a1d03713bbe4a500932fc03f2b50eef7d33`
 - Whole-file SHA-256 `crates/hypersolve/src/bareiss.rs` `66231d1156ae80177e7a5dd88616d02fd4928144bf0de43f7697ba81ba538adb`
+
+## Hypercurve fuzz drivers (1 January 2027)
+
+Reviewed the eight remaining Hypercurve fuzz targets, the segment
+regression file and two new modules shared by the byte drivers and
+the regression suite. Checked the policy helpers and the byte-slice
+expansion of `libfuzzer-sys` 0.4.12 against the shared driver text.
+A normal early return keeps the input eligible for the corpus. It
+says nothing about which geometry ran. The audit now matches 2,149
+of 3,794 tracked Rust files. Another 1,645 need review or a refresh.
+
+### Missing checks and deterministic regressions
+
+On `bc99f5f75211263d07caadf986eb76b37c887795`, the existing
+finite-segment regression passed. Its positive unit bulge runs
+below y = 16, while the entire line segment lies above that level.
+A supporting-line contact cannot establish a finite hit.
+
+For P13, P14, P17, P18 and P35, instrumented copies of the byte
+callbacks counted result classifications and polynomial spline
+constructions. The fixed inputs and the checks they now reach live
+in [the integration suite](../../crates/hypercurve/tests/hypercurve_fuzz_regressions.rs).
+
+| Input | Parent calls | Final calls |
+| --- | ---: | ---: |
+| Shared side of two adjacent squares | 0 | 4 |
+| Same squares, interior probe | 4 | 4 |
+| Four control pairs after the degree byte | 0 | 1 |
+| Same quadratic with a padding byte | 1 | 1 |
+
+- Axis-aligned rectangle sides have integer endpoints. At the query,
+  each sufficiently small open quadrant is either occupied or empty.
+  For example, the eastern direction lies within the horizontal
+  extent exactly when `left <= x < right`. The western direction
+  requires `left < x <= right`. Apply the set operation to the
+  occupied quadrants. Four retained sectors
+  give interior, none give exterior and a proper nonempty subset
+  gives boundary. This accounts for seams, isolated contacts and
+  crossing sides without using the implementation's operand locations
+  to predict the result. Check emptiness separately by strict interval
+  overlap, containment or equal bounds. Union of each empty output with
+  the first operand must recover it. Five fixed cases check both
+  policies and require certification throughout.
+- The first byte chooses degree two or three. Nine or eleven bytes
+  suffice, respectively. Require both native knot intervals for the
+  polynomial and positive-weight NURBS. Check the extra control on
+  insertion at one and every homogeneous coefficient and knot after
+  removal. The minimal quadratic's equal middle weights give (3/2, 2)
+  at the joint. Check a cubic endpoint and both truncated inputs too.
+  Signed homogeneous controls may cause a pole. Construction,
+  decomposition or editing errors there remain allowed. Successful
+  refinement and removal must recover the original net.
+
+### Other driver contracts
+
+- Require certified admission and classification at the common
+  tangent, between the parabolas and on the other side of the axis.
+  Both signs, both policies and every ordered pair of distinct
+  magnitudes from 1 through 16 ran. The two nested counterclockwise
+  squares must give material then hole under even–odd fill.
+- Finite import must preserve the directed integer edge sequence
+  after omitting zero steps, including the seam for rings. Check both
+  nonzero-fill entry points, insufficient ring vertices and empty open
+  strings. This does not certify the simplicity of arbitrary rings.
+- The quarter-turn check now includes both midpoint coordinates for
+  all 64 ordered scalar-kind pairs. Certified inequality fails even
+  with touching enclosures. Overlap on undecided equality establishes
+  consistency only.
+- The editing driver requires its positive-size clipping rectangle
+  after path construction. Individual edits, generated quadratic
+  splits, area queries and SVG imports or exports can fail. The SVG
+  limits apply per projected stroke or ring and per decoded extension.
+  The driver exercises version 3 and 4 payloads without asserting an
+  exact round trip.
+
+### Validation
+
+- The stable drivers replayed 403 spline inputs, 104 rectangle inputs,
+  960 tangent cases, 245 finite imports, three Bézier region cases,
+  two editing paths and five SVG inputs. The scalar driver ran its fixed
+  checks separately. Stable replay did not use coverage instrumentation.
+- Nightly Linux x86-64 AddressSanitizer and coverage instrumentation
+  completed 1,250 libFuzzer runs each for splines, rectangles, finite
+  imports and tangent ordering, including initialization and seed replay.
+  Fixed scalar, Bézier region, editing, import and SVG inputs also ran
+  under AddressSanitizer. No failure surfaced in these bounded runs.
+  This does not establish a general resource bound or P38 completion.
+- Three integration tests passed with all features, without defaults
+  and on no-default WASI. Clippy and private library docs passed in
+  both native configurations. The bare Cargo integration-test Rustdoc
+  command omitted the local library. Direct private Rustdoc used the
+  matching Cargo test artifacts for Hypercurve and Hyperreal and
+  checked both shared helper pages. Nightly expansion found all three
+  test descriptions in each native mode.
+- Stable formatting, fuzz binary checks, private Clippy and docs passed.
+  Nightly JSON and HTML checks covered all 14 binaries and their three
+  generated callback sections. The adversarial driver and Hypercurve
+  capability suites passed 11 and 23 tests. The repository inventory
+  found 105,854 literal declarations among 107,952, plus 2,094 inner
+  module docs and four README inclusions. All 1,296 block-local
+  declarations, 115 integration digests and release lockfiles passed
+  their checks. Full CI was waived. No CORE behavior was exercised.
+
+Local evidence branch `rustdoc-curve-fuzz-20270101` at
+`cd97df39ec02d869a72cfc008b8f8799c6ee9b8b` retains
+`docs/evidence/2027-01-01-curve-fuzz` (86 files, 186,099 bytes,
+digest `74ad103dca63a3fd22e68f95812682d6fb8dc0dc200613c687d0b096a0792d0f`).
+
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/bezier_region.rs` `d5aa0e6177b3158752ff8c6fcf4ded3c4930a25008d6ea6d86919afe84941b4c`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/bezier_tangent_order.rs` `5d63ece01b8e997f86f351a3e95414bce67330eb05cdfebdc1d5cbe983b2b1d4`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/bspline.rs` `cb3cf7d2cc1f71f46718635d42ebe4e787014cf47a2da689af6549f41f755b15`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/curve_string_editing.rs` `d1ccca8082fdf5a8f34ae542689638e538f69a05407810b57a90deb5e2e11e3e`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/hyperreal_representations.rs` `dd4652828695bb334ecdb30f24e11fc4d0cc99c8e0117cef8178beca340c7802`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/region_boolean.rs` `ff42a2c521c91158a5dbabe1b1eed612919238e960060c6c436f10cd3fa3c87e`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/retained_import.rs` `aff9b4f60fe5ca80ddd525847692ba407db19e5b55a06c9b31c865db02ac549e`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/svg.rs` `a210ad94113727030627314415bcb27a7d2ce88c0b627949f71a432d65690e51`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_fuzz_regressions.rs` `e98fea59a67f182d51b6debe5635521090e21d1e9bcabd16006401bc20c50dd2`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/rectangle_boolean.rs` `34f2a646f0787adbfffe2cb435b75a5898c9a5a8bc2964361ebe4f2442afe96f`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/spline_bytes.rs` `ad8ae0b2758e3d95c1cb221704865705cd49f2fcaf9ad61bf52d40c96cafe7a4`
