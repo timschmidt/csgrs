@@ -187,7 +187,8 @@ impl PolynomialSplineCurve2 {
     }
 
     /// Validate the control and knot layout. Borrow clamped ends or evaluate the outermost
-    /// spans, seeding certified extraction for later reuse. The source,
+    /// native spans without materializing public geometry lists. Seed
+    /// the cache only after a strict extraction. The source,
     /// endpoints and caches share a single fallible owner. Discard it if
     /// the periodic seam or the final work check fails.
     fn try_new_expanded_with_policy(
@@ -216,13 +217,13 @@ impl PolynomialSplineCurve2 {
                 CurveOperation2::Construction,
             )?;
             let start = extraction
-                .spans()
+                .native_spans()
                 .first()
                 .expect("validated spline has a positive span")
                 .start()
                 .clone();
             let end = extraction
-                .spans()
+                .native_spans()
                 .last()
                 .expect("validated spline has a positive span")
                 .end()

@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Reuse small signed integers when converting integer polynomial rows
+  to exact real coefficients. Values outside the machine word retain
+  their original arbitrary-precision magnitude and sign.
+
 - Report refused storage when multiplying a bivariate polynomial
   by a factor in its first parameter. See the
   [migration notes](../../docs/MIGRATIONS.md#first-parameter-products-2027-01-01).

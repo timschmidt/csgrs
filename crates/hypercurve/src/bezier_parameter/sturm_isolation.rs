@@ -4,6 +4,11 @@
 //! Move singleton brackets off those boundaries before publishing them.
 //! Each exact midpoint restarts the search with a smaller polynomial.
 //! Store no partial result if the partition or a child cannot be retained.
+//!
+//! Each attempted Sturm split charges one root refinement, including a
+//! midpoint hit that produces no children. There is no fixed depth limit
+//! here. Chain construction and scalar arithmetic have separate costs.
+//! A split count alone cannot bound coefficient growth or memory.
 
 use super::*;
 use crate::policy::decided_after_work;
@@ -14,6 +19,9 @@ use crate::storage::{push, reserve_for_append, workspace};
 /// unit Bernstein basis. A decline permits fallback while work is available.
 /// A represented root may precede a failed later pass. Drop the
 /// entire collection if growth, ordering or deflation is refused.
+/// The caller supplies increasing bounds and a nonzero polynomial.
+/// Return one parameter per distinct root, regardless of multiplicity.
+/// An empty list is valid when the residual has no roots in the chart.
 pub(super) fn isolate_roots_in_interval(
     mut coefficients: Vec<Real>,
     lower: &Real,

@@ -17295,8 +17295,9 @@ const MAX_DIRECT_SELECTED_PAIR_NORM_ISOLATION_DEGREE: usize = 16;
 const PARALLEL_INTERSECTION_RESULTANT_PRECISION: i32 = -128;
 
 /// Certifies finiteness or regularity on the actual closed scalar range.
-/// A strict hull is sufficient; otherwise the shared domain root authority
-/// clips against the original endpoint evidence.
+/// A strict hull suffices. If the enclosure still contains zero, reserve
+/// a copy of the power row and clip isolated roots against the original
+/// endpoints. Storage refusal cannot certify a pole or its absence.
 pub(crate) fn polynomial_is_nonzero_on_parameter_range(
     coefficients: &[Real],
     range: &CurveParameterRange2,
@@ -17329,7 +17330,8 @@ pub(crate) fn polynomial_is_nonzero_on_parameter_range(
             return Ok(Classification::Decided(true));
         }
         policy.strict_predicate_pass(|| {
-            let polynomial = match polynomial_from_coefficients(coefficients.to_vec(), policy)? {
+            let row = decided!(crate::storage::copy(coefficients), Ok);
+            let polynomial = match polynomial_from_coefficients(row, policy)? {
                 Classification::Decided(Some(polynomial)) => polynomial,
                 Classification::Decided(None) => return Ok(Classification::Decided(false)),
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),

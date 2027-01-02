@@ -404,6 +404,8 @@ fn equal_weight_quadratic_nurbs_matches_polynomial_bspline_spans() {
         .unwrap()
         .into_value();
 
+    assert_eq!(polynomial.spans().len(), 2);
+    assert_eq!(rational.spans().len(), 2);
     for (polynomial_span, rational_span) in polynomial.spans().iter().zip(rational.spans()) {
         let CurveGeometry2::QuadraticBezier(polynomial) = polynomial_span else {
             panic!("expected polynomial quadratic")
@@ -439,6 +441,30 @@ fn retained_rational_cubic_bspline_extracts_bezier_span_evidence() {
     assert_eq!(extraction.degree(), 3);
     assert_eq!(extraction.inserted_knot_count(), 2);
     assert_eq!(extraction.refined_homogeneous_controls().len(), 7);
+    // At knot one both insertion steps average adjacent triples.
+    // Keep all three components scaled by two to use integer oracles.
+    let doubled = [
+        (0, 0, 2),
+        (4, 12, 4),
+        (14, 18, 6),
+        (33, 27, 9),
+        (52, 36, 12),
+        (80, 48, 16),
+        (192, 0, 32),
+    ];
+    for (control, (x, y, w)) in extraction
+        .refined_homogeneous_controls()
+        .iter()
+        .zip(doubled)
+    {
+        assert_eq!(control.x(), &q(x, 2));
+        assert_eq!(control.y(), &q(y, 2));
+        assert_eq!(control.weight(), &q(w, 2));
+    }
+    assert_eq!(
+        extraction.refined_knots(),
+        &[0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2].map(r)
+    );
     assert_eq!(extraction.spans().len(), 2);
     for span in extraction.spans() {
         assert_eq!(span.curve().degree(), 3);
@@ -553,11 +579,13 @@ fn retained_rational_quadratic_spans_promote_to_native_conic_topology() {
     };
     assert_point_eq(curve.start(), &p(0, 0));
     assert_point_eq(curve.control(), &p(2, 4));
+    assert_eq!(curve.weights(), [&r(1), &r(2), &r(3)]);
     assert_point_eq(curve.end(), &p(4, 0));
 }
 
-/// Join the two equal-weight cubic splines into a boundary and consume their promoted spans in an
-/// area query.
+/// The upper cubic has x = 3t + 9t² − 6t³ and y = 9t(1 − t).
+/// Its reflected lower arc doubles the integral of y dx to 99/5.
+/// Check the regularized area after both equal-weight promotions.
 #[test]
 fn equal_weight_retained_rational_cubic_spans_feed_unified_region_area() {
     let upper = NurbsCurve2::try_new_with_policy(
@@ -608,14 +636,14 @@ fn equal_weight_retained_rational_cubic_spans_feed_unified_region_area() {
     .unwrap()
     .into_value();
 
-    assert!(
+    assert_eq!(
         decided(
             region
                 .signed_area_with_policy(&policy())
                 .unwrap()
                 .into_value()
-        )
-        .is_some()
+        ),
+        Some(q(99, 5))
     );
 }
 

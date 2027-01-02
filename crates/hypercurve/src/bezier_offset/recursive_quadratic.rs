@@ -2754,6 +2754,8 @@ impl SelectedThirdAxisDomain2<'_> {
 
     /// Decide whether the polynomial is nowhere zero on the selected domain.
     /// A single admitted root suffices to disprove nonvanishing.
+    /// A refused coefficient copy or interrupted search leaves the
+    /// decision open even when no root has yet been found.
     pub(super) fn polynomial_is_nonzero(
         self,
         coefficients: &[Real],
@@ -2762,14 +2764,17 @@ impl SelectedThirdAxisDomain2<'_> {
         if let Self::Finite(range) = self {
             return polynomial_is_nonzero_on_parameter_range(coefficients, range, policy);
         }
-        let polynomial = match polynomial_from_coefficients(coefficients.to_vec(), policy)? {
-            Classification::Decided(Some(polynomial)) => polynomial,
-            Classification::Decided(None) => return Ok(Classification::Decided(false)),
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        };
-        Ok(self
-            .isolate(&polynomial, policy)?
-            .map(|roots| roots.is_empty()))
+        crate::policy::classify_result_with_work(|| {
+            let row = decided!(crate::storage::copy(coefficients), Ok);
+            let polynomial = match polynomial_from_coefficients(row, policy)? {
+                Classification::Decided(Some(polynomial)) => polynomial,
+                Classification::Decided(None) => return Ok(Classification::Decided(false)),
+                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+            };
+            Ok(self
+                .isolate(&polynomial, policy)?
+                .map(|roots| roots.is_empty()))
+        })
     }
 
     /// Choose an interior scalar under strict predicates. Use zero for the
@@ -2805,6 +2810,8 @@ impl SelectedThirdAxisDomain2<'_> {
     /// Enumerate the selected roots. On the affine line, reverse the negative
     /// ray into increasing order and insert zero exactly once if it is a root.
     /// On an incident ray, retain roots strictly before its barrier.
+    /// Refused growth at the origin or while joining the two rays
+    /// discards the entire partial list.
     pub(super) fn isolate(
         self,
         polynomial: &BezierParameterPolynomial,
@@ -2827,7 +2834,13 @@ impl SelectedThirdAxisDomain2<'_> {
                 decreasing.reverse();
                 match real_sign(&polynomial.evaluate(&zero), policy) {
                     Some(RealSign::Zero) => {
-                        decreasing.push(BezierParameter2::Exact(zero.clone()));
+                        decided!(
+                            crate::storage::push(
+                                &mut decreasing,
+                                BezierParameter2::Exact(zero.clone())
+                            ),
+                            Ok
+                        );
                     }
                     Some(RealSign::Negative | RealSign::Positive) => {}
                     None => {
@@ -2842,8 +2855,8 @@ impl SelectedThirdAxisDomain2<'_> {
                     )?,
                     Ok
                 );
-                decreasing.extend(increasing);
-                Ok(Classification::Decided(decreasing))
+                decided!(crate::storage::append(&mut decreasing, increasing), Ok);
+                Ok(crate::policy::decided_after_work(decreasing))
             }
             Self::IncidentRay {
                 anchor,

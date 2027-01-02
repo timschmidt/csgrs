@@ -573,3 +573,50 @@ fn filtered_path_dispatch() {
         assert_eq!(events.correlation_summary().approximation_events, 0);
     }
 }
+
+/// The horizontal displacement 3 − 1 is used once for solving the
+/// crossing and again to certify its orientation. Both can borrow two.
+/// Reversing the cutter reverses the determinant but keeps both midpoints.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn crossing_reuses_published_displacement() {
+    use hyperreal::{Real, RealSign, dispatch_trace as trace};
+    let path = |a, b| {
+        CurvePath2::try_new(vec![LineSeg2::try_new(a, b).unwrap().try_into().unwrap()]).unwrap()
+    };
+    let horizontal = path(point(1, 1), point(3, 1));
+    let half = (Real::one() / Real::from(2)).unwrap();
+    for (y0, y1, sign) in [(0, 2, RealSign::Positive), (2, 0, RealSign::Negative)] {
+        let vertical = path(point(2, y0), point(2, y1));
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let query = || {
+                crate::evaluate_under(policy, || horizontal.intersection_topology(&vertical))
+                    .certified()
+                    .unwrap()
+                    .unwrap()
+            };
+            drop(query());
+            trace::reset();
+            let topology = trace::with_recording(query);
+            let events = trace::take_trace();
+            let [hit] = topology.result().contacts() else {
+                panic!("expected one crossing");
+            };
+            let contact = hit.contact();
+            assert!(topology.result().is_complete());
+            assert!(contact.is_certified_transverse());
+            assert_eq!(contact.tangent_cross_sign(), Some(sign));
+            assert_eq!(contact.point().coordinates(), Some(&point(2, 1)));
+            for location in [contact.first(), contact.second()] {
+                assert_eq!(location.parameter().unwrap().scalar(), Some(&half));
+            }
+            assert_eq!(
+                events.path_count("rational", "unit-shift", "published-integer"),
+                2
+            );
+        }
+    }
+}

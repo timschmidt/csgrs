@@ -646,3 +646,42 @@ fn positive_scale_preserves_orientation_and_shape() {
     assert_eq!(zeros, [real(0), real(0)]);
     normalize_positive_scale(&mut []).unwrap();
 }
+
+/// A warmed primitive row can borrow each small signed integer. The
+/// coefficients outside the machine word must survive the same conversion
+/// without truncation or a change of sign, order or multiplicity.
+#[test]
+fn integer_row_reuses_published_coefficients() {
+    let expected: Vec<_> = (-64..=64).map(Rational::new).collect();
+    let wide = (BigInt::one() << 260_usize) + 3_u8;
+    let input: Vec<_> = (-64..=64)
+        .map(BigInt::from)
+        .chain([-&wide, wide.clone(), BigInt::zero()])
+        .collect();
+    for transient in [false, true] {
+        let build = || real_row(input.clone()).unwrap();
+        let row = if transient {
+            hyperreal::TransientArithmetic::ReuseOnly.run(build)
+        } else {
+            build()
+        };
+        assert_eq!(row.len(), input.len());
+        for (value, integer) in row.iter().zip(&input) {
+            assert_eq!(
+                value
+                    .exact_rational_ref()
+                    .unwrap()
+                    .to_big_integer()
+                    .as_ref(),
+                Some(integer)
+            );
+        }
+        for (value, pooled) in row.iter().zip(&expected) {
+            assert_eq!(
+                value.exact_rational_ref().unwrap().storage_identity(),
+                pooled.storage_identity(),
+                "{pooled}"
+            );
+        }
+    }
+}

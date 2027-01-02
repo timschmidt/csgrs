@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Integer storage in path intersections (1 January 2027)
+
+Keep the [signed integer reuse and checked root storage](rustdoc-audit.part-6.md#integer-storage-in-path-intersections-1-january-2027).
+The five path cases lost 18 warm requests per policy, all of which
+aborted on refusal before this change. Warm requested bytes fell by
+208 on the crossing and 1,664 on the constant quadratic. Peak extra
+and live bytes at return were unchanged on all five warm cases.
+The development probe measured 24,788,096 bytes before and
+24,787,232 after, in separate build directories.
+
+The unclamped quadratic now takes 14 cold requests to construct
+instead of 17. In a separate construction, midpoint and derivative
+probe, requested bytes fell by 872 under strict evaluation and 976
+when the approximate terminal was permitted. Peak extra and live
+bytes stayed the same. The linear case with a collapsed middle
+span kept its allocation and dispatch counts.
+
+Median warm nanoseconds per call on CPU 17 follow. Each column uses
+144 samples of eight calls. Builds ran concurrently on the same host.
+
+| Paths | Strict before | Strict after | Approximate permitted before | Approximate permitted after |
+| --- | ---: | ---: | ---: | ---: |
+| Disjoint | 1,409 | 1,473.5 | 1,404.5 | 1,497 |
+| Crossing | 21,782 | 21,909.5 | 21,810 | 21,864.5 |
+| Reversed overlap | 12,728.5 | 12,893 | 12,726.5 | 13,028 |
+| Nine crossings | 132,044 | 133,706 | 132,409.5 | 134,942.5 |
+| Constant quadratic | 185,610.5 | 183,931 | 186,270.5 | 184,487 |
+
+All calls certified their results. Four path medians rose under
+both policies. The largest relative increase was 6.6% on the disjoint
+pair with the approximate terminal permitted. Repeat on a quiet host
+when reviewing private scalar allocation. No general throughput or
+shipped binary size conclusion follows.
+
 ### Parallel contact equation storage (1 January 2027)
 
 Keep the [checked products and equation rows](rustdoc-audit.part-6.md#parallel-contact-equation-storage-1-january-2027).

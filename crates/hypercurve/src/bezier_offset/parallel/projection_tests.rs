@@ -583,3 +583,88 @@ fn parallel_point_equation_storage() {
         }
     }
 }
+
+/// The mixed cubic weights [15, −1, −1, 15] give
+/// 3 + 48(t − 1/2)². The control hull cannot certify positivity.
+/// Subtracting three introduces a double root inside every domain.
+/// Losing the power row must prevent both answers until retry.
+#[test]
+fn nonzero_guard_power_row_retry() {
+    use SelectedThirdAxisDomain2::{AffineLine, Finite, IncidentRay};
+    let range = CurveParameterRange2::unit();
+    let zero = Real::zero();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for domain in [
+            Finite(&range),
+            AffineLine,
+            IncidentRay {
+                anchor: &zero,
+                direction: Increasing,
+                barrier: None,
+            },
+        ] {
+            for (c, expected) in [(15, true), (12, false)] {
+                let row = [c, -48, 48, 0].map(Real::from);
+                let query = || domain.polynomial_is_nonzero(&row, &policy);
+                // Each of five finite hull attempts reserves a control
+                // row and a binomial row. Then all domains need the
+                // original power coefficients for isolation.
+                let skip = if matches!(domain, Finite(_)) { 10 } else { 0 };
+                assert_eq!(
+                    storage::interrupt_workspace_for::<Real, _>(row.len(), skip, None, query),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                );
+                let token = crate::CancellationToken::new();
+                let stopped = crate::evaluate_with_cancellable_budget(
+                    policy.predicate_policy(),
+                    crate::WorkBudget::UNLIMITED,
+                    &token,
+                    || {
+                        let outcome = storage::interrupt_workspace_for::<Real, _>(
+                            row.len(),
+                            skip,
+                            Some(token.clone()),
+                            query,
+                        );
+                        assert_eq!(
+                            outcome,
+                            Ok(Classification::Uncertain(
+                                UncertaintyReason::BudgetExhausted
+                            ))
+                        );
+                    },
+                );
+                assert_eq!(
+                    stopped.result.unwrap_err().kind(),
+                    crate::WorkKind::Cancellation
+                );
+                assert_eq!(decided_ok(query()), expected);
+            }
+        }
+    }
+}
+
+/// Each open ray of t³ − t contributes a root. The full line must
+/// contain −1, zero and 1 in that order. Interrupt the merge after
+/// both compact charts have retained their represented roots.
+#[test]
+fn affine_root_merge_retry() {
+    let source =
+        BezierParameterPolynomial::try_new_power_basis([0, -1, 0, 1].map(Real::from).to_vec())
+            .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || SelectedThirdAxisDomain2::AffineLine.isolate(&source, &policy);
+        assert_eq!(
+            storage::interrupt_growth::<BezierParameter2, _>(2, None, query),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        assert_eq!(
+            decided_ok(query()),
+            [-1, 0, 1].map(|n| BezierParameter2::Exact(Real::from(n)))
+        );
+    }
+}

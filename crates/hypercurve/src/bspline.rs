@@ -230,8 +230,10 @@ impl PolynomialBSplineBezierExtraction2 {
         &self.refined_knots
     }
 
-    /// Returns the extracted Bezier span geometry in parameter order.
-    pub fn spans(&self) -> Vec<crate::CurveGeometry2> {
+    /// Materialize the public geometry variants for tests of span
+    /// promotion. Production consumers borrow the native spans directly.
+    #[cfg(test)]
+    pub(crate) fn spans(&self) -> Vec<crate::CurveGeometry2> {
         self.spans
             .iter()
             .cloned()
@@ -727,6 +729,13 @@ impl HomogeneousControl2 {
     }
 }
 
+/// Form one affine control for knot insertion or degree elevation.
+/// A refused point owner releases both coordinate handles and stops
+/// extraction. Scalar expressions have separate storage requirements.
+fn blended_control(a: &Point2, b: &Point2, t: &Real) -> CurveResult<Point2> {
+    Point2::try_from(a.affine_coordinates(b, &(Real::one() - t), t))
+}
+
 impl BSplineWorkingCurve {
     /// Raise a knot's multiplicity by one up to the degree, blending planar controls in reverse
     /// index order. Callers discard the working net on failure.
@@ -763,13 +772,13 @@ impl BSplineWorkingCurve {
         self.control_points
             .insert(affected_end + 1, self.control_points[affected_end].clone());
         for i in (affected_start..=affected_end).rev() {
-            let denominator = &self.knots[i + p] - &self.knots[i];
-            let alpha = match (knot.clone() - &self.knots[i]) / denominator {
+            let denominator = knot_difference(&self.knots[i + p], &self.knots[i]);
+            let alpha = match knot_difference(&knot, &self.knots[i]) / denominator {
                 Ok(alpha) => alpha,
                 Err(_) => return Ok(Classification::Uncertain(UncertaintyReason::Boundary)),
             };
             self.control_points[i] =
-                self.control_points[i - 1].lerp(&self.control_points[i], alpha);
+                blended_control(&self.control_points[i - 1], &self.control_points[i], &alpha)?;
         }
 
         self.knots.insert(span + 1, knot);
@@ -778,18 +787,11 @@ impl BSplineWorkingCurve {
     }
 }
 
-/// Subtract two knot values. For an integer translated by −1, reuse a
-/// published predecessor without installing a permanent cache link.
-/// Keep the caller’s arithmetic mode for fractional and symbolic knots,
-/// where switching modes could require a new private rational.
+/// Subtract knots in the caller's mode except for an integer shifted
+/// by −1. That shift can borrow a published predecessor but cannot
+/// initialize a cold slot during refinement or reversal.
 pub(crate) fn knot_difference(value: &Real, origin: &Real) -> Real {
-    if origin.exact_rational_ref().is_some_and(|q| q.is_one())
-        && value.exact_rational_ref().is_some_and(|q| q.is_integer())
-    {
-        hyperreal::TransientArithmetic::ReuseOnly.run(|| value - origin)
-    } else {
-        value - origin
-    }
+    crate::point::coordinate_difference(value, origin, hyperreal::TransientArithmetic::ReuseOnly)
 }
 
 impl HomogeneousBSplineWorkingCurve {
@@ -1169,13 +1171,11 @@ fn extract_refined_bezier_spans(
                     Ok(line) => QuadraticBezier2::from_line_segment(line)?,
                     Err(CurveError::ZeroLengthLine) => QuadraticBezier2::new(
                         controls[0].clone(),
-                        controls[0].lerp(
+                        blended_control(
+                            &controls[0],
                             &controls[1],
-                            linear_half
-                                .as_ref()
-                                .expect("linear elevation parameter")
-                                .clone(),
-                        ),
+                            linear_half.as_ref().expect("linear elevation parameter"),
+                        )?,
                         controls[1].clone(),
                     ),
                     Err(cause) => return Err(cause),
@@ -1562,8 +1562,57 @@ mod tests {
         }
     }
 
-    /// Refusing either affine proof must leave the degree-one spline's
-    /// cache empty. A constant span alone needs no line evidence.
+    /// An unclamped quadratic needs three Boehm blends to expose
+    /// both endpoints. Refusing any one blocks the entire construction.
+    /// A retry must recover the original active chart and both images.
+    #[test]
+    fn unclamped_point_owner_retry() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let build = || {
+                PolynomialSplineCurve2::try_new_with_policy(
+                    2,
+                    vec![point(0, 0), point(2, 4), point(4, 4), point(6, 0)],
+                    (0..=6).map(Real::from).collect(),
+                    &policy,
+                )
+            };
+            for skip in 0..3 {
+                assert_eq!(
+                    Point2::refuse_storage(skip, build).unwrap_err(),
+                    ExactCurveError::blocked(
+                        CurveOperation2::Construction,
+                        CurveFamily2::PolynomialBSpline,
+                        UncertaintyReason::StorageUnavailable
+                    )
+                );
+            }
+            // Both integer shifts must reuse published values. A private
+            // predecessor here bypasses the point reservation checks.
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                let result = trace::with_recording(build);
+                let events = trace::take_trace();
+                assert_eq!(
+                    events.path_count("rational", "unit-shift", "published-integer"),
+                    2
+                );
+                result
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = build();
+            let curve = certified(result.unwrap());
+            assert_eq!(curve.parameter_domain(), (&Real::from(2), &Real::from(4)));
+            assert_eq!(curve.start(), &point(1, 2));
+            assert_eq!(curve.end(), &point(5, 2));
+            assert_eq!(curve.point_at(&Real::from(3)).unwrap(), point(3, 4));
+        }
+    }
+
+    /// Refusing either affine proof or any of the three midpoint
+    /// owners must leave the degree-one spline's cache empty.
+    /// The middle span is constant and needs no line evidence.
     #[test]
     fn linear_span_owner_retry() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1580,6 +1629,16 @@ mod tests {
             for skip in 0..2 {
                 assert_eq!(
                     crate::bezier::refuse_line_image(skip, query).unwrap_err(),
+                    ExactCurveError::blocked(
+                        CurveOperation2::BezierDecomposition,
+                        CurveFamily2::PolynomialBSpline,
+                        UncertaintyReason::StorageUnavailable
+                    )
+                );
+            }
+            for skip in 0..3 {
+                assert_eq!(
+                    Point2::refuse_storage(skip, query).unwrap_err(),
                     ExactCurveError::blocked(
                         CurveOperation2::BezierDecomposition,
                         CurveFamily2::PolynomialBSpline,

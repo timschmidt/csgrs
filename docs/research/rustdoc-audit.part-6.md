@@ -32100,3 +32100,170 @@ digest `9bd80df927c4b960d4c6a02d0299265b2086361a44eaeea148dec81ae4e480fd`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_contact_replay.rs` `987cda133a257e49ac1a7e163febd33d214cd2d46b073da66eb54bb4695a0f24`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/winding_replay.rs` `e72ee9e9983e7200eec2c1286f3ebe9b11dd08474716b79bbb7d8347b0c8bfbe`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/normal_location.rs` `e01ece437bd7b5ca438638920173b31d274cf21839313354c7a019b5f9702f80`
+
+## Integer storage in path intersections (1 January 2027)
+
+### Reproduction and ownership
+
+On `8b59048c0` each policy gave 614 typed refusals and 18 process
+aborts across 632 warm allocation requests in the five path fixtures.
+The two crossing failures reached `Rational::subtract_one` from
+point displacements. All 16 constant quadratic failures reached
+`Rational::from_bigint` from Hypersolve integer rows. The parent
+failed the new pool identity test at −64 and recorded zero of the
+two expected published displacements. A separate selected line
+inverse skipped the requested result reservation.
+
+P14, P15, P19 and P20 apply through the exact retry, including the
+source curve indices, selected parameter, orientation and split
+topology. The lower layers own the integer representation and the
+curve layer owns the result rows. The changes keep predicate order
+and the existing public signatures.
+
+- Hypersolve checks whether an integer fits a signed word before
+  using the ordinary integer constructor. Otherwise it transfers
+  the original integer. The row test compares every coefficient,
+  including both signs of 2²⁶⁰ + 3 and a trailing zero. It checks
+  storage identity for −64 through 64 in ordinary arithmetic and
+  again in a warmed reuse-only scope.
+- Hypercurve permits a point displacement to publish a small signed
+  result when subtracting one from an integer. A surrounding reuse-only
+  scope still wins. A prototype using only previously published slots
+  for all such displacements caused seven new aborts on the reversed
+  overlap. Knot differences stay reuse-only on that shift. Fractional
+  and symbolic differences keep the surrounding arithmetic mode.
+- A selected line inverse reserves one result only after clipping.
+  The root of t⁵ + t − 1 in (0,1) selects the same parameter on the
+  unit vertical. Refusal blocks the inverse, cancellation wins when
+  signalled during reservation, and retry recovers the selected point.
+  The parallel line at x = 1 has no preimage. The inclined-line test
+  independently checks (1 + t)/3, reversed and restricted charts and
+  a parallel displacement of 2⁻⁶⁰.
+
+### Denominator and root storage
+
+After the warm fixes, cold crossing request 50 still aborted on a
+192-byte copy of the denominator coefficients. The finite fallback,
+full line and incident ray now check the power row. The full line
+also checks growth for the origin and the join of the open rays.
+A stopped search cannot certify nonvanishing or return half a list.
+
+The guard regression reaches the copy after ten earlier finite
+hull reservations. It distinguishes 3 + 48(t − 1/2)² from the same
+polynomial minus three. Both have mixed cubic control signs.
+It exercises storage failure, cancellation and retry on each domain.
+The separate merge test demands the ordered roots −1, 0, 1 of t³ − t.
+The earlier hooks missed the unchecked copies and join.
+
+On both STRICT and APPROXIMATE_512 all 614 remaining warm requests
+returned a typed storage error with zero extra live bytes and a
+certified retry. The ordered operation and family labels matched the
+parent's surviving requests. Of 807 cold refusals per policy, 770
+returned storage errors and 37 still gave certified answers. A second
+instrumented run verified that each denial fired. Every successful
+answer and retry passed the corresponding topology checks. Cold
+attempts can retain cache entries. No general leak bound follows.
+
+The crossing and reversed overlap recorded two and seven new
+published integer events. The constant quadratic changed four
+rational arithmetic and reuse counts and kept 579 exact rational
+multiplications. The other two traces matched. No other dispatch
+counts changed on these five cases. The
+[cost record](feature-tradeoffs.md#integer-storage-in-path-intersections-1-january-2027)
+covers requested bytes, development size and the 12 interleaved
+parent/change/change/parent timing groups. Private rational storage,
+wide integer limbs and other coefficient conversions can still
+allocate independently.
+
+### Polynomial spline endpoints
+
+On the uniform quadratic with knots 0 through 6 and controls (0,0),
+(2,4), (4,4), (6,0), six of 17 cold construction refusals aborted.
+Request 6 reached integer subtraction, 7, 10 and 12 allocated the
+three blended points, and 15 and 16 collected public geometry for
+the two endpoint reads. The new midpoint and unclamped control
+tests missed the intended allocations on that revision.
+
+The polynomial refinement now uses the same knot difference rule
+as homogeneous refinement. Affine blends reserve the point owner
+after computing both coordinates. The endpoint reads borrow native
+spans. Only tests materialize the public variants from this internal
+extraction. Retry recovers (1,2), (3,4) and (5,2) at knots 2, 3 and 4.
+The degree-one regression interrupts all three elevated midpoints
+and both line witnesses. Only the collapsed middle span lacks a
+line witness.
+
+The final sweep reached all 14 remaining requests per policy.
+Eleven blocked with a storage error and three optional linear cache
+writes could fail without preventing completion. All retries passed.
+The standalone construction trace gained one published shift under
+both policies, from one to two. Construction followed by midpoint
+and derivative evaluation went from two to three under STRICT and
+from three to five under APPROXIMATE_512. All other counts matched
+on these probes. The linear and collapsed span trace was unchanged.
+
+### Review and checks
+
+Read all 6,984 lines in the first twelve versions below. The final
+three entries carry forward previously reviewed lines of the projection
+tests, integer interpolation and its tests from the parent hashes.
+Reviewed their diffs and the affected consumers. The two larger
+offset files received review at the changed routines only.
+
+- Sturm isolation deflates the repeated midpoint between the two
+  endpoints and the two roots of 8t² − 8t + 1. The fixture charges
+  five refinements for four bisections and one midpoint hit. The
+  residual irrational selectors share their chain. The Bernstein
+  fixture keeps the original polynomial for the two selected thirds
+  and requires three splits, including with a symbolic scale.
+- Reviewed the active knot domain, strict cache seeding, periodic
+  seam and one-sided queries, homogeneous edits and derivative scaling.
+  The quadratic on [0,2] has second derivative (0,−4). The reflected
+  edit chain retains the two child nets and the common tangent.
+  The strengthened decomposition tests check both span counts,
+  all seven refined homogeneous triples, conic weights and the
+  equal-weight cubic region area 99/5 by integrating y dx.
+- Native all-feature and no-default-feature runs passed the selected
+  solver cases, tensor and ordered-field storage cases. The release
+  curve runs on `guard-rust.patch.gz` passed 177 and 168 unit cases
+  and 89 integration cases each. After the spline changes the native
+  selections passed 170 and 163 unit cases and 12 integrations each.
+  The final test-only change pins the constructor trace. The final
+  spline runs passed 118 and 117 tests. A single-threaded run
+  passed 110 curve and spline cases.
+- Node WASI passed 39 solver cases and the revised 193 curve and
+  three line integration cases. Downstream selections passed 17
+  Hyperbrep wire and prism cases, 16 Hypercircuit board receipts
+  and two csgrs storage cases. Selections overlap.
+- Stable private documentation, focused Clippy with warnings denied,
+  workspace formatting and release lock checks passed. Nightly
+  public and private documentation passed field, link and generated
+  method checks for both libraries. Expanded test documentation
+  covered 4,048 and 3,923 Hypercurve tests and 788 and 774 Hypersolve
+  tests respectively.
+- The inventory resolved 2,095 module declarations to inner docs
+  and four README inclusions. All 1,296 block-local declarations
+  had literal documentation. All 115 integration digests matched
+  after review of the changelogs and cost entry. Full CI was waived.
+  These checks did not exercise CORE.
+
+Local evidence branch `rustdoc-payload-20270101` at
+`e32def8093f58a78b06b676a0b75a110db388761` retains
+`docs/evidence/2027-01-01-payload` (418 files, 1,488,212 bytes,
+digest `514b0481396bc91fc9bf1217013d7bd526e751845bdd2f093072cbab2b718080`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/sturm_isolation.rs` `c601f873510e3a490d09d50da2d93f02178e4ff8e8027a3e74289406fe8c3813`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/sturm_isolation/tests.rs` `30c57033f1a51502c6b3c70897d3f1213bf525ec4e9dea61624867b9b28c1247`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/bernstein_roots.rs` `a088cf5c58c43f2e219b9c8ea2d788ff08b737a67b3b9eec4ed6b3f81db17d98`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/bernstein_roots/tests.rs` `b26d124331ee4ff1483ab5bbedb0daa8c4b10812dbd15809e2e2c87d06694a78`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_line_location.rs` `997582b398d0d0188ccf1fd6d775765d084e4bdb3d0c74c5503d26b5b55fa4e2`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_path_intersection/tests.rs` `d0ab1ce22518262dbb862c381fc7667f22d4f941b6eb4efa126d4061e329c23a`
+- Whole-file SHA-256 `crates/hypercurve/src/point.rs` `db4d08021674aa76d6bc7e514dd7947f0e8d08e3ba1e68bd1811c878ac50264d`
+- Whole-file SHA-256 `crates/hypercurve/src/bspline.rs` `e95b218568cbdd391a8dc2bb4df9fc5a45c94f9c57614a331a563fe8a6387851`
+- Whole-file SHA-256 `crates/hypercurve/src/bspline/decomposition_tests.rs` `e60287770118c0015b0f741acf8d88dd60f21eb809099b1b6866076b10677ba7`
+- Whole-file SHA-256 `crates/hypercurve/tests/line_constant_coordinates.rs` `707ddbaca3ceac8b3a17945d7eb7b82aca64a4ff0eacfd060a4243cce3574b5e`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_spline.rs` `e3a61cbaa08f2776fdf34c11468246b798cdf194ced1ae78c47ff56211d0c552`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_spline/storage_tests.rs` `88eba1cd6bfadd1b945f51712fd782837dce5025629eb1bd1115a18f8df4a62e`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/projection_tests.rs` `e5d2045fd3ea11f704f2d3c3a26a8a7fd18944e619abeefe25666486f34a3b31`
+- Whole-file SHA-256 `crates/hypersolve/src/integer_interpolation.rs` `6ae31cb3b6c50b4ac403226ed2fe65f9d85475817da4b1a691f50c6c7c2adeb8`
+- Whole-file SHA-256 `crates/hypersolve/src/integer_interpolation/tests.rs` `7e91953ef3849c7a4ee8d60d1a4f8a0aafed863bb9019d679549f5109f8394a6`

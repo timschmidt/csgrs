@@ -2,6 +2,14 @@
 
 ## [0.4.0] - Unreleased
 
+- Reuse small signed integers in point displacements. Report storage
+  refusal when retaining a selected point's line parameter, copying a
+  denominator for root isolation or assembling roots from both rays.
+  A failed reservation leaves the decision open for retry.
+- Unclamped polynomial splines now take their endpoints directly
+  from native spans. Knot refinement and degree elevation report a
+  refused control point without publishing a partial decomposition.
+
 - Report refused coefficient rows and grids when constructing parallel
   contact equations, checking point incidence and testing whether
   zero speed occurs only at the endpoints. Cusp and chord callers

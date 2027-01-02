@@ -430,9 +430,19 @@ fn rational_integer_entries<'a>(
 }
 
 /// Move one signed integer row into exact scalar slots, preserving ascending order.
+///
+/// Reuse Hyperreal's signed integer pool for small coefficients, including
+/// both units. A failed word conversion transfers the original magnitude
+/// intact. Only the row reservation is fallible here. Private scalar
+/// storage can still abort, including on a cold reuse-only miss.
 pub(crate) fn real_row(row: Vec<BigInt>) -> Result<Vec<Real>, TryReserveError> {
     let mut output = reserved_row(row.len())?;
-    output.extend(row.into_iter().map(Rational::from_bigint).map(Real::from));
+    output.extend(row.into_iter().map(|integer| {
+        Real::from(match i64::try_from(&integer) {
+            Ok(word) => Rational::new(word),
+            Err(_) => Rational::from_bigint(integer),
+        })
+    }));
     Ok(output)
 }
 

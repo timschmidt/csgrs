@@ -1,9 +1,29 @@
 //! Two-dimensional points backed by [`hyperreal::Real`].
 
 use hyperlimit::Point2 as PredicatePoint;
-use hyperreal::{Real, ZeroKnowledge};
+use hyperreal::{Real, TransientArithmetic, ZeroKnowledge};
 use std::fmt;
 use triomphe::Arc;
+
+/// Subtract Cartesian or knot coordinates. For an integer translated
+/// by −1, reuse the bounded signed integer pool. Point differences can
+/// fill an integer slot. Knot shifts only read published entries.
+/// An enclosing reuse-only scope always wins.
+/// Fractions and symbolic values keep the caller's retention mode so
+/// an existing arithmetic link remains available.
+pub(crate) fn coordinate_difference(
+    value: &Real,
+    origin: &Real,
+    mode: TransientArithmetic,
+) -> Real {
+    if origin.exact_rational_ref().is_some_and(|q| q.is_one())
+        && value.exact_rational_ref().is_some_and(|q| q.is_integer())
+    {
+        mode.run(|| value - origin)
+    } else {
+        value - origin
+    }
+}
 
 /// A two-dimensional point with independently represented [`Real`] coordinates.
 ///
@@ -139,9 +159,15 @@ impl Point2 {
         Arc::as_ptr(&self.0) as usize as u64
     }
 
-    /// Returns `self - other` as a coordinate pair.
+    /// Return the horizontal and vertical components of `self - other`.
+    /// An integer translation by −1 can reuse or publish a small
+    /// integer. Unpooled results or cold reuse-only misses can still
+    /// allocate private storage.
     pub fn delta_from(&self, other: &Self) -> (Real, Real) {
-        (self.x() - other.x(), self.y() - other.y())
+        (
+            coordinate_difference(self.x(), other.x(), TransientArithmetic::InternIntegers),
+            coordinate_difference(self.y(), other.y(), TransientArithmetic::InternIntegers),
+        )
     }
 
     /// Return the sum of squared coordinate differences. Exact-rational deltas
@@ -288,6 +314,25 @@ mod tests {
             original.clone()
         };
         assert_eq!(clone, Point2::from_values(7_i8, -9_i8));
+    }
+
+    /// The displacement from (1, 1) to (−1, −63) needs the
+    /// signed difference −2 and the extreme negative pool entry.
+    /// Demand the exact values before comparing storage, then reverse
+    /// the displacement and recover the endpoint by translation.
+    #[test]
+    fn negative_unit_shifts_share_signed_integer_slots() {
+        let start = Point2::from_values(1, 1);
+        let end = Point2::from_values(-1, -63);
+        let (dx, dy) = end.delta_from(&start);
+        for (value, expected) in [(&dx, -2), (&dy, -64)] {
+            let pooled = hyperreal::Rational::new(expected);
+            let actual = value.exact_rational_ref().unwrap();
+            assert_eq!(actual, &pooled);
+            assert_eq!(actual.storage_identity(), pooled.storage_identity());
+        }
+        assert_eq!(start.delta_from(&end), (-&dx, -&dy));
+        assert_eq!(start.translated(dx, dy), end);
     }
 
     /// Compare the fused squared distance with the expanded rational and radical expressions.
