@@ -564,8 +564,8 @@ enum CurveCarrier2 {
     ),
     /// A selected polynomial branch with its chart and domain.
     Polynomial(
-        /// Defining branch and its retained image data.
-        Box<PolynomialCurveBranch2>,
+        /// Immutable graph shared by unchanged fragments and supports.
+        Shared<PolynomialCurveBranch2>,
     ),
 }
 
@@ -1215,7 +1215,7 @@ impl Curve2 {
     /// Keep a polynomial branch or materialized subcurve in its native representation.
     /// A midpoint quadratic with a proved line image may reuse that line when
     /// the endpoint representations transfer and no parallel tangency evidence is lost.
-    /// Transfer an existing polynomial box. Other fragments retain their
+    /// Reuse a selected graph without copying its endpoints. Other fragments retain their
     /// selected support and range. Failure to reserve any carrier, lineage
     /// or projection slot returns a storage error before publication.
     pub(crate) fn from_retained_fragment(
@@ -1235,22 +1235,6 @@ impl Curve2 {
                 Self::from_shared_retained_fragment(CurveRestrictedCarrier2::share(fragment)?)
             }
         }
-    }
-
-    /// Borrow a fragment for a new curve. A polynomial branch needs its own
-    /// box, so reserve that storage explicitly before sharing the curve.
-    pub(crate) fn from_borrowed_fragment(
-        fragment: &crate::BezierSplitFragment2,
-    ) -> crate::CurveResult<Self> {
-        let owned = match fragment {
-            crate::BezierSplitFragment2::Polynomial(branch) => {
-                crate::BezierSplitFragment2::Polynomial(crate::storage::require_slots(
-                    crate::storage::boxed((**branch).clone()),
-                )?)
-            }
-            other => other.clone(),
-        };
-        Self::from_retained_fragment(owned)
     }
 
     /// Share the existing strict endpoint projections. A refused curve
@@ -1383,7 +1367,7 @@ impl Curve2 {
 
     /// Returns the same exact curve image with traversal direction reversed.
     /// A polynomial branch shares its chart and map history. If the new
-    /// branch box or curve owner cannot be allocated, reversal is blocked.
+    /// branch or curve owner cannot be allocated, reversal is blocked.
     /// A native reversal needs a fresh curve owner. A parallel receipt
     /// also needs a replay step unless two consecutive reversals cancel.
     /// Retained curves

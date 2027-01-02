@@ -1409,8 +1409,8 @@ pub(crate) enum BezierSplitFragment2 {
     ),
     /// A selected polynomial graph with its original source and closed domain.
     Polynomial(
-        /// Graph branch with the retained parameter domain and orientation.
-        Box<crate::PolynomialCurveBranch2>,
+        /// Immutable graph shared with supports on this domain and traversal.
+        triomphe::Arc<crate::PolynomialCurveBranch2>,
     ),
 }
 
@@ -1437,10 +1437,11 @@ impl BezierSplitMaterialization2 {
 
 impl BezierSplitFragment2 {
     /// Move a selected graph into its fragment without changing its chart
-    /// or endpoints. Withhold the fragment on box refusal or interrupted work.
+    /// or endpoints. Withhold the fragment on owner refusal or interrupted work.
     pub(crate) fn polynomial(branch: crate::PolynomialCurveBranch2) -> Classification<Self> {
-        crate::policy::classification_after_work(crate::storage::boxed(branch))
+        crate::storage::proof_owner(branch)
             .map(Self::Polynomial)
+            .into()
     }
 
     /// Whether traversal opposes this retained support's parameter order.
@@ -2118,7 +2119,7 @@ impl BezierSplitFragment2 {
     /// carriers retain their source-oriented parameter range and exact images,
     /// while recording the opposite traversal direction. Consumers transform
     /// endpoint and derivative evidence when they traverse the carrier.
-    /// Reversing a selected polynomial branch requires a fresh box.
+    /// Reversing a selected polynomial branch requires a fresh owner.
     /// A refused allocation or interrupted work prevents publication.
     pub fn reversed(&self) -> CurveResult<Self> {
         match self {

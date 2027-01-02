@@ -5,7 +5,7 @@ use crate::bezier_arrangement::push_endpoint_index;
 use crate::curve_support::{CurveSupport2, retained_circular_support};
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use crate::bezier_moment::RationalQuadraticAreaIntegralCache;
 use crate::bezier_offset::{
@@ -287,7 +287,7 @@ struct RegionCarrier {
     /// Whether material lies left of traversal when filled sides were requested.
     filled_side_is_left: bool,
     /// Certified endpoint images in increasing source order for selected fibers and polynomial branches.
-    selected_fiber_endpoint_points: Option<Arc<[CurvePoint2; 2]>>,
+    selected_fiber_endpoint_points: Option<triomphe::Arc<[CurvePoint2; 2]>>,
     /// Cached outcome of the injectivity proof attempt. A negative answer retains self-pair work.
     image_is_injective: OnceLock<bool>,
     /// Cached coarse outer box or the reason the box could not be certified.
@@ -2240,12 +2240,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
         )?;
         for &(fragment_index, span) in source_spans {
             carriers.push(build_parameterized_carrier(
+                CurveOperation2::Boolean,
                 &span.fragment,
                 CurveRegionBooleanOperand2::First,
                 0,
                 fragment_index,
                 false,
-            ));
+            )?);
         }
         let first_carrier_count = carriers.len();
         let mut rational_quadratic_area_cache = RationalQuadraticAreaIntegralCache::default();
@@ -5463,21 +5464,23 @@ fn build_region_carriers(
 
 /// Keep the operand chart for open queries, using local unit parameters on materialized
 /// spans. Store polynomial and selected endpoint witnesses in increasing parameter order
-/// independent of traversal.
+/// independent of traversal. A refused endpoint owner or interrupted
+/// selection blocks the operation before the carrier can enter a pair.
 fn build_parameterized_carrier(
+    operation: CurveOperation2,
     fragment: &BezierSplitFragment2,
     operand: CurveRegionBooleanOperand2,
     loop_index: usize,
     fragment_index: usize,
     filled_side_is_left: bool,
-) -> RegionCarrier {
+) -> ExactCurveResult<RegionCarrier> {
     let selected_fiber_endpoint_points = match fragment {
         BezierSplitFragment2::Polynomial(branch) => {
             let points = [
                 branch.endpoint(!branch.is_reversed()),
                 branch.endpoint(branch.is_reversed()),
             ];
-            Some(Arc::new(points))
+            Some(points)
         }
         BezierSplitFragment2::SelectedFiber(fragment) => {
             let points = if fragment.is_reversed() {
@@ -5485,17 +5488,23 @@ fn build_parameterized_carrier(
             } else {
                 [fragment.start_point().clone(), fragment.end_point().clone()]
             };
-            Some(Arc::new(points))
+            Some(points)
         }
         _ => None,
     };
+    let selected_fiber_endpoint_points = selected_fiber_endpoint_points
+        .map(storage::proof_owner)
+        .transpose()
+        .map_err(|reason| {
+            ExactCurveError::blocked(operation, Curve2::retained_family(fragment), reason)
+        })?;
     let geometry = CurveSupport2::from_fragment(fragment);
     let range = if matches!(fragment, BezierSplitFragment2::Materialized { .. }) {
         CurveParameterRange2::unit()
     } else {
         fragment.curve_region_parameter_range()
     };
-    RegionCarrier {
+    Ok(RegionCarrier {
         operand,
         loop_index,
         fragment_index,
@@ -5509,7 +5518,7 @@ fn build_parameterized_carrier(
         image_is_injective: OnceLock::new(),
         bounds: OnceLock::new(),
         refined_bounds: Default::default(),
-    }
+    })
 }
 
 /// Choose the boundary chart after retaining loop identity. A witnessed axis segment may
@@ -5527,12 +5536,13 @@ fn build_region_carrier(
     policy: &CurveContext,
 ) -> ExactCurveResult<RegionCarrier> {
     let mut carrier = build_parameterized_carrier(
+        operation,
         fragment,
         operand,
         loop_index,
         fragment_index,
         filled_side_is_left,
-    );
+    )?;
     // Region boundaries may choose a simpler parameter chart. Open curve
     // queries retain the authored chart through build_parameterized_carrier.
     if let BezierSplitFragment2::Materialized { curve, .. } = fragment
@@ -5570,7 +5580,7 @@ fn build_region_carrier(
 /// the selected branch and return nonempty intervals in traversal order.
 fn split_polynomial_carrier(
     carrier: &RegionCarrier,
-    branch: &crate::PolynomialCurveBranch2,
+    branch: &triomphe::Arc<crate::PolynomialCurveBranch2>,
     events: &[CarrierEvent],
     contact_points: &[ContactVertex],
     policy: &CurveContext,
@@ -5602,7 +5612,7 @@ fn split_polynomial_carrier(
             cursor -= 1;
         }
     }
-    let curve = Curve2::from_polynomial_branch(branch.clone(), CurveOperation2::Boolean)?;
+    let curve = Curve2::from_shared_polynomial_branch(branch, CurveOperation2::Boolean)?;
     let point = |event: &CarrierEvent| -> ExactCurveResult<CurvePoint2> {
         if let Some(points) = &carrier.selected_fiber_endpoint_points {
             if event.parameter == carrier.start {

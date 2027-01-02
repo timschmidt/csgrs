@@ -59,7 +59,7 @@ impl CurveSourceSpan2 {
                 );
                 crate::storage::share(data).map(|data| Curve2 { data })
             }
-            _ => Curve2::from_borrowed_fragment(&self.fragment),
+            _ => Curve2::from_retained_fragment(self.fragment.clone()),
         })
         .map_err(|cause| {
             ExactCurveError::invalid(operation, Curve2::retained_family(&self.fragment), cause)
@@ -354,8 +354,8 @@ impl Curve2 {
     /// Prepares connected spans with their original public parameter charts.
     /// Native curves, selected restrictions and generated supports use the
     /// same shape. Cached authored restrictions remain borrowed. Reserve
-    /// owned span tables before filling them. A refused polynomial branch
-    /// box also stops publication. Cloning nested data can allocate separately.
+    /// owned span tables before filling them. A selected graph reuses its
+    /// branch owner. Cloning other nested data can allocate separately.
     pub(crate) fn source_spans(
         &self,
         policy: &CurveContext,
@@ -404,9 +404,8 @@ impl Curve2 {
                 native_lineage: None,
             })
         };
-        if let Some(branch) = self.polynomial_branch() {
+        if let Some(fragment) = self.polynomial_fragment() {
             let mut result = decided!(reserve(1), Ok);
-            let fragment = decided!(BezierSplitFragment2::polynomial(branch.clone()), Ok);
             result.push(single(fragment));
             return Ok(decided_after_work(result));
         }
@@ -546,8 +545,8 @@ impl Curve2 {
 
     /// Restrict a polynomial branch, native chart or retained fragment. Selected
     /// fragment trims retain the inward one-sided endpoint evaluations.
-    /// A polynomial restriction shares its map history but needs a fresh
-    /// branch box and curve owner before the caller can use the interval.
+    /// A polynomial restriction shares its map history but needs fresh
+    /// branch and curve owners before the caller can use the interval.
     pub(super) fn subcurve_at_parameters(
         &self,
         start: CurveParameter2,

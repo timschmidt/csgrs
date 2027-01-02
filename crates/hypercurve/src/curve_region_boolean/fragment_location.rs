@@ -23,20 +23,17 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Polynomial, retained and restricted pieces already carry their trims.
     /// For a native Bézier piece the supplied local range selects the open
     /// interval on the original span. Multiple spans are a topology error.
-    /// Refusal of the temporary polynomial fragment box blocks this carrier.
+    /// Share an unchanged graph and check work before probing its interior.
     pub(crate) fn trim_piece_location(
         &self,
         carrier_index: usize,
         curve: &Curve2,
         range: &CurveParameterRange2,
     ) -> ExactCurveResult<RegionPointLocation> {
-        if let Some(branch) = curve.polynomial_branch() {
-            let fragment = match BezierSplitFragment2::polynomial(branch.clone()) {
-                Classification::Decided(fragment) => fragment,
-                Classification::Uncertain(reason) => {
-                    return Err(self.blocked(carrier_index, reason));
-                }
-            };
+        if let Some(fragment) = curve.polynomial_fragment() {
+            if let Classification::Uncertain(reason) = crate::policy::poll_work() {
+                return Err(self.blocked(carrier_index, reason));
+            }
             return self.fragment_location(carrier_index, &fragment);
         }
         if let Some(fragment) = curve.retained_fragment() {
@@ -116,10 +113,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     return Err(self.blocked(carrier_index, reason));
                 }
             };
-            let point =
-                Curve2::from_polynomial_branch((**branch).clone(), CurveOperation2::Boolean)?
-                    .point_at_with_policy(&parameter, &self.data.policy)?
-                    .into_value();
+            let point = Curve2::from_shared_polynomial_branch(branch, CurveOperation2::Boolean)?
+                .point_at_with_policy(&parameter, &self.data.policy)?
+                .into_value();
             self.classify_point_evidence_off_boundary(carrier_index, point, other_operand)?
         } else if let BezierSplitFragment2::AlgebraicChord(chord) = fragment {
             {

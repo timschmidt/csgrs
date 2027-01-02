@@ -616,9 +616,11 @@ impl Curve2 {
                 )?;
                 for span in spans.iter() {
                     charts.push(FilletSourceChart2 {
-                        curve: Cow::Owned(Curve2::from_borrowed_fragment(&span.fragment).map_err(
-                            |cause| ExactCurveError::invalid(operation, self.family(), cause),
-                        )?),
+                        curve: Cow::Owned(
+                            Curve2::from_retained_fragment(span.fragment.clone()).map_err(
+                                |cause| ExactCurveError::invalid(operation, self.family(), cause),
+                            )?,
+                        ),
                         source_map: Some({
                             let (scale, offset) = span.source_affine();
                             (scale, offset.clone())

@@ -457,7 +457,8 @@ fn guarded_reflection() {
     map.certify_injective_on(&domain).unwrap();
     let image = curve.rational_image(&map).unwrap();
     let branch = image.polynomial_branch().unwrap();
-    let support = crate::curve_support::CurveSupport2::Polynomial(Box::new(branch.clone()));
+    let support =
+        crate::curve_support::CurveSupport2::Polynomial(storage::share(branch.clone()).unwrap());
     let injective =
         || support.certified_injective_image(image.parameter_domain(), &CurveContext::STRICT);
     for skip in 0..3 {
@@ -850,14 +851,14 @@ fn polynomial_curve_owners() {
     }
 }
 
-/// Refusal of the box that carries the graph must reach the operation
+/// Refusal of the shared owner of a graph must reach the operation
 /// requesting the curve even when the endpoints and topology are known.
 #[test]
-fn polynomial_curve_boxes() {
+fn polynomial_branch_owners() {
     let topology = graph();
     let import = || PolynomialCurveSet2::from_topology(topology.clone(), Default::default());
     storage_failure(
-        storage::refuse_box_for::<PolynomialCurveBranch2, _>(import),
+        storage::interrupt_owner::<PolynomialCurveBranch2, _>(0, None, import),
         CurveOperation2::Construction,
     );
     let set = import().unwrap();
@@ -874,27 +875,27 @@ fn polynomial_curve_boxes() {
     let map = reflection();
     let image = || curve.rational_image(&map);
     storage_failure(
-        storage::refuse_box_for::<PolynomialCurveBranch2, _>(image),
+        storage::interrupt_owner::<PolynomialCurveBranch2, _>(0, None, image),
         CurveOperation2::Evaluation,
     );
     let image = image().unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let reverse = || image.reversed_with_policy(&policy);
         storage_failure(
-            storage::refuse_box_for::<PolynomialCurveBranch2, _>(reverse),
+            storage::interrupt_owner::<PolynomialCurveBranch2, _>(0, None, reverse),
             CurveOperation2::Reversal,
         );
         let reversed = reverse().unwrap().into_value();
         assert_same_point(&reversed.start(), &point(-1, 1).into(), &policy);
         let transform = || reversed.transform_similarity_with_policy(&shift, &policy);
         storage_failure(
-            storage::refuse_box_for::<PolynomialCurveBranch2, _>(transform),
+            storage::interrupt_owner::<PolynomialCurveBranch2, _>(0, None, transform),
             CurveOperation2::Transformation,
         );
         let moved = transform().unwrap().into_value();
         let cut = || moved.split_at_with_policy(Real::zero().into(), &policy);
         storage_failure(
-            storage::refuse_box_for::<PolynomialCurveBranch2, _>(cut),
+            storage::interrupt_owner::<PolynomialCurveBranch2, _>(0, None, cut),
             CurveOperation2::Subdivision,
         );
         storage_failure(
@@ -1070,5 +1071,25 @@ fn polynomial_support_owners() {
         let bounds = crate::test_support::decided(bounds());
         assert_eq!(bounds.min(), &point(-1, -2));
         assert_eq!(bounds.max(), &point(1, 2));
+    }
+}
+
+/// Rebuilding a shared graph still requires a curve with fresh caches.
+/// Refusing that owner leaves the original source span available for retry.
+#[test]
+fn graph_curve_cache_retry() {
+    let curve = crate::test_support::polynomial_diagonal();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let op = CurveOperation2::Boolean;
+        let spans = curve.source_spans(&policy, op).unwrap();
+        let query = || spans[0].curve(op);
+        storage_failure(
+            storage::interrupt_owner::<CurveData2, _>(0, None, query),
+            op,
+        );
+        let copy = query().unwrap();
+        assert_eq!(copy, curve);
+        assert_same_point(&copy.start(), &point(-1, -1).into(), &policy);
+        assert_same_point(&copy.end(), &point(1, 1).into(), &policy);
     }
 }

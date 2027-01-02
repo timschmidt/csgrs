@@ -114,12 +114,14 @@ fn exterior_circular_split_preserves_major_arc_and_algebraic_endpoints() {
             .collect::<Vec<_>>();
         for reversed in [false, true] {
             let mut carrier = build_parameterized_carrier(
+                CurveOperation2::Boolean,
                 &fragment,
                 CurveRegionBooleanOperand2::First,
                 0,
                 0,
                 true,
-            );
+            )
+            .unwrap();
             carrier.reversed = reversed;
             let splits = split_carrier(&carrier, &events, &contacts, &[0, 1], &policy).unwrap();
             let [split] = splits.as_slice() else {
@@ -164,8 +166,15 @@ fn split_circle_interval(
     });
     let fragment =
         CurveSupport2::Bezier(source.clone()).restrict_certified(range, None, reversed, policy)?;
-    let carrier =
-        build_parameterized_carrier(&fragment, CurveRegionBooleanOperand2::First, 0, 0, true);
+    let carrier = build_parameterized_carrier(
+        CurveOperation2::Boolean,
+        &fragment,
+        CurveRegionBooleanOperand2::First,
+        0,
+        0,
+        true,
+    )
+    .unwrap();
     let [split] = split_carrier(&carrier, &events, &[], &[], policy)?
         .try_into()
         .expect("two endpoint events select one interval");
@@ -3565,12 +3574,14 @@ fn chord_parallel_context(
                     refined_bounds: Default::default(),
                 },
                 build_parameterized_carrier(
+                    CurveOperation2::Boolean,
                     &fragment,
                     CurveRegionBooleanOperand2::Second,
                     0,
                     0,
                     true,
-                ),
+                )
+                .unwrap(),
             ],
             first_carrier_count: 1,
             authored_carrier_pair_count: 1,
@@ -6522,6 +6533,7 @@ fn boolean_split_preserves_denial_and_retry() {
 /// A selected trim keeps source-order endpoint images during eager preparation,
 /// even when the boundary traverses it backwards. Losing those images must
 /// surface at preparation time in either builder, including with no partner.
+/// A refused endpoint owner blocks the original family before scheduling.
 #[test]
 fn selected_bezier_carrier_preparation_precedes_pair_scheduling() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6542,13 +6554,26 @@ fn selected_bezier_carrier_preparation_precedes_pair_scheduling() {
             end.clone(),
         )
         .reversed();
-        let mut carrier = build_parameterized_carrier(
-            &BezierSplitFragment2::SelectedFiber(trim),
-            CurveRegionBooleanOperand2::First,
-            0,
-            0,
-            true,
+        let fragment = BezierSplitFragment2::SelectedFiber(trim);
+        let prepare = || {
+            build_parameterized_carrier(
+                CurveOperation2::Boolean,
+                &fragment,
+                CurveRegionBooleanOperand2::First,
+                0,
+                0,
+                true,
+            )
+        };
+        assert_eq!(
+            crate::storage::interrupt_owner::<[CurvePoint2; 2], _>(0, None, prepare).err(),
+            Some(ExactCurveError::blocked(
+                CurveOperation2::Boolean,
+                CurveFamily2::RationalBezier,
+                UncertaintyReason::StorageUnavailable,
+            ))
         );
+        let mut carrier = prepare().unwrap();
         assert!(carrier.reversed);
         let carriers = [injective_test_carrier(), carrier.clone()];
         let slots = prepare_bezier_carrier_curves(&carriers, &policy).unwrap();
@@ -6607,14 +6632,23 @@ fn surviving_polynomial_bezier_pair_prepares_both_operands() {
         hypersolve::AlgebraicFiberRootIsolationConfig::default(),
     )
     .unwrap();
-    let branch = set.graph_branch(0, 0).unwrap().polynomial_branch().unwrap();
+    let fragment = set
+        .graph_branch(0, 0)
+        .unwrap()
+        .polynomial_fragment()
+        .unwrap();
+    let BezierSplitFragment2::Polynomial(branch) = &fragment else {
+        unreachable!()
+    };
     let polynomial = build_parameterized_carrier(
-        &BezierSplitFragment2::Polynomial(Box::new(branch.clone())),
+        CurveOperation2::Boolean,
+        &fragment,
         CurveRegionBooleanOperand2::Second,
         0,
         0,
         true,
-    );
+    )
+    .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let events = [&polynomial.start, &polynomial.end].map(|p| CarrierEvent {
             parameter: p.clone(),
@@ -7902,12 +7936,14 @@ fn authored_carrier_adjacency_matches_partitioned_cycles_without_numeric_dispatc
         let outcome = crate::evaluate_under(policy, || {
             let region = square_region(0, 0, 2, 2);
             let seed = build_parameterized_carrier(
+                CurveOperation2::Boolean,
                 &region.boundary_loops()[0].fragments()[0],
                 CurveRegionBooleanOperand2::First,
                 0,
                 0,
                 true,
-            );
+            )
+            .unwrap();
             for count in 1..=8 {
                 let mut cycle_edges = Vec::new();
                 let mut carriers = Vec::new();
@@ -10429,7 +10465,15 @@ fn cubic_quarter_carrier(arc: &crate::CircularArc2, policy: &CurveContext) -> Re
         .restrict_certified(range, None, false, policy)
         .unwrap();
 
-    build_parameterized_carrier(&fragment, CurveRegionBooleanOperand2::First, 0, 0, true)
+    build_parameterized_carrier(
+        CurveOperation2::Boolean,
+        &fragment,
+        CurveRegionBooleanOperand2::First,
+        0,
+        0,
+        true,
+    )
+    .unwrap()
 }
 
 /// A denied proof of injectivity cannot schedule a self-pair or cache
@@ -11119,7 +11163,15 @@ fn circular_vertex_matching_stops_on_a_refused_inverse() {
             end: BezierParameter2::Exact(Real::one()),
             curve: BezierSubcurve2::Rational(curve),
         };
-        build_parameterized_carrier(&fragment, CurveRegionBooleanOperand2::First, 0, 0, true)
+        build_parameterized_carrier(
+            CurveOperation2::Boolean,
+            &fragment,
+            CurveRegionBooleanOperand2::First,
+            0,
+            0,
+            true,
+        )
+        .unwrap()
     });
     let existing = ContactVertex {
         point: None,

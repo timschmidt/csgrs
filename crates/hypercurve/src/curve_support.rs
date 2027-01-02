@@ -40,7 +40,7 @@ pub(crate) enum CurveSupport2 {
     /// A selected real branch of a polynomial equation with its image map.
     Polynomial(
         /// Branch carrying the selected domain and endpoint fibers.
-        Box<crate::PolynomialCurveBranch2>,
+        triomphe::Arc<crate::PolynomialCurveBranch2>,
     ),
 }
 
@@ -158,7 +158,9 @@ pub(crate) const fn subcurve_family(curve: &BezierSubcurve2) -> CurveFamily2 {
 }
 
 impl CurveSupport2 {
-    /// Borrows no region bookkeeping and retains the original support field.
+    /// Retain the original support field independently of region bookkeeping.
+    /// A polynomial support shares the selected graph, including its domain
+    /// and correlated endpoints. Copying the support preserves that owner.
     pub(crate) fn from_fragment(fragment: &BezierSplitFragment2) -> Self {
         match fragment {
             BezierSplitFragment2::Polynomial(branch) => Self::Polynomial(branch.clone()),
@@ -193,7 +195,7 @@ impl CurveSupport2 {
     /// analytic, line and circle ranges retain lazy endpoint evaluators;
     /// selected-fiber ranges require their certified point images. Traversal
     /// is applied after restriction without changing the source chart.
-    /// A refused polynomial fragment box blocks subdivision even when
+    /// A refused polynomial branch owner blocks subdivision even when
     /// the endpoints have already been supplied.
     pub(crate) fn restrict_with_policy(
         &self,
@@ -427,8 +429,8 @@ impl CurveSupport2 {
         match self {
             Self::Polynomial(branch) => Ok(
                 match crate::ExactCurveError::classify_result(
-                    crate::Curve2::from_polynomial_branch(
-                        (**branch).clone(),
+                    crate::Curve2::from_shared_polynomial_branch(
+                        branch,
                         crate::CurveOperation2::Evaluation,
                     )
                     .and_then(|curve| {
@@ -477,8 +479,8 @@ impl CurveSupport2 {
         match self {
             Self::Polynomial(branch) => Ok(
                 match crate::ExactCurveError::classify_result(
-                    crate::Curve2::from_polynomial_branch(
-                        (**branch).clone(),
+                    crate::Curve2::from_shared_polynomial_branch(
+                        branch,
                         crate::CurveOperation2::Evaluation,
                     )
                     .and_then(|curve| {
@@ -526,8 +528,8 @@ impl CurveSupport2 {
     ) -> Classification<Aabb2> {
         crate::policy::classify_with_work(|| match self {
             Self::Polynomial(branch) => crate::ExactCurveError::classify_result(
-                crate::Curve2::from_polynomial_branch(
-                    (**branch).clone(),
+                crate::Curve2::from_shared_polynomial_branch(
+                    branch,
                     crate::CurveOperation2::Evaluation,
                 )
                 .and_then(|curve| curve.bounds().cloned()),

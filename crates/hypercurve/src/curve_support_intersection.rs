@@ -75,19 +75,19 @@ pub(super) fn spans(curve: &Curve2, policy: &CurveContext) -> ExactCurveResult<V
 }
 
 impl Span {
-    /// Keep local endpoints in increasing parameter order. An owned polynomial
-    /// fragment transfers its branch box directly. Cached authored restrictions
-    /// borrow their native fragments and retain the original chart.
-    fn project(fragment: Cow<'_, BezierSplitFragment2>, chart: CurveSpanRange2) -> Self {
+    /// Keep local endpoints in increasing parameter order. Unchanged
+    /// polynomial supports share the selected graph, including its endpoints.
+    fn project(span: &crate::curve::CurveSourceSpan2) -> Self {
+        let fragment = &span.fragment;
         Self {
-            range: if matches!(*fragment, BezierSplitFragment2::Materialized { .. }) {
+            range: if matches!(fragment, BezierSplitFragment2::Materialized { .. }) {
                 CurveParameterRange2::unit()
             } else {
                 fragment.curve_region_parameter_range()
             },
-            chart,
+            chart: span.chart(),
             reversed: fragment.source_is_reversed(),
-            endpoint_points: match &*fragment {
+            endpoint_points: match fragment {
                 BezierSplitFragment2::SelectedFiber(fragment) => Some(if fragment.is_reversed() {
                     [fragment.end_point().clone(), fragment.start_point().clone()]
                 } else {
@@ -95,12 +95,7 @@ impl Span {
                 }),
                 _ => None,
             },
-            support: match fragment {
-                Cow::Owned(BezierSplitFragment2::Polynomial(branch)) => {
-                    CurveSupport2::Polynomial(branch)
-                }
-                _ => CurveSupport2::from_fragment(&fragment),
-            },
+            support: CurveSupport2::from_fragment(fragment),
         }
     }
 }
@@ -117,14 +112,11 @@ fn collect_spans(
     if let Some(spans) = curve.restricted_source_spans(policy, operation)? {
         let row = crate::storage::collect_proof(spans.iter().map(|span| {
             crate::storage::proof_slots(crate::policy::poll_work())?;
-            Ok(Span::project(Cow::Borrowed(&span.fragment), span.chart()))
+            Ok(Span::project(span))
         }));
         return Ok(row.into());
     }
-    curve.map_uncached_source_spans(policy, operation, |span| {
-        let chart = span.chart();
-        Span::project(Cow::Owned(span.fragment), chart)
-    })
+    curve.map_uncached_source_spans(policy, operation, |span| Span::project(&span))
 }
 
 /// Test finite parameter membership and report unresolved order against the queried

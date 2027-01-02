@@ -1158,7 +1158,7 @@ impl<'a> CurveCornerChain2<'a> {
         };
         let sources = if request.has_constraints() {
             let build = |index: usize| {
-                Curve2::from_borrowed_fragment(&self.fragments()[index])
+                Curve2::from_retained_fragment(self.fragments()[index].clone())
                     .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))
             };
             Some([build(previous_index)?, build(next_index)?])

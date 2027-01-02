@@ -381,10 +381,18 @@ fn measure(operation: &mut impl FnMut() -> usize, iterations: u32) -> (u128, usi
 }
 
 /// Select the fixture, policy and timing mode via the HYPERCURVE_CURVE_REGION_BATCH
-/// environment variables. Iterations default to 1000 and must be positive for per-
-/// iteration reporting. Unknown modes, fixtures, policies and failed geometry operations
-/// abort the run.
-fn main() {
+/// environment variables. Omission selects 1,000 iterations. Reject a supplied
+/// count outside the positive u32 range before setup or timing. Unknown modes,
+/// fixtures, policies and failed geometry operations abort the run.
+fn main() -> Result<(), &'static str> {
+    let iterations = match std::env::var_os("HYPERCURVE_CURVE_REGION_BATCH_ITERATIONS") {
+        None => 1_000,
+        Some(value) => value
+            .to_str()
+            .and_then(|text| text.parse::<std::num::NonZeroU32>().ok())
+            .ok_or("HYPERCURVE_CURVE_REGION_BATCH_ITERATIONS must be a positive u32")?
+            .get(),
+    };
     let policy = match std::env::var("HYPERCURVE_CURVE_REGION_BATCH_POLICY").as_deref() {
         Ok("approximate-512") => PredicatePolicy::APPROXIMATE_512,
         Ok("strict") | Err(_) => PredicatePolicy::STRICT,
@@ -428,11 +436,6 @@ fn main() {
         Ok(fixture) => panic!("unknown batch benchmark fixture {fixture}"),
         Err(_) => native_regions((rectangle(0, 0, 4, 4), rectangle(2, 0, 6, 4))),
     };
-    let iterations = std::env::var("HYPERCURVE_CURVE_REGION_BATCH_ITERATIONS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(1_000_u32);
-
     let mut independent = || {
         [
             BooleanOp::Union,
@@ -495,7 +498,7 @@ fn main() {
                 "curve_region_boolean_four_independent: {iterations} iterations, total_ns={ns}, ns_per_iter={}, checksum={checksum}",
                 ns / u128::from(iterations)
             );
-            return;
+            return Ok(());
         }
         Ok("shared") => {
             let (ns, checksum) = measure(&mut shared, iterations);
@@ -503,7 +506,7 @@ fn main() {
                 "curve_region_boolean_shared_all_four: {iterations} iterations, total_ns={ns}, ns_per_iter={}, checksum={checksum}",
                 ns / u128::from(iterations)
             );
-            return;
+            return Ok(());
         }
         Ok(mode) => panic!("unknown batch benchmark mode {mode}"),
         Err(_) => {}
@@ -526,4 +529,5 @@ fn main() {
         "curve_region_boolean_shared_all_four: {iterations} iterations, total_ns={shared_ns}, ns_per_iter={}, checksum={shared_checksum}",
         shared_ns / u128::from(iterations)
     );
+    Ok(())
 }

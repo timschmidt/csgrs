@@ -47,7 +47,7 @@ impl CornerSourceFragments2 {
     /// A deferred fillet contact leaves this work to the retained frame.
     /// Missing evidence blocks reconstruction. A parameter outside the
     /// required charts or a malformed source can invalidate the edit.
-    /// A selected graph needs a branch box and a single fragment slot.
+    /// A selected graph reuses its owner and needs one fragment slot.
     /// Native and restricted sources reserve one slot per chart. A
     /// refused source list blocks this edit with the original family.
     fn new(
@@ -58,12 +58,9 @@ impl CornerSourceFragments2 {
         operation: CurveOperation2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
-        let retained = if let Some(branch) = curve.polynomial_branch() {
-            Some(ExactCurveError::decided_for(
-                operation,
-                curve.family(),
-                BezierSplitFragment2::polynomial(branch.clone()),
-            )?)
+        let retained = if let Some(fragment) = curve.polynomial_fragment() {
+            ExactCurveError::decided_for(operation, curve.family(), crate::policy::poll_work())?;
+            Some(fragment)
         } else {
             curve.retained_fragment().cloned()
         };
@@ -700,7 +697,7 @@ impl CurvePath2 {
 }
 
 /// A chamfer at the origin retains the complete source until trimming.
-/// Refusing either the branch box or its slot must leave the cut reusable.
+/// Refusing the fragment slot or denying work must leave the cut reusable.
 #[cfg(test)]
 #[test]
 fn polynomial_corner_fragment_retry() {
@@ -720,12 +717,16 @@ fn polynomial_corner_fragment_retry() {
             curve.family(),
             crate::UncertaintyReason::StorageUnavailable,
         );
-        assert_eq!(
-            crate::storage::refuse_box_for::<crate::PolynomialCurveBranch2, _>(query)
-                .err()
-                .unwrap(),
-            expected
-        );
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                query().err(),
+                Some(ExactCurveError::blocked(
+                    op,
+                    curve.family(),
+                    crate::UncertaintyReason::BudgetExhausted
+                ))
+            );
+        });
         assert_eq!(
             crate::storage::refuse_workspace_for::<BezierSplitFragment2, _>(1, query)
                 .err()
@@ -734,6 +735,10 @@ fn polynomial_corner_fragment_retry() {
         );
         let source = query().unwrap();
         assert_eq!(source.cut_index, 0);
+        let BezierSplitFragment2::Polynomial(branch) = &source.fragments[0] else {
+            panic!("lost corner graph")
+        };
+        assert!(std::ptr::eq(&**branch, curve.polynomial_branch().unwrap()));
         assert_same_point(&source.cut.point, &point(0, 0).into(), &policy);
         assert_eq!(
             source.fragments,

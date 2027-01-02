@@ -257,8 +257,8 @@ fn work_limited_blockers_do_not_poison_the_operation_cache() {
     assert_eq!(cached.result.unwrap(), Ok(9));
 }
 
-/// A callback that loses a work denial cannot publish a successful knot edit,
-/// including when the active budget bypasses retained entries.
+/// A NURBS classification that returns success after denied refinement
+/// must be blocked. A fresh query for the same key can still succeed.
 #[test]
 fn keyed_cache_rejects_success_after_denied_work() {
     let cache = BoundedPolicyResultCache::new();

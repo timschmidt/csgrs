@@ -1034,16 +1034,16 @@ fn canonicalize_exact_rational_subcurve(
 /// Retained exact fragments of every authored or generated path curve, in
 /// traversal order. Generated restricted curves keep their own fragments;
 /// authored curves contribute their native Bezier spans, whose interior
-/// spline joins are certified here. Refusal of the path table, a selected
-/// branch box or extra span slots withholds the entire list.
+/// spline joins are certified here. Unchanged graphs share their owners.
+/// Refusal of the path table or extra span slots withholds the entire list.
 pub(crate) fn path_retained_fragments(
     path: &CurvePath2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Classification<Vec<BezierSplitFragment2>>> {
     let mut fragments = decided!(crate::storage::workspace(path.curves().len()), Ok);
     for curve in path.curves() {
-        if let Some(branch) = curve.polynomial_branch() {
-            let fragment = decided!(BezierSplitFragment2::polynomial(branch.clone()), Ok);
+        if let Some(fragment) = curve.polynomial_fragment() {
+            decided!(crate::policy::poll_work(), Ok);
             decided!(crate::storage::push(&mut fragments, fragment), Ok);
         } else if let Some(fragment) = curve.retained_fragment() {
             decided!(crate::storage::push(&mut fragments, fragment.clone()), Ok);
@@ -1391,7 +1391,7 @@ impl CurveRegionBoundaryLoop2 {
         ExactCurveError::decided(operation, crate::policy::poll_work())?;
         let curves = self.curves.get_or_try_init(|| {
             let rows = storage::collect_exact(self.fragments.iter().map(|fragment| {
-                Curve2::from_borrowed_fragment(fragment).map_err(|cause| {
+                Curve2::from_retained_fragment(fragment.clone()).map_err(|cause| {
                     ExactCurveError::invalid(operation, Curve2::retained_family(fragment), cause)
                 })
             }))?;
@@ -7005,7 +7005,7 @@ pub(crate) fn transform_curve_fragment_similarity(
 /// also admit general affine transport when their endpoint families allow it.
 /// Rebuild selected images on the new chart. Refused endpoint storage
 /// blocks the operation without transferring old point or tangent caches.
-/// Failure to box a transformed graph blocks the transformation even if
+/// Failure to share a transformed graph blocks the transformation even if
 /// its new map and endpoints have already been computed.
 /// Cache the complete similarity decision. A general affine path may
 /// proceed without that proof, but a required similarity must distinguish
@@ -7048,22 +7048,13 @@ fn transform_retained_region_fragment<'a>(
     match fragment {
         BezierSplitFragment2::Polynomial(branch) => {
             let similarity = similarity?;
-            let transformed = Curve2::from_polynomial_branch(
-                (**branch).clone(),
-                CurveOperation2::Transformation,
-            )?
-            .transform_similarity_with_policy(similarity, policy)?
-            .into_value();
-            ExactCurveError::decided_for(
-                CurveOperation2::Transformation,
-                CurveFamily2::ImplicitPolynomial,
-                BezierSplitFragment2::polynomial(
-                    transformed
-                        .polynomial_branch()
-                        .expect("a similarity retains the selected branch")
-                        .clone(),
-                ),
-            )
+            let transformed =
+                Curve2::from_shared_polynomial_branch(branch, CurveOperation2::Transformation)?
+                    .transform_similarity_with_policy(similarity, policy)?
+                    .into_value();
+            Ok(transformed
+                .polynomial_fragment()
+                .expect("a similarity retains the selected branch"))
         }
 
         BezierSplitFragment2::Materialized { start, end, curve } => {

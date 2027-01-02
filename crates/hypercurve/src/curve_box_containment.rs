@@ -14,10 +14,11 @@
 //! its coordinate: span endpoints, derivative roots of polynomial and rational
 //! Bezier spans, and cardinal points inside a circular arc's sweep. Retained
 //! rational spans filter derivative roots through their active source range
-//! and prove that range has no denominator pole. A differentiable coordinate attains its extrema at
-//! these points, and every candidate is an exact point of the curve, so a
-//! candidate outside the box is a witness and no candidate outside proves
-//! containment. Neither answer depends on how the image is split.
+//! and prove that range has no denominator pole. For these piecewise smooth
+//! curves an extremum occurs at an endpoint or a stationary parameter.
+//! A single escaping member suffices. Containment requires every open
+//! side to be settled over the entire image. An incomplete candidate set
+//! can leave the query blocked even when both endpoints are inside.
 
 use std::cmp::Ordering;
 
@@ -88,7 +89,7 @@ pub enum CurveBoxContainment2 {
     Contained,
     /// The witness is a point of the curve strictly outside the box.
     Escapes(
-        /// First escaping path curve and its witness on a side of the box.
+        /// First path curve with a proved escape and the point witnessing it.
         CurveBoxEscape2,
     ),
 }
@@ -109,13 +110,11 @@ impl Curve2 {
 impl CurvePath2 {
     /// Decides whether every curve of this path lies in the closed box `envelope`.
     ///
-    /// [`Self::bounds`] is a conservative enclosure: when it lies in the box
-    /// the path does, but when it crosses the box the path may still be
-    /// contained. This query decides the image. Sides of the box that contain
-    /// a curve's cached bounds are accepted without further work; the others
-    /// are decided from that curve's exact extremum candidates. A decided
-    /// result depends only on the image, not on how the path's curves were
-    /// split or traversed.
+    /// [`Self::bounds`] gives a conservative enclosure. A side that
+    /// contains a curve's cached bounds needs no further work. On each
+    /// remaining side the search tests exact members of the curve. Splitting
+    /// or reversing a path preserves the containment relation but may change
+    /// which witness is found or whether the query can decide.
     ///
     /// Exact candidates exist for lines, circular arcs, polynomial quadratic
     /// and cubic Beziers, and rational Beziers and NURBS spans whose quotient
@@ -128,7 +127,9 @@ impl CurvePath2 {
     /// their endpoints. When such a curve's enclosure crosses
     /// the box and no candidate escapes, the query reports a typed blocker. A
     /// definite escape takes precedence over an ordinary undecided predicate
-    /// on another curve. The first escape in path order supplies the witness.
+    /// on another curve. The witness belongs to the first curve with a
+    /// proved escape in path order. An earlier unresolved curve may also
+    /// leave the box.
     /// Resource refusals and invalid curve state stop the search. If the
     /// extremum list cannot be allocated, a later escape cannot override
     /// [`UncertaintyReason::StorageUnavailable`].
@@ -505,7 +506,7 @@ fn retained_fragment_escape(
     search: &mut EscapeSearch<'_>,
 ) -> crate::CurveResult<Option<CurveBoxEscape2>> {
     if test_endpoints {
-        let curve = Curve2::from_borrowed_fragment(fragment)?;
+        let curve = Curve2::from_retained_fragment(fragment.clone())?;
         for endpoint in [curve.start(), curve.end()] {
             if let Some(escape) = search.test_endpoint(endpoint, open)? {
                 return Ok(Some(escape));
@@ -563,8 +564,8 @@ fn retained_fragment_escape(
     Ok(None)
 }
 
-/// Bound a native span before enumerating its extrema. An unresolved enclosure
-/// leaves its sides open for the exact candidate search.
+/// Bound a native span before enumerating its extrema. A geometric decline
+/// leaves its sides open. Resource failure stops the enclosing search.
 fn span_bounds(span: &BezierSubcurve2) -> Classification<Aabb2> {
     match span {
         BezierSubcurve2::Quadratic(curve) => curve.control_hull_box(),

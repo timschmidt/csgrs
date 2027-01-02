@@ -35384,3 +35384,131 @@ digest `7a32aeb41c0bb4270403e4ca53d93ad375895b80b5172913d9fe662fab7f236b`).
 - Whole-file SHA-256 `crates/hypercurve/src/self_intersect.rs` `edf68a4bdb5f316db02f7eab67190cf800b4c308f3c41078f33136fa2fa62820`
 - Whole-file SHA-256 `crates/hypercurve/src/rational_map/tests.rs` `dc2a4ac9ad4e5afa9e774ab4a6b235faf783437aedb2d50dbe9ab75ddb43a6ef`
 - Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_tests.rs` `a852acac932294a1440f41df418032ca189849a6f0050db91f114bc285488ec6`
+
+## Selected polynomial owners and Boolean endpoints (2 January 2027)
+
+Reviewed the box containment implementation, policy budget tests,
+containment benchmark and Boolean batch benchmark in full. Rechecked
+the changes and their callers in twelve previously reviewed files
+against `34e9c7d63f86220afaf224b77cdff5b94cc12190`. The sixteen Rust records
+below bring the total to 2,373 of 3,810 Rust files with 1,437 open.
+Hypercurve has 483 of 612 and Hypersolve retains all 527. The remaining
+large carrier, region, split, corner and test files touched here were
+reviewed at the changed handoffs only and remain open. This work
+concerns P6, P8–P10, P14–P20 and P35–P37.
+
+### Immutable selections
+
+The parent passed 32 selected tests. Two new cases failed. Given the
+selected graph y = x on [−1,1], projection from a borrowed fragment,
+copying the support and copying the fragment requested three unchecked
+allocations totaling 1,608 bytes. Constructing two open Boolean carriers
+also missed a simulated refusal of the second ordered endpoint pair.
+
+A curve, its unchanged fragment and a support now share the immutable
+branch. The shared value retains its slab, root, chart, interval,
+traversal, guarded maps, optional similarity and joint endpoints.
+A reconstructed curve still allocates its own caches. A changed
+restriction, reversal or image allocates a fresh branch fallibly.
+Reconstruction, path retention, intersection, trim classification and
+corner preparation no longer create private graph boxes. The borrowed
+fragment constructor and the ownership distinction in span projection
+were removed. No public type or native encoding changed.
+
+The tests check shared ownership separately from graph equality and
+exact endpoint coincidence. They interrupt the remaining table, branch
+and cache reservations and require retry on the original input. Open
+and filled Boolean carriers now check endpoint owner allocation and
+work before publishing selected witnesses. A refusal keeps the original
+operation and family. Both policies cover reversed selected rational
+fibers, a refused or cancelled second graph and successful retry.
+The [allocation comparison](feature-tradeoffs.md#selected-polynomial-owners-2-january-2027)
+includes the extra cost of new branches.
+
+### Containment, caches and measured work
+
+A control hull can exceed the actual image. The cubic with ordinates
+0, 3, 3, 0 peaks at 9/4. Splitting at one half makes both upper hull
+bounds tight. Reviewed native joins, circular sweep membership, retained
+rational denominator and range checks, and selected coordinate witnesses.
+The first proved escape wins. An earlier procedural parallel can cross
+the box without the available tests deciding its interior. The existing
+two-cubic regression checks witness index 2 even though the first cubic
+also exceeds the bound. Updated the rendered guarantee accordingly.
+
+The budget tests distinguish a negative decision, geometric decline,
+work denial and storage refusal. Checked retry after an inner scope
+ends, the two certainty slots and the limits of keyed cache reuse.
+Corrected the keyed classification test's description. The containment
+benchmark times six fixed workloads. The mixed batch counts decided
+nonboundary locations and the area checksum includes debug formatting.
+Neither certifies the results of an arbitrary containment query.
+
+The original Boolean benchmark ran the warm-ups and divided by zero
+when asked for zero iterations. Invalid text silently selected 1,000
+iterations. The benchmark now rejects an explicit invalid count before
+fixture setup. The [executable regression](../../crates/hypercurve/scripts/test-boolean-batch-bench.sh)
+checks zero, negative, empty, malformed and overflowing counts. At one
+iteration the overlapping squares give fragment counts 4, 4, 4 and 8
+in both modes. This checks workload selection and output consumption.
+The separate geometry suites cover correctness and replay.
+
+### Verification and outstanding work
+
+All 67 focused tests passed with all features on stable, Rust 1.95 and
+WASI Preview 1. With default features disabled 66 passed. The omitted
+case requires dispatch tracing. Both broader runs passed the same 433 unit
+tests and the two doctest groups passed 22. The final recheck included
+eight unit cases and all 20 box-containment integration tests. Optimized tests passed 538 cases
+across 41 targets, including selected abscissas, a second chamfer on
+a generated chord, algebraic and rational pairs, replay and further
+operations. HyperBRep, HyperDRC and Hypercircuit passed 48 downstream
+tests. The Boolean and containment executables ran, ShellCheck passed,
+and the library, tests and two benches passed affected Clippy checks.
+Formatting and lockfile checks passed. The owner waived full CI.
+
+Nightly checked 603 public and 4,223 private pages, 3,452 fields
+and 671 public and 2,321 private derived methods. Verified 24 rendered
+passages including the benchmark pages. Both benchmark expansions
+passed field, member and link checks across 74 pages. The expanded
+unit target checked 5,161 pages, 3,475 fields and 4,127 documented
+tests. Among 1,720 derived methods, 46 compiler-generated Eq assertions
+needed supplemental notes. Retained the raw findings and verified the
+annotated pages separately. Private documentation also built on Rust
+1.95 and with default features disabled.
+
+The source inventory found 106,089 literal docs in 108,204 declarations,
+2,111 modules with inner docs and four README inclusions. All 1,299
+block-local declarations had docs. The 115 integration digests matched.
+These counts track presence separately from the file review. No new
+CORE defect surfaced.
+
+The native `CurveError::UncertainFiniteCurveProjection` name and display
+message still imply a display projection even when carrying a refusal
+from an exact proof. Review this across Hypercurve, HyperBRep,
+Hypercircuit and csgrs together. The self-incidence, horizontal scan,
+corner, fidelity and Boolean review items from earlier entries remain
+open.
+
+Local evidence branch `rustdoc-support-20270102` at
+`5ee9543428083e2514bbdc839ade830360bf6268` retains
+`docs/evidence/2027-01-02-support` (112 files, 345,326 bytes,
+digest `3fdf8ab79877de9b40a7c18773fdd23f6c04749afbee644555d989f70f3da7af`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_box_containment.rs` `1618abba999594e6d85fb6d3ed1e673f521c238d29580aa7497370fd9e03f264`
+- Whole-file SHA-256 `crates/hypercurve/src/policy/budget_tests.rs` `6e5342f21fd8906bb9510a6696abff2076774ae06912cbdbad2bdeda6cb76024`
+- Whole-file SHA-256 `crates/hypercurve/benches/containment.rs` `f1b951f0bd94d1b8cf81093b02dfaf287fa87401bd14a9f88ebb295cd8fc0051`
+- Whole-file SHA-256 `crates/hypercurve/benches/curve_region_boolean_batch.rs` `0a2ce993d8dbd2686c5235c126975d4ef838fe6df0d12c579cb6c9c0cc7dba05`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support_intersection.rs` `a6223232c1a80996e32bc0f2205c16b5337b1f247dc8ee9f21ce02f28429fbeb`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support_intersection/projection_tests.rs` `4cf37f630ed4d4ed7841df3d900ddecf9e939821de37a65c0e6104b4ceee212e`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_tests.rs` `465a49d9343a5b2fe32d61ace9f42c39bd9209cc4f70a9736a6eccd0ad7c5b75`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_fragment_tests.rs` `ed7db343c3be6ad3b9621088d2f8b02b9c75535e7fbcd5ee6f58c8e157b17439`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve.rs` `f68f4fb5c1a3edaab6936ce4854682cf1576f92d05de2ff7a28fbc10f3289c53`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_section.rs` `59a92a7d5505cac5f9e46f2262e1f04ba86065b71c1d182c6cad1dc6931155d2`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_subdivision.rs` `a804ae45dd357aa187c2d68ca03ffe75b5783204186e0b32be1bfe296529042f`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support.rs` `7e22507cacfc8f1fd0d26654de5393f4f43c974bb3702fcfd34a52f6478fb459`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_corner_reconstruction.rs` `f24bad503f4bd9a971dfac1db2501708904f59dab9175983f50d8ef9c9c1e346`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/fragment_location.rs` `0bb55475c108e64d4eb180772a3379c02b786ae63326be211a96b8ea27789b5c`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/point_location.rs` `340afc2418c7f92f4d27b401a2dd8b36024b259d1a4e5c401a28ed94834c7a96`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_corner_domain.rs` `e189dd5f5913bf0d68a0d5ba531d4c14e9fdd98f6582551ab1f781fbb1a808bf`
+- Whole-file SHA-256 `crates/hypercurve/scripts/test-boolean-batch-bench.sh` `c673a6102a32de07c62f718b05f6b3edcd4aae8943101341d367762bdc309897`

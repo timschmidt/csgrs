@@ -328,7 +328,7 @@ impl PolynomialCurveSet2 {
     /// refinement limits do not bound total work, coefficient size, heap bytes,
     /// or cancellation latency. Failure publishes no partial curve collection.
     /// Refusing an event, incidence, branch or isolated-point row, either
-    /// chart owner, a branch box or a curve owner blocks construction with
+    /// chart owner, a branch owner or a curve owner blocks construction with
     /// [`UncertaintyReason::StorageUnavailable`]. The exchanged equation also checks its
     /// table and coefficient rows. Scalar payloads can allocate separately.
     pub fn from_topology(
@@ -2490,7 +2490,7 @@ impl Curve2 {
     /// source parameter chart and original pole guards. The whole selected source
     /// box must certify a nonzero denominator; other carriers report a blocker.
     /// Injectivity is a separate claim, checked by callers that require it.
-    /// Refusing a coefficient copy, the new shared list, the branch box or
+    /// Refusing a coefficient copy, the new shared list, the branch owner or
     /// the curve owner blocks evaluation and leaves the original branch
     /// intact. Scalar and endpoint storage still have separate costs.
     pub fn rational_image(&self, map: &crate::RationalMap2) -> ExactCurveResult<Self> {
@@ -2500,7 +2500,9 @@ impl Curve2 {
         Self::from_polynomial_branch(source.mapped_branch(map)?, CurveOperation2::Evaluation)
     }
 
-    /// Borrows a retained polynomial branch and its source/root identity.
+    /// Borrow the selected graph with its source and root identity. Unchanged
+    /// fragments and supports share this branch. A new restriction, reversal
+    /// or image can retain its source without sharing the branch itself.
     pub fn polynomial_branch(&self) -> Option<&PolynomialCurveBranch2> {
         match &self.data.carrier {
             CurveCarrier2::Polynomial(branch) => Some(branch),
@@ -2508,15 +2510,40 @@ impl Curve2 {
         }
     }
 
+    /// Share this graph as a fragment. A different domain, image or traversal
+    /// requires a newly validated branch. No curve caches enter the fragment.
+    pub(crate) fn polynomial_fragment(&self) -> Option<crate::BezierSplitFragment2> {
+        match &self.data.carrier {
+            CurveCarrier2::Polynomial(branch) => {
+                Some(crate::BezierSplitFragment2::Polynomial(branch.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Evaluate an unchanged selected graph in a new curve with fresh caches.
+    /// Refusal of the curve owner blocks the caller without copying the graph.
+    pub(crate) fn from_shared_polynomial_branch(
+        branch: &Shared<PolynomialCurveBranch2>,
+        operation: CurveOperation2,
+    ) -> ExactCurveResult<Self> {
+        crate::policy::curve_result_with_work(|| {
+            Self::from_retained_fragment(crate::BezierSplitFragment2::Polynomial(branch.clone()))
+        })
+        .map_err(|cause| {
+            ExactCurveError::invalid(operation, CurveFamily2::ImplicitPolynomial, cause)
+        })
+    }
+
     /// Publish a selected graph with fresh caches for its own domain and
-    /// traversal. Refusal of the branch box or the shared curve owner and
+    /// traversal. Refusal of the branch owner or the shared curve owner and
     /// cancellation before publication block the requesting operation.
     pub(crate) fn from_polynomial_branch(
         branch: PolynomialCurveBranch2,
         operation: CurveOperation2,
     ) -> ExactCurveResult<Self> {
         crate::policy::curve_result_with_work(|| {
-            let branch = storage::require_slots(storage::boxed(branch))?;
+            let branch = storage::share(branch)?;
             let data = CurveData2::new(CurveCarrier2::Polynomial(branch), None);
             storage::share(data).map(|data| Self { data })
         })

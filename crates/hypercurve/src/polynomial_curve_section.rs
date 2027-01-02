@@ -653,15 +653,16 @@ mod tests {
         );
     }
 
-    /// A selected source span needs both its vector slot and its branch box.
-    /// Interrupt the latter before the consumer can observe the fragment.
+    /// Refuse or cancel the selected span table before the consumer can
+    /// observe the fragment. Retry must still share the original graph.
     #[test]
-    fn polynomial_span_box_retry() {
+    fn polynomial_span_owner_retry() {
         let branch = polynomial_diagonal();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let operation = CurveOperation2::Subdivision;
             let query = || branch.source_spans(&policy, operation);
-            let denied = crate::storage::with_refused_workspace(1, 1, query);
+            let denied =
+                crate::storage::refuse_workspace_for::<crate::curve::CurveSourceSpan2, _>(1, query);
             assert_eq!(
                 denied.unwrap_err(),
                 ExactCurveError::blocked(
@@ -676,8 +677,10 @@ mod tests {
                 crate::WorkBudget::UNLIMITED,
                 &token,
                 || {
-                    let stopped =
-                        crate::storage::interrupt_workspace(1, 1, Some(token.clone()), query);
+                    let stopped = crate::storage::interrupt_workspace_for::<
+                        crate::curve::CurveSourceSpan2,
+                        _,
+                    >(1, 0, Some(token.clone()), query);
                     assert_eq!(
                         stopped.unwrap_err(),
                         ExactCurveError::blocked(
@@ -694,10 +697,12 @@ mod tests {
             );
             let spans = query().unwrap();
             assert_eq!(spans.len(), 1);
-            assert_eq!(
-                spans[0].curve(crate::CurveOperation2::Evaluation).unwrap(),
-                branch
-            );
+            let restored = spans[0].curve(crate::CurveOperation2::Evaluation).unwrap();
+            assert_eq!(restored, branch);
+            assert!(std::ptr::eq(
+                restored.polynomial_branch().unwrap(),
+                branch.polynomial_branch().unwrap()
+            ));
         }
     }
 

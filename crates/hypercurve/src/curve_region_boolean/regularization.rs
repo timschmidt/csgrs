@@ -1747,7 +1747,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 }
             };
             let representative =
-                Curve2::from_polynomial_branch((**branch).clone(), CurveOperation2::Boolean)?
+                Curve2::from_shared_polynomial_branch(branch, CurveOperation2::Boolean)?
                     .point_at_with_policy(&parameter, &self.data.policy)?
                     .into_value();
             return self.regularized_fragment_decision_by_boundary_probe(

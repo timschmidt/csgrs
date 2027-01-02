@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected polynomial owners (2 January 2027)
+
+Keep the [shared graph and checked Boolean endpoint pair](rustdoc-audit.part-6.md#selected-polynomial-owners-and-boolean-endpoints-2-january-2027).
+On x86-64 Linux the selected branch occupies 536 bytes. Its reference count
+costs eight more bytes per new branch. An unchanged graph can now outlive
+its curve without copying that branch at each handoff. The public curve
+keeps its own caches. A proper restriction, image or reversal still needs
+a new owner for changed evidence.
+
+| Completed operation on the diagonal | Prior requests | Current requests | Prior bytes | Current bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Project intersection spans | 4 | 3 | 1,184 | 648 |
+| Build a support and clone it | 2 | 0 | 1,072 | 0 |
+| Prepare the Boolean context and locate the trim against an empty region | 19 | 16 | 4,160 | 2,544 |
+| Retain a one-curve path | 3 | 2 | 1,160 | 624 |
+| Reconstruct a curve from its span | 2 | 1 | 1,088 | 552 |
+| Reverse twice | 4 | 4 | 2,176 | 2,192 |
+
+The native and cached line controls each requested 440 bytes once on
+both revisions. STRICT and APPROXIMATE_512 gave the same allocation
+counts. The first two calls matched all 32 dispatch traces across
+revisions. The third counted calling-thread requests, including the
+exact assertions. These are cumulative bytes requested. Peak memory,
+contended reference counting and shipped size remain unmeasured.
+The development test executable including the probes and each revision's
+fixtures grew from 139,947,480 to 140,028,288 bytes. Recheck when
+changing graph fields, ownership, endpoint preparation or curve caches.
+
 ### Intersection spans (2 January 2027)
 
 Keep [checked projection and direct contact admission](rustdoc-audit.part-6.md#intersection-spans-and-contact-publication-2-january-2027).

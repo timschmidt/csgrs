@@ -137,8 +137,8 @@ fn refused_rational_promotion() {
     }
 }
 
-/// The span owns one fallibly boxed branch. Moving it to the support
-/// must not allocate an unchecked second copy of the selected graph.
+/// Refuse the span row, then verify that retry retains the curve's
+/// branch without allocating a separate copy of the selected graph.
 #[test]
 fn one_polynomial_owner() {
     use crate::PolynomialCurveBranch2;
@@ -147,7 +147,7 @@ fn one_polynomial_owner() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let query = || spans(&graph, &policy);
         assert_eq!(
-            crate::storage::refuse_box_for::<PolynomialCurveBranch2, _>(query).err(),
+            refuse_workspace_for::<Span, _>(1, query).err(),
             Some(ExactCurveError::blocked(
                 CurveOperation2::Intersection,
                 graph.family(),
@@ -164,6 +164,7 @@ fn one_polynomial_owner() {
         };
         assert_eq!(branch.as_ref(), graph.polynomial_branch().unwrap());
         assert_eq!(row[0].range, *graph.parameter_domain());
-        assert_eq!(count, 1);
+        assert_eq!(count, 0);
+        assert!(std::ptr::eq(&**branch, graph.polynomial_branch().unwrap()));
     }
 }
