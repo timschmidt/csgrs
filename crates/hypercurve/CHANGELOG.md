@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Stop chamfers and fillets when a circular chart or replacement span
+  cannot be shared. A failed extension leaves both cuts unchanged.
+  Selected-circle endpoint checks now respect work limits and replay
+  the certainty of the retained interval before accepting a shared cut.
+
 - Preserve stationary circle contacts when a zero offset needs no
   tangent certificate. Report refused coefficient storage for source
   and parallel circle queries, including endpoint extensions.

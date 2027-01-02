@@ -1856,7 +1856,7 @@ pub(super) enum CornerCarrierEvidence2 {
     /// Retained rational arc with its native circle relation and source chart.
     Circular(
         /// Shared oriented arc defining the incident circular support.
-        std::sync::Arc<crate::curve::RetainedRationalCornerArc2>,
+        Shared<crate::curve::RetainedRationalCornerArc2>,
     ),
 }
 
@@ -2020,7 +2020,7 @@ impl<'a> CornerCarrierPreparation2<'a> {
         match &self.evidence {
             CornerCarrierEvidence2::Circular(arc) => {
                 return Ok(crate::curve::ExactCornerCarrier2::RetainedRationalArc(
-                    std::sync::Arc::clone(arc),
+                    Shared::clone(arc),
                 ));
             }
             CornerCarrierEvidence2::Chord(chord) => {

@@ -47,7 +47,6 @@ use crate::CurvePointData2;
 use crate::classify::product_sign;
 use crate::policy::optional_predicate as optional_query_evidence;
 use once_cell::sync::OnceCell;
-use std::sync::Arc;
 use std::sync::OnceLock;
 use triomphe::Arc as Shared;
 

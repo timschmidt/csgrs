@@ -2556,7 +2556,7 @@ pub(super) struct PathFilletPlacement2<'a> {
     strict_authored_bounds: [bool; 2],
     /// Retained rational circle charts used to distinguish finite sweeps from
     /// continuation.
-    arcs: [Option<Arc<RetainedRationalCornerArc2>>; 2],
+    arcs: [Option<Shared<RetainedRationalCornerArc2>>; 2],
     /// Original analytic parallels available for reconstruction after carrier promotion.
     promoted: [Option<&'a crate::BezierParallelFragment2>; 2],
     /// Policy-qualified caches of the authored circular domains used for extension
@@ -2575,7 +2575,7 @@ impl<'a> PathFilletPlacement2<'a> {
         indices: [usize; 2],
         preparation_maps: [Option<(&Real, &Real)>; 2],
         authored_maps: [Option<&(Real, Real)>; 2],
-        arcs: [Option<Arc<RetainedRationalCornerArc2>>; 2],
+        arcs: [Option<Shared<RetainedRationalCornerArc2>>; 2],
         promoted: [Option<&'a crate::BezierParallelFragment2>; 2],
         circular_domains: [Option<&'a PolicyEvaluationCache<curve_corner_domain::AuthoredCircularDomain2>>;
             2],
@@ -3661,6 +3661,7 @@ mod tests {
                         RetainedRationalCornerArc2::from_selected(
                             source,
                             CurveOperation2::Fillet,
+                            CurveFamily2::RationalBezier,
                             &policy,
                         )
                         .unwrap()

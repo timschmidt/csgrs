@@ -4574,14 +4574,12 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         }))
     }
 
-    /// Locates a point whose incidence on this supporting circle is already
-    /// certified. Retained scalar order is tried first, followed by angular
-    /// order in the circle's compact recursive frame. The angular predicate
-    /// is only a fallback because it is monotone on the selected half, not on
-    /// an incident extension point on the complementary half. The endpoint
-    /// chord is the complete representation-independent fallback. At an
-    /// endpoint, one decided inequality against the opposite endpoint is
-    /// enough to identify the equal endpoint exactly.
+    /// Locate a certified incident point on the finite traversal. Replay
+    /// the range policy before using shared endpoint evidence. Try the
+    /// bounded chord test, then scalar and projective order, then the full
+    /// chord predicate. On the chord, a single strict inequality against
+    /// one endpoint identifies the other. Only geometric uncertainty may
+    /// defer to another proof or a permitted approximate comparison.
     pub(crate) fn certified_incident_point_evidence_location(
         &self,
         parameter: &BezierAlgebraicCuspSemicircleParameter2,
@@ -4589,13 +4587,16 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleIncidentLocation2>> {
         use BezierAlgebraicCuspSemicircleIncidentLocation2::{End, Start};
+        decided!(policy.admit_retained_policy(self.data.policy)?, Ok);
         for (at_start, location) in [(true, Start), (false, End)] {
             if parameter.shares_exact_evidence(self.endpoint_parameter(at_start)) {
                 return Ok(Classification::Decided(location));
             }
-            let endpoint = match self.endpoint_point_evidence(at_start, policy)? {
-                Classification::Decided(Some(endpoint)) => endpoint,
-                Classification::Decided(None) | Classification::Uncertain(_) => continue,
+            let Some(endpoint) = decided!(
+                optional_specialization(self.endpoint_point_evidence(at_start, policy)?),
+                Ok
+            ) else {
+                continue;
             };
             if point.shares_storage(&endpoint) {
                 return Ok(Classification::Decided(location));
@@ -4607,7 +4608,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         // requesting the complete correlated chord predicate.
         let endpoint_side =
             policy.bounded_exact_predicate_pass(|| self.endpoint_chord_side(point, policy))?;
-        if let Classification::Decided(side) = endpoint_side
+        if let Some(side) = decided!(optional_predicate(endpoint_side), Ok)
             && side != crate::classify::LineSide::On
         {
             let clockwise = self.data.semicircle.is_clockwise() ^ self.data.reversed;
@@ -4637,24 +4638,19 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             let scalar_order = policy.bounded_exact_predicate_pass(|| {
                 parameter.cmp_by_refinement(endpoint_parameter, policy)
             })?;
-            if matches!(scalar_order, Classification::Decided(_)) {
-                return Ok(scalar_order);
+            if let Some(order) = decided!(optional_predicate(scalar_order), Ok) {
+                return Ok(Classification::Decided(order));
             }
             if parameter.shares_parametric_source_point(endpoint_parameter, policy)? {
                 return Ok(Classification::Decided(std::cmp::Ordering::Equal));
             }
-            let endpoint = match self.endpoint_point_evidence(
-                if source_start {
-                    !self.data.reversed
-                } else {
-                    self.data.reversed
-                },
-                policy,
-            )? {
-                Classification::Decided(Some(endpoint)) => endpoint,
-                Classification::Decided(None) | Classification::Uncertain(_) => {
-                    return parameter.cmp_by_refinement(endpoint_parameter, policy);
-                }
+            let Some(endpoint) = decided!(
+                optional_specialization(
+                    self.endpoint_point_evidence(source_start != self.data.reversed, policy)?
+                ),
+                Ok
+            ) else {
+                return parameter.cmp_by_refinement(endpoint_parameter, policy);
             };
             let projective = recursive_projective_incident_point_order(
                 point,
@@ -4664,13 +4660,14 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                     Ok(matches!(
                         point,
                         CurvePoint2(CurvePointData2::AlgebraicCuspChord(contact))
-                            if contact.contact_support_separates_point(&endpoint, policy)?
-                                == Classification::Decided(true)
+                            if crate::policy::optional_projection(contact.contact_support_separates_point(&endpoint, policy)?)? == Some(true)
                     ))
                 },
                 policy,
             )?;
-            if let Some(Classification::Decided(order)) = projective {
+            if let Some(projective) = projective
+                && let Some(order) = decided!(optional_predicate(projective), Ok)
+            {
                 return Ok(Classification::Decided(order));
             }
             parameter.cmp_by_refinement(endpoint_parameter, policy)
@@ -4678,9 +4675,12 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         // An independent scalar or angular image may need the approximate
         // terminal even when the shared endpoint chord has an exact proof.
         // Exhaust all certified authorities before consuming that terminal.
-        let start = policy.strict_predicate_pass(|| point_order(true))?;
-        let end = policy.strict_predicate_pass(|| point_order(false))?;
-        if let (Classification::Decided(start), Classification::Decided(end)) = (start, end) {
+        let orders = || -> CurveResult<Classification<Option<_>>> {
+            let start = decided!(optional_predicate(point_order(true)?), Ok);
+            let end = decided!(optional_predicate(point_order(false)?), Ok);
+            Ok(Classification::Decided(start.zip(end)))
+        };
+        if let Some((start, end)) = decided!(policy.strict_predicate_pass(orders)?, Ok) {
             return Ok(Classification::Decided(
                 self.incident_location_from_orders(start, end),
             ));
@@ -4688,12 +4688,14 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         let side = match endpoint_side {
             Classification::Decided(side) => side,
             Classification::Uncertain(_) => {
-                match policy.strict_predicate_pass(|| self.endpoint_chord_side(point, policy))? {
+                match classification_after_work(
+                    policy.strict_predicate_pass(|| self.endpoint_chord_side(point, policy))?,
+                ) {
                     Classification::Decided(side) => side,
                     Classification::Uncertain(reason) => {
-                        if policy.permits_approximate_512()
-                            && let (Classification::Decided(start), Classification::Decided(end)) =
-                                (point_order(true)?, point_order(false)?)
+                        if !reason.is_resource_failure()
+                            && policy.permits_approximate_512()
+                            && let Some((start, end)) = decided!(orders()?, Ok)
                         {
                             return Ok(Classification::Decided(
                                 self.incident_location_from_orders(start, end),
@@ -4725,20 +4727,26 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         let start = policy.strict_predicate_pass(|| {
             parameter.cmp_by_refinement(self.endpoint_parameter(true), policy)
         })?;
-        match start {
+        match classification_after_work(start) {
             Classification::Decided(std::cmp::Ordering::Equal) => {
                 Ok(Classification::Decided(Start))
             }
             Classification::Decided(_) => Ok(Classification::Decided(End)),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                Ok(Classification::Uncertain(reason))
+            }
             Classification::Uncertain(start_reason) => {
                 let end = policy.strict_predicate_pass(|| {
                     parameter.cmp_by_refinement(self.endpoint_parameter(false), policy)
                 })?;
-                Ok(match end {
+                Ok(match classification_after_work(end) {
                     Classification::Decided(std::cmp::Ordering::Equal) => {
                         Classification::Decided(End)
                     }
                     Classification::Decided(_) => Classification::Decided(Start),
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        Classification::Uncertain(reason)
+                    }
                     Classification::Uncertain(_) => Classification::Uncertain(start_reason),
                 })
             }

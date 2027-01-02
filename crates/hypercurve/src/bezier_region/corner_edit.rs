@@ -136,7 +136,9 @@ pub(super) fn retained_cusp_half_relation(
 /// Locate an incident point in the candidate's authored range after
 /// transporting the source parameter. An incoming fragment owns its traversal
 /// end, an outgoing one its start. Prefer point evidence and fall back to
-/// parameter containment. A broken endpoint correspondence is a topology error.
+/// parameter containment only for geometric uncertainty. Resource failures
+/// block the edit immediately. A broken endpoint correspondence is a
+/// topology error.
 pub(super) fn retained_cusp_run_candidate_cut(
     source_semicircle: &crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
     parameter: &crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,
@@ -146,6 +148,7 @@ pub(super) fn retained_cusp_run_candidate_cut(
     operation: CurveOperation2,
     policy: &CurveContext,
 ) -> ExactCurveResult<RetainedCuspRunCandidateCut2> {
+    let blocked = |reason| ExactCurveError::blocked(operation, CurveFamily2::CircularArc, reason);
     let Some(relation) =
         retained_cusp_half_relation(source_semicircle, candidate.semicircle(), operation, policy)?
     else {
@@ -180,6 +183,9 @@ pub(super) fn retained_cusp_run_candidate_cut(
                 Classification::Decided(true) => {
                     return Ok(RetainedCuspRunCandidateCut2::Outside);
                 }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Err(blocked(reason));
+                }
                 Classification::Decided(false) | Classification::Uncertain(_) => {}
             }
             let source_location = match full_source
@@ -196,6 +202,9 @@ pub(super) fn retained_cusp_run_candidate_cut(
                     crate::bezier_offset::BezierAlgebraicCuspSemicircleIncidentLocation2::Interior
                     | Exterior,
                 ) => return Ok(RetainedCuspRunCandidateCut2::Outside),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Err(blocked(reason));
+                }
                 Classification::Uncertain(reason) => {
                     return Ok(RetainedCuspRunCandidateCut2::Uncertain(reason));
                 }
@@ -238,33 +247,30 @@ pub(super) fn retained_cusp_run_candidate_cut(
     let incident_location = candidate
         .certified_incident_point_evidence_location(&candidate_parameter, point, policy)
         .map_err(|cause| curve_region_edit_error(operation, cause))?;
+    let contains = |start, end| {
+        candidate
+            .contains_parameter(&candidate_parameter, start, end, policy)
+            .and_then(crate::policy::optional_projection)
+            .map_err(|cause| ExactCurveError::invalid(operation, CurveFamily2::CircularArc, cause))
+    };
     let placement = match incident_location {
         Classification::Decided(Interior) => Some(CornerPlacement2::Trim),
         Classification::Decided(End) if previous => Some(CornerPlacement2::Corner),
         Classification::Decided(Start) if !previous => Some(CornerPlacement2::Corner),
         Classification::Decided(Start | End | Exterior) => None,
-        Classification::Uncertain(location_reason) => match candidate
-            .contains_parameter(&candidate_parameter, false, false, policy)
-            .map_err(|cause| curve_region_edit_error(operation, cause))?
-        {
-            Classification::Decided(true) => Some(CornerPlacement2::Trim),
-            Classification::Decided(false) => {
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Err(blocked(reason));
+        }
+        Classification::Uncertain(reason) => match contains(false, false)? {
+            Some(true) => Some(CornerPlacement2::Trim),
+            Some(false) => {
                 let include_start = previous == candidate.is_reversed();
-                match candidate
-                    .contains_parameter(&candidate_parameter, include_start, !include_start, policy)
-                    .map_err(|cause| curve_region_edit_error(operation, cause))?
-                {
-                    Classification::Decided(contains) => {
-                        contains.then_some(CornerPlacement2::Corner)
-                    }
-                    Classification::Uncertain(_) => {
-                        return Ok(RetainedCuspRunCandidateCut2::Uncertain(location_reason));
-                    }
-                }
+                let Some(owned) = contains(include_start, !include_start)? else {
+                    return Ok(RetainedCuspRunCandidateCut2::Uncertain(reason));
+                };
+                owned.then_some(CornerPlacement2::Corner)
             }
-            Classification::Uncertain(_) => {
-                return Ok(RetainedCuspRunCandidateCut2::Uncertain(location_reason));
-            }
+            None => return Ok(RetainedCuspRunCandidateCut2::Uncertain(reason)),
         },
     };
     Ok(
@@ -280,7 +286,8 @@ pub(super) fn retained_cusp_run_candidate_cut(
 /// Follow one adjacency on the already connected chain. Require selected
 /// circles with compatible policies, traversal and common support. Reject
 /// distinct or opposed tangents early. An inconclusive tangent shortcut
-/// leaves the decision to the chart relation. Open ends have no neighbor.
+/// leaves the decision to the chart relation. A resource refusal stops
+/// the search. Open ends have no neighbor.
 pub(super) fn retained_cusp_smooth_run_neighbor(
     boundary: &CurveCornerChain2<'_>,
     index: usize,
@@ -326,6 +333,13 @@ pub(super) fn retained_cusp_smooth_run_neighbor(
         .map_err(|cause| curve_region_edit_error(operation, cause))?
     {
         Classification::Decided(Some(_)) => return Ok(None),
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Err(ExactCurveError::blocked(
+                operation,
+                CurveFamily2::CircularArc,
+                reason,
+            ));
+        }
         Classification::Decided(None) | Classification::Uncertain(_) => {}
     }
     let tangent_relation = policy.strict_predicate_pass(|| {
@@ -339,7 +353,14 @@ pub(super) fn retained_cusp_smooth_run_neighbor(
             policy,
         )
     });
-    match tangent_relation {
+    match crate::policy::classification_after_work(tangent_relation) {
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Err(ExactCurveError::blocked(
+                operation,
+                CurveFamily2::CircularArc,
+                reason,
+            ));
+        }
         Classification::Decided((RealSign::Positive | RealSign::Negative, _))
         | Classification::Decided((RealSign::Zero, Some(RealSign::Negative))) => return Ok(None),
         Classification::Decided((RealSign::Zero, Some(RealSign::Zero))) => {
@@ -1691,6 +1712,8 @@ pub(super) fn retained_corner_fragment_between_cuts(
 /// Keeps both cuts, their point witnesses and their original support chart.
 /// The finite envelope certifies source finiteness; it never becomes a new
 /// geometric carrier or a restriction on the exact cut representation.
+/// Publish one shared span after proving strict order and finiteness.
+/// Storage refusal or cancellation leaves both cuts unchanged.
 pub(super) fn retain_corner_extension_interval(
     fragment: &BezierSplitFragment2,
     previous_cut: &mut CornerTrimCut2,
@@ -1739,19 +1762,15 @@ pub(super) fn retain_corner_extension_interval(
             .map_err(|cause| curve_region_edit_error(operation, cause))?,
         operation,
     )?;
-    let replacement = Arc::new(
-        support
-            .restrict_certified(
-                range,
-                Some([lower.point.clone(), upper.point.clone()]),
-                reversed,
-                policy,
-            )
-            .map_err(|cause| curve_region_edit_error(operation, cause))?,
-    );
-    previous_cut.replacement = Some(replacement.clone());
-    next_cut.replacement = Some(replacement);
-    Ok(())
+    let replacement = support
+        .restrict_certified(
+            range,
+            Some([lower.point.clone(), upper.point.clone()]),
+            reversed,
+            policy,
+        )
+        .map_err(|cause| curve_region_edit_error(operation, cause))?;
+    previous_cut.share_interval(next_cut, replacement, operation, support.family())
 }
 
 /// Promote one offset cap as a material contour and require exactly one
@@ -1800,3 +1819,6 @@ pub(super) struct ExactOffsetSpan2 {
     /// Incoming traversal direction at the offset end when defined.
     pub(super) end_tangent: Option<CurveTangent2>,
 }
+
+#[cfg(test)]
+mod tests;

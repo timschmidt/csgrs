@@ -19683,3 +19683,67 @@ fn affine_region_controls_retry_without_changing_family() {
         }
     }
 }
+
+/// A clockwise unit half with center (1/2,0) runs from (3/2,0) to
+/// (−1/2,0). Both parameter identities must respect a refused work
+/// scope, including the first endpoint after reversing the traversal.
+#[test]
+fn retained_seam_endpoint_refusal() {
+    use crate::bezier_offset::BezierAlgebraicCuspSemicircleIncidentLocation2::{End, Start};
+    use crate::test_support::{after_denial, decided_ok};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (_, center) = selected_circle_fixture_center(&policy);
+        let circle = decided_ok(
+            crate::bezier_offset::BezierAlgebraicCuspSemicircle2::from_retained_axis_aligned_center(
+                &center,
+                (1, 0),
+                Real::one(),
+                true,
+                &policy,
+            ),
+        )
+        .unwrap();
+        let fragment = crate::BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), &policy);
+        for half in [fragment.clone(), fragment.reversed()] {
+            for (east, x) in [(true, r!(3 / 2)), (false, r!(-1 / 2))] {
+                let point = Point2::new(x, r!(0)).into();
+                let first = east != half.is_reversed();
+                let query = || {
+                    half.certified_incident_point_evidence_location(
+                        half.endpoint_parameter(first),
+                        &point,
+                        &policy,
+                    )
+                };
+                let expected = if first { Start } else { End };
+                assert_eq!(decided_ok(query()), expected);
+                after_denial(|| {
+                    assert_eq!(
+                        query().unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    )
+                });
+                assert_eq!(decided_ok(query()), expected);
+            }
+        }
+        if policy.permits_approximate_512() {
+            let qualified = crate::policy::resolve_certified_operation(&policy, |context| {
+                context.observe_approximate_512();
+                Ok::<_, CurveError>(crate::BezierAlgebraicCuspSemicircleFragment2::full(
+                    circle, context,
+                ))
+            })
+            .unwrap()
+            .into_value();
+            let point = Point2::new(r!(3 / 2), r!(0)).into();
+            let location = crate::test_support::qualified_replay(|| {
+                qualified.certified_incident_point_evidence_location(
+                    qualified.endpoint_parameter(true),
+                    &point,
+                    &policy,
+                )
+            });
+            assert_eq!(location, Start);
+        }
+    }
+}

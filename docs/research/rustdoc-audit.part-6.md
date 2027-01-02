@@ -38069,3 +38069,115 @@ digest `130ba4a0f8cdf5d66f4632067a2110837632c1ab040000380344d1dc1ce37d20`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/circle_equation/tests.rs` `19f8e893887631d4d0e57f07f276c96fabca7eb7484db29043a63d0dfaabb76c`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/circular_incidence_tests.rs` `c056dab23b2a0ee3142637422f166817c1b7a796581be87ed9aec56159a36c6b`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_region/corner_edit.rs` `bc5aa040b44e741b46363c21c45fbb1cad08e9dfec363052f742bb1087f77293`
+
+## Corner charts and seam ownership (2 January 2027)
+
+I reviewed the rational corner chart and its tests line by line,
+including direct, spline and selected support, the optional
+parallel recognizer, exterior chart recovery, traversal, inverse
+incidence, the affine map back to the source and reconstruction.
+I also read the new interval regression and refreshed the changed
+sections of the corner editor and offset span preparation. The
+other touched Rust files have partial reviews. The 2,473 matching
+versions among 3,817 tracked Rust files include 583 of 619 in
+Hypercurve. All 527 Hypersolve files and 12 Hypercurve UI files
+still match. The 1,344 outstanding Rust files include the large
+callers from which the chart code was extracted.
+
+### Chart allocation and reconstruction
+
+For P5, P6, P15, P18 and P19 the owning layer is the Hypercurve
+corner solver. I reproduced the preceding extension finding on
+`73c8b24b66954ff549af88c2a5a91f0d2355c27f` in debug and release.
+For (2t,2t²) on [−1/2,3/2], refusing the fragment owner missed
+the allocation. The function reported success and published
+both replacements. A separate debug probe also missed the owner
+of a rational quarter circle. The original 15 selected tests
+passed without detecting these failures.
+
+[Corner charts](../../crates/hypercurve/src/curve_corner_chart.rs)
+now use the existing checked proof owner. Direct and promoted
+spans, selected rational curves and circular parallels keep the
+incident family for error reporting. A noncircular parabola can
+still use the general solver. On the parent the solver accepted
+that fallback even after work had been denied under either policy.
+
+The three fillet sites attach a complete rational evaluator on
+[0,1]. Two cuts on one finite extension share a single retained
+interval. Failure to acquire the replacement leaves any existing
+owner in place. Cancellation at a successful reservation also
+prevents publication. The original source chart and the two
+point witnesses remain authoritative.
+
+The regressions check the quadrant's center, squared radius and
+orientation and the maps for [0,1], a clamped [2,5] knot span,
+a zero parallel and reversed traversal. They exercise refused
+storage, late cancellation and retry under both edit operations
+and both policies. The interval retry reconstructs the curve and
+checks (−1,1/2), (1,1/2) and (3,9/2) at their original parameters.
+The fillet replacement test evaluates the diagonal point on the
+unit circle. Parent and revised dispatch and rational snapshots
+matched for eight successful probes. Each direct chart used 29
+exact rational products and each exterior interval used 18.
+
+### Selected half-circle evidence
+
+For P8, P9, P14 and P19 I followed a certified point from the
+[incident locator](../../crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs)
+through the [seam search](../../crates/hypercurve/src/bezier_region/corner_edit.rs).
+On the parent, denied work still returned the traversal end on
+a clockwise half of the unit circle centered at (1/2,0).
+The parameter identity shortcut could skip the interval policy.
+The locator now admits that policy before consuming shared
+evidence. A resource refusal in a location or tangent test
+blocks the search. An ordinary unresolved comparison can still
+use another geometric proof. The regression covers both ends,
+both traversals, retry and inherited qualification. The explicit
+denial was reproduced at the locator. I did not inject every
+nested angular or tangent allocation separately.
+
+### Documentation and verification
+
+The source inventory found 106,358 literal descriptions in
+108,480 parsed declarations. The remainder resolved to 2,118
+inner module descriptions and four included READMEs. All 1,306
+local declarations and 115 integration digests matched. The
+interval scan retained the previous candidates and added
+`share_interval`. I checked 42 rendered passages, five expanded
+test descriptions and the quarter-circle fixture.
+
+The public and private library builds passed link checks on 603
+and 4,248 pages, with 3,458 local fields and 671 public and 2,321
+private derived methods checked. The expanded unit build had
+5,206 pages, 3,481 local fields and 4,289 documented tests. Its
+1,720 derived methods include 46 generated Eq witnesses without
+inline prose. The raw findings and verified supplemental notes
+remain separate.
+
+Native debug, release and Rust 1.95 passed the same 40 selected
+cases. Minimal passed 29 and WASI passed 19. All five new tests
+ran in each build. The 143 Boolean successor tests, 134 release
+integration tests, 88 additional corner and projection selections,
+three stroke and seven polynomial chamfer tests passed. Downstream
+checks passed two Hyperbrep archive tests, eight csgrs storage
+tests and two csgrs SVG fillet replay tests. Selections overlap.
+Formatting, 22 doctests and the selected Clippy and documentation
+checks with warnings denied passed. Full CI was waived. No new
+CORE finding arose.
+
+Next, continue the chain and selected semicircle reviews. Check
+the remaining fragment owners in full-half construction and
+reversal and trace their callers before changing allocation.
+The present checks cover the chart and replacement publications.
+They do not certify every allocation in a corner operation.
+
+Local evidence branch `rustdoc-corner-owners-20270102` at
+`8810b0d149e2866d6ca27cf136ff37aff61af297` retains
+`docs/evidence/2027-01-02-corner-owners` (100 files, 260,581 bytes,
+digest `635e1b3530fce3962ebef7c06b39bd27c071d0cb191cfae312cc2af4b74dcf0b`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/corner_edit.rs` `b864b2074c710f64570aae77ca451bc82dee1684e01a2c03c1f1e43139da7ee9`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/corner_edit/tests.rs` `bdeba0f49cb8744d94a09ec124c73acd32e4823997308ee516f3f135bf560d56`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/offset_spans.rs` `535b561fe5b725bedbaaac5ad721795dbe251e26c5b172308314190980cae24d`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_corner_chart.rs` `30b954638e225fdff73a3c034fe01cc46fe32462a3218f0a183e1d3e1f82237f`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_corner_chart/tests.rs` `bdb6d0b1f546264db91755d75aea202228766b60e6c0882ea4353aaebc787d00`

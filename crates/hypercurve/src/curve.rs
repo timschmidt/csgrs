@@ -46,6 +46,11 @@ use curve_corner_reconstruction::corner_has_native_reconstruction;
 #[path = "curve_corner_domain.rs"]
 mod curve_corner_domain;
 
+#[path = "curve_corner_chart.rs"]
+mod curve_corner_chart;
+pub(crate) use curve_corner_chart::{CornerTrimCut2, RetainedRationalCornerArc2};
+use curve_corner_chart::{native_span_circular_arc, retained_rational_arc_support};
+
 #[path = "curve_corner_cuts.rs"]
 mod curve_corner_cuts;
 #[path = "curve_fillet.rs"]
@@ -62,7 +67,6 @@ use curve_fillet::{FilletCornerSelection2, fillet_corner_from_center};
 pub(crate) use curve_fillet_centers::*;
 
 use crate::CurvePointData2;
-use std::sync::Arc;
 use std::sync::OnceLock;
 use triomphe::Arc as Shared;
 
@@ -4780,31 +4784,6 @@ impl CornerCut2 {
     }
 }
 
-/// Parameterized contact carried from corner selection into boundary reconstruction.
-#[derive(Clone, Debug)]
-pub(crate) struct CornerTrimCut2 {
-    /// Cut value in the chart used to reconstruct the incident piece.
-    pub(crate) parameter: CurveParameter2,
-    /// Incidence evidence retained even when evaluating the parameter independently
-    /// would require projection.
-    pub(crate) point: CurvePoint2,
-    /// Whether reconstruction trims, preserves the junction or extends the support.
-    pub(crate) placement: CornerPlacement2,
-    /// The exact replacement span, in the same chart as this cut.
-    pub(crate) replacement: Option<Arc<crate::BezierSplitFragment2>>,
-}
-
-impl CornerTrimCut2 {
-    /// Expose a replacement as a Bézier piece only when it has already been
-    /// materialized.
-    pub(crate) fn replacement_curve(&self) -> Option<&BezierSubcurve2> {
-        match self.replacement.as_deref()? {
-            crate::BezierSplitFragment2::Materialized { curve, .. } => Some(curve),
-            _ => None,
-        }
-    }
-}
-
 /// Track the publication order of surviving chamfers without reordering
 /// incidence, reconstruction or region normalization predicates. Already
 /// grouped candidates need only four counts, including the unique case.
@@ -5298,7 +5277,7 @@ pub(crate) enum ExactCornerCarrier2<'a> {
     /// Recognized circular support with an independently restricted rational chart.
     RetainedRationalArc(
         /// Shared parent, selected interval and affine parameter map.
-        Arc<RetainedRationalCornerArc2>,
+        Shared<RetainedRationalCornerArc2>,
     ),
     /// Direct polynomial or weighted Bézier piece.
     Bezier(
@@ -5359,451 +5338,8 @@ pub(crate) enum ExactCornerArc2 {
     /// Consult the retained restriction and parameter map for contact ownership.
     RetainedRational(
         /// Shared circular chart preserving the selected source interval.
-        Arc<RetainedRationalCornerArc2>,
+        Shared<RetainedRationalCornerArc2>,
     ),
-}
-
-/// A certified circular parent together with its actual exact interval.
-/// The same range owner represents ordinary, spline, and selected charts;
-/// restricting a circle never changes its full circular continuation.
-#[derive(Clone, Debug)]
-pub(crate) struct RetainedRationalCornerArc2 {
-    /// Exact finite subset of the rational evaluator, including selected endpoints and
-    /// traversal.
-    pub(crate) fragment: crate::bezier_split::BezierSelectedFiberFragment2,
-    /// Certified parent arc used for circular predicates and continuation.
-    support: CircularArc2,
-    /// Scale and offset mapping evaluator parameters back to the source curve.
-    parameter_map: (Real, Real),
-}
-
-impl RetainedRationalCornerArc2 {
-    /// Attach needed circular provenance and try to undo degree elevation once for
-    /// subsequent inversions. Keep the original degree when no reduction applies and
-    /// propagate undecided reduction.
-    fn prepare_evaluator(
-        evaluator: RationalBezier2,
-        support: &CircularArc2,
-        operation: CurveOperation2,
-        family: CurveFamily2,
-        policy: &CurveContext,
-    ) -> ExactCurveResult<RationalBezier2> {
-        let evaluator = if evaluator.retained_circular_conic().is_some()
-            || matches!(
-                evaluator.control_weight_sign(),
-                Classification::Decided(RealSign::Positive | RealSign::Negative)
-            ) {
-            evaluator
-        } else {
-            let (implicit_conic, circular_conic) = circular_conic_provenance(support)
-                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?;
-            evaluator.with_implicit_quadratic_conic(implicit_conic, Some(circular_conic))
-        };
-        // Collapse degree elevation once, before either contact enumeration
-        // or publication asks for the inverse of this parameterized circle.
-        match evaluator
-            .materialized_quadratic_representative(policy)
-            .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-        {
-            Classification::Decided(Some(quadratic)) => RationalBezier2::try_from(&quadratic)
-                .map_err(|cause| ExactCurveError::invalid(operation, family, cause)),
-            Classification::Decided(None) => Ok(evaluator),
-            Classification::Uncertain(reason) => {
-                Err(ExactCurveError::blocked(operation, family, reason))
-            }
-        }
-    }
-
-    /// Construct a circular chart from a single direct evaluator or one promoted span,
-    /// retaining the affine map back to its public interval.
-    fn from_source(
-        source: ExactCornerBezier2<'_>,
-        support: CircularArc2,
-        operation: CurveOperation2,
-        family: CurveFamily2,
-        policy: &CurveContext,
-    ) -> ExactCurveResult<Self> {
-        let evaluator = match source {
-            ExactCornerBezier2::Direct(source) => {
-                let [evaluator] = source.rational_evaluators_for_operation(policy, operation)?
-                else {
-                    return Err(ExactCurveError::invalid(
-                        operation,
-                        family,
-                        CurveError::Topology(
-                            "a circular chart must have one rational evaluator".into(),
-                        ),
-                    ));
-                };
-                evaluator.clone()
-            }
-            ExactCornerBezier2::NativeSpan(fragment) => {
-                RationalBezier2::try_from_subcurve(fragment.native_curve())
-                    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-            }
-        };
-        let evaluator = Self::prepare_evaluator(evaluator, &support, operation, family, policy)?;
-        let fragment = crate::bezier_split::BezierSelectedFiberFragment2::new(
-            crate::bezier_split::BezierSelectedFiberSource2::Rational(evaluator),
-            CurveParameterRange2::new_validated(Real::zero().into(), Real::one().into()),
-            support.start().clone().into(),
-            support.end().clone().into(),
-        );
-        let (start, end) = source.parameter_range();
-        Ok(Self {
-            fragment,
-            support,
-            parameter_map: (end - start, start.clone()),
-        })
-    }
-
-    /// Try the selected rational or strictly recognized circular parallel
-    /// representation. Preserve parallel endpoint evidence and traversal, declining
-    /// specialization when recognition is inconclusive.
-    pub(crate) fn from_fragment(
-        fragment: &crate::BezierSplitFragment2,
-        operation: CurveOperation2,
-        policy: &CurveContext,
-    ) -> ExactCurveResult<Option<Arc<Self>>> {
-        match fragment {
-            crate::BezierSplitFragment2::SelectedFiber(fragment) => {
-                Self::from_selected(fragment, operation, policy)
-            }
-            crate::BezierSplitFragment2::AnalyticParallel(fragment) => {
-                let family = CurveFamily2::AnalyticParallel;
-                let curve = match policy
-                    .strict_predicate_pass(|| {
-                        fragment
-                            .parallel()
-                            .exact_circular_parallel_component(policy)
-                    })
-                    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-                {
-                    Classification::Decided(Some(curve)) => curve,
-                    Classification::Decided(None) | Classification::Uncertain(_) => {
-                        return Ok(None);
-                    }
-                };
-                let range = CurveParameterRange2::from_bezier_range(fragment.range().clone());
-                let point = |parameter: &BezierParameter2| match fragment
-                    .parallel()
-                    .point_evidence_on_regular_range(&parameter.clone().into(), &range, policy)
-                    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-                {
-                    Classification::Decided(point) => Ok(point),
-                    Classification::Uncertain(reason) => {
-                        Err(ExactCurveError::blocked(operation, family, reason))
-                    }
-                };
-                let start = point(fragment.range().start())?;
-                let end = point(fragment.range().end())?;
-                let selected = crate::bezier_split::BezierSelectedFiberFragment2::new(
-                    crate::bezier_split::BezierSelectedFiberSource2::Rational(curve),
-                    range,
-                    start,
-                    end,
-                );
-                Self::from_selected(
-                    &if fragment.is_reversed() {
-                        selected.reversed()
-                    } else {
-                        selected
-                    },
-                    operation,
-                    policy,
-                )
-            }
-            _ => Ok(None),
-        }
-    }
-
-    /// Recognize a selected circular source and enclose exterior parameters in a finite
-    /// parent chart when needed. Keep the actual selected limits, orientation and
-    /// inverse chart map.
-    fn from_selected(
-        fragment: &crate::bezier_split::BezierSelectedFiberFragment2,
-        operation: CurveOperation2,
-        policy: &CurveContext,
-    ) -> ExactCurveResult<Option<Arc<Self>>> {
-        let source = match fragment.source() {
-            crate::bezier_split::BezierSelectedFiberSource2::Rational(source) => {
-                std::borrow::Cow::Borrowed(source)
-            }
-            crate::bezier_split::BezierSelectedFiberSource2::AnalyticParallel(parallel) => {
-                match policy
-                    .strict_predicate_pass(|| parallel.exact_circular_parallel_component(policy))
-                    .map_err(|cause| {
-                        ExactCurveError::invalid(operation, CurveFamily2::AnalyticParallel, cause)
-                    })? {
-                    Classification::Decided(Some(source)) => std::borrow::Cow::Owned(source),
-                    Classification::Decided(None) | Classification::Uncertain(_) => {
-                        return Ok(None);
-                    }
-                }
-            }
-        };
-        let family = CurveFamily2::RationalBezier;
-        let mut support = match rational_bezier_circular_arc(&source, policy)
-            .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-        {
-            Classification::Decided(Some(support)) => support,
-            Classification::Decided(None) | Classification::Uncertain(_) => return Ok(None),
-        };
-        let mut contained = true;
-        for (parameter, boundary, outside) in [
-            (
-                fragment.range().start(),
-                Real::zero(),
-                std::cmp::Ordering::Less,
-            ),
-            (
-                fragment.range().end(),
-                Real::one(),
-                std::cmp::Ordering::Greater,
-            ),
-        ] {
-            match policy
-                .strict_predicate_pass(|| parameter.cmp_by_refinement(&boundary.into(), policy))
-                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-            {
-                Classification::Decided(order) if order != outside => {}
-                Classification::Decided(_) => {
-                    contained = false;
-                    break;
-                }
-                Classification::Uncertain(_) => return Ok(None),
-            }
-        }
-        let mut evaluator =
-            Self::prepare_evaluator(source.into_owned(), &support, operation, family, policy)?;
-        let mut range = fragment.range().clone();
-        let mut parameter_map = (Real::one(), Real::zero());
-        if !contained {
-            // A finite outer interval schedules one pole-free parent chart;
-            // its exact selected endpoints still decide every cut. Mapping
-            // the result back preserves the authored source parameter even
-            // when the surviving range lies beyond either original endpoint.
-            let (lower, upper) = match crate::bezier_split::CurveParameterDomain2::new(&range, None)
-                .finite_envelope(policy)
-                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-            {
-                Classification::Decided((_, [lower, upper])) => (lower.clone(), upper.clone()),
-                Classification::Uncertain(_) => return Ok(None),
-            };
-            let scale = &upper - &lower;
-            evaluator = match policy
-                .strict_predicate_pass(|| {
-                    evaluator.subcurve_between_affine_exact(&lower, &upper, policy)
-                })
-                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-            {
-                Classification::Decided(evaluator) => evaluator,
-                Classification::Uncertain(_) => return Ok(None),
-            };
-            support = match rational_bezier_circular_arc(&evaluator, policy)
-                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-            {
-                Classification::Decided(Some(support)) => support,
-                Classification::Decided(None) | Classification::Uncertain(_) => return Ok(None),
-            };
-            evaluator = Self::prepare_evaluator(evaluator, &support, operation, family, policy)?;
-            let inverse_scale = (Real::one() / &scale)
-                .map_err(|cause| ExactCurveError::invalid(operation, family, cause.into()))?;
-            let inverse_offset = -(&lower * &inverse_scale);
-            let map = |parameter: &CurveParameter2| match parameter
-                .affine_image_unbounded(&inverse_scale, &inverse_offset, policy)
-                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-            {
-                Classification::Decided(parameter) => Ok(parameter),
-                Classification::Uncertain(reason) => {
-                    Err(ExactCurveError::blocked(operation, family, reason))
-                }
-            };
-            range = CurveParameterRange2::new_validated(map(range.start())?, map(range.end())?);
-            parameter_map = (scale, lower);
-        }
-        let mut retained = crate::bezier_split::BezierSelectedFiberFragment2::new(
-            crate::bezier_split::BezierSelectedFiberSource2::Rational(evaluator),
-            range,
-            if fragment.is_reversed() {
-                fragment.end_point()
-            } else {
-                fragment.start_point()
-            }
-            .clone(),
-            if fragment.is_reversed() {
-                fragment.start_point()
-            } else {
-                fragment.end_point()
-            }
-            .clone(),
-        );
-        let support = if fragment.is_reversed() {
-            retained = retained.reversed();
-            support
-                .reversed()
-                .map_err(|cause| crate::ExactCurveError::invalid(operation, family, cause))?
-        } else {
-            support
-        };
-        Ok(Some(Arc::new(Self {
-            fragment: retained,
-            support,
-            parameter_map,
-        })))
-    }
-
-    /// Borrow the circular parent for predicates that also need to consider
-    /// continuation.
-    pub(crate) fn support(&self) -> &CircularArc2 {
-        &self.support
-    }
-
-    /// Choose the incoming end or outgoing start in the retained chart, accounting for
-    /// reversed traversal.
-    fn corner_parameter(&self, previous: bool) -> &CurveParameter2 {
-        if previous != self.fragment.is_reversed() {
-            self.fragment.range().end()
-        } else {
-            self.fragment.range().start()
-        }
-    }
-
-    /// Map a rational chart parameter back to its original interval, preserving selected
-    /// parameters through an unbounded affine image.
-    fn curve_parameter(
-        &self,
-        parameter: &CurveParameter2,
-        operation: CurveOperation2,
-        family: CurveFamily2,
-        policy: &CurveContext,
-    ) -> ExactCurveResult<CurveParameter2> {
-        let (scale, offset) = &self.parameter_map;
-        if scale == &Real::one() && offset == &Real::zero() {
-            return Ok(parameter.clone());
-        }
-        if let Some(parameter) = parameter.scalar() {
-            return Ok((offset + scale * parameter).into());
-        }
-        match parameter
-            .affine_image_unbounded(scale, offset, policy)
-            .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-        {
-            Classification::Decided(parameter) => Ok(parameter),
-            Classification::Uncertain(reason) => {
-                Err(ExactCurveError::blocked(operation, family, reason))
-            }
-        }
-    }
-
-    /// Invert incidence on a rational circle in the available coordinate field. Return
-    /// no preimage when absent and block ambiguous represented roots or undecided
-    /// inversion.
-    pub(crate) fn parameter_at_incident_point(
-        source: &RationalBezier2,
-        point: &CurvePoint2,
-        operation: CurveOperation2,
-        family: CurveFamily2,
-        policy: &CurveContext,
-    ) -> ExactCurveResult<Option<CurveParameter2>> {
-        let result = if let Some(point) = point.coordinates() {
-            match source
-                .retained_circle_point_parameters(point, policy)
-                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-            {
-                Classification::Decided(parameters) => {
-                    let parameter = match parameters.as_slice() {
-                        [] => None,
-                        [parameter] => Some(parameter.clone().into()),
-                        _ => {
-                            return Err(ExactCurveError::blocked(
-                                operation,
-                                family,
-                                crate::UncertaintyReason::Boundary,
-                            ));
-                        }
-                    };
-                    Classification::Decided(parameter)
-                }
-                Classification::Uncertain(reason) => Classification::Uncertain(reason),
-            }
-        } else {
-            crate::bezier_offset::quadratic_conic_parameter_at_incident_point(point, source, policy)
-                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-        };
-        match result {
-            Classification::Decided(parameter) => Ok(parameter),
-            Classification::Uncertain(reason) => {
-                Err(ExactCurveError::blocked(operation, family, reason))
-            }
-        }
-    }
-
-    /// Filter a known incident point by selected range, corner ownership and extension
-    /// permission. For continuation beyond the chart retain the point and the junction
-    /// parameter.
-    fn cut_at_incident_point(
-        &self,
-        point: CurvePoint2,
-        previous: bool,
-        mode: CurveCornerMode2,
-        include_corner: bool,
-        operation: CurveOperation2,
-        family: CurveFamily2,
-        policy: &CurveContext,
-    ) -> ExactCurveResult<Option<CornerCut2>> {
-        let source = self
-            .fragment
-            .rational_curve()
-            .expect("a rational circular chart");
-        if let Some(parameter) =
-            Self::parameter_at_incident_point(source, &point, operation, family, policy)?
-        {
-            let compare = |boundary: &CurveParameter2| match parameter
-                .cmp_by_refinement(boundary, policy)
-                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-            {
-                Classification::Decided(order) => Ok(order),
-                Classification::Uncertain(reason) => {
-                    Err(ExactCurveError::blocked(operation, family, reason))
-                }
-            };
-            let start_order = compare(self.fragment.range().start())?;
-            let end_order = compare(self.fragment.range().end())?;
-            if start_order.is_eq() || end_order.is_eq() {
-                if !include_corner || !compare(self.corner_parameter(previous))?.is_eq() {
-                    return Ok(None);
-                }
-            } else if !start_order.is_gt() || !end_order.is_lt() {
-                if mode != CurveCornerMode2::TrimOrExtend {
-                    return Ok(None);
-                }
-                return Ok(Some(CornerCut2 {
-                    point,
-                    parameter: Some(self.curve_parameter(&parameter, operation, family, policy)?),
-                    placement: CornerPlacement2::Extension,
-                }));
-            }
-            return Ok(Some(CornerCut2 {
-                point,
-                parameter: Some(self.curve_parameter(&parameter, operation, family, policy)?),
-                placement: CornerPlacement2::Trim,
-            }));
-        }
-        if mode != CurveCornerMode2::TrimOrExtend {
-            return Ok(None);
-        }
-        Ok(Some(CornerCut2 {
-            point,
-            parameter: Some(self.curve_parameter(
-                self.corner_parameter(previous),
-                operation,
-                family,
-                policy,
-            )?),
-            placement: CornerPlacement2::Extension,
-        }))
-    }
 }
 
 /// Decomposes the complementary sweep of one certified circular support into
@@ -6080,12 +5616,12 @@ impl ExactCornerArc2 {
     pub(crate) fn support(&self) -> &CircularArc2 {
         match self {
             Self::Native(arc) => arc,
-            Self::RetainedRational(retained) => &retained.support,
+            Self::RetainedRational(retained) => retained.support(),
         }
     }
 
     /// Return the additional rational chart only when the sweep has one.
-    pub(crate) fn retained_rational_arc(&self) -> Option<&Arc<RetainedRationalCornerArc2>> {
+    pub(crate) fn retained_rational_arc(&self) -> Option<&Shared<RetainedRationalCornerArc2>> {
         match self {
             Self::Native(_) => None,
             Self::RetainedRational(arc) => Some(arc),
@@ -6153,55 +5689,10 @@ impl<'a> ExactCornerCarrier2<'a> {
     }
 
     /// Borrow the rational circle chart only for a carrier prepared with that evidence.
-    pub(crate) fn retained_rational_arc(&self) -> Option<&Arc<RetainedRationalCornerArc2>> {
+    pub(crate) fn retained_rational_arc(&self) -> Option<&Shared<RetainedRationalCornerArc2>> {
         match self {
             Self::RetainedRationalArc(arc) => Some(arc),
             _ => None,
-        }
-    }
-}
-
-/// Probe a direct weighted span for circular support. An inconclusive recognition leaves
-/// the general Bézier solver available.
-fn retained_rational_arc_support(
-    curve: &Curve2,
-    operation: CurveOperation2,
-    policy: &CurveContext,
-) -> ExactCurveResult<Option<CircularArc2>> {
-    let support = match curve.geometry() {
-        Some(CurveGeometry2::RationalQuadraticBezier(conic)) => {
-            rational_quadratic_circular_arc(conic, policy)
-        }
-        Some(CurveGeometry2::RationalBezier(rational)) => {
-            rational_bezier_circular_arc(rational, policy)
-        }
-        _ => return Ok(None),
-    }
-    .map_err(|cause| ExactCurveError::invalid(operation, curve.family(), cause))?;
-    Ok(match support {
-        Classification::Decided(support) => support,
-        Classification::Uncertain(_) => None,
-    })
-}
-
-/// Test a promoted weighted span for circular support, propagating an inconclusive
-/// decision to the caller.
-fn native_span_circular_arc(
-    fragment: &NativeBezierFragment2,
-    operation: CurveOperation2,
-    family: CurveFamily2,
-    policy: &CurveContext,
-) -> ExactCurveResult<Option<CircularArc2>> {
-    let support = match fragment.native_curve() {
-        BezierSubcurve2::RationalQuadratic(curve) => rational_quadratic_circular_arc(curve, policy),
-        BezierSubcurve2::Rational(curve) => rational_bezier_circular_arc(curve, policy),
-        BezierSubcurve2::Quadratic(_) | BezierSubcurve2::Cubic(_) => return Ok(None),
-    }
-    .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?;
-    match support {
-        Classification::Decided(support) => Ok(support),
-        Classification::Uncertain(reason) => {
-            Err(ExactCurveError::blocked(operation, family, reason))
         }
     }
 }
@@ -6228,7 +5719,7 @@ pub(crate) fn exact_corner_carrier<'a>(
         _ => {}
     }
     let retained = |support: CircularArc2| -> ExactCurveResult<ExactCornerCarrier2<'a>> {
-        Ok(ExactCornerCarrier2::RetainedRationalArc(Arc::new(
+        Ok(ExactCornerCarrier2::RetainedRationalArc(
             RetainedRationalCornerArc2::from_source(
                 ExactCornerBezier2::Direct(curve),
                 support,
@@ -6236,7 +5727,7 @@ pub(crate) fn exact_corner_carrier<'a>(
                 curve.family(),
                 policy,
             )?,
-        )))
+        ))
     };
     let bezier = || ExactCornerCarrier2::Bezier(curve);
     Ok(match curve.geometry() {
@@ -6310,7 +5801,7 @@ pub(crate) fn exact_corner_carrier<'a>(
             })?;
             Some(
                 match native_span_circular_arc(fragment, operation, curve.family(), policy)? {
-                    Some(support) => ExactCornerCarrier2::RetainedRationalArc(Arc::new(
+                    Some(support) => ExactCornerCarrier2::RetainedRationalArc(
                         RetainedRationalCornerArc2::from_source(
                             ExactCornerBezier2::NativeSpan(fragment),
                             support,
@@ -6318,7 +5809,7 @@ pub(crate) fn exact_corner_carrier<'a>(
                             curve.family(),
                             policy,
                         )?,
-                    )),
+                    ),
                     None => ExactCornerCarrier2::NativeBezierSpan(fragment),
                 },
             )

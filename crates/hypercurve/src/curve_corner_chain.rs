@@ -33,7 +33,7 @@ struct CurveChainFilletPlacement2<'a> {
     /// Incoming solver family for diagnostics when retained cut evidence is absent.
     previous_family: CurveFamily2,
     /// Rational circle charts for exact continuation beyond a finite source interval.
-    arcs: [Option<std::sync::Arc<crate::curve::RetainedRationalCornerArc2>>; 2],
+    arcs: [Option<Shared<crate::curve::RetainedRationalCornerArc2>>; 2],
     /// Promoted parallel data valid only on the matching immediate fragment.
     promoted: [Option<&'a crate::BezierParallelFragment2>; 2],
 }
@@ -1637,18 +1637,17 @@ impl<'a> CurveCornerChain2<'a> {
                 source_direction,
             });
         }
+        let single_trim = authored && source_spans.len() == 1;
+        if single_trim {
+            arc_cut.replace_fillet_chart(source_curve, CurveFamily2::CircularArc)?;
+        }
         arc_cut.parameter = seed.parameter.clone();
         arc_cut.placement = if authored {
             CornerPlacement2::Trim
         } else {
             CornerPlacement2::Extension
         };
-        if authored && source_spans.len() == 1 {
-            arc_cut.replacement = Some(Arc::new(BezierSplitFragment2::Materialized {
-                start: BezierParameter2::Exact(Real::zero()),
-                end: BezierParameter2::Exact(Real::one()),
-                curve: BezierSubcurve2::Rational(source_curve),
-            }));
+        if single_trim {
             return Ok(RetainedPreselectedArcFilletContact2 {
                 replacement: None,
                 source_parallel,
@@ -1900,7 +1899,6 @@ impl<'a> CurveCornerChain2<'a> {
         // source cut to it before assembling any circular extension, so path
         // admission reuses the certified tangency instead of comparing two
         // separately evaluated images of the same selected center.
-        arc_cut.point = contact.point.clone();
         let retains_source_parameter =
             rational_arc.is_some() || (source_chart && placement == CornerPlacement2::Trim);
         let contact_seed = crate::curve::RetainedArcFilletContactSeed2 {
@@ -1911,6 +1909,12 @@ impl<'a> CurveCornerChain2<'a> {
             },
             parameter: contact.source_parameter.clone(),
         };
+        let single_trim =
+            !retains_source_parameter && placement == CornerPlacement2::Trim && spans.len() == 1;
+        if single_trim {
+            arc_cut.replace_fillet_chart(spans[0].clone(), CurveFamily2::CircularArc)?;
+        }
+        arc_cut.point = contact.point.clone();
         let arc_replacement = if let Some(arc) = rational_arc {
             if arc_cut.placement == CornerPlacement2::Extension {
                 Some(Self::retained_arc_extension_fragments(
@@ -1925,14 +1929,7 @@ impl<'a> CurveCornerChain2<'a> {
             } else {
                 None
             }
-        } else if retains_source_parameter {
-            None
-        } else if placement == CornerPlacement2::Trim && spans.len() == 1 {
-            arc_cut.replacement = Some(Arc::new(BezierSplitFragment2::Materialized {
-                start: BezierParameter2::Exact(Real::zero()),
-                end: BezierParameter2::Exact(Real::one()),
-                curve: BezierSubcurve2::Rational(spans[0].clone()),
-            }));
+        } else if retains_source_parameter || single_trim {
             None
         } else {
             let endpoint = if contact.source_at_start {
@@ -3558,11 +3555,7 @@ impl<'a> CurveCornerChain2<'a> {
                 .as_ref()
                 .and_then(|relation| relation.canonical_anchor_curve.clone())
             {
-                anchor_cut.replacement = Some(Arc::new(BezierSplitFragment2::Materialized {
-                    start: BezierParameter2::Exact(Real::zero()),
-                    end: BezierParameter2::Exact(Real::one()),
-                    curve: BezierSubcurve2::Rational(replacement),
-                }));
+                anchor_cut.replace_fillet_chart(replacement, CurveFamily2::RationalBezier)?;
             }
             let fillet_clockwise = if frame.anchor_is_previous {
                 clockwise
