@@ -3594,6 +3594,32 @@ impl CurveIntersectionContext {
     }
 }
 
+/// Attribute an unavailable point-preimage proof or result row to the source.
+fn location_decision<T>(family: CurveFamily2, value: Classification<T>) -> ExactCurveResult<T> {
+    ExactCurveError::decided_for(CurveOperation2::Intersection, family, value)
+}
+
+/// Reserve one span's complete preimage list before transferring its
+/// selected parameters and endpoint flags to the source atlas.
+fn append_preimages(
+    family: CurveFamily2,
+    components: &mut Vec<CurveLocationComponent2>,
+    index: usize,
+    chart: CurveSpanRange2,
+    parameters: curve_rational_location::SpanPreimages,
+) -> ExactCurveResult<()> {
+    location_decision(
+        family,
+        crate::storage::reserve_for_append(components, parameters.len()),
+    )?;
+    components.extend(
+        parameters
+            .into_iter()
+            .map(|(p, inclusion)| CurveLocationComponent2::new(index, chart.clone(), p, inclusion)),
+    );
+    Ok(())
+}
+
 impl Curve2 {
     /// Locates every exact parameter at which this curve passes through a point.
     ///
@@ -3614,7 +3640,8 @@ impl Curve2 {
     /// Retained points on generated straight chords reuse the chord's exact
     /// incidence and finite-order proofs. Other retained-point queries without
     /// an applicable incidence authority report an unsupported blocker rather
-    /// than an empty result.
+    /// than an empty result. Refused location storage and cancellation
+    /// withhold the complete list, including any earlier span results.
     pub fn point_locations(
         &self,
         point: &CurvePoint2,
@@ -3629,13 +3656,18 @@ impl Curve2 {
         point: &CurvePoint2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<CurvePointLocations2>> {
-        resolve_certified_operation(policy, |attempt| self.point_locations_raw(point, attempt))
+        crate::curve::resolve_curve_operation(
+            CurveOperation2::Intersection,
+            Some(self.family()),
+            policy,
+            |attempt| self.point_locations_raw(point, attempt),
+        )
     }
 
     /// Recover all point preimages through the appropriate branch or span charts.
     /// Preserve continuous components where supported and report a blocker when a
     /// complete inverse cannot be established.
-    pub(crate) fn point_locations_raw(
+    fn point_locations_raw(
         &self,
         point: &CurvePoint2,
         policy: &CurveContext,
@@ -3643,18 +3675,20 @@ impl Curve2 {
         if let Some(branch) = self.polynomial_branch() {
             return Ok(match branch.point_parameters(point, policy)? {
                 None => CurvePointLocations2::EntireCurve,
-                Some(parameters) => CurvePointLocations2::Locations(
-                    parameters
-                        .into_iter()
-                        .map(|parameter| {
-                            CurveLocation2::new(
-                                0,
-                                CurveSpanRange2::from_affine_chart(&Real::one(), &Real::zero()),
-                                parameter,
-                            )
-                        })
-                        .collect(),
-                ),
+                Some(parameters) => {
+                    let mut visits = location_decision(
+                        self.family(),
+                        crate::storage::workspace(parameters.len()),
+                    )?;
+                    visits.extend(parameters.into_iter().map(|parameter| {
+                        CurveLocation2::new(
+                            0,
+                            CurveSpanRange2::from_affine_chart(&Real::one(), &Real::zero()),
+                            parameter,
+                        )
+                    }));
+                    CurvePointLocations2::Locations(visits)
+                }
             });
         }
         let blocked =
@@ -3710,14 +3744,13 @@ impl Curve2 {
                     {
                         entire_spans += 1;
                     }
-                    components.extend(parameters.into_iter().map(|(parameters, inclusion)| {
-                        CurveLocationComponent2::new(
-                            span_index,
-                            span.chart(),
-                            parameters,
-                            inclusion,
-                        )
-                    }));
+                    append_preimages(
+                        self.family(),
+                        &mut components,
+                        span_index,
+                        span.chart(),
+                        parameters,
+                    )?;
                     continue;
                 }
                 let parameter =
@@ -3745,12 +3778,16 @@ impl Curve2 {
                     })?,
                 )?;
                 if let Some(parameter) = parameter {
-                    components.push(CurveLocationComponent2::new(
+                    let component = CurveLocationComponent2::new(
                         span_index,
                         span.chart(),
                         CurveParameterSet2::Single(parameter),
                         [true, true],
-                    ));
+                    );
+                    location_decision(
+                        self.family(),
+                        crate::storage::push(&mut components, component),
+                    )?;
                 }
             }
             if entire_spans == spans.len() {
@@ -3771,7 +3808,8 @@ impl Curve2 {
         };
         // A continuous spline seam is the end of one span and the start of
         // the next; both describe one authored parameter.
-        let mut locations: Vec<CurveLocation2> = Vec::with_capacity(spans.len());
+        let mut locations: Vec<CurveLocation2> =
+            location_decision(self.family(), crate::storage::workspace(spans.len()))?;
         for location in spans {
             let parameter = location.parameter_with_policy(policy).map_err(|cause| {
                 ExactCurveError::invalid(CurveOperation2::Intersection, self.family(), cause)
@@ -3840,6 +3878,10 @@ impl Curve2 {
                     Classification::Decided(crate::RationalBezierPointIncidence2::Parameters(
                         parameters,
                     )) => {
+                        decided!(
+                            crate::storage::reserve_for_append(&mut locations, parameters.len()),
+                            Ok
+                        );
                         locations.extend(parameters.into_iter().map(|parameter| CurveLocation2 {
                             span_index,
                             span_range: fragment.span_range().clone(),
@@ -3868,7 +3910,13 @@ impl Curve2 {
         let mut constant_spans = 0;
         for (span_index, span) in spans.iter().enumerate() {
             let chart = span.chart();
-            let parameters: Vec<CurveParameter2> = match &span.fragment {
+            let mut add = |parameter| {
+                crate::storage::push(
+                    &mut locations,
+                    CurveLocation2::new(span_index, chart.clone(), parameter),
+                )
+            };
+            match &span.fragment {
                 crate::BezierSplitFragment2::Materialized { curve, .. } => {
                     let rational = RationalBezier2::try_from_subcurve(curve).map_err(invalid)?;
                     match rational
@@ -3877,7 +3925,11 @@ impl Curve2 {
                     {
                         Classification::Decided(
                             crate::RationalBezierPointIncidence2::Parameters(parameters),
-                        ) => parameters.into_iter().map(Into::into).collect(),
+                        ) => {
+                            for p in parameters {
+                                decided!(add(p.into()), Ok);
+                            }
+                        }
                         Classification::Decided(
                             crate::RationalBezierPointIncidence2::EntireCurve,
                         ) => {
@@ -3892,10 +3944,11 @@ impl Curve2 {
                 fragment => {
                     let range = fragment.curve_region_parameter_range();
                     match crate::curve_support::CurveSupport2::from_fragment(fragment) {
-                        crate::curve_support::CurveSupport2::Polynomial(branch) => branch
-                            .point_parameter(&query, policy)?
-                            .into_iter()
-                            .collect(),
+                        crate::curve_support::CurveSupport2::Polynomial(branch) => {
+                            if let Some(p) = branch.point_parameter(&query, policy)? {
+                                decided!(add(p), Ok);
+                            }
+                        }
                         crate::curve_support::CurveSupport2::Bezier(curve) => {
                             let rational =
                                 RationalBezier2::try_from_subcurve(&curve).map_err(invalid)?;
@@ -3905,7 +3958,11 @@ impl Curve2 {
                             {
                                 Classification::Decided(
                                     crate::RationalBezierPointIncidence2::Parameters(parameters),
-                                ) => parameters.into_iter().map(Into::into).collect(),
+                                ) => {
+                                    for p in parameters {
+                                        decided!(add(p.into()), Ok);
+                                    }
+                                }
                                 Classification::Decided(
                                     crate::RationalBezierPointIncidence2::EntireCurve,
                                 ) => {
@@ -3924,7 +3981,11 @@ impl Curve2 {
                             {
                                 Classification::Decided(
                                     crate::BezierParallelIncidence2::Parameters(parameters),
-                                ) => parameters.into_iter().map(Into::into).collect(),
+                                ) => {
+                                    for p in parameters {
+                                        decided!(add(p.into()), Ok);
+                                    }
+                                }
                                 Classification::Decided(
                                     crate::BezierParallelIncidence2::EntireCurve,
                                 ) => {
@@ -3938,10 +3999,11 @@ impl Curve2 {
                         }
                         crate::curve_support::CurveSupport2::Line(chord) => {
                             match chord.point_parameter(&query, policy).map_err(invalid)? {
-                                Classification::Decided(parameter) => parameter
-                                    .into_iter()
-                                    .map(CurveParameter2::from_algebraic_chord)
-                                    .collect(),
+                                Classification::Decided(parameter) => {
+                                    if let Some(p) = parameter {
+                                        decided!(add(CurveParameter2::from_algebraic_chord(p)), Ok);
+                                    }
+                                }
                                 Classification::Uncertain(reason) => {
                                     return Ok(Classification::Uncertain(reason));
                                 }
@@ -3950,7 +4012,9 @@ impl Curve2 {
                         crate::curve_support::CurveSupport2::Circle(circle) => {
                             match circle.point_parameter(&query, policy).map_err(invalid)? {
                                 Classification::Decided(parameter) => {
-                                    parameter.into_iter().collect()
+                                    if let Some(p) = parameter {
+                                        decided!(add(p), Ok);
+                                    }
                                 }
                                 Classification::Uncertain(reason) => {
                                     return Ok(Classification::Uncertain(reason));
@@ -3960,11 +4024,6 @@ impl Curve2 {
                     }
                 }
             };
-            locations.extend(parameters.into_iter().map(|parameter| CurveLocation2 {
-                span_index,
-                span_range: chart.clone(),
-                local_parameter: parameter,
-            }));
         }
         if constant_spans == 0 {
             Ok(Classification::Decided(Some(locations)))
@@ -4057,17 +4116,20 @@ impl CurveLocation2 {
     ///
     /// Identity charts reuse the existing authority. Other affine charts are
     /// replayed only on demand, under certified parameter-transform predicates.
+    /// Work denial also blocks a direct return from the identity chart.
     pub fn parameter(&self) -> crate::ExactCurveResult<CurveParameter2> {
-        self.parameter_with_policy(&crate::policy::principal_context())
-            .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(
-                    crate::CurveOperation2::Evaluation,
-                    cause,
-                )
-            })
-            .and_then(|value| {
-                crate::ExactCurveError::decided(crate::CurveOperation2::Evaluation, value)
-            })
+        crate::curve::curve_operation_with_work(CurveOperation2::Evaluation, None, || {
+            self.parameter_with_policy(&crate::policy::principal_context())
+                .map_err(|cause| {
+                    crate::ExactCurveError::invalid_unattributed(
+                        crate::CurveOperation2::Evaluation,
+                        cause,
+                    )
+                })
+                .and_then(|value| {
+                    crate::ExactCurveError::decided(crate::CurveOperation2::Evaluation, value)
+                })
+        })
     }
 
     /// [`Self::parameter`] under an explicit predicate policy.

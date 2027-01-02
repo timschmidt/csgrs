@@ -548,7 +548,7 @@ fn selected_inverse_budget_refusal_does_not_poison_a_larger_retry() {
     }
 }
 
-/// Separate two nearby roots on opposite sides of ⅓ and retain the exact closed constant interval of a spline.
+/// Require both nearby roots in exact parameter order and retain the closed constant span of a spline.
 #[test]
 fn near_selected_preimages_remain_distinct_and_partial_constant_spans_stay_explicit() {
     let source = monomials(2, 2, 2).point_at(&alpha()).unwrap();
@@ -568,9 +568,12 @@ fn near_selected_preimages_remain_distinct_and_partial_constant_spans_stay_expli
         Point2::from_values(4, 0),
     ))
     .unwrap();
-    let mut visits = agrees(&target, &point, 2);
-    if visits[0].compare(&visits[1]).unwrap() == Ordering::Greater {
-        visits.swap(0, 1);
+    let visits = agrees(&target, &point, 2);
+    // (3t − 1)² = ε²α² gives t = (1 ± εα)/3 in this order.
+    let shift = &epsilon * q(1, 3);
+    for (visit, scale) in visits.iter().zip([-&shift, shift]) {
+        let expected = alpha().affine_image(&scale, &q(1, 3)).unwrap();
+        assert_eq!(visit.compare(&expected).unwrap(), Ordering::Equal);
     }
     let center = CurveParameter2::from(q(1, 3));
     assert_eq!(visits[0].compare(&center).unwrap(), Ordering::Less);

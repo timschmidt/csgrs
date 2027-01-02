@@ -1,6 +1,7 @@
 //! Query retained rational maps without replacing their source geometry.
 use super::*;
 use crate::curve_support::CurveSupport2;
+use crate::storage;
 use crate::{BezierSplitFragment2, RationalMap2};
 
 impl Curve2 {
@@ -19,14 +20,20 @@ impl Curve2 {
     /// An identically zero map denominator is invalid. An unhandled support
     /// can return an unsupported intersection, and parameter or denominator
     /// decisions can fail under the active predicate and work policy.
+    /// Refusal of the coefficient, component or visit lists blocks the
+    /// query. Cancellation also withholds a complete or empty result.
+    /// Scalar arithmetic and individual support solvers have separate costs.
     pub fn rational_image_point_locations(
         &self,
         map: &RationalMap2,
         point: &CurvePoint2,
     ) -> ExactCurveResult<CurvePointLocations2> {
-        resolve_certified_operation(&crate::policy::principal_context(), |policy| {
-            self.rational_image_point_locations_raw(map, point, policy)
-        })
+        crate::curve::resolve_curve_operation(
+            CurveOperation2::Intersection,
+            Some(self.family()),
+            &crate::policy::principal_context(),
+            |policy| self.rational_image_point_locations_raw(map, point, policy),
+        )
         .map(CurveOutcome::into_value)
     }
 
@@ -37,13 +44,19 @@ impl Curve2 {
         point: &CurvePoint2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurvePointLocations2> {
-        let identity = crate::RationalMap2::new(
-            [
-                hypersolve::BivariatePolynomial::new(vec![vec![], vec![Real::one()]]),
-                hypersolve::BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]]),
-            ],
-            hypersolve::BivariatePolynomial::new(vec![vec![Real::one()]]),
-        );
+        // Keep the sparse constant row of x empty. The y numerator
+        // uses one row and the weight is the constant polynomial one.
+        let identity = location_decision(
+            self.family(),
+            crate::policy::classify_with_work(|| {
+                let x = decided!(storage::bivariate_rows(
+                    [&[][..], &[Real::one()]].into_iter()
+                ));
+                let y = decided!(storage::coordinate_grid(crate::Axis2::Y));
+                let weight = decided!(storage::first_variable(&[Real::one()]));
+                Classification::Decided(RationalMap2::new([x, y], weight))
+            }),
+        )?;
         self.rational_image_point_locations_raw(&identity, point, policy)
     }
 
@@ -51,7 +64,7 @@ impl Curve2 {
     /// traversing rational spans. A materialized span uses a local unit chart.
     /// Other fragments keep their retained parameter range. An entire-span
     /// claim requires both ordered ends and both inclusion flags.
-    pub(super) fn rational_image_point_locations_raw(
+    fn rational_image_point_locations_raw(
         &self,
         map: &RationalMap2,
         point: &CurvePoint2,
@@ -116,9 +129,13 @@ impl Curve2 {
             {
                 entire += 1;
             }
-            components.extend(parameters.into_iter().map(|(p, inclusion)| {
-                CurveLocationComponent2::new(index, span.chart(), p, inclusion)
-            }));
+            append_preimages(
+                self.family(),
+                &mut components,
+                index,
+                span.chart(),
+                parameters,
+            )?;
         }
         if entire == spans.len() {
             return Ok(CurvePointLocations2::EntireCurve);

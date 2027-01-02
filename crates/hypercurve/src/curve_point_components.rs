@@ -1,5 +1,6 @@
 //! Complete parameter loci and their intersection in the retained source atlas.
 use super::*;
+use crate::storage;
 use std::cmp::Ordering;
 
 /// Require a certified answer and attribute a blocked predicate to intersection.
@@ -31,7 +32,8 @@ impl CurveLocationComponent2 {
     ///
     /// The chart maps local zero/one to `start`/`end`, which must differ.
     /// Local parameters must lie in `[0, 1]`; a singleton must be included.
-    /// This validates parameter metadata, not incidence with any curve or point.
+    /// This checks the chart and its local bounds. It establishes no incidence
+    /// with a specific curve or point.
     /// Consumers must validate the current source chart and recompute its image.
     pub fn from_span_parameters(
         span_index: usize,
@@ -40,37 +42,42 @@ impl CurveLocationComponent2 {
         parameters: CurveParameterSet2,
         endpoint_inclusion: [bool; 2],
     ) -> ExactCurveResult<Self> {
-        resolve_certified_operation(&crate::policy::principal_context(), |policy| {
-            let invalid = || {
-                ExactCurveError::invalid_unattributed(
-                    CurveOperation2::Intersection,
-                    CurveError::InvalidCurveParameter,
-                )
-            };
-            if compare(&start.clone().into(), &end.clone().into(), policy)?.is_eq() {
-                return Err(invalid());
-            }
-            let (a, b) = match &parameters {
-                CurveParameterSet2::Single(p) => (p, p),
-                CurveParameterSet2::Range(r) => (r.start(), r.end()),
-            };
-            for p in [a, b] {
-                if compare(p, &Real::zero().into(), policy)?.is_lt()
-                    || compare(p, &Real::one().into(), policy)?.is_gt()
-                {
+        crate::curve::resolve_curve_operation(
+            CurveOperation2::Intersection,
+            None,
+            &crate::policy::principal_context(),
+            |policy| {
+                let invalid = || {
+                    ExactCurveError::invalid_unattributed(
+                        CurveOperation2::Intersection,
+                        CurveError::InvalidCurveParameter,
+                    )
+                };
+                if compare(&start.clone().into(), &end.clone().into(), policy)?.is_eq() {
                     return Err(invalid());
                 }
-            }
-            if compare(a, b, policy)?.is_eq() && endpoint_inclusion != [true, true] {
-                return Err(invalid());
-            }
-            Ok(Self::new(
-                span_index,
-                CurveSpanRange2::from_endpoints(start.clone(), end.clone()),
-                parameters.clone(),
-                endpoint_inclusion,
-            ))
-        })
+                let (a, b) = match &parameters {
+                    CurveParameterSet2::Single(p) => (p, p),
+                    CurveParameterSet2::Range(r) => (r.start(), r.end()),
+                };
+                for p in [a, b] {
+                    if compare(p, &Real::zero().into(), policy)?.is_lt()
+                        || compare(p, &Real::one().into(), policy)?.is_gt()
+                    {
+                        return Err(invalid());
+                    }
+                }
+                if compare(a, b, policy)?.is_eq() && endpoint_inclusion != [true, true] {
+                    return Err(invalid());
+                }
+                Ok(Self::new(
+                    span_index,
+                    CurveSpanRange2::from_endpoints(start.clone(), end.clone()),
+                    parameters.clone(),
+                    endpoint_inclusion,
+                ))
+            },
+        )
         .map(CurveOutcome::into_value)
     }
 
@@ -86,63 +93,76 @@ impl CurveLocationComponent2 {
         offset: &Real,
         domain: &CurveParameterRange2,
     ) -> ExactCurveResult<Option<Self>> {
-        resolve_certified_operation(&crate::policy::principal_context(), |policy| {
-            if compare(&scale.clone().into(), &Real::zero().into(), policy)?.is_eq() {
-                return Err(ExactCurveError::invalid_unattributed(
-                    CurveOperation2::Intersection,
-                    CurveError::InvalidBezierRange,
-                ));
-            }
-            let (start, end) = self.span_range.endpoints();
-            let mapped = Self::new(
-                self.span_index,
-                CurveSpanRange2::from_endpoints(scale * start + offset, scale * end + offset),
-                self.parameters.clone(),
-                self.endpoint_inclusion,
-            );
-            let [a, b] = mapped.global_bounds(policy)?;
-            let [lower, upper] = decided(domain.ordered_endpoints(policy).map_err(|cause| {
-                ExactCurveError::invalid_unattributed(CurveOperation2::Intersection, cause)
-            })?)?;
-            let (lo, li, local_lo) = if compare(&a.global, lower, policy)?.is_lt() {
-                (lower, true, None)
-            } else {
-                (&a.global, a.included, Some(a.local))
-            };
-            let (hi, hi_included, local_hi) = if compare(&b.global, upper, policy)?.is_gt() {
-                (upper, true, None)
-            } else {
-                (&b.global, b.included, Some(b.local))
-            };
-            let local = |p, retained: Option<&CurveParameter2>| match retained {
-                Some(original) => Ok(original.clone()),
-                None => mapped.local_at(p, policy),
-            };
-            let parameters = match compare(lo, hi, policy)? {
-                Ordering::Greater => return Ok(None),
-                Ordering::Equal if !li || !hi_included => return Ok(None),
-                Ordering::Equal => CurveParameterSet2::Single(local(lo, local_lo.or(local_hi))?),
-                Ordering::Less => CurveParameterSet2::Range(CurveParameterRange2::new_validated(
-                    local(lo, local_lo)?,
-                    local(hi, local_hi)?,
-                )),
-            };
-            Ok(Some(Self::new(
-                mapped.span_index,
-                mapped.span_range,
-                parameters,
-                [li, hi_included],
-            )))
-        })
+        crate::curve::resolve_curve_operation(
+            CurveOperation2::Intersection,
+            None,
+            &crate::policy::principal_context(),
+            |policy| {
+                if compare(&scale.clone().into(), &Real::zero().into(), policy)?.is_eq() {
+                    return Err(ExactCurveError::invalid_unattributed(
+                        CurveOperation2::Intersection,
+                        CurveError::InvalidBezierRange,
+                    ));
+                }
+                let (start, end) = self.span_range.endpoints();
+                let mapped = Self::new(
+                    self.span_index,
+                    CurveSpanRange2::from_endpoints(scale * start + offset, scale * end + offset),
+                    self.parameters.clone(),
+                    self.endpoint_inclusion,
+                );
+                let [a, b] = mapped.global_bounds(policy)?;
+                let [lower, upper] =
+                    decided(domain.ordered_endpoints(policy).map_err(|cause| {
+                        ExactCurveError::invalid_unattributed(CurveOperation2::Intersection, cause)
+                    })?)?;
+                let (lo, li, local_lo) = if compare(&a.global, lower, policy)?.is_lt() {
+                    (lower, true, None)
+                } else {
+                    (&a.global, a.included, Some(a.local))
+                };
+                let (hi, hi_included, local_hi) = if compare(&b.global, upper, policy)?.is_gt() {
+                    (upper, true, None)
+                } else {
+                    (&b.global, b.included, Some(b.local))
+                };
+                let local = |p, retained: Option<&CurveParameter2>| match retained {
+                    Some(original) => Ok(original.clone()),
+                    None => mapped.local_at(p, policy),
+                };
+                let parameters = match compare(lo, hi, policy)? {
+                    Ordering::Greater => return Ok(None),
+                    Ordering::Equal if !li || !hi_included => return Ok(None),
+                    Ordering::Equal => {
+                        CurveParameterSet2::Single(local(lo, local_lo.or(local_hi))?)
+                    }
+                    Ordering::Less => {
+                        CurveParameterSet2::Range(CurveParameterRange2::new_validated(
+                            local(lo, local_lo)?,
+                            local(hi, local_hi)?,
+                        ))
+                    }
+                };
+                Ok(Some(Self::new(
+                    mapped.span_index,
+                    mapped.span_range,
+                    parameters,
+                    [li, hi_included],
+                )))
+            },
+        )
         .map(CurveOutcome::into_value)
     }
 
     /// Decides membership in this parameter component, including its original
     /// endpoint exclusions, without materializing selected endpoints.
     pub fn contains_parameter(&self, parameter: &CurveParameter2) -> ExactCurveResult<bool> {
-        resolve_certified_operation(&crate::policy::principal_context(), |policy| {
-            self.contains(parameter, policy)
-        })
+        crate::curve::resolve_curve_operation(
+            CurveOperation2::Intersection,
+            None,
+            &crate::policy::principal_context(),
+            |policy| self.contains(parameter, policy),
+        )
         .map(CurveOutcome::into_value)
     }
 
@@ -179,6 +199,7 @@ impl CurveLocationComponent2 {
     }
     /// The component closure in the authored parameter chart. Range orientation and
     /// endpoint inclusion correspond to the original local range.
+    /// A denied evaluation blocks transport even in an identity chart.
     pub fn parameters(&self) -> ExactCurveResult<CurveParameterSet2> {
         let map = |p: &CurveParameter2| {
             CurveLocation2::new(self.span_index, self.span_range.clone(), p.clone()).parameter()
@@ -270,19 +291,36 @@ impl CurveLocationComponent2 {
     }
 }
 impl CurvePointLocations2 {
-    /// Expand a finite list of source loci after the whole-domain identity has been handled.
-    fn components(&self) -> Vec<CurveLocationComponent2> {
+    /// Return a complete owned answer for intersection with the whole domain.
+    /// Copy the outer list fallibly and keep each selected parameter intact.
+    fn copy_locus(&self, family: CurveFamily2) -> ExactCurveResult<Self> {
         match self {
+            Self::EntireCurve => Ok(Self::EntireCurve),
+            Self::Locations(items) => {
+                location_decision(family, storage::copy(items)).map(Self::Locations)
+            }
+            Self::Components(items) => {
+                location_decision(family, storage::copy(items)).map(Self::Components)
+            }
+        }
+    }
+
+    /// Visit the finite component list in source order after handling the
+    /// whole-domain identity. Lift isolated visits one at a time so that
+    /// each inner scan needs no temporary list.
+    fn components(&self) -> impl Iterator<Item = CurveLocationComponent2> + '_ {
+        let (locations, components): (&[_], &[_]) = match self {
             Self::EntireCurve => {
                 unreachable!("whole-domain intersections use the identity directly")
             }
-            Self::Locations(locations) => locations
-                .iter()
-                .cloned()
-                .map(CurveLocationComponent2::from_location)
-                .collect(),
-            Self::Components(components) => components.clone(),
-        }
+            Self::Locations(items) => (items, &[]),
+            Self::Components(items) => (&[], items),
+        };
+        locations
+            .iter()
+            .cloned()
+            .map(CurveLocationComponent2::from_location)
+            .chain(components.iter().cloned())
     }
 }
 impl Curve2 {
@@ -300,42 +338,49 @@ impl Curve2 {
         component: &CurveLocationComponent2,
         parameter: &CurveParameter2,
     ) -> ExactCurveResult<CurvePoint2> {
-        resolve_certified_operation(&crate::policy::principal_context(), |policy| {
-            let invalid = || {
-                ExactCurveError::invalid(
-                    CurveOperation2::Evaluation,
-                    self.family(),
-                    CurveError::InvalidCurveParameter,
-                )
-            };
-            if !component.contains(parameter, policy)? {
-                return Err(invalid());
-            }
-            if self.polynomial_branch().is_some() {
-                let (start, end) = component.span_range.endpoints();
-                if component.span_index != 0
-                    || !compare(&start.clone().into(), &Real::zero().into(), policy)?.is_eq()
-                    || !compare(&end.clone().into(), &Real::one().into(), policy)?.is_eq()
+        crate::curve::resolve_curve_operation(
+            CurveOperation2::Evaluation,
+            Some(self.family()),
+            &crate::policy::principal_context(),
+            |policy| {
+                let invalid = || {
+                    ExactCurveError::invalid(
+                        CurveOperation2::Evaluation,
+                        self.family(),
+                        CurveError::InvalidCurveParameter,
+                    )
+                };
+                if !component.contains(parameter, policy)? {
+                    return Err(invalid());
+                }
+                if self.polynomial_branch().is_some() {
+                    let (start, end) = component.span_range.endpoints();
+                    if component.span_index != 0
+                        || !compare(&start.clone().into(), &Real::zero().into(), policy)?.is_eq()
+                        || !compare(&end.clone().into(), &Real::one().into(), policy)?.is_eq()
+                    {
+                        return Err(invalid());
+                    }
+                    return Ok(self.point_at_with_policy(parameter, policy)?.into_value());
+                }
+                let spans = self.source_spans(policy, CurveOperation2::Evaluation)?;
+                let span = spans.get(component.span_index).ok_or_else(invalid)?;
+                let chart = span.chart();
+                let (actual_start, actual_end) = component.span_range.endpoints();
+                let (expected_start, expected_end) = chart.endpoints();
+                for (actual, expected) in
+                    [(actual_start, expected_start), (actual_end, expected_end)]
                 {
-                    return Err(invalid());
+                    if !compare(&actual.clone().into(), &expected.clone().into(), policy)?.is_eq() {
+                        return Err(invalid());
+                    }
                 }
-                return Ok(self.point_at_with_policy(parameter, policy)?.into_value());
-            }
-            let spans = self.source_spans(policy, CurveOperation2::Evaluation)?;
-            let span = spans.get(component.span_index).ok_or_else(invalid)?;
-            let chart = span.chart();
-            let (actual_start, actual_end) = component.span_range.endpoints();
-            let (expected_start, expected_end) = chart.endpoints();
-            for (actual, expected) in [(actual_start, expected_start), (actual_end, expected_end)] {
-                if !compare(&actual.clone().into(), &expected.clone().into(), policy)?.is_eq() {
-                    return Err(invalid());
-                }
-            }
-            Ok(span
-                .curve(CurveOperation2::Evaluation)?
-                .point_at_with_policy(&component.local_at(parameter, policy)?, policy)?
-                .into_value())
-        })
+                Ok(span
+                    .curve(CurveOperation2::Evaluation)?
+                    .point_at_with_policy(&component.local_at(parameter, policy)?, policy)?
+                    .into_value())
+            },
+        )
         .map(CurveOutcome::into_value)
     }
 
@@ -369,140 +414,167 @@ impl Curve2 {
     /// curve and source atlas. Parameter equality alone does not identify
     /// distinct source germs at a discontinuous knot. Original open endpoints
     /// and selected parameter evidence survive the intersection.
+    ///
+    /// The caller supplies loci from the same source. Intersecting with
+    /// `EntireCurve` copies the other answer without checking its chart.
+    /// Refused list storage and canceled work block the entire result,
+    /// including this identity case. Scalar payloads have separate costs.
     pub fn intersect_point_locations(
         &self,
         first: &CurvePointLocations2,
         second: &CurvePointLocations2,
     ) -> ExactCurveResult<CurvePointLocations2> {
-        resolve_certified_operation(&crate::policy::principal_context(), |policy| {
-            if matches!(first, CurvePointLocations2::EntireCurve) {
-                return Ok(second.clone());
-            }
-            if matches!(second, CurvePointLocations2::EntireCurve) {
-                return Ok(first.clone());
-            }
-            let mut result = Vec::new();
-            for a in first.components() {
-                let ab = a.global_bounds(policy)?;
-                for b in second.components() {
-                    let bb = b.global_bounds(policy)?;
-                    let (lo, lower_from_first, li) =
-                        match compare(&ab[0].global, &bb[0].global, policy)? {
-                            Ordering::Less => (&bb[0], false, bb[0].included),
-                            Ordering::Greater => (&ab[0], true, ab[0].included),
-                            Ordering::Equal => (&ab[0], true, ab[0].included && bb[0].included),
-                        };
-                    let (hi, hi_included) = match compare(&ab[1].global, &bb[1].global, policy)? {
-                        Ordering::Less => (&ab[1], ab[1].included),
-                        Ordering::Greater => (&bb[1], bb[1].included),
-                        Ordering::Equal => (&ab[1], ab[1].included && bb[1].included),
-                    };
-                    let set = match compare(&lo.global, &hi.global, policy)? {
-                        Ordering::Greater => continue,
-                        Ordering::Equal => {
-                            if !li
-                                || !hi_included
-                                || !self.same_component_source(&a, &b, &lo.global, policy)?
-                            {
-                                continue;
-                            }
-                            let local = if lower_from_first
-                                || (a.span_index == b.span_index && a.span_range == b.span_range)
-                            {
-                                lo.local.clone()
-                            } else {
-                                a.local_at(&lo.global, policy)?
-                            };
-                            CurveParameterSet2::Single(local)
-                        }
-                        Ordering::Less => {
-                            // Native source atlas interiors are disjoint. A
-                            // cross-chart common endpoint is handled above.
-                            if a.span_index != b.span_index || a.span_range != b.span_range {
-                                return Err(ExactCurveError::blocked(
-                                    CurveOperation2::Intersection,
-                                    self.family(),
-                                    UncertaintyReason::Unsupported,
-                                ));
-                            }
-                            CurveParameterSet2::Range(CurveParameterRange2::new_validated(
-                                lo.local.clone(),
-                                hi.local.clone(),
-                            ))
-                        }
-                    };
-                    result.push(CurveLocationComponent2::new(
-                        a.span_index,
-                        a.span_range.clone(),
-                        set,
-                        [li, hi_included],
-                    ));
+        crate::curve::resolve_curve_operation(
+            CurveOperation2::Intersection,
+            Some(self.family()),
+            &crate::policy::principal_context(),
+            |policy| {
+                if matches!(first, CurvePointLocations2::EntireCurve) {
+                    return second.copy_locus(self.family());
                 }
-            }
-            self.normalize_point_components(result, policy)
-        })
+                if matches!(second, CurvePointLocations2::EntireCurve) {
+                    return first.copy_locus(self.family());
+                }
+                let mut result = Vec::new();
+                for a in first.components() {
+                    let ab = a.global_bounds(policy)?;
+                    for b in second.components() {
+                        let bb = b.global_bounds(policy)?;
+                        let (lo, lower_from_first, li) =
+                            match compare(&ab[0].global, &bb[0].global, policy)? {
+                                Ordering::Less => (&bb[0], false, bb[0].included),
+                                Ordering::Greater => (&ab[0], true, ab[0].included),
+                                Ordering::Equal => (&ab[0], true, ab[0].included && bb[0].included),
+                            };
+                        let (hi, hi_included) = match compare(&ab[1].global, &bb[1].global, policy)?
+                        {
+                            Ordering::Less => (&ab[1], ab[1].included),
+                            Ordering::Greater => (&bb[1], bb[1].included),
+                            Ordering::Equal => (&ab[1], ab[1].included && bb[1].included),
+                        };
+                        let set = match compare(&lo.global, &hi.global, policy)? {
+                            Ordering::Greater => continue,
+                            Ordering::Equal => {
+                                if !li
+                                    || !hi_included
+                                    || !self.same_component_source(&a, &b, &lo.global, policy)?
+                                {
+                                    continue;
+                                }
+                                let local = if lower_from_first
+                                    || (a.span_index == b.span_index
+                                        && a.span_range == b.span_range)
+                                {
+                                    lo.local.clone()
+                                } else {
+                                    a.local_at(&lo.global, policy)?
+                                };
+                                CurveParameterSet2::Single(local)
+                            }
+                            Ordering::Less => {
+                                // Native source atlas interiors are disjoint. A
+                                // cross-chart common endpoint is handled above.
+                                if a.span_index != b.span_index || a.span_range != b.span_range {
+                                    return Err(ExactCurveError::blocked(
+                                        CurveOperation2::Intersection,
+                                        self.family(),
+                                        UncertaintyReason::Unsupported,
+                                    ));
+                                }
+                                CurveParameterSet2::Range(CurveParameterRange2::new_validated(
+                                    lo.local.clone(),
+                                    hi.local.clone(),
+                                ))
+                            }
+                        };
+                        location_decision(
+                            self.family(),
+                            storage::push(
+                                &mut result,
+                                CurveLocationComponent2::new(
+                                    a.span_index,
+                                    a.span_range.clone(),
+                                    set,
+                                    [li, hi_included],
+                                ),
+                            ),
+                        )?;
+                    }
+                }
+                self.normalize_point_components(result, policy)
+            },
+        )
         .map(CurveOutcome::into_value)
     }
-    /// Remove covered singleton germs, sort by exact lower endpoint, and retain interval components.
+    /// Remove covered singleton germs, then stably order all survivors by
+    /// exact lower endpoint. Ranges precede isolated visits during coverage
+    /// checks. Retain the input buffer for the ordered components.
     pub(super) fn normalize_point_components(
         &self,
-        components: Vec<CurveLocationComponent2>,
+        mut components: Vec<CurveLocationComponent2>,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurvePointLocations2> {
+        let family = self.family();
         let mut ranges = Vec::new();
-        let mut points = Vec::new();
-        for component in components {
-            match component.parameters {
-                CurveParameterSet2::Single(_) => points.push(component),
-                CurveParameterSet2::Range(_) => ranges.push(component),
-            }
+        for range in
+            components.extract_if(.., |c| matches!(c.parameters, CurveParameterSet2::Range(_)))
+        {
+            location_decision(family, storage::push(&mut ranges, range))?;
         }
-        let mut result: Vec<CurveLocationComponent2> = Vec::new();
-        for point in points {
-            let p = point.global_bounds(policy)?[0].global.clone();
+        let mut kept = 0;
+        for index in 0..components.len() {
+            let point = &components[index];
+            let [lower, _] = point.global_bounds(policy)?;
+            let p = &lower.global;
             let mut duplicate = false;
-            for previous in ranges.iter().chain(&result) {
-                if previous.contains(&p, policy)?
-                    && self.same_component_source(&point, previous, &p, policy)?
+            for previous in ranges.iter().chain(&components[..kept]) {
+                if previous.contains(p, policy)?
+                    && self.same_component_source(point, previous, p, policy)?
                 {
                     duplicate = true;
                     break;
                 }
             }
             if !duplicate {
-                result.push(point);
+                components.swap(kept, index);
+                kept += 1;
             }
         }
-        result.extend(ranges);
-        // Exact insertion sorting propagates undecided comparisons. No rounded
-        // endpoint or selected-root payload is used as an ordering key.
-        let mut sorted: Vec<CurveLocationComponent2> = Vec::new();
-        for component in result {
-            let p = component.global_bounds(policy)?[0].global.clone();
+        components.truncate(kept);
+        let discrete = ranges.is_empty();
+        // Extraction retained capacity for all the original ranges.
+        components.extend(ranges);
+        // Visit the sorted prefix from the left, preserving predicate order
+        // and placing a tied lower bound after its predecessors.
+        for end in 0..components.len() {
+            let [lower, _] = components[end].global_bounds(policy)?;
             let mut index = 0;
-            while index < sorted.len()
-                && !compare(&sorted[index].global_bounds(policy)?[0].global, &p, policy)?.is_gt()
+            while index < end
+                && !compare(
+                    &components[index].global_bounds(policy)?[0].global,
+                    &lower.global,
+                    policy,
+                )?
+                .is_gt()
             {
                 index += 1;
             }
-            sorted.insert(index, component);
+            components[index..=end].rotate_right(1);
         }
-        if sorted
-            .iter()
-            .all(|c| matches!(c.parameters, CurveParameterSet2::Single(_)))
-        {
-            return Ok(CurvePointLocations2::Locations(
-                sorted
-                    .into_iter()
-                    .map(|c| {
-                        let CurveParameterSet2::Single(p) = c.parameters else {
-                            unreachable!()
-                        };
-                        CurveLocation2::new(c.span_index, c.span_range, p)
-                    })
-                    .collect(),
-            ));
+        if !discrete {
+            return Ok(CurvePointLocations2::Components(components));
         }
-        Ok(CurvePointLocations2::Components(sorted))
+        let mut locations = location_decision(family, storage::workspace(components.len()))?;
+        for c in components {
+            let CurveParameterSet2::Single(p) = c.parameters else {
+                unreachable!("ranges were extracted before deduplication")
+            };
+            locations.push(CurveLocation2::new(c.span_index, c.span_range, p));
+        }
+        Ok(CurvePointLocations2::Locations(locations))
     }
 }
+
+#[cfg(test)]
+#[path = "curve_point_components/storage_tests.rs"]
+mod storage_tests;

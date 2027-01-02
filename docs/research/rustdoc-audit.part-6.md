@@ -34348,3 +34348,106 @@ digest `4946dc24dae66825e3bcaee2bd11ec4c35ff8021a41f04ae457dbb84edef1d30`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image/quotient_tests.rs` `082ed891bdf1661b7fcf28577641438bf60f37be96f817e8f04eb39089ca3774`
 - Whole-file SHA-256 `crates/hypercurve/tests/support/implicit_map_components.rs` `f763465e41d6e7c07f4ed148afa6e01888fb53c9301be6dae1abfdc7da61e893`
 - Whole-file SHA-256 `crates/hypercurve/src/algebraic_image_tests.rs` `e0827ea26dcd7867d05f2c73de55871e8e1656976eb9027c2affbc1a8cdca44c`
+
+## Rational point preimages and component storage (2 January 2027)
+
+Continued from [algebraic images](#algebraic-image-storage-and-root-budgets-2-january-2027)
+through the [map query](../../crates/hypercurve/src/curve_rational_map_location.rs),
+[rational inverse](../../crates/hypercurve/src/curve_rational_location.rs)
+and [component operations](../../crates/hypercurve/src/curve_point_components.rs).
+This review applies P4, P6, P8–P11, P14–P20 and P35–P37 to exact
+point locations and their subsequent use. The point-query paths,
+span collection and chart transport in `curve_intersection.rs` have
+partial review. The nine recorded versions bring Hypercurve to
+416 of 608 Rust files.
+
+### Failed requests and exact retry
+
+On `15db1e5e0`, six isolated allocation refusals terminated the
+test process. The probes covered the two whole-domain copies,
+intersection of interval lists, temporary expansion of singleton
+visits, construction of the identity map and collection of mapped
+components. A denied operation could still return a whole-domain
+copy or a local parameter through the identity chart.
+
+The [regressions](../../crates/hypercurve/src/curve_point_components/storage_tests.rs)
+check storage blockers with their operation and support, cancellation
+at publication and exact reuse of the inputs. Five original refusals
+now report `StorageUnavailable`. Iteration over finite loci eliminated
+the temporary singleton list. The adapter checks the original sparse
+identity grids, the two coordinate equations and the guard forms.
+A whole-span claim still requires both ends and both inclusion flags.
+The component pass keeps the original point order while suppressing
+covered visits. It compares against ranges first, retains distinct
+source germs and stably inserts tied bounds after earlier entries.
+The [allocation record](feature-tradeoffs.md#rational-point-preimages-2-january-2027)
+covers the same completed queries under both policies.
+
+At (t,0), the zero map with weight 2t−1 has precisely the preimage
+`[0,1/2) ∪ (1/2,1]` at the origin. The midpoint belongs to neither
+interval. Both surviving quarters evaluate on the original span and
+map back to the query. The identity inverse selects 1/2 for (1/2,0).
+The parent and final builds use three rational comparisons, 160
+products on the first projection and 154 on reuse. Parameter
+comparisons check independently selected roots by value.
+
+### Ordering and source charts
+
+The [selected inverse test](../../crates/hypercurve/tests/selected_rational_locations.rs)
+previously sorted the answer before checking it. A reversed pair
+passed the original assertions and fails the new check. For the
+unit root α of t⁵ + t − 1 and ε = 2⁻⁶⁰, the two solutions of
+(3t − 1)² = ε²α² must arrive in order (1 − εα)/3, (1 + εα)/3.
+The other cases retain visits across retracing, selected trim ends,
+negative exterior parameters and repeated spline knots.
+
+The [construction](../../crates/hypercurve/tests/parameter_component_construction.rs)
+and [transport](../../crates/hypercurve/tests/parameter_component_transport.rs)
+tests cover descending and radical charts, a clipped singleton and
+the two values at a discontinuous knot. The
+[span test](../../crates/hypercurve/tests/span_parameter_transport.rs)
+checks the correspondence u = 2t − 1 on the second half of
+(4t,4t(1−t)). After native splitting, each materialized piece has
+its own unit domain. The shared cut is the left piece's end and
+the right piece's start. The [benchmark](../../crates/hypercurve/benches/bezier_rational_overlap.rs)
+now checks the certified complete topology, orientation, closed ends
+and both piece counts. Two full-curve pieces, one tail piece and one overlap give
+1,000 over 250 runs. The former XOR canceled every equal pair.
+The timed checks changed, so the two runs establish no speed ratio.
+
+### Checks and remaining scope
+
+Stable passed 105 library tests in each feature set. Rust 1.95,
+WASI and stable without debug assertions each passed 13 focused cases.
+The integration run passed 116 cases and 22 doctests. The final nine
+selected inverse cases and four span transport cases also passed with
+all features and without defaults. Clippy and private Rustdoc passed
+in both configurations. Nightly checked 603 public and 4,223 private
+library pages, 4,065 expanded unit test registrations, 50 integration
+registrations and the benchmark. The 46 generated equality checks
+without raw unit-page prose have verified supplementary notes.
+
+Formatting, release lockfiles and 115 integration digests passed.
+The scanner found literal docs on 106,007 of 108,118 declarations
+and all 1,299 block locals. The remaining declarations use 2,107
+module interiors and four README inclusions. Full CI was waived.
+No CORE issue was reproduced.
+
+Continue with the unreviewed intersection and overlap paths. Check
+work denial on direct parameter correspondence and the identity
+shortcut of `CurveParameter2::affine_image` before claiming coverage.
+
+Local evidence branch `rustdoc-map-components-20270102` at
+`ae14d8459157d289e35c6a00493a8945990cffd8` retains
+`docs/evidence/2027-01-02-map-components` (77 files, 205,918 bytes,
+digest `233bcc976de42f5c675ca434924f73b8389693d559d5b25701fc895a0064e80f`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point_components.rs` `fc2a456ad4d953c8aeda770d60e8544d692fe577ba9411299a7f374078532549`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_rational_location.rs` `2a7c15c8066634664577dc6ec5acb5750d1835d7be7c243a3bf38771b919c51d`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_rational_map_location.rs` `2346cd737aebf8634541aa8c429082763ac6772fcbe386398caf94d7f15640f8`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point_components/storage_tests.rs` `c0d46b068556e1f7ea626653eb0040d3aea377ee9d3cc098ed1b93a5f25bb611`
+- Whole-file SHA-256 `crates/hypercurve/tests/parameter_component_construction.rs` `72976663d77a4bea9eda73df6fc02a01bc6f926429daa9d48a437b56085bf70b`
+- Whole-file SHA-256 `crates/hypercurve/tests/parameter_component_transport.rs` `e26358ffb313767f2b267d4e5165d9395dc0ad7fcaeb57505f61e0a4e1e548f0`
+- Whole-file SHA-256 `crates/hypercurve/tests/selected_rational_locations.rs` `0865236f83787652d240c20de6f1ed6f8d46e2002aa15995235522873acecb5d`
+- Whole-file SHA-256 `crates/hypercurve/benches/bezier_rational_overlap.rs` `5c8a0f786f91fd368f4ecea2ce761ca4a82cbd1bd96c1c171c3683ea3a2c0b07`
+- Whole-file SHA-256 `crates/hypercurve/tests/span_parameter_transport.rs` `d0bfb53dc34c6186f5e23c4e70bce4ab763daf915d7bb63304a042ac103f731b`

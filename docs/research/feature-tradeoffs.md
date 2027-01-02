@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational point preimages (2 January 2027)
+
+Keep the [checked component collection](rustdoc-audit.part-6.md#rational-point-preimages-and-component-storage-2-january-2027).
+On `15db1e5e0` six isolated allocation refusals aborted the process.
+The revised intersection iterates over finite loci without allocating
+a copy for each pass. It orders surviving components in the input
+buffer. The following warmed queries used the unit span (t,0) under
+both policies. Each row counts requests and requested bytes on the
+calling thread, including resizes at their new size.
+
+| Completed query | Parent requests | Final requests | Parent bytes | Final bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Intersect two copies of the punctured domain | 7 | 2 | 4,928 | 1,792 |
+| Intersect the midpoint visit with itself | 7 | 2 | 4,832 | 1,056 |
+| Intersect the punctured domain with its missing midpoint | 3 | 0 | 896 | 0 |
+| Locate the midpoint through the identity | 4,318 | 4,314 | 340,064 | 336,728 |
+| Locate the origin through (0,0)/(2x−1) | 4,213 | 4,211 | 337,960 | 335,592 |
+
+The whole-domain copies still request one list each. All seven
+dispatch traces match per policy with debug assertions on and off.
+In the matched unoptimized x86-64 Linux library test executable the
+file shrank by 51,464 and 47,896 bytes respectively. Text shrank by
+3,476 and 696 bytes. With assertions disabled, data grew by 376 bytes
+and BSS by 296. These are development builds with the same probe
+on both revisions. They establish neither a shipped size improvement
+nor a peak memory bound. At phase close, measure retained capacity
+when many duplicate singleton visits leave few interval components.
+
 ### Sketch annotations (1 January 2027)
 
 Keep the [reference-only treatment of sketch diagnostics](rustdoc-audit.part-6.md#sketch-authoring-and-diagnostic-constraints-1-january-2027).

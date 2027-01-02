@@ -3,6 +3,7 @@ use super::*;
 use crate::bezier_split::CurveParameterDomain2;
 use crate::curve_point::CurvePointData2;
 use crate::polynomial_point::PolynomialPoint2;
+use crate::storage;
 use crate::{BezierParallelSource2, CurveFamily2, CurveParameterRange2, CurveParameterSet2};
 
 /// Each point or interval in a source span and the inclusion of its lower and upper ends.
@@ -80,18 +81,15 @@ fn retained_injective_preimages(
     {
         return Classification::Decided(None);
     }
-    optional_coordinate_proof(
+    match decided!(optional_coordinate_proof(
         CurveParameterDomain2::new(range, None).contains_finite_parameter(&parameter, strict),
-    )
-    .map(|inside| {
-        inside.map(|inside| {
-            if inside {
-                vec![(CurveParameterSet2::Single(parameter), [true; 2])]
-            } else {
-                Vec::new()
-            }
-        })
-    })
+    )) {
+        Some(true) => {
+            storage::singleton((CurveParameterSet2::Single(parameter), [true; 2])).map(Some)
+        }
+        Some(false) => Classification::Decided(Some(Vec::new())),
+        None => Classification::Decided(None),
+    }
 }
 
 /// Complete local preimages, with open ends at original denominator zeros.
@@ -149,6 +147,8 @@ fn mapped_coordinate(
 
 /// Isolate candidates from one coordinate and replay them against both coordinates on the original range.
 /// If both equations vanish identically, split the defined range at its denominator roots.
+/// Refusing a coefficient table, guard root, interval or isolated visit
+/// blocks the intersection before any prefix can escape.
 fn parameters_with_map(
     source: &RationalBezier2,
     range: &CurveParameterRange2,
@@ -161,23 +161,15 @@ fn parameters_with_map(
     let basis = source.homogeneous_power_basis().map_err(invalid)?;
     let mapped = map
         .map(|map| {
-            use hypersolve::bivariate_arithmetic::bivariate_active_total_degree;
             let polynomials = [
                 &map.numerators()[0],
                 &map.numerators()[1],
                 map.denominator(),
             ];
-            let mut degree = 0;
-            for p in polynomials {
-                let active = bivariate_active_total_degree(p).ok_or_else(|| {
-                    ExactCurveError::blocked(
-                        CurveOperation2::Intersection,
-                        family,
-                        UncertaintyReason::StorageUnavailable,
-                    )
-                })?;
-                degree = degree.max(active);
-            }
+            let degree = location_decision(
+                family,
+                crate::rational_map::common_homogeneous_degree(&polynomials),
+            )?;
             let lift = |values| {
                 ExactCurveError::decided_for(
                     CurveOperation2::Intersection,
@@ -212,22 +204,23 @@ fn parameters_with_map(
             .finite_envelope(policy)
             .map_err(invalid)?,
     )?;
+    let form = |grid| {
+        let numerator = location_decision(family, grid)?;
+        let unit = location_decision(family, storage::first_variable(&[Real::one()]))?;
+        point.rational_form(numerator, unit)
+    };
     let coefficient_forms = |coordinate: &[Real], axis| {
-        (0..coordinate.len().max(weight.len()))
-            .map(|i| {
-                let c = coordinate.get(i).cloned().unwrap_or_else(Real::zero);
-                let w = -weight.get(i).cloned().unwrap_or_else(Real::zero);
-                let polynomial = if axis == 0 {
-                    BivariatePolynomial::new(vec![vec![c], vec![w]])
-                } else {
-                    BivariatePolynomial::new(vec![vec![c, w]])
-                };
-                point.rational_form(
-                    polynomial,
-                    BivariatePolynomial::new(vec![vec![Real::one()]]),
-                )
+        let terms = (0..coordinate.len().max(weight.len())).map(|i| {
+            let c = coordinate.get(i).cloned().unwrap_or_else(Real::zero);
+            let w = -weight.get(i).cloned().unwrap_or_else(Real::zero);
+            // Keep the original two-row x and two-column y layouts.
+            form(if axis == 0 {
+                storage::first_variable(&[c, w])
+            } else {
+                storage::bivariate_rows(std::iter::once([c, w].as_slice()))
             })
-            .collect::<ExactCurveResult<Vec<_>>>()
+        });
+        location_decision(family, storage::collect_exact(terms)?)
     };
     let mut candidates = None;
     for (axis, coordinate) in coordinates.into_iter().enumerate() {
@@ -256,15 +249,10 @@ fn parameters_with_map(
                     Ok(Vec::new())
                 };
             }
-            let coefficients = guard
+            let terms = guard
                 .iter()
-                .map(|c| {
-                    point.rational_form(
-                        BivariatePolynomial::new(vec![vec![c.clone()]]),
-                        BivariatePolynomial::new(vec![vec![Real::one()]]),
-                    )
-                })
-                .collect::<ExactCurveResult<Vec<_>>>()?;
+                .map(|c| form(storage::first_variable(std::slice::from_ref(c))));
+            let coefficients = location_decision(family, storage::collect_exact(terms)?)?;
             let roots = PolynomialPoint2::selected_root_candidates(
                 coefficients,
                 [bounds[0].clone(), bounds[1].clone()],
@@ -307,7 +295,7 @@ fn parameters_with_map(
                     )?
                     .is_eq()
                 {
-                    holes.insert(index, parameter);
+                    location_decision(family, storage::insert(&mut holes, index, parameter))?;
                 }
             }
         }
@@ -317,25 +305,37 @@ fn parameters_with_map(
         let mut components = Vec::new();
         for hole in holes {
             if !decide(previous.cmp_by_refinement(&hole, policy).map_err(invalid)?)?.is_eq() {
-                components.push((
-                    CurveParameterSet2::Range(CurveParameterRange2::new_validated(
-                        previous,
-                        hole.clone(),
-                    )),
-                    [included, false],
-                ));
+                location_decision(
+                    family,
+                    storage::push(
+                        &mut components,
+                        (
+                            CurveParameterSet2::Range(CurveParameterRange2::new_validated(
+                                previous,
+                                hole.clone(),
+                            )),
+                            [included, false],
+                        ),
+                    ),
+                )?;
             }
             previous = hole;
             included = false;
         }
         if !decide(previous.cmp_by_refinement(end, policy).map_err(invalid)?)?.is_eq() {
-            components.push((
-                CurveParameterSet2::Range(CurveParameterRange2::new_validated(
-                    previous,
-                    end.clone(),
-                )),
-                [included, true],
-            ));
+            location_decision(
+                family,
+                storage::push(
+                    &mut components,
+                    (
+                        CurveParameterSet2::Range(CurveParameterRange2::new_validated(
+                            previous,
+                            end.clone(),
+                        )),
+                        [included, true],
+                    ),
+                ),
+            )?;
         }
         return Ok(components);
     };
@@ -385,13 +385,16 @@ fn parameters_with_map(
             evaluated = evaluated.rational_image_with_policy(map, policy)?;
         }
         if decide(evaluated.same_point(point, policy))? {
-            parameters.push(parameter);
+            location_decision(
+                family,
+                storage::push(
+                    &mut parameters,
+                    (CurveParameterSet2::Single(parameter), [true; 2]),
+                ),
+            )?;
         }
     }
-    Ok(parameters
-        .into_iter()
-        .map(|p| (CurveParameterSet2::Single(p), [true, true]))
-        .collect())
+    Ok(parameters)
 }
 
 #[cfg(test)]

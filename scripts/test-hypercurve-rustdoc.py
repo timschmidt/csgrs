@@ -273,6 +273,10 @@ def check_reviewed_sources(report):
         "region_pipeline_tests.rs",
         "curve_region_boolean/certified_successor_tests/chord_shortcuts.rs",
         "curve_region_boolean/pair_kernels.rs",
+        "curve_point_components.rs",
+        "curve_point_components/storage_tests.rs",
+        "curve_rational_location.rs",
+        "curve_rational_map_location.rs",
         "curve_subdivision.rs",
         "curve_subdivision/tests.rs",
         "curve_support_intersection.rs",
@@ -315,6 +319,7 @@ def check_registered_tests(expanded):
     sources = {
         "bbox.rs", "storage.rs",
         "curve_evaluation.rs", "curve_vector.rs", "selected_query_scalar.rs",
+        "curve_point_components/storage_tests.rs", "curve_rational_location.rs",
         "bezier_algebraic_image/budget_tests.rs", "polynomial_curve_tests.rs",
         "bezier_offset/k06_selected_field_bench.rs",
         "bezier_offset/rational_form.rs",

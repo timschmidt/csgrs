@@ -7,7 +7,10 @@ mod support;
 use std::hint::black_box;
 use std::time::Instant;
 
-use hypercurve::{Classification, Curve2, Point2, PredicatePolicy, RationalBezier2, Real};
+use hypercurve::{
+    Curve2, CurveOverlapOrientation2, Point2, PredicatePolicy, RationalBezier2, Real,
+};
+use support::IntoCertified;
 
 /// Convert an integer control coordinate or weight exactly.
 fn r(value: i32) -> Real {
@@ -24,23 +27,16 @@ fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
-/// Require the restricted tail to be available before starting the timer.
-fn decided<T>(classification: Classification<T>) -> T {
-    match classification {
-        Classification::Decided(value) => value,
-        Classification::Uncertain(reason) => panic!("benchmark unexpectedly uncertain: {reason:?}"),
-    }
-}
-
-/// Resolves a rational curve against its exact tail: one certified partial
-/// overlap whose shared span splits the full curve.
+/// Check certification, overlap orientation, closed ends and both split counts
+/// on every iteration. Sum the counts so repeated answers do not cancel.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let policy = PredicatePolicy::STRICT;
     let rational_curve =
         RationalBezier2::try_new(vec![p(0, 0), p(2, 2), p(4, 0)], vec![r(1), r(1), r(1)])?;
-    let rational_tail = decided(crate::support::under_classified_result(&policy, || {
+    let rational_tail = support::under(&policy, || {
         rational_curve.subcurve_between_exact(&q(1, 2), &r(1))
-    })?);
+    })?
+    .into_certified();
     let curve = Curve2::try_from(rational_curve).unwrap();
     let tail = Curve2::try_from(rational_tail).unwrap();
 
@@ -49,13 +45,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut checksum = 0_usize;
     for _ in 0..iterations {
         let topology =
-            crate::support::under(&policy, || curve.intersection_topology(&tail))?.into_value();
+            support::under(&policy, || curve.intersection_topology(&tail))?.into_certified();
+        assert!(topology.result().is_complete());
         assert_eq!(topology.result().overlaps().len(), 1);
-        checksum ^= black_box(
+        let overlap = &topology.result().overlaps()[0];
+        assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Same);
+        assert!(overlap.includes_start() && overlap.includes_end());
+        assert_eq!((topology.first().len(), topology.second().len()), (2, 1));
+        checksum += black_box(
             topology.first().len() + topology.second().len() + topology.result().overlaps().len(),
         );
     }
     let elapsed = started.elapsed();
+    assert_eq!(checksum, 4 * iterations as usize);
     println!(
         "bezier_rational_overlap: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={checksum}",
         elapsed / iterations

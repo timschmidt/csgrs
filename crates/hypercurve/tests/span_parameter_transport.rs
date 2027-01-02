@@ -159,3 +159,91 @@ fn retained_restrictions_preserve_the_source_chart_and_traversal() {
         restricted.bounds().unwrap();
     }
 }
+
+/// The rational overlap benchmark uses C(t) = (4t, 4t(1−t)) and its
+/// second half. The paired parameter must be u = 2t−1 throughout the
+/// closed tail. Both split charts must still evaluate at the shared cut.
+#[test]
+fn rational_tail_preserves_the_shared_parameter_map() {
+    use hypercurve::{CurveOverlapOrientation2, PredicatePolicy, RationalBezier2};
+    use std::cmp::Ordering;
+    let curve =
+        RationalBezier2::try_new(vec![pt!(0, 0), pt!(2, 2), pt!(4, 0)], vec![r!(1); 3]).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            let tail = Curve2::try_from(curve.subcurve_between_exact(&r!(1 / 2), &r!(1)).unwrap())
+                .unwrap();
+            let full = Curve2::try_from(curve.clone()).unwrap();
+            let topology = full.intersection_topology(&tail).unwrap();
+            assert!(topology.result().is_complete());
+            assert_eq!((topology.first().len(), topology.second().len()), (2, 1));
+            let [overlap] = topology.result().overlaps() else {
+                panic!("one tail overlap")
+            };
+            assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Same);
+            assert!(overlap.includes_start() && overlap.includes_end());
+            assert!(
+                overlap
+                    .second_parameter(&r!(1 / 4).into())
+                    .unwrap()
+                    .is_none()
+            );
+            for (t, u, point) in [
+                (r!(1 / 2), r!(0), pt!(2, 1)),
+                (r!(3 / 4), r!(1 / 2), pt!(3, r!(3 / 4))),
+                (r!(1), r!(1), pt!(4, 0)),
+            ] {
+                let t = t.into();
+                let u = u.into();
+                let paired = overlap.second_parameter(&t).unwrap().unwrap();
+                assert_eq!(paired.compare(&u).unwrap(), Ordering::Equal);
+                assert_eq!(
+                    overlap
+                        .first_parameter(&u)
+                        .unwrap()
+                        .unwrap()
+                        .compare(&t)
+                        .unwrap(),
+                    Ordering::Equal
+                );
+                let expected = point.into();
+                for (source, param) in [(&full, &t), (&tail, &paired)] {
+                    assert!(
+                        source
+                            .point_at(param)
+                            .unwrap()
+                            .coincides_with(&expected)
+                            .unwrap()
+                    );
+                }
+            }
+            // Native subdivision materializes each half with a fresh
+            // unit chart. The cut t=1/2 is u=1 on the left and u=0 on
+            // the right. The two interior values are C(1/4) and C(3/4).
+            for (piece, x) in [
+                (&topology.first()[0], 0),
+                (&topology.first()[1], 2),
+                (&topology.second()[0], 2),
+            ] {
+                let (a, b) = piece.parameter_endpoints();
+                assert_eq!(a.compare(&r!(0).into()).unwrap(), Ordering::Equal);
+                assert_eq!(b.compare(&r!(1).into()).unwrap(), Ordering::Equal);
+                for (u, expected) in [
+                    (r!(0), pt!(x, x / 2)),
+                    (r!(1 / 2), pt!(x + 1, r!(3 / 4))),
+                    (r!(1), pt!(x + 2, 1 - x / 2)),
+                ] {
+                    assert!(
+                        piece
+                            .point_at(&u.into())
+                            .unwrap()
+                            .coincides_with(&expected.into())
+                            .unwrap()
+                    );
+                }
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}
