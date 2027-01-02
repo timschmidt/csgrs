@@ -27,7 +27,7 @@ fn point_reduction_refusal() {
         after_denial(|| {
             assert!(matches!(
                 query(),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ))

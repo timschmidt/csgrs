@@ -127,7 +127,7 @@ pub(super) fn trivariate_strip_axis_contents<'a>(
                 factor_sign = factor_sign.map(|accumulator| product_sign(accumulator, sign));
             }
             Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                return Err(CurveError::Blocked { reason });
             }
             Classification::Uncertain(_) => factor_sign = None,
         }
@@ -212,7 +212,7 @@ pub(super) fn exact_parameter_binary_relation(
             return Err(CurveError::StorageUnavailable);
         }
         hypersolve::AlgebraicRootArithmeticStatus::BudgetExhausted => {
-            return Err(CurveError::UncertainFiniteCurveProjection {
+            return Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted,
             });
         }

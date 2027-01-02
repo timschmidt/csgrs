@@ -211,9 +211,7 @@ impl BezierAlgebraicSelectedFiberAuthority2 {
                 Err(CurveError::StorageUnavailable) => Ok(Classification::Uncertain(
                     UncertaintyReason::StorageUnavailable,
                 )),
-                Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
-                    Ok(Classification::Uncertain(reason))
-                }
+                Err(CurveError::Blocked { reason }) => Ok(Classification::Uncertain(reason)),
                 Err(error) => Err(error),
             }
         })

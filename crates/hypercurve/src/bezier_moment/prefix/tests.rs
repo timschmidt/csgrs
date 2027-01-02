@@ -142,7 +142,7 @@ fn denied_tables_and_ranges() {
     let moments = empty().unwrap();
     let area = BezierAreaPrefixSums2::from_contributions([r!(1)]).unwrap();
     after_denial(|| {
-        let denied = CurveError::UncertainFiniteCurveProjection {
+        let denied = CurveError::Blocked {
             reason: UncertaintyReason::BudgetExhausted,
         };
         assert_eq!(empty(), Err(denied.clone()));
@@ -177,7 +177,7 @@ fn cancellation_stops_consumption() {
             });
             assert_eq!(
                 attempt,
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             );

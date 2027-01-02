@@ -16858,7 +16858,7 @@ fn regularized_analytic_loop_roles_follow_exact_nesting() {
             disjoint
                 .clone()
                 .with_pairwise_disjoint_material_loop_roles(&policy),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ));
@@ -18674,7 +18674,7 @@ fn retained_loop_canonicalization_preserves_refusal() {
         crate::test_support::after_denial(|| {
             assert!(matches!(
                 build(),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ));
@@ -18720,7 +18720,7 @@ fn certified_chain_refusal_keeps_work_and_source_identity() {
             assert_eq!(
                 build().map(|result| matches!(
                     result,
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     })
                 )),
@@ -18745,7 +18745,7 @@ fn retained_range_keeps_refusal_distinct_from_bad_order() {
             assert!(
                 matches!(
                     result,
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     })
                 ),
@@ -18838,7 +18838,7 @@ fn retained_source_and_join_validation_preserve_refusal() {
             assert_eq!(
                 validate().map(|result| matches!(
                     result,
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     })
                 )),
@@ -18886,7 +18886,7 @@ fn retained_evidence_preserves_explicit_resource_errors() {
     ] {
         assert!(
             matches!(require_retained_proof::<()>(Classification::Uncertain(reason), |_| panic!("unexpected topology error")),
-            Err(CurveError::UncertainFiniteCurveProjection { reason: actual }) if actual == reason)
+            Err(CurveError::Blocked { reason: actual }) if actual == reason)
         );
     }
     assert!(

@@ -33,7 +33,7 @@ fn cold_pullback() {
             assert!(
                 matches!(
                     result,
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::StorageUnavailable
                     })
                 ),

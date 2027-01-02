@@ -74,7 +74,7 @@ fn cancelled_output<T>(
                     interrupt_workspace_for::<T, _>(len, 0, Some(token.clone()), || query(&policy));
                 assert!(matches!(
                     result,
-                    Err(crate::CurveError::UncertainFiniteCurveProjection {
+                    Err(crate::CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     })
                 ));
@@ -710,7 +710,7 @@ fn cancelled_line_search() {
                     };
                     assert!(matches!(
                         result,
-                        Err(crate::CurveError::UncertainFiniteCurveProjection {
+                        Err(crate::CurveError::Blocked {
                             reason: UncertaintyReason::BudgetExhausted
                         })
                     ));

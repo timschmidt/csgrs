@@ -11649,7 +11649,7 @@ fn admit_optional_projection(admission: Classification<()>) -> CurveResult<bool>
     match crate::policy::classification_after_work(admission) {
         Classification::Decided(()) => Ok(true),
         Classification::Uncertain(reason) if reason.is_resource_failure() => {
-            Err(CurveError::UncertainFiniteCurveProjection { reason })
+            Err(CurveError::Blocked { reason })
         }
         Classification::Uncertain(_) => Ok(false),
     }
@@ -14804,7 +14804,7 @@ fn retained_point_evidence_equality_by_refinement(
             for point in [first, second] {
                 match point.validate_image(policy) {
                     Ok(valid) => decided!(valid),
-                    Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+                    Err(CurveError::Blocked { reason }) => {
                         return Classification::Uncertain(reason);
                     }
                     Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),

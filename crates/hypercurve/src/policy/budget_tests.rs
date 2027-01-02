@@ -13,7 +13,7 @@ fn curve_construction_checks_work_on_entry_and_publication() {
     let blocked = |result: crate::CurveResult<u8>| {
         assert!(matches!(
             result,
-            Err(crate::CurveError::UncertainFiniteCurveProjection {
+            Err(crate::CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ));

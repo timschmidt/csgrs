@@ -369,7 +369,7 @@ impl CurvePoint2 {
         crate::policy::classification_after_work(answer.unwrap_or_else(|error| {
             Classification::Uncertain(match error {
                 crate::CurveError::StorageUnavailable => UncertaintyReason::StorageUnavailable,
-                crate::CurveError::UncertainFiniteCurveProjection { reason } => reason,
+                crate::CurveError::Blocked { reason } => reason,
                 _ => UncertaintyReason::Predicate,
             })
         }))
@@ -467,7 +467,7 @@ impl CurvePoint2 {
                 return match endpoint.resolve(policy) {
                     Ok(Classification::Decided(Some(point))) => point.same_point(other, policy),
                     Ok(Classification::Uncertain(reason))
-                    | Err(crate::CurveError::UncertainFiniteCurveProjection { reason }) => {
+                    | Err(crate::CurveError::Blocked { reason }) => {
                         Classification::Uncertain(reason)
                     }
                     _ => Classification::Uncertain(UncertaintyReason::RealSign),
@@ -674,7 +674,7 @@ impl CurvePoint2 {
 fn root_order_projection_refusal() {
     for error in [
         crate::CurveError::StorageUnavailable,
-        crate::CurveError::UncertainFiniteCurveProjection {
+        crate::CurveError::Blocked {
             reason: UncertaintyReason::StorageUnavailable,
         },
     ] {

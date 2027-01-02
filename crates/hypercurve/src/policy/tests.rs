@@ -626,7 +626,8 @@ fn denied_scope_blocks_borrowed_carrier_cache_hits() {
 }
 
 /// A nested proof can fail before producing a classification. Only resource
-/// errors take the uncertainty channel. In particular a pole is still invalid.
+/// errors become uncertain classifications. A zero denominator, invalid
+/// selector or unresolved sign stays on the original error path.
 #[test]
 fn nested_proof_preserves_resource_and_validation_errors() {
     use super::classify_resource_errors;
@@ -638,9 +639,7 @@ fn nested_proof_preserves_resource_and_validation_errors() {
     ] {
         let expected = Ok(Classification::Uncertain(reason));
         assert_eq!(
-            classify_resource_errors::<()>(Err(CurveError::UncertainFiniteCurveProjection {
-                reason
-            })),
+            classify_resource_errors::<()>(Err(CurveError::Blocked { reason })),
             expected
         );
         assert_eq!(
@@ -649,8 +648,9 @@ fn nested_proof_preserves_resource_and_validation_errors() {
         );
     }
     for error in [
+        CurveError::ZeroRationalPointDenominator,
         CurveError::InvalidBezierAlgebraicParameter,
-        CurveError::UncertainFiniteCurveProjection {
+        CurveError::Blocked {
             reason: UncertaintyReason::RealSign,
         },
     ] {

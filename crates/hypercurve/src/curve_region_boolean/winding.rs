@@ -512,7 +512,7 @@ mod regularized_face_winding_tests {
                     &jumps,
                     [(1, &[0])]
                 ),
-                Err(crate::CurveError::UncertainFiniteCurveProjection {
+                Err(crate::CurveError::Blocked {
                     reason: crate::UncertaintyReason::BudgetExhausted
                 }),
             );
@@ -578,7 +578,7 @@ mod regularized_face_winding_tests {
                         });
                     assert_eq!(
                         result,
-                        Err(crate::CurveError::UncertainFiniteCurveProjection {
+                        Err(crate::CurveError::Blocked {
                             reason: crate::UncertaintyReason::BudgetExhausted
                         })
                     );
@@ -675,7 +675,7 @@ mod regularized_face_winding_tests {
                     );
                     assert_eq!(
                         result,
-                        Err(crate::CurveError::UncertainFiniteCurveProjection {
+                        Err(crate::CurveError::Blocked {
                             reason: crate::UncertaintyReason::BudgetExhausted,
                         })
                     );

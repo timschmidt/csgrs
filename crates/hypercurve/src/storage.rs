@@ -26,7 +26,7 @@ pub(crate) fn proof_slots<T>(value: Classification<T>) -> Result<T, UncertaintyR
 pub(crate) fn proof_error(reason: UncertaintyReason) -> CurveError {
     match reason {
         StorageUnavailable => CurveError::StorageUnavailable,
-        _ => CurveError::UncertainFiniteCurveProjection { reason },
+        _ => CurveError::Blocked { reason },
     }
 }
 

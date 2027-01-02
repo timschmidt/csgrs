@@ -37,7 +37,7 @@ fn native_pair_fallback_preserves_resource_and_validation_errors() {
             context.optional_carrier_predicate::<bool>(
                 pair,
                 pair.first_carrier_index,
-                Err(CurveError::UncertainFiniteCurveProjection { reason }),
+                Err(CurveError::Blocked { reason }),
             ),
             Err(context.blocked_pair(pair, reason))
         );

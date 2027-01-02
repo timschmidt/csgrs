@@ -84,7 +84,7 @@ fn pivot_and_solution_storage() {
             || {
                 assert_eq!(
                     interrupt_workspace_for::<Real, _>(width, skip, Some(token.clone()), solve),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: crate::UncertaintyReason::BudgetExhausted,
                     })
                 );

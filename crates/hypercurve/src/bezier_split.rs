@@ -2944,7 +2944,7 @@ fn validate_exact_range(start: &Real, end: &Real, policy: &CurveContext) -> Curv
         (Some(true), Some(true)) => {}
         (Some(false), _) | (_, Some(false)) => return Err(CurveError::InvalidBezierParameter),
         _ => {
-            return Err(CurveError::UncertainFiniteCurveProjection {
+            return Err(CurveError::Blocked {
                 reason: UncertaintyReason::Ordering,
             });
         }
@@ -2963,7 +2963,7 @@ fn validate_ordered_exact_range(
     match require_projection(Classification::Decided(compare_reals(start, end, policy)))? {
         Some(Ordering::Greater) => Err(CurveError::InvalidBezierRange),
         Some(_) => Ok(()),
-        None => Err(CurveError::UncertainFiniteCurveProjection {
+        None => Err(CurveError::Blocked {
             reason: UncertaintyReason::Ordering,
         }),
     }

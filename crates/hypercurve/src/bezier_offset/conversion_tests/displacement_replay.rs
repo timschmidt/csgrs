@@ -226,7 +226,7 @@ fn displacement_exact_point_replays_policy() {
         after_denial(|| {
             assert_eq!(
                 query(),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             )

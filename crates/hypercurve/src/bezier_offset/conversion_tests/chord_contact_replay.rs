@@ -297,7 +297,7 @@ pub(super) fn check_optional_contact<T: std::fmt::Debug + PartialEq>(
         after_denial(|| {
             assert!(matches!(
                 query(),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ))

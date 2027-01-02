@@ -339,7 +339,7 @@ fn quadratic_promotion_storage() {
     crate::test_support::after_denial(|| {
         assert_eq!(
             promote().unwrap_err(),
-            CurveError::UncertainFiniteCurveProjection {
+            CurveError::Blocked {
                 reason: crate::UncertaintyReason::BudgetExhausted,
             }
         );
@@ -358,7 +358,7 @@ fn quadratic_promotion_storage() {
             );
             assert_eq!(
                 result.unwrap_err(),
-                CurveError::UncertainFiniteCurveProjection {
+                CurveError::Blocked {
                     reason: crate::UncertaintyReason::BudgetExhausted,
                 }
             );

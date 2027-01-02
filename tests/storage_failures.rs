@@ -724,7 +724,7 @@ fn unavailable_storage_is_distinct_from_limits_invalid_input_and_undecided_predi
             ValidationErrorKind::Unsupported,
         ),
     ] {
-        let source = CurveError::UncertainFiniteCurveProjection { reason };
+        let source = CurveError::Blocked { reason };
         let error = ValidationError::from(source.clone());
         assert_eq!(error.kind(), expected);
         assert_eq!(
@@ -732,7 +732,7 @@ fn unavailable_storage_is_distinct_from_limits_invalid_input_and_undecided_predi
             source.to_string()
         );
     }
-    let projected = ValidationError::from(CurveError::UncertainFiniteCurveProjection {
+    let projected = ValidationError::from(CurveError::Blocked {
         reason: UncertaintyReason::StorageUnavailable,
     });
     assert_eq!(projected.kind(), ValidationErrorKind::ResourceUnavailable);
@@ -4928,4 +4928,90 @@ fn cusp_power_refusal() {
     let analysis = query().unwrap();
     assert!(analysis.source_is_regular());
     assert_eq!(analysis.parallel_cusps(), &[BezierParameter2::Exact(half)]);
+}
+
+/// Test the same native cause directly and through a segment, exact operation
+/// and sampled region. An enclosing stage cannot change the reason category.
+#[test]
+fn curve_diagnostics_keep_their_category_across_stages() {
+    use ValidationErrorKind as Kind;
+    use hypercurve::{CurveOperation2, ExactCurveError, MarchingSquaresError};
+    use std::error::Error;
+    for (reason, expected) in [
+        (
+            UncertaintyReason::StorageUnavailable,
+            Kind::ResourceUnavailable,
+        ),
+        (UncertaintyReason::BudgetExhausted, Kind::ResourceExhausted),
+        (UncertaintyReason::RealSign, Kind::Undecided),
+        (UncertaintyReason::Ordering, Kind::Undecided),
+        (UncertaintyReason::Predicate, Kind::Undecided),
+        (UncertaintyReason::Boundary, Kind::InvalidInput),
+        (UncertaintyReason::Unsupported, Kind::Unsupported),
+    ] {
+        let cause = CurveError::Blocked { reason };
+        let exact = ExactCurveError::Invalid {
+            operation: CurveOperation2::Arrangement,
+            family: None,
+            cause: cause.clone(),
+        };
+        for wrapper in [
+            ValidationError::from(cause.clone()),
+            ValidationError::from(exact.clone()),
+            ValidationError::from(MarchingSquaresError::Curve(cause.clone())),
+            ValidationError::from(MarchingSquaresError::Region(exact)),
+        ] {
+            assert_eq!(wrapper.kind(), expected, "{wrapper:?}");
+            let mut source = wrapper.source().unwrap();
+            while let Some(inner) = source.source() {
+                source = inner;
+            }
+            assert_eq!(source.downcast_ref::<CurveError>(), Some(&cause));
+        }
+    }
+}
+
+/// A checked segment reservation has a storage cause even when the
+/// marching-squares adapter has no contour to publish.
+#[test]
+fn curve_diagnostics_preserve_segment_storage() {
+    let error = ValidationError::from(hypercurve::MarchingSquaresError::Curve(
+        CurveError::StorageUnavailable,
+    ));
+    assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+}
+
+/// Only ordinary curve defects depend on whether the caller supplied the
+/// curve or the sampler constructed it. Specific causes take precedence.
+#[test]
+fn curve_diagnostics_distinguish_authored_and_sampled_defects() {
+    use ValidationErrorKind as Kind;
+    use hypercurve::{CurveFamily2, CurveOperation2, ExactCurveError, MarchingSquaresError};
+    for (cause, direct, sampled) in [
+        (CurveError::ZeroLengthLine, Kind::InvalidInput, Kind::Geometry),
+        (CurveError::AmbiguousBulge, Kind::Undecided, Kind::Undecided),
+        (
+            CurveError::UnsupportedFiniteCurveProjection {
+                family: CurveFamily2::RationalBezier,
+            },
+            Kind::Unsupported,
+            Kind::Unsupported,
+        ),
+    ] {
+        let exact = ExactCurveError::Invalid {
+            operation: CurveOperation2::Construction,
+            family: None,
+            cause: cause.clone(),
+        };
+        assert_eq!(ValidationError::from(cause.clone()).kind(), direct);
+        assert_eq!(ValidationError::from(exact.clone()).kind(), direct);
+        assert_eq!(
+            ValidationError::from(MarchingSquaresError::Curve(cause)).kind(),
+            sampled
+        );
+        assert_eq!(
+            ValidationError::from(MarchingSquaresError::Region(exact)).kind(),
+            sampled
+        );
+    }
 }

@@ -94,7 +94,7 @@ impl BezierAlgebraicChordPairPoint2 {
                 Classification::Decided(RealSign::Positive) => true,
                 Classification::Decided(RealSign::Negative) => false,
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                    return Err(CurveError::Blocked { reason });
                 }
                 Classification::Decided(RealSign::Zero) | Classification::Uncertain(_) => {
                     continue;
@@ -1013,8 +1013,7 @@ impl BezierAlgebraicChordPairPoint2 {
                 Ok(Classification::Decided(
                     crate::classify::LineSide::Left | crate::classify::LineSide::Right,
                 )) => return Classification::Decided(false),
-                Ok(Classification::Uncertain(reason))
-                | Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+                Ok(Classification::Uncertain(reason)) | Err(CurveError::Blocked { reason }) => {
                     if reason.is_resource_failure() {
                         return Classification::Uncertain(reason);
                     }
@@ -1555,7 +1554,7 @@ impl BezierAlgebraicChordPairPoint2 {
                     Some(RealSign::Negative)
                 }
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                    return Err(CurveError::Blocked { reason });
                 }
                 Classification::Uncertain(_) => None,
             })
@@ -2130,7 +2129,7 @@ impl BezierAlgebraicChordPairPoint2 {
         decided!(self.consume_policy(policy));
         match other.validate_image(policy) {
             Ok(admission) => decided!(admission),
-            Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+            Err(CurveError::Blocked { reason }) => {
                 return Classification::Uncertain(reason);
             }
             Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
@@ -5085,7 +5084,7 @@ impl BezierAlgebraicChordParallelPoint2 {
             )? {
                 Classification::Decided(point) => Some(point),
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                    return Err(CurveError::Blocked { reason });
                 }
                 Classification::Uncertain(_) => None,
             },

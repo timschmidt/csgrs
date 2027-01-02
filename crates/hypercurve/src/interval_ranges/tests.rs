@@ -679,11 +679,9 @@ fn range_storage_refusal_during_conversion_preserves_the_cold_source() {
             });
             assert!(matches!(
                 refusal,
-                Err(CurveRangeError::Source(
-                    CurveError::UncertainFiniteCurveProjection {
-                        reason: crate::UncertaintyReason::StorageUnavailable
-                    }
-                ))
+                Err(CurveRangeError::Source(CurveError::Blocked {
+                    reason: crate::UncertaintyReason::StorageUnavailable
+                }))
             ));
             assert!(source.cached_homogeneous_power_basis().is_none());
             // The controls reproduce ((n-1)t, t^(n-1)).

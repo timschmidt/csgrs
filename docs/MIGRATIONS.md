@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Curve decision blockers (2027-01-02)
+
+Replace matches on `CurveError::UncertainFiniteCurveProjection { reason }`
+with `CurveError::Blocked { reason }`. The same reason can stop event
+admission, an exact proof or a display projection. The diagnostic now
+says “curve operation blocked by …”. Match the reason to distinguish
+unresolved predicates, unavailable storage and exhausted work. A work
+receipt can distinguish cancellation from a reached limit.
+
+Keep handling `UnsupportedFiniteCurveProjection { family }` for a missing
+sampler and `UncertainSimilarityTransform { reason }` for a similarity
+test. Principal operations still use `ExactCurveError::Blocked` to carry
+operation and support context.
+
+In csgrs, dispatch on `ValidationError::kind()` and inspect the source
+chain for details. A native cause inside `ExactCurveError::Invalid` or
+a marching-squares segment or region now keeps its specific category.
+For example, a refused reservation reports `ResourceUnavailable` through
+each route. A zero-length line still reports `InvalidInput` on direct
+submission and `Geometry` as a generated contour defect.
+
 ## Projected sketch bounds (2027-01-01)
 
 Update matches on Hypersolve's `SketchResidualFormKind`. The row position

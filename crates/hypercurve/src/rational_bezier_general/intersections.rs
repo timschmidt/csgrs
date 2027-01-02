@@ -1450,9 +1450,7 @@ impl RationalBezier2 {
                 Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
                     return Ok(Some(Classification::Uncertain(reason)));
                 }
-                Err(CurveError::UncertainFiniteCurveProjection { reason })
-                    if reason.is_resource_failure() =>
-                {
+                Err(CurveError::Blocked { reason }) if reason.is_resource_failure() => {
                     return Ok(Some(Classification::Uncertain(reason)));
                 }
                 _ => {}

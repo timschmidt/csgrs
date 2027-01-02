@@ -318,7 +318,7 @@ fn blocked_relation_discards_event() {
         );
         assert!(matches!(
             result,
-            Err(CurveError::UncertainFiniteCurveProjection { reason: blocked })
+            Err(CurveError::Blocked { reason: blocked })
                 if blocked == reason
         ));
         assert!(events.is_empty());

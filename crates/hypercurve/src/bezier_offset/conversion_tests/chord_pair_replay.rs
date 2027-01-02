@@ -275,7 +275,7 @@ fn pair_cache_and_translation_refuse_denied_work() {
         ));
         assert!(matches!(
             pair.strict_support_endpoints(),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ));

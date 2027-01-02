@@ -37,7 +37,7 @@ fn cold_support_rows() {
             assert!(
                 matches!(
                     result,
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::StorageUnavailable
                     }) | Err(CurveError::StorageUnavailable)
                 ),
@@ -82,7 +82,7 @@ fn cold_axis_coordinate() {
             assert!(
                 matches!(
                     result,
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::StorageUnavailable
                     }) | Err(CurveError::StorageUnavailable)
                 ),
@@ -133,7 +133,7 @@ fn cold_tangent() {
         assert!(
             matches!(
                 result,
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::StorageUnavailable
                 }) | Err(CurveError::StorageUnavailable)
             ),
@@ -158,7 +158,7 @@ fn cold_support_points() {
     // rational envelopes and their union. The last two are the line.
     for skip in 0..34 {
         let expected = if skip < 32 {
-            CurveError::UncertainFiniteCurveProjection {
+            CurveError::Blocked {
                 reason: UncertaintyReason::StorageUnavailable,
             }
         } else {
@@ -265,13 +265,13 @@ fn cold_support_denial() {
             for candidate in [&native, &chord] {
                 assert_eq!(
                     candidate.support_line(&policy).unwrap_err(),
-                    CurveError::UncertainFiniteCurveProjection {
+                    CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     }
                 );
                 assert_eq!(
                     candidate.collinearity_support(&policy).unwrap_err(),
-                    CurveError::UncertainFiniteCurveProjection {
+                    CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     }
                 );

@@ -1153,7 +1153,7 @@ mod tests {
             assert_eq!(
                 exact_point_matches_axes(&point, |axis, _| {
                     assert_eq!(axis, Axis2::X);
-                    Err(CurveError::UncertainFiniteCurveProjection { reason })
+                    Err(CurveError::Blocked { reason })
                 }),
                 Classification::Uncertain(reason)
             );

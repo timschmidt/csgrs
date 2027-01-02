@@ -300,7 +300,7 @@ fn denied_line() {
         after_denial(|| {
             assert!(matches!(
                 query(),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ))

@@ -366,7 +366,7 @@ fn convexity_after_denial() {
         after_denial(|| {
             assert_eq!(
                 query(false),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             );

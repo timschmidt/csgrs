@@ -115,12 +115,13 @@ impl<T> Provisional<T> {
         self.certainty
     }
 
-    /// Whether every topology decision behind this value was certified.
+    /// Whether the receipt records only certified decisions. This does
+    /// not validate inputs supplied from outside the observation.
     pub fn is_certified(&self) -> bool {
         self.certainty == CurveCertainty::Certified
     }
 
-    /// Promotes the value when every decision behind it was certified.
+    /// Return the value if its receipt is certified, or `None` after a terminal decision.
     pub fn certified(self) -> Option<T> {
         self.is_certified().then_some(self.value)
     }
@@ -163,7 +164,8 @@ impl<T> Provisional<T> {
 /// Hyperlimit's terminal 512-bit interpretation; the returned
 /// [`Provisional`] records whether any did. A retained object may use strict evidence
 /// across policies when its dependencies permit that replay. Inside an explicit preview
-/// this function keeps the preview settings. Use [`evaluate_under`] to suspend them.
+/// this function keeps the tolerances and enables the provisional terminal
+/// even for a strict preview. Use [`evaluate_under`] to suspend the preview.
 /// Inside [`with_strict_topology`] the callback keeps that scope's strict predicates.
 pub fn provisional<T>(evaluate: impl FnOnce() -> T) -> Provisional<T> {
     let _scope = PrincipalScope::begin(PrincipalPolicy::Provisional);
@@ -315,9 +317,9 @@ pub fn evaluate_with_cancellable_budget<T>(
     })
 }
 
-/// The policy of a principal operation on this thread: STRICT, or
-/// `APPROXIMATE_512` inside [`provisional`]. Inside
-/// [`CurvePreviewOptions::evaluate`] it is the adapter's edge-preview context.
+/// Resolve the policy for a principal operation on this thread. A preview
+/// supplies tolerances and a base policy. A provisional scope enables the
+/// terminal with or without a preview. A strict topology scope suppresses both.
 pub(crate) fn principal_context() -> CurveContext {
     let provisional = PRINCIPAL_POLICY.get() == PrincipalPolicy::Provisional;
     match ACTIVE_PREVIEW_CONTEXT.with(Cell::get) {
@@ -559,8 +561,8 @@ impl CurvePreviewOptions {
         )
     }
 
-    /// Whether this adapter's topology decisions may consume the
-    /// APPROXIMATE_512 terminal.
+    /// Whether this preview requests the 512-bit terminal. The active
+    /// principal policy and strict predicate passes control its use.
     pub const fn is_approximate_512(self) -> bool {
         self.context.selects_approximate_512()
     }
@@ -578,7 +580,8 @@ impl CurvePreviewOptions {
     /// Evaluate one synchronous lossy preview operation.
     ///
     /// Principal operations called inside `evaluate` run under this adapter's
-    /// edge-preview context. The returned value is preview evidence. It must
+    /// edge-preview context. A [`provisional`] scope can enable the
+    /// terminal even for a strict preview. The result is preview evidence. It must
     /// not be retained as certified topology or exact construction provenance.
     /// Inside [`with_strict_topology`] the callback runs with preview disabled.
     pub fn evaluate<T>(&self, evaluate: impl FnOnce() -> T) -> T {
@@ -872,12 +875,12 @@ pub(crate) type BoundedPolicyResultCache<K, T> =
 
 /// Resolve and retain one exact operation result in a small keyed cache.
 ///
-/// Expensive evaluation runs outside the cache mutex. Approximate requests
-/// first preserve the strict result; only a strict blocker authorizes the
-/// approximate evaluation. Preview-derived contexts bypass retained state.
-/// Bounded dispatch passes bypass this cache. Explicit work budgets may reuse
-/// retained results but do not add entries: their blockers describe a
-/// particular attempt. A denied scope blocks replay and a denial during evaluation
+/// Expensive evaluation runs outside the cache mutex. On a cache miss
+/// without a work scope, an approximate request first tries strict evaluation.
+/// Work and storage blockers prevent fallback. Active previews and bounded
+/// dispatch passes bypass the cache. Explicit work scopes may reuse retained
+/// results, but evaluate misses directly under the requested policy without
+/// inserting entries. A denied scope blocks replay and a denial during evaluation
 /// takes precedence over its result. Nested principal queries use the policy of the
 /// attempt whose result will be retained. A refused diagnostic box, fallback
 /// record or entry buffer blocks the operation without publishing the new
@@ -1389,20 +1392,19 @@ pub(crate) fn optional_predicate<T>(result: Classification<T>) -> Classification
     optional_specialization(result.map(Some))
 }
 
-/// A required projection has no fallback. Carry its uncertainty on
-/// the error channel for consumers that cannot return a classification.
+/// Require a decision on a `CurveResult` path. Check for a work refusal
+/// even on a decided value, then carry any uncertainty as
+/// [`crate::CurveError::Blocked`]. No alternate proof is attempted here.
 pub(crate) fn require_projection<T>(projection: Classification<T>) -> crate::CurveResult<T> {
     match classification_after_work(projection) {
         Classification::Decided(value) => Ok(value),
-        Classification::Uncertain(reason) => {
-            Err(crate::CurveError::UncertainFiniteCurveProjection { reason })
-        }
+        Classification::Uncertain(reason) => Err(crate::CurveError::Blocked { reason }),
     }
 }
 
 /// Read an optional predicate in a construction returning `CurveResult`.
 /// A geometric decline supplies no witness. Storage and work failures
-/// remain projection errors so the caller cannot try another algorithm.
+/// remain blockers so the caller cannot try another algorithm.
 pub(crate) fn optional_projection<T>(
     predicate: Classification<T>,
 ) -> crate::CurveResult<Option<T>> {
@@ -1420,26 +1422,26 @@ pub(crate) fn classify_resource_errors<T>(
             UncertaintyReason::StorageUnavailable,
         )),
         Err(
-            crate::CurveError::UncertainFiniteCurveProjection { reason }
+            crate::CurveError::Blocked { reason }
             | crate::CurveError::UncertainSimilarityTransform { reason },
         ) if reason.is_resource_failure() => Ok(Classification::Uncertain(reason)),
         result => result,
     }
 }
 
-/// Recover the reason carried by a projection or similarity test on a path that
+/// Recover a blocker, storage refusal or similarity uncertainty on a path that
 /// returns only a classification. Other kernel errors mean the attempted
 /// representation is unsupported. Only geometric declines allow a retry.
 pub(crate) fn projection_failure<T>(error: crate::CurveError) -> Classification<T> {
     Classification::Uncertain(projection_reason(error))
 }
 
-/// Retain work, storage and decision failures on a projection path
+/// Retain work, storage and decision failures on a curve path
 /// that can report only a reason. Other errors decline the representation.
 pub(crate) fn projection_reason(error: crate::CurveError) -> UncertaintyReason {
     match error {
         crate::CurveError::StorageUnavailable => UncertaintyReason::StorageUnavailable,
-        crate::CurveError::UncertainFiniteCurveProjection { reason }
+        crate::CurveError::Blocked { reason }
         | crate::CurveError::UncertainSimilarityTransform { reason } => reason,
         _ => UncertaintyReason::Unsupported,
     }

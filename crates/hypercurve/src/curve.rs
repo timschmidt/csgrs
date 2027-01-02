@@ -6965,7 +6965,7 @@ mod tests {
             );
             assert_eq!(
                 line.point_at(r!(1 / 2)),
-                Err(crate::CurveError::UncertainFiniteCurveProjection {
+                Err(crate::CurveError::Blocked {
                     reason: BudgetExhausted
                 })
             );

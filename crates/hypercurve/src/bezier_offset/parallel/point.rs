@@ -759,7 +759,7 @@ impl BezierAnalyticParallelPoint2 {
                 }
                 Classification::Decided(None) => terminal_overlap = refinement_steps == 512,
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                    return Err(CurveError::Blocked { reason });
                 }
                 Classification::Uncertain(_) => {}
             }
@@ -3592,7 +3592,7 @@ impl BezierAnalyticParallelPoint2 {
         decided!(self.consume_policy(policy));
         match other.validate_image(policy) {
             Ok(valid) => decided!(valid),
-            Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+            Err(CurveError::Blocked { reason }) => {
                 return Classification::Uncertain(reason);
             }
             Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),

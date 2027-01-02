@@ -353,7 +353,7 @@ fn parameter_row_denial_preserves_linear_witness_state() {
             crate::test_support::after_denial(|| {
                 assert_eq!(
                     transfer().unwrap_err(),
-                    CurveError::UncertainFiniteCurveProjection {
+                    CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted,
                     }
                 );
@@ -381,7 +381,7 @@ fn parameter_row_cancellation_stops_publication() {
             let stopped = crate::storage::interrupt_workspace(3, 0, Some(token.clone()), transfer);
             assert_eq!(
                 stopped.unwrap_err(),
-                CurveError::UncertainFiniteCurveProjection {
+                CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted,
                 }
             );
@@ -424,7 +424,7 @@ fn tangent_storage_owner() {
             || {
                 assert_eq!(
                     interrupt(Some(token.clone())).unwrap_err(),
-                    CurveError::UncertainFiniteCurveProjection {
+                    CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     }
                 );

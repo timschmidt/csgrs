@@ -120,7 +120,7 @@ fn multiplicity_storage_and_retry() {
             assert_eq!(query(), successful);
             assert_eq!(
                 refuse_workspace_for::<Classification<bool>, _>(2, query),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: StorageUnavailable
                 })
             );
@@ -314,5 +314,35 @@ fn multiplicity_proof_dispatch() {
                 comparisons
             );
         }
+    }
+}
+
+/// A valid parameter can fail a root test inside its chart. The root
+/// of 2t² − 1 and the root of 4t − 3 share a bracket but differ in value.
+/// Reject the wrong equation without claiming a bad isolator or range.
+#[test]
+fn multiplicity_diagnostics_respect_the_selected_equation() {
+    let source = polynomial(&[-3, 4]);
+    let other = polynomial(&[-1, 0, 2]);
+    let selected = algebraic_parameter(&other);
+    assert_eq!(other.changes_sign_at_root(&selected), Ok(true));
+    for (parameter, expected, message) in [
+        (
+            BezierParameter2::Exact(r!(1 / 2)),
+            CurveError::InvalidBezierParameter,
+            "Bezier parameter violates the domain or root requirements",
+        ),
+        (
+            selected,
+            CurveError::InvalidBezierAlgebraicParameter,
+            "Bezier root selection is invalid for this operation",
+        ),
+    ] {
+        let error = source.changes_sign_at_root(&parameter).unwrap_err();
+        let crate::ExactCurveError::Invalid { cause, .. } = error else {
+            panic!("a proved nonroot must fail validation");
+        };
+        assert_eq!(cause, expected);
+        assert_eq!(cause.to_string(), message);
     }
 }

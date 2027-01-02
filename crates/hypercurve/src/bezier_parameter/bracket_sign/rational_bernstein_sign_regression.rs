@@ -190,7 +190,7 @@ fn bracket_storage_cancellation_and_retry() {
                 work_budget::with_cancellable_budget(crate::WorkBudget::UNLIMITED, &token, || {
                     assert_eq!(
                         interrupt_workspace(17, skip, Some(token.clone()), run),
-                        Err(CurveError::UncertainFiniteCurveProjection {
+                        Err(CurveError::Blocked {
                             reason: UncertaintyReason::BudgetExhausted
                         })
                     );
@@ -211,7 +211,7 @@ fn bracket_storage_cancellation_and_retry() {
         after_denial(|| {
             assert_eq!(
                 filter.at_parameter(&root, &policy),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             );

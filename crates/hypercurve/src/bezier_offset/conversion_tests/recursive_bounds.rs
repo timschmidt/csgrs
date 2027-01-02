@@ -268,7 +268,7 @@ fn recursive_radial_side_storage() {
                 assert!(
                     matches!(
                         result,
-                        Err(CurveError::UncertainFiniteCurveProjection {
+                        Err(CurveError::Blocked {
                             reason: UncertaintyReason::StorageUnavailable
                         })
                     ),

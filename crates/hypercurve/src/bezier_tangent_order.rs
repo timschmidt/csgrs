@@ -1490,7 +1490,7 @@ fn source_bilinear_evidence(
             return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         }
         Ok(Some(Classification::Uncertain(reason)))
-        | Err(crate::CurveError::UncertainFiniteCurveProjection { reason })
+        | Err(crate::CurveError::Blocked { reason })
             if reason.is_resource_failure() =>
         {
             return Classification::Uncertain(reason);

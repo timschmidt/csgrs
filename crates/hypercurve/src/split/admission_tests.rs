@@ -11,7 +11,7 @@ use crate::{ContourFragmentSet, CurveOperation2, ExactCurveError, ParamRange};
 fn undecided<T: std::fmt::Debug>(result: CurveResult<T>) {
     assert_eq!(
         result.unwrap_err(),
-        CurveError::UncertainFiniteCurveProjection {
+        CurveError::Blocked {
             reason: UncertaintyReason::Ordering
         }
     );
@@ -70,7 +70,7 @@ fn undecided_fragment_ranges() {
 #[test]
 fn denied_chart_admission() {
     after_denial(|| {
-        let error = CurveError::UncertainFiniteCurveProjection {
+        let error = CurveError::Blocked {
             reason: UncertaintyReason::BudgetExhausted,
         };
         assert_eq!(

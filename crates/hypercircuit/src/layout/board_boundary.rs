@@ -932,7 +932,7 @@ fn closest_point_on_line_segment(
                 Err(hypercurve::CurveError::StorageUnavailable) => Ok(Classification::Uncertain(
                     UncertaintyReason::StorageUnavailable,
                 )),
-                Err(hypercurve::CurveError::UncertainFiniteCurveProjection { reason }) => {
+                Err(hypercurve::CurveError::Blocked { reason }) => {
                     Ok(Classification::Uncertain(reason))
                 }
                 Err(source) => Err(BoardBoundaryGeometryError::Primitive {

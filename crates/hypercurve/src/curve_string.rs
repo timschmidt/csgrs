@@ -2398,7 +2398,7 @@ mod line_trim_provenance_tests {
                     blocked(first.intersect_curve_string(&far).err()),
                     matches!(
                         cached(),
-                        Err(CurveError::UncertainFiniteCurveProjection {
+                        Err(CurveError::Blocked {
                             reason: UncertaintyReason::BudgetExhausted
                         })
                     ),

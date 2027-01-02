@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 
 /// Preserves a failed predicate or reached resource limit for projection callers.
 fn uncertain(reason: UncertaintyReason) -> CurveError {
-    CurveError::UncertainFiniteCurveProjection { reason }
+    CurveError::Blocked { reason }
 }
 
 /// Returns binary64 coordinates directly or refines a selected endpoint until its box rounds to one point.

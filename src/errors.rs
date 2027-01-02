@@ -472,38 +472,21 @@ const fn exact_curve_error_kind(
 ) -> ValidationErrorKind {
     match source {
         ExactCurveError::Blocked(blocker) => uncertainty_reason_kind(blocker.reason()),
-        ExactCurveError::Invalid {
-            cause: CurveError::UncertainSimilarityTransform { reason },
-            ..
-        } => uncertainty_reason_kind(*reason),
-        ExactCurveError::Invalid {
-            cause: CurveError::StorageUnavailable,
-            ..
-        } => ValidationErrorKind::ResourceUnavailable,
-        ExactCurveError::Invalid {
-            cause: CurveError::Scalar(problem),
-            ..
-        } => scalar_error_kind(*problem),
-        ExactCurveError::Invalid {
-            cause: CurveError::Triangulation(source),
-            ..
-        } => triangulation_error_kind(source),
-        ExactCurveError::Invalid {
-            cause: CurveError::FieldInvariant(_),
-            ..
-        } => ValidationErrorKind::Geometry,
-        ExactCurveError::Invalid { .. } => invalid,
+        ExactCurveError::Invalid { cause, .. } => curve_error_kind(cause, invalid),
     }
 }
 
-/// Classify a lower-level curve diagnostic for the modeling boundary.
-/// Projection and similarity blockers keep their reason category. Ambiguous connection/bulge and
-/// policy incompatibility are undecided. Typed scalar causes keep their own
-/// category. Text-only scalar and topology diagnostics use the geometry category.
-const fn curve_error_kind(source: &CurveError) -> ValidationErrorKind {
+/// Preserve the native cause across direct, exact and sampled operations.
+/// A malformed input curve is invalid at the modeling boundary. The same
+/// defect in a generated contour is a geometry failure. Use this distinction
+/// only when the cause supplies no more specific category.
+const fn curve_error_kind(
+    source: &CurveError,
+    invalid: ValidationErrorKind,
+) -> ValidationErrorKind {
     match source {
         CurveError::StorageUnavailable => ValidationErrorKind::ResourceUnavailable,
-        CurveError::UncertainFiniteCurveProjection { reason }
+        CurveError::Blocked { reason }
         | CurveError::UncertainSimilarityTransform { reason } => {
             uncertainty_reason_kind(*reason)
         },
@@ -521,7 +504,7 @@ const fn curve_error_kind(source: &CurveError) -> ValidationErrorKind {
         CurveError::Topology(_) | CurveError::Real(_) | CurveError::FieldInvariant(_) => {
             ValidationErrorKind::Geometry
         },
-        _ => ValidationErrorKind::InvalidInput,
+        _ => invalid,
     }
 }
 
@@ -618,7 +601,7 @@ impl ValidationError {
                 },
                 _ => ValidationErrorKind::Geometry,
             },
-            Self::Curve(source) => curve_error_kind(source),
+            Self::Curve(source) => curve_error_kind(source, ValidationErrorKind::InvalidInput),
             #[cfg(feature = "truetype-text")]
             Self::MissingFontGlyph { .. } => ValidationErrorKind::Unsupported,
             #[cfg(feature = "hershey-text")]
@@ -627,7 +610,9 @@ impl ValidationError {
                     ValidationErrorKind::Undecided
                 },
                 hypercurve::hershey::TextError::ZeroSize => ValidationErrorKind::InvalidInput,
-                hypercurve::hershey::TextError::Curve(source) => curve_error_kind(source),
+                hypercurve::hershey::TextError::Curve(source) => {
+                    curve_error_kind(source, ValidationErrorKind::InvalidInput)
+                },
                 hypercurve::hershey::TextError::Font(source) => match source {
                     hypercurve::hershey::HersheyError::NoSuchGlyph(_)
                     | hypercurve::hershey::HersheyError::NoSuchGlyphIndex(_) => {
@@ -667,7 +652,9 @@ impl ValidationError {
                 hypercurve::MarchingSquaresError::Region(source) => {
                     exact_curve_error_kind(source, ValidationErrorKind::Geometry)
                 },
-                _ => ValidationErrorKind::Geometry,
+                hypercurve::MarchingSquaresError::Curve(source) => {
+                    curve_error_kind(source, ValidationErrorKind::Geometry)
+                },
             },
             #[cfg(any(feature = "sdf", feature = "metaballs"))]
             Self::SdfSample { source, .. } | Self::SdfEvaluation(source) => match source {

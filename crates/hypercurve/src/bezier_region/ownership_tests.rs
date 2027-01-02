@@ -403,7 +403,7 @@ fn endpoint_admission_refusal() {
             || validate_retained_source_endpoint_image(&parameter, &source, Some(&image), &policy);
         assert_eq!(
             crate::storage::refuse_workspace_for::<Real, _>(3, replay),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::StorageUnavailable
             })
         );

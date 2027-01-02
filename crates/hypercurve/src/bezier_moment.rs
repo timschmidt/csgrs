@@ -2643,7 +2643,7 @@ mod tests {
         let moments = conic.area_moments_contribution().unwrap().unwrap();
         let expected = quadratic.area_moments_contribution().unwrap();
         crate::test_support::after_denial(|| {
-            let denied = CurveError::UncertainFiniteCurveProjection {
+            let denied = CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted,
             };
             assert_eq!(
@@ -2807,7 +2807,7 @@ mod tests {
                     .unwrap_err();
                 assert!(matches!(
                     factor(),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: crate::UncertaintyReason::BudgetExhausted
                     })
                 ));
@@ -3381,7 +3381,7 @@ mod tests {
                 let area = homogeneous_parabola();
                 let full = homogeneous_parabola();
                 let measure = || full.area_moments_contribution();
-                let refused = CurveError::UncertainFiniteCurveProjection {
+                let refused = CurveError::Blocked {
                     reason: UncertaintyReason::StorageUnavailable,
                 };
                 assert_eq!(
@@ -3436,7 +3436,7 @@ mod tests {
         for skip in 0..2 {
             assert_eq!(
                 crate::storage::with_refused_workspace(24, skip, convert),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::StorageUnavailable
                 })
             );

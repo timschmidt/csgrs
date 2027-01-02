@@ -61,7 +61,7 @@ fn retained_projection_rows() {
                         Some(token.clone()),
                         project
                     ),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: BudgetExhausted
                     })
                 );

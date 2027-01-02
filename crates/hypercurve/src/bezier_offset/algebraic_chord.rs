@@ -1415,7 +1415,7 @@ impl BezierAlgebraicChord2 {
                 ));
             }
             Classification::Uncertain(reason) => {
-                return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                return Err(CurveError::Blocked { reason });
             }
         }
         source.chord_with_ordered_cuts(start, end, policy)
@@ -2314,18 +2314,14 @@ impl BezierAlgebraicChord2 {
                 }
                 Classification::Decided(None) => {}
             },
-            Err(CurveError::UncertainFiniteCurveProjection { reason })
-                if reason.is_resource_failure() =>
-            {
+            Err(CurveError::Blocked { reason }) if reason.is_resource_failure() => {
                 return Some(Classification::Uncertain(reason));
             }
             _ => {}
         }
         let order = match compare() {
             Ok(order) => order,
-            Err(CurveError::UncertainFiniteCurveProjection { reason })
-                if reason.is_resource_failure() =>
-            {
+            Err(CurveError::Blocked { reason }) if reason.is_resource_failure() => {
                 Classification::Uncertain(reason)
             }
             Err(_) => return None,
@@ -2780,7 +2776,7 @@ impl BezierAlgebraicChord2 {
         decided!(self.consume_policy(policy));
         match point.validate_image(policy) {
             Ok(decision) => decided!(decision),
-            Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+            Err(CurveError::Blocked { reason }) => {
                 return Classification::Uncertain(reason);
             }
             Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),

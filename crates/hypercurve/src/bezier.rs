@@ -1078,7 +1078,7 @@ mod reversal_tests {
             crate::test_support::after_denial(|| {
                 assert!(matches!(
                     split(),
-                    Err(crate::CurveError::UncertainFiniteCurveProjection {
+                    Err(crate::CurveError::Blocked {
                         reason: crate::UncertaintyReason::BudgetExhausted
                     })
                 ));

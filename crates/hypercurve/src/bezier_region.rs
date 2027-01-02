@@ -1642,9 +1642,7 @@ pub(crate) fn require_retained_proof<T>(
     diagnostic: impl FnOnce(UncertaintyReason) -> String,
 ) -> CurveResult<T> {
     match crate::policy::require_projection(proof) {
-        Err(CurveError::UncertainFiniteCurveProjection { reason })
-            if !reason.is_resource_failure() =>
-        {
+        Err(CurveError::Blocked { reason }) if !reason.is_resource_failure() => {
             Err(CurveError::Topology(diagnostic(reason)))
         }
         result => result,
@@ -2064,10 +2062,9 @@ pub(crate) fn curve_fragment_endpoint_point(
     let result = project_fragment_endpoint(fragment, start_endpoint, policy);
     decided!(crate::policy::decided_after_work(()), Ok);
     match result {
-        Err(
-            error @ (CurveError::UncertainFiniteCurveProjection { .. }
-            | CurveError::StorageUnavailable),
-        ) => Ok(crate::policy::projection_failure(error)),
+        Err(error @ (CurveError::Blocked { .. } | CurveError::StorageUnavailable)) => {
+            Ok(crate::policy::projection_failure(error))
+        }
         other => other,
     }
 }
@@ -3494,7 +3491,7 @@ impl CurveRegion2 {
                 }
                 Classification::Decided(_) => {}
                 Classification::Uncertain(reason) => {
-                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                    return Err(CurveError::Blocked { reason });
                 }
             }
         }
@@ -3684,7 +3681,7 @@ impl CurveRegion2 {
                 )
             {
                 return Classification::Uncertain(match error {
-                    CurveError::UncertainFiniteCurveProjection { reason } => reason,
+                    CurveError::Blocked { reason } => reason,
                     _ => UncertaintyReason::Boundary,
                 });
             }
@@ -3695,7 +3692,7 @@ impl CurveRegion2 {
                     policy,
                 ) {
                     Ok(loop_) => loop_,
-                    Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+                    Err(CurveError::Blocked { reason }) => {
                         return Classification::Uncertain(reason);
                     }
                     Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),

@@ -4315,7 +4315,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         // while validating it cannot be attributed to the first input.
         let reconstruction_error = |cause| match cause {
             CurveError::StorageUnavailable
-            | CurveError::UncertainFiniteCurveProjection {
+            | CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted,
             } => ExactCurveError::invalid_unattributed(CurveOperation2::Boolean, cause),
             _ => self.invalid(0, cause),
@@ -5718,9 +5718,7 @@ fn split_carrier(
             ) {
                 Ok(fragments) => return Ok(fragments),
                 Err(CurveError::StorageUnavailable) => return Err(CurveError::StorageUnavailable),
-                Err(error @ CurveError::UncertainFiniteCurveProjection { reason })
-                    if reason.is_resource_failure() =>
-                {
+                Err(error @ CurveError::Blocked { reason }) if reason.is_resource_failure() => {
                     return Err(error);
                 }
                 Err(_) => {}

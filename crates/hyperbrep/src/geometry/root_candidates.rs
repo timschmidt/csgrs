@@ -1054,16 +1054,12 @@ mod quartic_tests {
             GeometryError::PlanarClassificationUnresolved(
                 hypercurve::UncertaintyReason::StorageUnavailable,
             ),
-            GeometryError::PlanarCurveConstruction(
-                hypercurve::CurveError::UncertainFiniteCurveProjection {
-                    reason: hypercurve::UncertaintyReason::BudgetExhausted,
-                },
-            ),
-            GeometryError::PlanarCurveConstruction(
-                hypercurve::CurveError::UncertainFiniteCurveProjection {
-                    reason: hypercurve::UncertaintyReason::StorageUnavailable,
-                },
-            ),
+            GeometryError::PlanarCurveConstruction(hypercurve::CurveError::Blocked {
+                reason: hypercurve::UncertaintyReason::BudgetExhausted,
+            }),
+            GeometryError::PlanarCurveConstruction(hypercurve::CurveError::Blocked {
+                reason: hypercurve::UncertaintyReason::StorageUnavailable,
+            }),
         ] {
             check_stopped_candidate(error);
         }

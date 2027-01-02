@@ -44,7 +44,7 @@ impl BezierParameterPolynomial {
         let mut results = match crate::storage::workspace(parameters.len()) {
             Classification::Decided(values) => values,
             Classification::Uncertain(reason) => {
-                return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                return Err(CurveError::Blocked { reason });
             }
         };
         results.resize(

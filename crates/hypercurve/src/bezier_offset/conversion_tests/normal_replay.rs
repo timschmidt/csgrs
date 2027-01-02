@@ -281,7 +281,7 @@ fn certified_conversion_refuses_denied_work() {
         after_denial(|| {
             assert!(matches!(
                 derived.exact_one_field_point_image(&policy),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ))

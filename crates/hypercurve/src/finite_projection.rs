@@ -356,7 +356,7 @@ fn sample_modeling_loop(
 /// Return [`CurveError::NonFiniteProjectionPoint`] for nonfinite input or
 /// arithmetic overflow. Rings without adjacent duplicates are borrowed.
 /// A refused normalization buffer or exhausted shared work scope returns
-/// [`CurveError::UncertainFiniteCurveProjection`] with the specific reason.
+/// [`CurveError::Blocked`] with the specific reason.
 pub fn finite_ring_signed_area(ring: &[[f64; 2]]) -> CurveResult<f64> {
     curve_result_with_work(|| {
         if ring.windows(2).any(|edge| edge[0] == edge[1]) {
@@ -876,7 +876,7 @@ fn group_display_rings(
 /// Preserve typed uncertainty and domain errors across the projection boundary.
 fn projection_error(error: crate::ExactCurveError) -> CurveError {
     match error {
-        crate::ExactCurveError::Blocked(blocker) => CurveError::UncertainFiniteCurveProjection {
+        crate::ExactCurveError::Blocked(blocker) => CurveError::Blocked {
             reason: blocker.reason(),
         },
         crate::ExactCurveError::Invalid { cause, .. } => cause,
@@ -1590,9 +1590,7 @@ fn append_algebraic_cusp_semicircle_samples(
             }
             // Tighter endpoint boxes can change the midpoint. Preserve that
             // retry for geometric declines, never for a denied proof.
-            Err(error @ CurveError::UncertainFiniteCurveProjection { reason })
-                if !reason.is_resource_failure() =>
-            {
+            Err(error @ CurveError::Blocked { reason }) if !reason.is_resource_failure() => {
                 last_error = Some(error);
             }
             Err(error @ CurveError::Topology(_)) => last_error = Some(error),
@@ -1791,16 +1789,13 @@ fn append_retained_parallel_range_samples(
                 return Ok(());
             }
             Err(
-                error @ CurveError::UncertainFiniteCurveProjection {
+                error @ CurveError::Blocked {
                     reason: crate::UncertaintyReason::StorageUnavailable,
                 },
             ) => return Err(error),
-            Err(
-                error @ (CurveError::Topology(_)
-                | CurveError::UncertainFiniteCurveProjection { .. }),
-            ) => {
+            Err(error @ (CurveError::Topology(_) | CurveError::Blocked { .. })) => {
                 if hypersolve::work_budget::exhaustion().is_some() {
-                    return Err(CurveError::UncertainFiniteCurveProjection {
+                    return Err(CurveError::Blocked {
                         reason: crate::UncertaintyReason::BudgetExhausted,
                     });
                 }
@@ -1859,7 +1854,7 @@ fn append_parallel_parameter_samples(
         // tightens that enclosure; it never substitutes samples for a proof.
         Classification::Uncertain(crate::UncertaintyReason::Ordering) => None,
         Classification::Uncertain(reason) => {
-            return Err(CurveError::UncertainFiniteCurveProjection { reason });
+            return Err(CurveError::Blocked { reason });
         }
     };
     if let Some(bounds) = bounds
@@ -1875,7 +1870,7 @@ fn append_parallel_parameter_samples(
         return Ok(());
     }
     if depth >= MAX_DEPTH {
-        return Err(CurveError::UncertainFiniteCurveProjection {
+        return Err(CurveError::Blocked {
             reason: crate::UncertaintyReason::BudgetExhausted,
         });
     }
@@ -1884,7 +1879,7 @@ fn append_parallel_parameter_samples(
     let midpoint_point = match parallel.point_at_with_policy(&midpoint, policy)? {
         Classification::Decided(point) => finite_point(&point)?,
         Classification::Uncertain(reason) => {
-            return Err(CurveError::UncertainFiniteCurveProjection { reason });
+            return Err(CurveError::Blocked { reason });
         }
     };
     let increasing =
@@ -2061,7 +2056,7 @@ fn append_bezier_subcurve_samples(
         }
     }
     if depth >= MAX_DEPTH {
-        return Err(CurveError::UncertainFiniteCurveProjection {
+        return Err(CurveError::Blocked {
             reason: crate::UncertaintyReason::BudgetExhausted,
         });
     }
@@ -2440,7 +2435,7 @@ fn append_arc_samples(
             end,
         )?;
         if points.len().saturating_sub(1) > limit {
-            return Err(CurveError::UncertainFiniteCurveProjection {
+            return Err(CurveError::Blocked {
                 reason: crate::UncertaintyReason::BudgetExhausted,
             });
         }
@@ -2841,7 +2836,7 @@ mod tests {
         let failed = with_budget(WorkBudget::ZERO, || {
             assert!(matches!(
                 finite_region_parameter_projection(&parameter, 8, &CurveContext::STRICT),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: crate::UncertaintyReason::BudgetExhausted,
                 })
             ));
@@ -3351,7 +3346,7 @@ mod projection_boundaries {
             consume(WorkKind::RootRefinement, 1).unwrap_err();
             assert!(matches!(
                 sample(),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ));
@@ -3454,7 +3449,7 @@ mod projection_boundaries {
                 prefix.push(expected[0]);
                 assert_eq!(
                     with_refused_workspace(1, 0, || push_if_new(&mut prefix, expected[1])),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::StorageUnavailable
                     })
                 );

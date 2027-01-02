@@ -123,7 +123,7 @@ fn independent_source_chord_replays_cubic_contact() {
                     let side = || point.retained_parameter_oriented_side_to_chord(&chord, &policy);
                     assert!(matches!(
                         crate::storage::refuse_workspace_for::<RecursiveQuadraticValue, _>(4, side),
-                        Err(CurveError::UncertainFiniteCurveProjection {
+                        Err(CurveError::Blocked {
                             reason: UncertaintyReason::StorageUnavailable
                         })
                     ));
@@ -133,14 +133,14 @@ fn independent_source_chord_replays_cubic_contact() {
                         crate::storage::interrupt_workspace_for::<RecursiveQuadraticValue, _>(
                             4, 1, None, side
                         ),
-                        Err(CurveError::UncertainFiniteCurveProjection {
+                        Err(CurveError::Blocked {
                             reason: UncertaintyReason::StorageUnavailable
                         })
                     ));
                     crate::test_support::after_denial(|| {
                         assert!(matches!(
                             side(),
-                            Err(CurveError::UncertainFiniteCurveProjection {
+                            Err(CurveError::Blocked {
                                 reason: UncertaintyReason::BudgetExhausted
                             })
                         ))

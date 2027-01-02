@@ -10,9 +10,7 @@ fn optional_support_evidence<T>(
 ) -> CurveResult<Classification<Option<T>>> {
     let proof = match attempt {
         Ok(proof) => proof,
-        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
-            Classification::Uncertain(reason)
-        }
+        Err(CurveError::Blocked { reason }) => Classification::Uncertain(reason),
         Err(CurveError::UnsupportedFiniteCurveProjection { .. }) => Classification::Decided(None),
         Err(error) => return Err(error),
     };
@@ -34,7 +32,7 @@ fn optional_chord_support_preserves_projection_outcomes() {
             expected
         );
         assert_eq!(
-            optional_support_evidence(Err(CurveError::UncertainFiniteCurveProjection { reason })),
+            optional_support_evidence(Err(CurveError::Blocked { reason })),
             expected
         );
     }
@@ -1104,9 +1102,7 @@ impl BezierAlgebraicChord2 {
             });
         let proof = match attempt {
             Ok(proof) => proof,
-            Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
-                Classification::Uncertain(reason)
-            }
+            Err(CurveError::Blocked { reason }) => Classification::Uncertain(reason),
             Err(_) => Classification::Decided(false),
         };
         optional_predicate(proof).map(|complete| complete.unwrap_or(false))

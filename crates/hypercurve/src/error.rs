@@ -53,7 +53,7 @@ pub enum CurveOperation2 {
     StraightSkeleton,
     /// Reverse exact traversal while preserving the curve image.
     Reversal,
-    /// Apply an exact geometry-preserving transform.
+    /// Map the curve exactly under an admitted transformation.
     Transformation,
     /// Promote retained curve evidence into native topology.
     NativeTopology,
@@ -113,7 +113,7 @@ impl ExactCurveBlocker {
         self.counterpart_family
     }
 
-    /// Returns the exact predicate or capability reason.
+    /// Returns the decision, capability or resource condition that stopped work.
     pub const fn reason(self) -> UncertaintyReason {
         self.reason
     }
@@ -155,7 +155,10 @@ impl ExactCurveError {
         }
     }
 
-    /// Wraps a low-level curve failure, preserving policy replay as a blocker.
+    /// Attribute a native failure to one support. A missing sampler names
+    /// its own family. Storage refusals, blocked decisions, undecided
+    /// similarity or connection tests and incompatible replay policies
+    /// become blockers. Other diagnostics remain available as causes.
     pub(crate) fn invalid(
         operation: CurveOperation2,
         family: CurveFamily2,
@@ -168,7 +171,7 @@ impl ExactCurveError {
             CurveError::StorageUnavailable => {
                 Self::blocked(operation, family, UncertaintyReason::StorageUnavailable)
             }
-            CurveError::UncertainFiniteCurveProjection { reason }
+            CurveError::Blocked { reason }
             | CurveError::UncertainSimilarityTransform { reason } => {
                 Self::blocked(operation, family, reason)
             }
@@ -186,7 +189,8 @@ impl ExactCurveError {
         }
     }
 
-    /// Wraps a region/path failure, preserving policy replay as a blocker.
+    /// Apply the same conversion as [`Self::invalid`] to a region or path.
+    /// Only an unsupported sampler supplies its own family here.
     pub(crate) fn invalid_unattributed(operation: CurveOperation2, cause: CurveError) -> Self {
         match cause {
             CurveError::UnsupportedFiniteCurveProjection { family } => {
@@ -195,7 +199,7 @@ impl ExactCurveError {
             CurveError::StorageUnavailable => {
                 Self::blocked_unattributed(operation, UncertaintyReason::StorageUnavailable)
             }
-            CurveError::UncertainFiniteCurveProjection { reason }
+            CurveError::Blocked { reason }
             | CurveError::UncertainSimilarityTransform { reason } => {
                 Self::blocked_unattributed(operation, reason)
             }
@@ -281,6 +285,8 @@ impl ExactCurveError {
 
     /// Converts a policy-scoped region- or path-level query result into the
     /// principal exact result, attributing failures to `operation`.
+    /// This consumes the classification alone. Callers that need a
+    /// certainty receipt must retain the enclosing policy outcome.
     pub(crate) fn principal_query<T>(
         operation: CurveOperation2,
         result: CurveResult<crate::CurveOutcome<crate::Classification<T>>>,
@@ -475,9 +481,12 @@ pub enum CurveError {
         /// Exact family whose geometry is retained without a sampled result.
         family: CurveFamily2,
     },
-    /// A finite display projection could not certify a required exact enclosure.
-    UncertainFiniteCurveProjection {
-        /// Predicate uncertainty or a reached subdivision, refinement or shared work limit.
+    /// A required decision or construction could not complete. This can
+    /// happen before any geometry is produced, for example when a work
+    /// scope is cancelled during event admission. Principal operations
+    /// can add support and operation context via [`ExactCurveError::Blocked`].
+    Blocked {
+        /// Unresolved predicate, missing capability or resource refusal.
         reason: UncertaintyReason,
     },
     /// Edge-preview tolerances are negative or non-finite.
@@ -495,7 +504,8 @@ pub enum CurveError {
     },
     /// The determinant of the planar affine map is certified zero.
     InvalidAffineTransform,
-    /// A Bezier parameter is certified outside the closed unit interval.
+    /// A Bézier parameter violates the operation's domain or root requirements.
+    /// For example, a value inside the unit interval can fail a root test.
     InvalidBezierParameter,
     /// A Bezier segment range is outside the stored path facts.
     InvalidBezierRange,
@@ -507,7 +517,9 @@ pub enum CurveError {
     DegenerateOverlapRange,
     /// A Bezier parameter polynomial is structurally invalid.
     InvalidBezierPolynomial,
-    /// A Bezier algebraic parameter does not certify one isolated root.
+    /// The requested operation cannot use this algebraic root selection.
+    /// Its bracket may fail to isolate one root, or a valid selection
+    /// may belong to an incompatible equation.
     InvalidBezierAlgebraicParameter,
     /// A requested Bezier arc length is certified outside the curve length range.
     InvalidBezierArcLengthTarget,
@@ -560,11 +572,8 @@ impl fmt::Display for CurveError {
             Self::UnsupportedFiniteCurveProjection { family } => {
                 write!(f, "finite curve projection is unsupported for {family:?}")
             }
-            Self::UncertainFiniteCurveProjection { reason } => {
-                write!(
-                    f,
-                    "finite curve projection could not be certified: {reason:?}"
-                )
+            Self::Blocked { reason } => {
+                write!(f, "curve operation blocked by {reason:?}")
             }
             Self::StorageUnavailable => write!(f, "curve storage is unavailable"),
             Self::IncompatiblePredicatePolicy => {
@@ -648,7 +657,10 @@ impl fmt::Display for CurveError {
             }
             Self::InvalidAffineTransform => write!(f, "invalid planar affine transform"),
             Self::InvalidBezierParameter => {
-                write!(f, "Bezier parameter is outside the closed unit interval")
+                write!(
+                    f,
+                    "Bezier parameter violates the domain or root requirements"
+                )
             }
             Self::InvalidBezierRange => write!(f, "Bezier segment range is invalid"),
             Self::InvalidCurveParameter => write!(f, "curve parameter is invalid"),
@@ -658,10 +670,7 @@ impl fmt::Display for CurveError {
             }
             Self::InvalidBezierPolynomial => write!(f, "Bezier parameter polynomial is invalid"),
             Self::InvalidBezierAlgebraicParameter => {
-                write!(
-                    f,
-                    "Bezier algebraic parameter does not isolate exactly one root"
-                )
+                write!(f, "Bezier root selection is invalid for this operation")
             }
             Self::InvalidBezierArcLengthTarget => {
                 write!(
@@ -712,22 +721,21 @@ impl std::error::Error for CurveError {
 }
 
 impl From<hypersolve::PolynomialProofError> for CurveError {
-    /// A refused row stops construction. A shared work denial blocks
-    /// the projection and keeps its receipt in the enclosing work scope.
+    /// Distinguish a refused reservation from a shared work denial.
+    /// The latter retains only the reason here. Inspect the enclosing
+    /// work scope for the detailed receipt.
     fn from(error: hypersolve::PolynomialProofError) -> Self {
         match error {
-            hypersolve::PolynomialProofError::BudgetExceeded(_) => {
-                Self::UncertainFiniteCurveProjection {
-                    reason: UncertaintyReason::BudgetExhausted,
-                }
-            }
+            hypersolve::PolynomialProofError::BudgetExceeded(_) => Self::Blocked {
+                reason: UncertaintyReason::BudgetExhausted,
+            },
             hypersolve::PolynomialProofError::StorageUnavailable => Self::StorageUnavailable,
         }
     }
 }
 
 impl From<std::collections::TryReserveError> for CurveError {
-    /// A refused coefficient grid prevents construction. Keep it
+    /// A refused reservation prevents construction. Keep it
     /// distinct from a geometric rejection or an undecided sign.
     fn from(_: std::collections::TryReserveError) -> Self {
         Self::StorageUnavailable

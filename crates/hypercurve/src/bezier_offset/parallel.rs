@@ -3565,9 +3565,7 @@ impl BezierParallel2 {
         let simple_roots =
             match candidate_polynomial.simple_root_classifications(&candidates, policy) {
                 Ok(roots) => roots,
-                Err(CurveError::UncertainFiniteCurveProjection { reason })
-                    if reason.is_resource_failure() =>
-                {
+                Err(CurveError::Blocked { reason }) if reason.is_resource_failure() => {
                     return Ok(Classification::Uncertain(reason));
                 }
                 Err(error) => return Err(error),

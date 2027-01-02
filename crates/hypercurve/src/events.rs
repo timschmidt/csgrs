@@ -102,7 +102,7 @@ impl ContourIntersectionSet {
     /// [`CurveError::Topology`]. Either overlap range may descend.
     ///
     /// An unproved parameter relation or overlap size returns
-    /// [`CurveError::UncertainFiniteCurveProjection`] with
+    /// [`CurveError::Blocked`] with
     /// [`UncertaintyReason::Ordering`] or [`UncertaintyReason::RealSign`].
     /// Denied work or cancellation gives [`UncertaintyReason::BudgetExhausted`]
     /// even for empty input. A supplied uncertain event remains a diagnostic.
@@ -1929,7 +1929,7 @@ fn append_uncertain(
     reason: UncertaintyReason,
 ) -> CurveResult<()> {
     if reason.is_resource_failure() {
-        return Err(CurveError::UncertainFiniteCurveProjection { reason });
+        return Err(CurveError::Blocked { reason });
     }
     require_projection(push(
         events,
@@ -2086,9 +2086,14 @@ pub(crate) mod tests {
             &token,
             || {
                 token.cancel();
+                let result = admit();
+                assert_eq!(
+                    result.as_ref().unwrap_err().to_string(),
+                    "curve operation blocked by BudgetExhausted"
+                );
                 let admission = matches!(
-                    admit(),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    result,
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     })
                 );

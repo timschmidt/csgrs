@@ -3776,7 +3776,7 @@ fn refinement_projective_refusal() {
             crate::test_support::after_denial(|| {
                 assert!(matches!(
                     run(),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     })
                 ));
@@ -7170,7 +7170,7 @@ fn interrupt_cache_growth<T, R>(mut publish: impl FnMut() -> CurveResult<R>) {
     let stop = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
         assert!(matches!(
             crate::storage::interrupt_growth::<T, _>(0, Some(token.clone()), publish),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ));
@@ -8276,7 +8276,7 @@ fn chord_order_refusal_stops_optional_coordinate_projection() {
     ] {
         for proof in [
             Ok(Classification::Uncertain(reason)),
-            Err(CurveError::UncertainFiniteCurveProjection { reason }),
+            Err(CurveError::Blocked { reason }),
         ] {
             assert_eq!(
                 optional_coordinate_proof::<()>(proof),
@@ -12438,7 +12438,7 @@ fn retry_contact_map<T, R>(
     let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
         assert!(matches!(
             crate::storage::interrupt_owner::<T, _>(0, Some(token.clone()), &query),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ));
@@ -24524,7 +24524,7 @@ fn trivariate_binary_sign_refusal() {
         // used to sign the bivariate image.
         assert!(matches!(
             refuse_matching_row::<Real, _>(13, 13 + usize::from(z == 5), run),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::StorageUnavailable
             })
         ));
@@ -24539,7 +24539,7 @@ fn trivariate_binary_sign_refusal() {
             // One row holds the image before the first specialization.
             assert!(matches!(
                 refuse_matching_row::<Real, _>(13, 1, affine),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::StorageUnavailable
                 })
             ));
@@ -24567,7 +24567,7 @@ fn trivariate_linear_sign_work_refusal() {
         );
         assert!(matches!(
             run(),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ));
@@ -32640,7 +32640,7 @@ fn root_comparison_binary_relation_retries_denied_refinement() {
             || {
                 assert_eq!(
                     run(),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     })
                 );
@@ -34360,7 +34360,7 @@ fn trimmed_chord_order_preserves_refusal_and_retries() {
             assert_eq!(certified_trim().unwrap_err(), trim().unwrap_err());
             assert_eq!(
                 trim().unwrap_err(),
-                CurveError::UncertainFiniteCurveProjection {
+                CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted,
                 }
             );
@@ -34504,7 +34504,7 @@ fn trimmed_chord_replays_source_and_cut_certainty() {
             );
             assert_eq!(
                 approximate.strict_predicate_pass(|| trim(&approximate)),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::Unsupported
                 })
             );
@@ -42860,7 +42860,7 @@ fn closed_parallel_turn_certificate_retains_only_the_seam() {
                     });
                     assert!(matches!(
                         proof,
-                        Err(CurveError::UncertainFiniteCurveProjection {
+                        Err(CurveError::Blocked {
                             reason: UncertaintyReason::StorageUnavailable
                         })
                     ));
@@ -51713,7 +51713,7 @@ fn recursive_parameter_projection_preserves_refusal_before_cache_publication_and
         crate::test_support::after_denial(|| {
             assert!(matches!(
                 root.unit_complement(),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ));
@@ -64487,7 +64487,7 @@ fn parallel_orientation_envelope_preserves_refusal() {
         crate::test_support::after_denial(|| {
             assert!(matches!(
                 orientation(),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ))
@@ -65379,7 +65379,7 @@ fn reduction_storage_selected_constraint() {
     ] {
         assert!(matches!(
             refused,
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::StorageUnavailable
             })
         ));

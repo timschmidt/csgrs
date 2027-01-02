@@ -277,7 +277,7 @@ fn retraced_circular_split_preserves_the_turn_between_equal_endpoints() {
             assert!(
                 matches!(
                     denied,
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::StorageUnavailable
                     })
                 ),
@@ -6511,7 +6511,7 @@ fn boolean_split_preserves_denial_and_retry() {
         crate::test_support::after_denial(|| {
             assert!(matches!(
                 split(),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ));
@@ -9654,7 +9654,7 @@ fn endpoint_only_boolean_splits_preserve_work_refusal() {
                     assert!(
                         matches!(
                             split(),
-                            Err(CurveError::UncertainFiniteCurveProjection {
+                            Err(CurveError::Blocked {
                                 reason: UncertaintyReason::BudgetExhausted
                             })
                         ),
@@ -9694,7 +9694,7 @@ fn selected_event_evaluation_preserves_work_refusal() {
         crate::test_support::after_denial(|| {
             assert!(matches!(
                 image(),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ));
@@ -9842,7 +9842,7 @@ fn event_ownership_preserves_work_refusal() {
             crate::test_support::after_denial(|| {
                 assert!(matches!(
                     query(&events, p, &policy),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     })
                 ));
@@ -10356,7 +10356,7 @@ fn check_cut_retry(
             assert_eq!(CUT_REFUSAL.get(), None);
             let pieces = if reason.is_resource_failure() {
                 assert!(
-                    matches!(result, Err(CurveError::UncertainFiniteCurveProjection { reason: r }) if r == reason),
+                    matches!(result, Err(CurveError::Blocked { reason: r }) if r == reason),
                     "cut order lost {reason:?}"
                 );
                 split().unwrap()
@@ -10534,7 +10534,7 @@ fn circular_split_preserves_reduction_storage_refusal() {
         assert!(
             matches!(
                 denied,
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::StorageUnavailable
                 })
             ),

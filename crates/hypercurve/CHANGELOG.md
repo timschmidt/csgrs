@@ -733,9 +733,10 @@
   retains its original geometry and now requires the exact negative product,
   separate source selections, policy certainty and replayed equations.
 
-- `CurvePointDefinition2` gains `RationalQueryPair`, and `CurveError` gains
-  `UncertainFiniteCurveProjection { reason }`; exhaustive matches must handle
-  them. SVG projection preserves this cause as an `Exact` evaluation blocker.
+- Update exhaustive matches for `CurvePointDefinition2::RationalQueryPair`
+  and `CurveError::Blocked { reason }`. The blocker can arise during
+  exact construction, event admission or finite projection. SVG projection
+  preserves the reason in an `Exact` evaluation blocker.
   Older native readers reject the new query record tags; existing records
   retain their encoding.
 - `CurveError` gains `IncompatiblePredicatePolicy`; exhaustive matches must

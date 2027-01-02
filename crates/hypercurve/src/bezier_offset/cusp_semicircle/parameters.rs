@@ -4882,7 +4882,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                     Classification::Decided(Some(RealSign::Zero)) => {}
                     Classification::Decided(_) => return Ok(None),
                     Classification::Uncertain(reason) => {
-                        return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                        return Err(CurveError::Blocked { reason });
                     }
                 }
             }

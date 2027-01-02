@@ -373,7 +373,7 @@ fn svg_geometry_error(error: impl fmt::Display) -> SvgError {
 /// Preserve an uncertain evaluation as an exact blocker when converting projection errors.
 fn svg_projection_error(error: crate::CurveError) -> SvgError {
     match error {
-        crate::CurveError::UncertainFiniteCurveProjection { reason } => SvgError::Exact(
+        crate::CurveError::Blocked { reason } => SvgError::Exact(
             ExactCurveError::blocked_unattributed(CurveOperation2::Evaluation, reason),
         ),
         other => svg_geometry_error(other),

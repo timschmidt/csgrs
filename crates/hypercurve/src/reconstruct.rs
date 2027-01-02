@@ -476,9 +476,7 @@ fn finite_ring_points(points: &[[f64; 2]]) -> CurveResult<Vec<Point2>> {
         crate::finite_projection::normalize_finite_ring_vertices(points).map_err(|cause| {
             match cause {
                 CurveError::NonFiniteProjectionPoint => CurveError::NonFiniteReconstructionPoint,
-                CurveError::UncertainFiniteCurveProjection { reason } => {
-                    storage::proof_error(reason)
-                }
+                CurveError::Blocked { reason } => storage::proof_error(reason),
                 other => other,
             }
         })?;
@@ -1027,7 +1025,7 @@ mod storage_tests {
             crate::test_support::after_denial(|| {
                 assert!(matches!(
                     fit(),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     })
                 ));

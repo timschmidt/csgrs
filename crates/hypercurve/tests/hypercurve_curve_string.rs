@@ -1158,7 +1158,7 @@ fn finite_arc_exhaustion_preserves_retry() {
             &hypercurve::FiniteProjectionOptions::try_new(error).unwrap(),
         )
     };
-    let refusal = CurveError::UncertainFiniteCurveProjection {
+    let refusal = CurveError::Blocked {
         reason: UncertaintyReason::BudgetExhausted,
     };
     assert_eq!(sample(1e-100).unwrap_err(), refusal);
@@ -1243,7 +1243,7 @@ fn finite_arc_chord_limit_counts_each_circular_segment() {
         assert_eq!(
             path.project_to_finite_polyline(&options.with_arc_chord_limit(limit))
                 .unwrap_err(),
-            CurveError::UncertainFiniteCurveProjection {
+            CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             }
         );

@@ -48,7 +48,7 @@ fn partial_order_declines_the_sweep() {
 fn blocked(event: ContourIntersection, expected: UncertaintyReason) {
     assert_eq!(
         ContourIntersectionSet::new(vec![event]).unwrap_err(),
-        CurveError::UncertainFiniteCurveProjection { reason: expected }
+        CurveError::Blocked { reason: expected }
     );
 }
 
@@ -183,8 +183,8 @@ fn mixed_sweep_ranks() {
     }
 }
 
-/// Both operand indices are present even when the event carries only a diagnostic.
-/// Both operand indices are present even when geometry remains undecided.
+/// Recover both source indices from point contacts, reversed overlaps
+/// and undecided pairs without requiring a geometric witness.
 #[test]
 fn recorded_operand_indices() {
     let contact = ContourIntersection::Point(ContourPointIntersection {

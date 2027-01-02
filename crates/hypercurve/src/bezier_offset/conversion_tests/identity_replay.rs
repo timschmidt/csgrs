@@ -210,7 +210,7 @@ fn axis_refusal() {
                         if axis != refused_axis {
                             Ok(Classification::Decided(Less))
                         } else if error {
-                            Err(CurveError::UncertainFiniteCurveProjection { reason })
+                            Err(CurveError::Blocked { reason })
                         } else {
                             Ok(Classification::Uncertain(reason))
                         }

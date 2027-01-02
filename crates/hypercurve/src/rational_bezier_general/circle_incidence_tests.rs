@@ -902,7 +902,7 @@ fn circle_chart_storage() {
                 let cancelled = interrupt_owner::<[Real; 6], _>(0, Some(token.clone()), run);
                 assert_eq!(
                     cancelled.unwrap_err(),
-                    CurveError::UncertainFiniteCurveProjection {
+                    CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     }
                 );

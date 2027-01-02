@@ -35512,3 +35512,143 @@ digest `3fdf8ab79877de9b40a7c18773fdd23f6c04749afbee644555d989f70f3da7af`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_region/point_location.rs` `340afc2418c7f92f4d27b401a2dd8b36024b259d1a4e5c401a28ed94834c7a96`
 - Whole-file SHA-256 `crates/hypercurve/src/curve_corner_domain.rs` `e189dd5f5913bf0d68a0d5ba531d4c14e9fdd98f6582551ab1f781fbb1a808bf`
 - Whole-file SHA-256 `crates/hypercurve/scripts/test-boolean-batch-bench.sh` `c673a6102a32de07c62f718b05f6b3edcd4aae8943101341d367762bdc309897`
+
+## Curve diagnostics and decision receipts (2 January 2027)
+
+On `b59e457af`, cancelling even empty contour event admission reported
+a failed finite projection. Hypercurve's native error channel also
+carries ordering, sign, capability and resource failures from exact
+constructions. Replaced the projection-specific name across all Rust
+callers with [`CurveError::Blocked`](../MIGRATIONS.md#curve-decision-blockers-2027-01-02).
+The reason survives without implying a sampling operation. A missing
+sampler, a refused allocation and an uncertified similarity still have
+dedicated variants. Inspect the enclosing work receipt to distinguish
+cancellation from a reached limit.
+
+At the csgrs boundary, the same storage refusal was classified as
+`InvalidInput` inside a publicly assembled `ExactCurveError::Invalid`
+and `Geometry` inside a marching-squares chord error. Normal principal
+conversion already lifts a native blocker to an exact blocker. The
+regressions also exercise the public wrappers directly. The shared
+classification now keeps specific causes in either path. All seven
+reasons reach their expected categories and the source chain ends in
+the original native error. A zero-length input line and a collapsed
+generated chord keep their different fallback categories.
+
+A public sign-change query rejected 1/2 as a root of 4t − 3 and
+reported that it lay outside the chart. It also blamed isolation for
+the positive root of 2t² − 1. Both equations have one root in [1/2, 1],
+but they are different roots. Checked both rejections, the successful
+selector control and the revised text without changing the typed causes.
+The multiplicity review traced common factors, rational deflation, shared
+Sturm evidence and the conic consumer's resource check before filtering
+projective roots. No new geometric support or performance claim follows
+from these diagnostic changes (P6, P8–P9, P14, P16, P20, P30, P35–P37).
+
+Reviewed the error and policy modules, policy tests, selected-root
+multiplicity, event order and storage tests and the external event
+fixtures. Checked preview nesting, policy-specific cache entries, work
+checks at publication, pair ownership, reversed overlap ranges, event
+ordering and retry after refusal. A provisional callback can enable the
+terminal inside a strict preview. Its receipt covers observed decisions.
+An active work scope permits bounded cache reads and prevents insertion.
+
+Compared all 89 affected Rust files against an independently formatted
+rename of 211 occurrences in the parent. Of the 51 previously reviewed
+versions, 49 matched that edit exactly. Reviewed the additional changes
+in the multiplicity regressions and csgrs classifier. The seven new
+whole-file reviews bring Hypercurve to 490 of 612 and the repository
+to 2,380 of 3,810. Partial reads of other affected callers remain open.
+
+The focused verification used stable Rust 1.100. The all-feature run
+covered 241 unit cases and the external checks covered 118 cases across
+nine suites. Also ran 22 doctests, 69 no-default unit cases, 71 cases
+each on Rust 1.95 and WASI, and four optimized regressions including the
+selected-fiber chamfer. HyperBRep passed 19 checks and Hypercircuit
+passed its board projection retry. The csgrs storage and scalar suites
+passed 96 checks with curve alone and 101 with default features. These
+totals overlap across configurations. The last policy prose pass repeated
+82 unit cases, doctests, external fixtures, focused Clippy, private
+consumer documentation, formatting and the source inventory. The owner
+waived the full workflow matrix.
+
+Nightly Hypercurve Rustdoc checked 603 public and 4,223 private pages,
+3,452 fields and 671 public and 2,321 private derived methods. Expanded
+tests covered 5,161 pages, 3,475 fields and 4,128 documented tests. Of
+1,720 derived methods on the expanded target, 46 generated equality
+assertions needed separate notes. Verified the annotated pages and kept
+the raw findings. Checked 26 passages across the rendered views and
+csgrs. Of 108,208 parsed declarations, 106,093 had literal documentation,
+2,111 modules supplied inner docs and four included a README. All 1,299
+block-local declarations had literal docs. The 115 integration digests
+matched. Inventory and generated prose remain separate from source review.
+
+No new CORE issue was identified. Continue the self-incidence,
+horizontal scan, corner, fidelity and Boolean reviews from earlier
+entries. In the remaining event collector review, check which refusals
+may reach caller-supplied uncertain event records and which must stop
+collection before publication.
+
+Local evidence branch `rustdoc-decision-20270102` at
+`1ec4593e4abb94205babf1baa2044c44834a7226` retains
+`docs/evidence/2027-01-02-decision` (123 files, 399,754 bytes,
+digest `a4a5241c4f8abf8b2071856884d473e1d08ff815712c8006f754e4b516fad043`).
+
+- Whole-file SHA-256 `crates/hyperbrep/src/error.rs` `c544ef0b2e3e6dd024f2696982c6912aa27ca93be1acce0a64b3f05ba93e2561`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/root_candidates.rs` `82f2abed4aa3c1d08437b29d4e222ef5dd27be12456efefcfe11b1cbff5531bd`
+- Whole-file SHA-256 `crates/hypercircuit/src/layout/board_boundary.rs` `d69117ec93a31b5d2685d45e4136846817b18753d6ccfaceba7f0145ed0ca2aa`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier.rs` `e360a985d934261898538112ea3a8bc12c34db7c4dd513d20c7a96080c228f42`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier/evaluation_tests.rs` `1411e325d873101136dc555f9e8af85418bfc655c745cc0633de411d648742e6`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image/budget_tests.rs` `5fcbd01038beebb6e36cdf0c17a8649230aa60392b4a02212d155c2c312743c4`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image/projection_tests.rs` `55b270852514ec68322504bb716a84b11146fb14af35039f608aa07a03e92fcf`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_arrangement/work_tests.rs` `160ed053c5dd010ecf3c39df048ae44483305a32b6602873edd388e7ed008f34`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment.rs` `30ae3d152ecd4a4262acd65f86d9a78e04e6a7f298b4dcad77c739fd3246a5ed`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment/cache.rs` `e9e88bbfcb6fac7353d5425cd06fb3a65672b371eec77a54f714d60e59f6a90e`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment/prefix/tests.rs` `0bf70e9e5329be3dd9ef911ea83c463d4dc0f03757190a92f84225e69cfc3962`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment/storage_tests.rs` `e8025bf4207d70c44d4853c090c65c3a2eb336bc7ba6cc272a624a13fa35632f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/support_tests.rs` `c2660f7caa95413e5240138cd1a8cf8fa2cb41dbef18a2f58f1a562b5b50b51c`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/bivariate_replay.rs` `75ea7e0c11dc34703584709e9635fd2f59193dcbfae34dec5b316ac6954b6625`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/affine_recipes.rs` `1b830bb10050850ba0f79d3e2788962b4335c4ef2cafc6a5193f9484062a27e6`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_contact_replay.rs` `3888c2bd426f0331659f960d9dd7cc7471c485a41c70c96c1dfd8aca89457404`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_pair_replay.rs` `3f3374eea5996399a1fa82d11f4c39aaccdff26030ab3fb9730690178662f71f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/displacement_replay.rs` `5f851b0cf3bbe22a64428362e166fba369ab2db8bd1a2aef757a3e5bc3393329`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/frame_storage.rs` `20056f5488a3ac349421bd9df9b689c5b9987b0196cd24834b4cb9d3a8684760`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/identity_replay.rs` `00b8165ce63f6b49b05cc73d795cf323be88e1849a91af2b4ef208095d93ab97`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/independent_sources.rs` `8b7cdc530857e1ff8e820e212b4795b0504a1b8aaa4084f48cb0369eb1ccccc0`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/normal_replay.rs` `c3f7d41ee8313014c5b43ecb70c34da4f7c5f1c8774ed6d6a5ba49cffb4574c4`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/recursive_bounds.rs` `1c1d77626b2d8803fc6ab412ec409c028b33ea6bdffd28d67feaf3eb4dc57324`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/side_replay.rs` `1846d87f7fb09b8a5ac4b647d74a75aee8e48a770659ac9bb5c536ad7369aed9`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/multivariate_sign.rs` `0fd5057f3ccac2b2552ad840934c496131666477aa14faf5f7ae570d45084f53`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/similarity_point.rs` `58716871cce40e7b18bcec8206d69755203e589ca4484dd4340007ae66ae0ca8`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/bernstein_roots/tests.rs` `8b44502d6951e29516be9e0b74fa87fa7fb6a02ce17d751985f2c4c9ee03bcdc`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/bracket_sign/rational_bernstein_sign_regression.rs` `6b2949c417bd10947d5e48457bacfdec8a47f20529972e7dcb0493438db7321b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/conversion_tests/multiplicity.rs` `b1de0b37e4976b2d91147cd2fc829c0a890b8e0c459eaaf0d2ff774b23fa2f05`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/multiplicity.rs` `8cf9ce18b2abc6eca3e52cda04194c4c6626636d1a00d8428df72ecc8c6c8097`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_power.rs` `fef32c24552591dcc68f9344ab09ce8cd285e8132c702cd7d8c042d962735628`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/ownership_tests.rs` `dbb429c80766b0bbb24dfd2e418137553daa24123dd31320949a93231a16a161`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/filled_sides.rs` `8058055c587432e71fd1540a8492f5efd30e6f75950c30a102418d973ee0551b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/loop_roles.rs` `5f0b2396acb4cbbced0fe6627580a14f96fd28b7cfe839e280e242a3b93394a1`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/tangent_joins.rs` `beeb03e16349faa59eb41cab6d5a8ebfebd98f56d6716332835c7d05ad052583`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_box_containment.rs` `c6ef511ffe98827647edf939d2926a9c330ba5364a41a64f472c13ef3002aa01`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point.rs` `6b738284e1174387528830f7252472b15484d486cb2646fc29117b39d518aef1`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/winding.rs` `9c2fe15e027745d8bfe1220f1b1a035edfddef6cf2cbedf05b774ee2cc775441`
+- Whole-file SHA-256 `crates/hypercurve/src/error.rs` `2198a4ffe7c322559790fe3c6b992578572061e5b2f64e95371b4ae0157cce8c`
+- Whole-file SHA-256 `crates/hypercurve/src/events/order_tests.rs` `11da4c8e3df2626a9b3bd8b5be358bb4f07f6aa5623b18db93e2b36bdc630417`
+- Whole-file SHA-256 `crates/hypercurve/src/events/storage_tests.rs` `9647474ac93db9aaf1c7165cbf6aca7e4d0409287cc6fb33c8d8b5c9622377a3`
+- Whole-file SHA-256 `crates/hypercurve/src/finite_projection_chart_tests.rs` `2f6172f80a096b86b430b04c45c8bf38ca76f0c7839e76389d9cac60cf7dad04`
+- Whole-file SHA-256 `crates/hypercurve/src/finite_projection_polynomial.rs` `e7f9c1400ae9d96f466966cd1e544c2161de3b64e35f040a25aead6e4515cb83`
+- Whole-file SHA-256 `crates/hypercurve/src/interval_ranges/tests.rs` `db7d287259927afc79a42aed9f084c6153e39945d085b762871b818f28842279`
+- Whole-file SHA-256 `crates/hypercurve/src/native_region_tests/filter_tests.rs` `f046a53d11b3a72922fbb2bd577af1215b586574cb42bcd457a0046ab7e91b2b`
+- Whole-file SHA-256 `crates/hypercurve/src/native_storage_tests.rs` `56a6bdaa59bf47be15b993b176485a0e3ac3163ec22c9b37b63d7d142c2e151a`
+- Whole-file SHA-256 `crates/hypercurve/src/policy.rs` `c78104db15e75fea662e7d49f0083cd2d57342e37f8688cdf6fa5574a02c7e49`
+- Whole-file SHA-256 `crates/hypercurve/src/policy/budget_tests.rs` `7aae9f55320011f1d90718028025d6873051e76227b639e7af32300e82b0b85b`
+- Whole-file SHA-256 `crates/hypercurve/src/policy/tests.rs` `03a1b92fddadfd65901d74c3619a222b05894dffcacd7e97d31b28fafe9d218f`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs` `e9cfa231bcaf0891e79715c99ecf511c3e719ee78a4bc67eab3a5107bf3b560a`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/intersections.rs` `8885ad14efe05ecdca9a05dd640f885273ca9bec1298093fb853f49095710f28`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/parameter_images.rs` `9e65858279dd314d2fa10b0f19ca85624960bf3636a6fc2d4a01a69cda5eb6b6`
+- Whole-file SHA-256 `crates/hypercurve/src/reconstruct.rs` `e7fd5d12557d077c9b18eba733e431cc445e354731eb88608ae0b15454559b6e`
+- Whole-file SHA-256 `crates/hypercurve/src/split/admission_tests.rs` `aa17f6cf4ea431dd31e932c9d00740c33df5f6598a818aeefa7dede9a21ea459`
+- Whole-file SHA-256 `crates/hypercurve/src/storage.rs` `3c7edfce3dbea53347ecf424ae17184958e346948c944c9101fbd84660254e2d`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/workspaces.rs` `2867968e3e456737b0011072ebd548de7fa90e509e21454cc3db3df6d99f081c`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_events.rs` `b93adb0a294c00b905aa849c5d72c5cf687297690d0d82fc967b400c7b9089ff`
+- Whole-file SHA-256 `src/errors.rs` `63a2a7c7a016c5c19f36fdc8a9146921378929e564940079b7aff9f5d874c198`

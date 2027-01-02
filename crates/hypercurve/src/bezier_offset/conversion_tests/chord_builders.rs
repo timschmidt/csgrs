@@ -10,9 +10,7 @@ use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
 pub(super) fn required_replay<T>(build: impl Fn() -> CurveResult<T>) -> T {
     qualified_replay(|| match build() {
         Ok(value) => Ok(Classification::Decided(value)),
-        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
-            Ok(Classification::Uncertain(reason))
-        }
+        Err(CurveError::Blocked { reason }) => Ok(Classification::Uncertain(reason)),
         Err(error) => Err(error),
     })
 }
@@ -421,13 +419,13 @@ fn cached_frame_refuses_denied_work() {
     after_denial(|| {
         assert!(matches!(
             cache.semicircle(&source, &transform),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ));
         assert!(matches!(
             cache.frame(&source.data.frame, &transform),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ));
@@ -460,13 +458,13 @@ fn cached_overlap_refuses_denied_work() {
     after_denial(|| {
         assert!(matches!(
             cache.overlap(&pair, &transform),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ));
         assert!(matches!(
             cache.parameter(&cut, &source, &transform),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ));
@@ -881,7 +879,7 @@ fn chord_displacement_owner_retry() {
             after_denial(|| {
                 assert_eq!(
                     shift(),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted,
                     })
                 )

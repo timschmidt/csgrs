@@ -1226,7 +1226,7 @@ fn mapped_cache_shared_inverse() {
     crate::test_support::after_denial(|| {
         assert!(matches!(
             record(&strict),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ));

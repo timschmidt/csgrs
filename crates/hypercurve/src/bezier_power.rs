@@ -143,7 +143,7 @@ mod tests {
             for coefficients in [&p[..3], &p[..0]] {
                 assert_eq!(
                     projective_pullback(coefficients, &n, &d),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: crate::UncertaintyReason::BudgetExhausted
                     })
                 );

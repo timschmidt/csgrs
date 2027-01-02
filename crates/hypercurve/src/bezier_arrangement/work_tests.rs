@@ -210,10 +210,7 @@ fn projection_refusals() {
             let refusal = Classification::<()>::Uncertain(reason);
             assert_eq!(arrangement_projection(Ok(refusal), fallback), refusal);
             assert_eq!(
-                arrangement_projection(
-                    Err(CurveError::UncertainFiniteCurveProjection { reason }),
-                    fallback
-                ),
+                arrangement_projection(Err(CurveError::Blocked { reason }), fallback),
                 refusal
             );
         }

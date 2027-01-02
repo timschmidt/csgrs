@@ -1696,7 +1696,7 @@ impl TryFrom<&RationalQuadraticBezier2> for RationalBezier2 {
     ///
     /// Returns [`CurveError::StorageUnavailable`] if a row or shared owner
     /// cannot be reserved. Interrupted work returns
-    /// [`CurveError::UncertainFiniteCurveProjection`]. Validation rejects
+    /// [`CurveError::Blocked`]. Validation rejects
     /// a known zero weight. No partial chart is returned.
     ///
     /// ```
@@ -3806,9 +3806,7 @@ impl RationalBezier2 {
     fn classified_power_basis(&self) -> Classification<&RationalParametricCurve2> {
         match self.homogeneous_power_basis() {
             Ok(basis) => Classification::Decided(basis),
-            Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
-                Classification::Uncertain(reason)
-            }
+            Err(CurveError::Blocked { reason }) => Classification::Uncertain(reason),
             Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
         }
     }
@@ -4503,9 +4501,7 @@ impl RationalBezier2 {
         };
         match crate::policy::classify_result_with_work(classify) {
             Ok(result) => result,
-            Err(CurveError::UncertainFiniteCurveProjection { reason })
-                if reason.is_resource_failure() =>
-            {
+            Err(CurveError::Blocked { reason }) if reason.is_resource_failure() => {
                 Classification::Uncertain(reason)
             }
             Err(CurveError::StorageUnavailable) => {
@@ -8814,7 +8810,7 @@ mod tests {
             after_denial(|| {
                 assert_eq!(
                     query(),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted,
                     })
                 );

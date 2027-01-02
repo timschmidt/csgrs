@@ -1239,7 +1239,7 @@ impl CurveIntersectionBatchCache {
                 second_point,
             } => (first_point, Some(second_point)),
             CircleCircleRelation::Uncertain { reason } if reason.is_resource_failure() => {
-                return Err(CurveError::UncertainFiniteCurveProjection { reason: *reason });
+                return Err(CurveError::Blocked { reason: *reason });
             }
             CircleCircleRelation::Coincident
             | CircleCircleRelation::Disjoint
@@ -1251,7 +1251,7 @@ impl CurveIntersectionBatchCache {
                 let result = self.circular_point_parameters(curve, point, policy)?;
                 match result {
                     Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                        Err(CurveError::UncertainFiniteCurveProjection { reason })
+                        Err(CurveError::Blocked { reason })
                     }
                     _ => Ok(result),
                 }
@@ -5696,7 +5696,7 @@ mod native_dispatch_tests {
                 assert!(
                     matches!(
                         result,
-                        Err(CurveError::UncertainFiniteCurveProjection {
+                        Err(CurveError::Blocked {
                             reason: UncertaintyReason::StorageUnavailable
                         })
                     ),

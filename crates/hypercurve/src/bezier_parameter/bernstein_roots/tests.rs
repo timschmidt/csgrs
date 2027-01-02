@@ -96,7 +96,7 @@ fn refuse_cells_and_selectors() {
         let source = thirds(symbolic);
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let query = || roots(&source, &policy);
-            let denied = Err(CurveError::UncertainFiniteCurveProjection {
+            let denied = Err(CurveError::Blocked {
                 reason: StorageUnavailable,
             });
             if symbolic {
@@ -125,7 +125,7 @@ fn refuse_cells_and_selectors() {
             let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
                 assert_eq!(
                     interrupt_growth::<BezierParameter2, _>(0, Some(token.clone()), query),
-                    Err(CurveError::UncertainFiniteCurveProjection {
+                    Err(CurveError::Blocked {
                         reason: BudgetExhausted
                     })
                 );
@@ -155,7 +155,7 @@ fn refuse_cells_and_selectors() {
 fn subdivision_storage_and_orientation() {
     use crate::bezier_offset::refuse_matching_row;
     let controls = || vec![r!(0), r!(4), r!(12)];
-    let refused = CurveError::UncertainFiniteCurveProjection {
+    let refused = CurveError::Blocked {
         reason: StorageUnavailable,
     };
     let scalar = controls();

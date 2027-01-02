@@ -166,7 +166,7 @@ fn side_evidence_publication() {
         || {
             assert_eq!(
                 interrupt_workspace(1, 0, Some(token.clone()), publish).unwrap_err(),
-                CurveError::UncertainFiniteCurveProjection {
+                CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 }
             );

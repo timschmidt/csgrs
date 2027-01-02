@@ -448,7 +448,7 @@ mod tests {
                     Some(token.clone()),
                     make
                 ),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ));

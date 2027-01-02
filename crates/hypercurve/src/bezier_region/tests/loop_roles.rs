@@ -65,7 +65,7 @@ fn detached_role_storage() {
                 assert_eq!(
                     interrupt_owner::<CurveRegionData2, _>(0, Some(token.clone()), attach)
                         .unwrap_err(),
-                    CurveError::UncertainFiniteCurveProjection {
+                    CurveError::Blocked {
                         reason: UncertaintyReason::BudgetExhausted
                     }
                 );

@@ -218,7 +218,7 @@ mod tests {
                 Err(CurveError::InvalidBezierPolynomial)
             );
         }
-        let cancelled = CurveError::UncertainFiniteCurveProjection {
+        let cancelled = CurveError::Blocked {
             reason: crate::UncertaintyReason::BudgetExhausted,
         };
         for power in [1, 2] {

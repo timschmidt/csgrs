@@ -1129,7 +1129,7 @@ pub(super) fn bivariate_parameter_pair_is_exact_common_root(
                 return Err(CurveError::StorageUnavailable);
             }
             AlgebraicFiberRootCountStatus::BudgetExhausted => {
-                return Err(CurveError::UncertainFiniteCurveProjection {
+                return Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted,
                 });
             }

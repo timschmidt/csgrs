@@ -256,7 +256,7 @@ fn native_dyadic_cancellation_discards_index() {
             });
             assert!(matches!(
                 result,
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ));
@@ -266,7 +266,7 @@ fn native_dyadic_cancellation_discards_index() {
     let query = || clone.exact_dyadic_line_aabbs(&ctx);
     assert!(matches!(
         crate::storage::with_refused_workspace(4, 0, query),
-        Err(CurveError::UncertainFiniteCurveProjection {
+        Err(CurveError::Blocked {
             reason: UncertaintyReason::StorageUnavailable
         })
     ));
@@ -274,7 +274,7 @@ fn native_dyadic_cancellation_discards_index() {
     after_denial(|| {
         assert!(matches!(
             query(),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ))

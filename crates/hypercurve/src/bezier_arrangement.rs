@@ -380,11 +380,9 @@ fn validate_arrangement_chain_indices(fragment_indices: &[usize]) -> CurveResult
 fn validate_arrangement_traversal_indices(chains: &[BezierArrangementChain2]) -> CurveResult<()> {
     let count = chains.iter().try_fold(0usize, |total, chain| {
         validate_arrangement_chain_indices(chain.fragment_indices())?;
-        total
-            .checked_add(chain.len())
-            .ok_or(CurveError::UncertainFiniteCurveProjection {
-                reason: UncertaintyReason::StorageUnavailable,
-            })
+        total.checked_add(chain.len()).ok_or(CurveError::Blocked {
+            reason: UncertaintyReason::StorageUnavailable,
+        })
     })?;
     let mut indices = crate::policy::require_projection(storage::workspace(count))?;
     for chain in chains {
@@ -419,9 +417,7 @@ fn decided_arrangement_traversal(
 ) -> Classification<BezierArrangementTraversal2> {
     match BezierArrangementTraversal2::new(chains) {
         Ok(traversal) => Classification::Decided(traversal),
-        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
-            Classification::Uncertain(reason)
-        }
+        Err(CurveError::Blocked { reason }) => Classification::Uncertain(reason),
         Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
     }
 }
@@ -2670,9 +2666,7 @@ fn arrangement_projection<T>(
         Err(CurveError::StorageUnavailable) => {
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
         }
-        Err(CurveError::UncertainFiniteCurveProjection { reason })
-            if reason.is_resource_failure() =>
-        {
+        Err(CurveError::Blocked { reason }) if reason.is_resource_failure() => {
             Classification::Uncertain(reason)
         }
         Err(_) => Classification::Uncertain(fallback),

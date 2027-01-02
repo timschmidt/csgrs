@@ -8817,7 +8817,7 @@ fn displaced_chord_projection_keeps_endpoint_and_second_contact() {
                     // The third quadratic row combines the two guide polynomials.
                     assert!(matches!(
                         crate::storage::interrupt_workspace_for::<f64, _>(3, 2, None, project),
-                        Err(CurveError::UncertainFiniteCurveProjection {
+                        Err(CurveError::Blocked {
                             reason: UncertaintyReason::StorageUnavailable
                         })
                     ));

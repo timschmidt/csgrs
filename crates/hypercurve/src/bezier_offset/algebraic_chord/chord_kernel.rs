@@ -2109,8 +2109,7 @@ impl BezierAlgebraicChord2 {
                 .contains_finite_range(range, policy);
             match domain {
                 Ok(Classification::Decided(true)) => {}
-                Ok(Classification::Uncertain(reason))
-                | Err(CurveError::UncertainFiniteCurveProjection { reason })
+                Ok(Classification::Uncertain(reason)) | Err(CurveError::Blocked { reason })
                     if reason.is_resource_failure() =>
                 {
                     return Ok(Classification::Uncertain(reason));

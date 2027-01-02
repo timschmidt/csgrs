@@ -115,7 +115,7 @@ fn check_children<const N: usize>(
     crate::test_support::after_denial(|| {
         assert!(matches!(
             split(),
-            Err(crate::CurveError::UncertainFiniteCurveProjection {
+            Err(crate::CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ))
@@ -229,7 +229,7 @@ fn polynomial_evaluation_retry() {
                 crate::test_support::after_denial(|| {
                     assert!(matches!(
                         query(),
-                        Err(crate::CurveError::UncertainFiniteCurveProjection {
+                        Err(crate::CurveError::Blocked {
                             reason: UncertaintyReason::BudgetExhausted
                         })
                     ))
@@ -272,7 +272,7 @@ fn interpolation_storage() {
     crate::test_support::after_denial(|| {
         assert!(matches!(
             midpoint(),
-            Err(crate::CurveError::UncertainFiniteCurveProjection {
+            Err(crate::CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ))
@@ -305,7 +305,7 @@ fn hermite_storage() {
     crate::test_support::after_denial(|| {
         assert!(matches!(
             query(),
-            Err(crate::CurveError::UncertainFiniteCurveProjection {
+            Err(crate::CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted
             })
         ))

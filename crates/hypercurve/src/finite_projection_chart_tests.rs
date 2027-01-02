@@ -25,7 +25,7 @@ fn display_interval_work() {
         let angle = || finite_cusp_parameter_projection(&chart, 0, &ctx);
         let pair = || finite_parameter_pair(&start, &root, &ctx);
         after_denial(|| {
-            let error = CurveError::UncertainFiniteCurveProjection {
+            let error = CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted,
             };
             assert_eq!(
@@ -60,7 +60,7 @@ fn selected_trim_refusal() {
         let root = BezierParameter2::Algebraic(sqrt_half_parameter());
         let source = BezierSubcurve2::Rational(weighted_cubic());
         let select = || finite_sample_parameter_representative(&root, &source, &opts, &ctx);
-        let denied = Err(CurveError::UncertainFiniteCurveProjection {
+        let denied = Err(CurveError::Blocked {
             reason: UncertaintyReason::BudgetExhausted,
         });
         after_denial(|| assert_eq!(select(), denied));
@@ -80,7 +80,7 @@ fn selected_trim_refusal() {
         for skip in 0..3 {
             assert_eq!(
                 with_refused_workspace(4, skip, select),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::StorageUnavailable
                 })
             );
@@ -108,7 +108,7 @@ fn retained_fragment_refusal() {
         let append = |points: &mut Vec<_>| {
             append_curve_fragment_samples(points, fragment, &opts, &ctx, usize::MAX)
         };
-        let refused = CurveError::UncertainFiniteCurveProjection {
+        let refused = CurveError::Blocked {
             reason: UncertaintyReason::StorageUnavailable,
         };
         for skip in 0..2 {
@@ -340,7 +340,7 @@ fn ring_normalization_storage() {
     let triangles = || crate::triangulate_finite_rings(&ring, &[]);
     assert_eq!(
         with_refused_workspace(4, 0, area),
-        Err(CurveError::UncertainFiniteCurveProjection {
+        Err(CurveError::Blocked {
             reason: UncertaintyReason::StorageUnavailable
         })
     );
@@ -488,7 +488,7 @@ fn display_area_borrows_clean_rings() {
         assert_eq!(profile.material().signed_ring_area(), Ok(64.));
         assert_eq!(
             profile.projected_filled_area(),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::StorageUnavailable
             })
         );
@@ -502,7 +502,7 @@ fn display_area_borrows_clean_rings() {
 fn display_measurement_denial() {
     for points in [&[][..], &[[0., 0.], [3., 0.], [0., 3.]]] {
         after_denial(|| {
-            let error = CurveError::UncertainFiniteCurveProjection {
+            let error = CurveError::Blocked {
                 reason: UncertaintyReason::BudgetExhausted,
             };
             assert_eq!(finite_ring_signed_area(points), Err(error.clone()));

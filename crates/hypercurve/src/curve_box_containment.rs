@@ -280,7 +280,7 @@ impl EscapeSearch<'_> {
     /// witness. Ordinary predicate blockers leave other sides available.
     fn candidate_blocker(&mut self, reason: UncertaintyReason) -> crate::CurveResult<()> {
         if reason.is_resource_failure() {
-            return Err(crate::CurveError::UncertainFiniteCurveProjection { reason });
+            return Err(crate::CurveError::Blocked { reason });
         }
         self.undecide(reason);
         Ok(())
@@ -459,7 +459,7 @@ fn fragments_escape(
             match span_bounds(span) {
                 Classification::Decided(bounds) => search.open_sides(&bounds, open),
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                    return Err(crate::CurveError::UncertainFiniteCurveProjection { reason });
+                    return Err(crate::CurveError::Blocked { reason });
                 }
                 Classification::Uncertain(_) => *open,
             }

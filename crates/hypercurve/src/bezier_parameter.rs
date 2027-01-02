@@ -4825,11 +4825,9 @@ const BERNSTEIN_COEFFICIENT_INTERVAL_PRECISION: i32 = -14;
 
 /// A degree-n Bernstein polynomial needs n + 1 addressable control slots.
 fn bernstein_control_count(degree: usize) -> CurveResult<usize> {
-    degree
-        .checked_add(1)
-        .ok_or(CurveError::UncertainFiniteCurveProjection {
-            reason: UncertaintyReason::StorageUnavailable,
-        })
+    degree.checked_add(1).ok_or(CurveError::Blocked {
+        reason: UncertaintyReason::StorageUnavailable,
+    })
 }
 
 /// Convert each power monomial to Bernstein form to obtain the columns
@@ -5792,7 +5790,7 @@ mod conversion_tests {
         crate::test_support::after_denial(|| {
             assert!(matches!(
                 query(),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: UncertaintyReason::BudgetExhausted
                 })
             ));
@@ -5974,7 +5972,7 @@ mod conversion_tests {
         };
         assert!(matches!(
             crate::storage::with_refused_workspace(3, 0, transport),
-            Err(CurveError::UncertainFiniteCurveProjection {
+            Err(CurveError::Blocked {
                 reason: UncertaintyReason::StorageUnavailable
             })
         ));
@@ -9720,7 +9718,7 @@ mod storage_tests {
     fn bernstein_basis_storage_and_retry() {
         use crate::storage::{refuse_workspace_for, with_refused_workspace};
         let source: Vec<_> = (1..=9).map(Real::from).collect();
-        let refused = Err(CurveError::UncertainFiniteCurveProjection {
+        let refused = Err(CurveError::Blocked {
             reason: StorageUnavailable,
         });
         for (degree, expected) in [vec![r!(1)], vec![r!(1), r!(3)], vec![r!(1), r!(2), r!(6)]]
@@ -9765,7 +9763,7 @@ mod storage_tests {
         for degree in [usize::MAX, usize::MAX - 1] {
             assert_eq!(
                 power_to_bernstein_coefficients(&[r!(2)], degree),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: StorageUnavailable
                 })
             );
@@ -9786,7 +9784,7 @@ mod storage_tests {
         for degree in [usize::MAX, usize::MAX - 1] {
             assert_eq!(
                 power_to_rational_bernstein_basis(degree),
-                Err(CurveError::UncertainFiniteCurveProjection {
+                Err(CurveError::Blocked {
                     reason: StorageUnavailable
                 })
             );

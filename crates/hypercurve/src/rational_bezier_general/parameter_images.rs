@@ -1657,7 +1657,7 @@ pub(super) fn rational_parameter_image_unbounded(
         );
     };
     let root = match parameter_representation(source, policy) {
-        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+        Err(CurveError::Blocked { reason }) => {
             return Ok(Classification::Uncertain(reason));
         }
         Err(CurveError::StorageUnavailable) => {
