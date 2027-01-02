@@ -1,4 +1,13 @@
-//! Corner cut placement, chamfer cuts and corner materialization.
+//! Place corner contacts and reconstruct the surviving traversal.
+//!
+//! A positive setback measures a chord from the original junction. Search
+//! the permitted portions of the incident support and keep the exact point
+//! alongside its chart coordinate. Zero keeps the incident endpoint visit,
+//! including the last visit to a full circle's seam. A deferred circular
+//! trim instead needs inversion of the actual contact for source lineage.
+//!
+//! Allocation refusal, unresolved placement and unsupported continuations
+//! propagate to the caller before it can publish a set of alternatives.
 
 use super::*;
 
@@ -935,7 +944,7 @@ pub(super) fn bezier_chamfer_cuts(
 
     let radius_squared = setback * setback;
     let parallel = exact_corner_bezier_parallel(source, Real::zero(), operation, family)?;
-    let mut parameters = match parallel
+    let parameters = match parallel
         .source_circle_incidence(
             corner,
             &radius_squared,
@@ -949,7 +958,7 @@ pub(super) fn bezier_chamfer_cuts(
             return Err(ExactCurveError::blocked(operation, family, reason));
         }
     };
-    if mode == CurveCornerMode2::TrimOrExtend {
+    let exterior = if mode == CurveCornerMode2::TrimOrExtend {
         let (anchor, direction) = if previous {
             (Real::one(), crate::BezierParameterRayDirection2::Increasing)
         } else {
@@ -958,7 +967,7 @@ pub(super) fn bezier_chamfer_cuts(
                 crate::BezierParameterRayDirection2::Decreasing,
             )
         };
-        let exterior = match parallel
+        match parallel
             .source_circle_incidence_on_incident_ray(
                 corner,
                 &radius_squared,
@@ -972,11 +981,12 @@ pub(super) fn bezier_chamfer_cuts(
             Classification::Uncertain(reason) => {
                 return Err(ExactCurveError::blocked(operation, family, reason));
             }
-        };
-        parameters.extend(exterior);
-    }
+        }
+    } else {
+        Vec::new()
+    };
     let mut cuts = CornerCuts2::default();
-    for parameter in parameters {
+    for parameter in parameters.into_iter().chain(exterior) {
         let Some(placement) = bezier_corner_parameter_placement(
             &parameter, previous, mode, operation, family, policy,
         )?
@@ -1683,9 +1693,11 @@ pub(super) fn materialize_single_curve_corner_body(
         .map(MaterializedCornerBody2::One)
 }
 
-/// Invert the certified Cartesian contact on the arc. Deferred endpoint markers cannot
-/// supply the parameter needed for lineage. Block missing coordinates or an undecided
-/// inverse.
+/// Keep a zero setback's incident parameter. On a full turn its point
+/// alone would always invert to zero, losing the incoming visit at one.
+/// For a trim, invert the certified Cartesian contact because a deferred
+/// endpoint marker or angular fraction cannot supply rational lineage.
+/// Missing coordinates or an undecided inverse block reconstruction.
 pub(super) fn materialized_arc_cut_parameter(
     curve: &Curve2,
     arc: &CircularArc2,
@@ -1693,6 +1705,15 @@ pub(super) fn materialized_arc_cut_parameter(
     operation: CurveOperation2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Real> {
+    if cut.placement == CornerPlacement2::Corner {
+        return cut.exact_parameter().cloned().ok_or_else(|| {
+            ExactCurveError::blocked(
+                operation,
+                curve.family(),
+                crate::UncertaintyReason::Unsupported,
+            )
+        });
+    }
     let point = cut.exact_point().ok_or_else(|| {
         ExactCurveError::blocked(
             operation,
@@ -2004,8 +2025,44 @@ pub(super) fn certify_closed_path(
     }
 }
 
-/// Require a strict interior split in the given chart. Distinguish an invalid cut from a
-/// blocked endpoint comparison.
+/// Check successive scalar bounds in chart order. The flag admits
+/// equality at this bound. A proved violation settles invalidity even
+/// if another comparison is undecided. Work refusal takes precedence.
+fn validate_subdivision_bounds<'a>(
+    bounds: impl IntoIterator<Item = (&'a Real, &'a Real, bool)>,
+    family: CurveFamily2,
+    policy: &CurveContext,
+) -> ExactCurveResult<()> {
+    let operation = CurveOperation2::Subdivision;
+    let check_work = || ExactCurveError::decided_for(operation, family, crate::policy::poll_work());
+    check_work()?;
+    let mut unresolved = false;
+    for (left, right, allow_equal) in bounds {
+        let order = crate::classify::compare_reals(left, right, policy);
+        check_work()?;
+        match order {
+            Some(order) if order.is_lt() || (allow_equal && order.is_eq()) => {}
+            Some(_) => {
+                return Err(ExactCurveError::invalid(
+                    operation,
+                    family,
+                    CurveError::InvalidCurveParameter,
+                ));
+            }
+            None => unresolved = true,
+        }
+    }
+    if unresolved {
+        return Err(ExactCurveError::blocked(
+            operation,
+            family,
+            crate::UncertaintyReason::Ordering,
+        ));
+    }
+    Ok(())
+}
+
+/// Require a strict interior split. Either endpoint invalidates the cut.
 pub(super) fn validate_strict_split_parameter(
     domain_start: &Real,
     parameter: &Real,
@@ -2013,26 +2070,18 @@ pub(super) fn validate_strict_split_parameter(
     family: CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<()> {
-    match (
-        crate::classify::compare_reals(domain_start, parameter, policy),
-        crate::classify::compare_reals(parameter, domain_end, policy),
-    ) {
-        (Some(std::cmp::Ordering::Less), Some(std::cmp::Ordering::Less)) => Ok(()),
-        (Some(_), Some(_)) => Err(ExactCurveError::invalid(
-            CurveOperation2::Subdivision,
-            family,
-            CurveError::InvalidCurveParameter,
-        )),
-        _ => Err(ExactCurveError::blocked(
-            CurveOperation2::Subdivision,
-            family,
-            crate::UncertaintyReason::Ordering,
-        )),
-    }
+    validate_subdivision_bounds(
+        [
+            (domain_start, parameter, false),
+            (parameter, domain_end, false),
+        ],
+        family,
+        policy,
+    )
 }
 
-/// Require a nonempty ascending restriction inside the closed source domain, preserving
-/// an ordering blocker when any comparison is unresolved.
+/// Require a positive-length ascending restriction inside the closed source
+/// domain. Unresolved order blocks a range that may still be admissible.
 pub(super) fn validate_subcurve_range(
     domain_start: &Real,
     start: &Real,
@@ -2041,27 +2090,15 @@ pub(super) fn validate_subcurve_range(
     family: CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<()> {
-    match (
-        crate::classify::compare_reals(domain_start, start, policy),
-        crate::classify::compare_reals(start, end, policy),
-        crate::classify::compare_reals(end, domain_end, policy),
-    ) {
-        (
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal),
-            Some(std::cmp::Ordering::Less),
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal),
-        ) => Ok(()),
-        (Some(_), Some(_), Some(_)) => Err(ExactCurveError::invalid(
-            CurveOperation2::Subdivision,
-            family,
-            CurveError::InvalidCurveParameter,
-        )),
-        _ => Err(ExactCurveError::blocked(
-            CurveOperation2::Subdivision,
-            family,
-            crate::UncertaintyReason::Ordering,
-        )),
-    }
+    validate_subdivision_bounds(
+        [
+            (domain_start, start, true),
+            (start, end, false),
+            (end, domain_end, true),
+        ],
+        family,
+        policy,
+    )
 }
 
 /// Verify the blockers and retained point images consumed by corner edits.
@@ -2285,6 +2322,151 @@ mod tests {
                     repeated.retained_offset_relation(&expected, &policy),
                     Some(crate::segment::RetainedLineRelation2::Coincident)
                 );
+            }
+        }
+    }
+
+    /// One impossible bound rejects a line restriction even when
+    /// the opposite end cannot be ordered against its boundary.
+    #[test]
+    fn cut_regression_invalid_subcurve_bound() {
+        let line = Curve2::try_from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap()).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (start, end) in [
+                (-Real::one(), Real::one() + terminally_unresolved_zero()),
+                (terminally_unresolved_zero(), Real::from(2)),
+            ] {
+                let result = line.subcurve_with_policy(start.into(), end.into(), &policy);
+                assert!(
+                    matches!(
+                        result,
+                        Err(ExactCurveError::Invalid {
+                            operation: CurveOperation2::Subdivision,
+                            family: Some(CurveFamily2::Line),
+                            cause: CurveError::InvalidCurveParameter,
+                        })
+                    ),
+                    "{result:?}"
+                );
+            }
+        }
+    }
+
+    /// When every decided bound is valid, unresolved order remains a
+    /// blocker. A proved lower violation needs no terminal upper comparison.
+    #[test]
+    fn cut_bounds_preserve_ordering_and_certainty() {
+        let test = |start: Real, end: Real, policy: &CurveContext| {
+            validate_subcurve_range(
+                &Real::zero(),
+                &start,
+                &end,
+                &Real::one(),
+                CurveFamily2::Line,
+                policy,
+            )
+        };
+        assert!(
+            matches!(test(terminally_unresolved_zero(), Real::one(), &CurveContext::STRICT),
+            Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Ordering)
+        );
+        let policy = CurveContext::APPROXIMATE_512;
+        let outcome = crate::evaluate_under(policy.predicate_policy(), || {
+            test(
+                -Real::one(),
+                Real::one() + terminally_unresolved_zero(),
+                &policy,
+            )
+        });
+        assert!(matches!(
+            outcome.certified().unwrap(),
+            Err(ExactCurveError::Invalid {
+                cause: CurveError::InvalidCurveParameter,
+                ..
+            })
+        ));
+    }
+
+    /// A diameter setback on one side and zero on the other retain the
+    /// complementary half-turn, even when the seam is the incoming end.
+    #[test]
+    fn cut_regression_diameter_chamfer() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for clockwise in [false, true] {
+                let arc =
+                    CircularArc2::try_from_center(p(2, 0), p(2, 0), p(0, 0), clockwise).unwrap();
+                let path = CurvePath2::try_new(vec![Curve2::try_from(arc).unwrap()]).unwrap();
+                for (incoming, outgoing, sign) in [(0, 4, -1), (4, 0, 1)] {
+                    let edit = path.chamfer_vertex_by_setbacks_with_policy(
+                        0,
+                        Real::from(incoming),
+                        Real::from(outgoing),
+                        CurveCornerMode2::TrimOnly,
+                        &policy,
+                    );
+                    let CurveCornerSolutions2::Unique(result) =
+                        crate::test_support::certified(edit.unwrap())
+                    else {
+                        panic!("the setback circle is tangent at the antipode")
+                    };
+                    let [connector, body] = result.curves() else {
+                        panic!("one chord and one semicircle")
+                    };
+                    assert_eq!(connector.family(), CurveFamily2::Line);
+                    assert_eq!(connector.start().coordinates(), Some(&p(-2 * sign, 0)));
+                    assert_eq!(connector.end().coordinates(), Some(&p(2 * sign, 0)));
+                    assert_eq!(body.start(), connector.end());
+                    assert_eq!(body.end(), connector.start());
+                    assert_eq!(body.family(), CurveFamily2::CircularArc);
+                    let y = if clockwise { -2 * sign } else { 2 * sign };
+                    let half = crate::test_support::ratio(1, 2).into();
+                    let middle = crate::test_support::certified(
+                        body.point_at_with_policy(&half, &policy).unwrap(),
+                    );
+                    assert_eq!(middle, CurvePoint2::from(p(0, y)));
+                    let (first, second) = crate::test_support::certified(
+                        body.split_at_with_policy(half, &policy).unwrap(),
+                    );
+                    assert_eq!(first.end(), middle);
+                    assert_eq!(second.start(), middle);
+                }
+            }
+        }
+    }
+
+    /// Even rational comparisons need permission to publish a split or restriction.
+    #[test]
+    fn cut_regression_range_refusal() {
+        let family = CurveFamily2::Line;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let validate = || {
+                [
+                    validate_strict_split_parameter(
+                        &Real::zero(),
+                        &Real::one(),
+                        &Real::from(2),
+                        family,
+                        &policy,
+                    ),
+                    validate_subcurve_range(
+                        &Real::zero(),
+                        &Real::zero(),
+                        &Real::one(),
+                        &Real::from(2),
+                        family,
+                        &policy,
+                    ),
+                ]
+            };
+            after_denial(|| {
+                for result in validate() {
+                    assert!(
+                        matches!(result, Err(ExactCurveError::Blocked(b)) if b.operation()==CurveOperation2::Subdivision && b.family()==Some(family) && b.reason()==UncertaintyReason::BudgetExhausted)
+                    );
+                }
+            });
+            for result in validate() {
+                result.unwrap();
             }
         }
     }

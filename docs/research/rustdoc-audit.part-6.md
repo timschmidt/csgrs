@@ -35856,3 +35856,93 @@ digest `307c9bf692bd7e8a509af56b2d4b1e5d18cc91a4ca132ac3d6e79e8fecb5b136`).
 - Whole-file SHA-256 `crates/hypercurve/src/segment_metric/tests.rs` `fd6adef77b65d32323cf75cda6a689e5385e166303c49eeab26c12ee7c90e4e4`
 - Whole-file SHA-256 `crates/hypercurve/src/self_intersect.rs` `04998a99f4b669a890014a9c07ac5143a72ce4488afee78bdb8987f512169b06`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_string.rs` `b2f88b22a9ebb5ce9d6c996a0bbfc2f8734d06d4cbc36bd216628f1ca7792da8`
+
+## Seam chamfers and owned parameter cells (2 January 2027)
+
+Read the complete corner cut and retained parameter component modules,
+including their unit tests. Followed native scalar subdivision and
+single-curve seam reconstruction in `curve.rs`, both chart-product
+consumers in `bezier_offset/parallel_components.rs` and the finite
+parallel-pair caller. These caller reviews are partial. The two new
+whole-file versions bring Hypercurve to 504 of 612 and the repository
+to 2,394 of 3,810. The relevant contracts are P4, P6, P8–P10, P14,
+P16–P17, P19–P20, P30 and P37.
+
+Seven focused cases failed on `af6f6fb6f`. With the incoming setback
+zero and the outgoing setback equal to the diameter, the incoming
+seam point inverted to zero and a valid full-circle chamfer failed
+with `InvalidCurveParameter`. Use the incident parameter for a
+preserved corner. A trimmed contact still needs the rational chart
+inverse, including when the cut carries an angular fraction or a
+deferred marker. Checked both orientations and both setback orders
+on a radius-two circle. The connector runs between the two antipodes.
+The preserved semicircle reaches the expected signed ordinate at
+its midpoint and splits into two curves meeting there.
+
+A native line restriction starting below zero and ending at an
+unresolved unit boundary reported `Ordering`. Reject a proved
+violation even when another comparison is inconclusive. Preserve
+`Ordering` if the remaining possibility is valid. Keep the original
+comparison order and stop at a violation or work refusal. Checked
+both invalid ends, a genuinely unresolved restriction, the certainty
+receipt when no upper comparison is needed and denial and retry on
+rational splits and restrictions. See the
+[caller notes](../MIGRATIONS.md#circular-seam-chamfers-and-native-restrictions-2027-01-02).
+
+An increasing ray from zero to an open barrier at one, covered by
+its finite owner, still caused retention of the other axis. Cache
+the empty product separately from an unattempted query. The first
+empty partition now ends retention before computing the second.
+This shortcut concerns positive-length cells only. Event selection
+still owns isolated contacts. Earlier discovery may already have
+prepared both charts.
+
+The shared owner, interval buffers and finite component list bypassed
+the storage probes. They now use fallible allocation. A cancelled
+owner or refused second axis leaves the slot unfilled. A warm lookup
+checks work. Retried a coincident parabola and checked the identity
+pair at one third and exclusion of the unequal pair at two thirds.
+Also checked both ray directions, half-open finite ownership and
+reversed correspondence transport. The Bézier chamfer loop consumes
+finite and exterior parameters in that order without growing a
+combined vector. These checks cover the named buffers and work
+boundaries. They establish no global allocation or time bound.
+
+Stable passed 76 focused unit tests, 24 integrations and 22 doctests.
+All 76 unit cases also passed without default features, on Rust 1.95
+and on WASI. Optimized runs passed 146 tests plus nine polynomial
+chamfer cases. These selections overlap. Eleven existing ignored
+open-path cases stayed ignored, including recursive incidence,
+repeated strokes and refilleting. Both policies passed fresh-process
+NURBS fillet replay and analytic parallel extensions. Also checked
+the second edit on a generated chord and Boolean, corner and offset
+composition. Downstream runs passed seven Hyperbrep cases, three
+csgrs storage retries and two editor checks. Formatting, Clippy with
+warnings denied, private docs and lockfile checks passed. The editing
+fixture ran 61 rows without a comparative performance claim. The
+owner waived the full workflow matrix. No new CORE issue surfaced.
+
+Nightly checked 603 public and 4,226 private pages, 3,455 fields,
+671 public and 2,321 private derived methods and 38 rendered passages.
+The expanded unit build checked 5,165 pages, 3,478 fields and 4,151
+documented tests. Of 1,720 derived methods in that build, 46 compiler
+equality assertions still lack prose in the raw HTML. Verified the
+separate generated notes and kept the raw report. The source inventory
+found 106,137 literal comments among 108,252 declarations, 2,111
+inner module docs and four README inclusions. All 1,301 block-local
+declarations and 115 integration digests checked out.
+
+Continue the corner, fidelity and Boolean reviews. Check whether
+`same_circular_support` can reject distinct circles when an earlier
+coordinate comparison remains unresolved. Check the retained and
+selected subdivision paths separately from the native scalar cases
+above. The complete parallel component solver and its pair kernel
+still need whole-file review.
+
+Local evidence branch `rustdoc-cuts-20270102` at
+`dbe55c6d18b9aa9fa4a65dfa6a87af3685e6f041` retains
+`docs/evidence/2027-01-02-cuts` (71 files, 222,522 bytes,
+digest `cef3c461307011189842f7f06c0a25751ff232f21b5a360cede6ff03f37a64d0`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_corner_cuts.rs` `7729f090ec936cdd2e33025163259551305b583fe8bca1383268a427355cf71e`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_parameter_component.rs` `dbf98bf2128c5167f0127706aac5c53d31fa87a67f1a7eee2cf667eecf1fe541`

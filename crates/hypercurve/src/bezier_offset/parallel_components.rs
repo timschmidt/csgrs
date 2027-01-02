@@ -6662,31 +6662,27 @@ impl ParameterComponentSelection2 {
 
 /// Shared compact charts and the intervals each still owns after subtracting any finite owner.
 pub(super) type RetainedComponentDomains2 = (
-    Arc<[ComponentParameterChart2; 2]>,
+    triomphe::Arc<[ComponentParameterChart2; 2]>,
     [Vec<ComponentParameterInterval2>; 2],
 );
 
-/// Materialize both charts and their owned intervals once for this chart pair. The caller
-/// keeps the slot local to one discovery. An unresolved endpoint or construction error
-/// returns before publication, so the slot remains available for another attempt.
+/// Cache the owned product for one chart pair during discovery. A cached
+/// `None` proves there are no positive-length cells. Check work on replay
+/// and before publication. An unresolved endpoint or allocation failure
+/// leaves the slot empty for retry.
 pub(super) fn retained_component_domains<'a>(
-    slot: &'a std::cell::OnceCell<RetainedComponentDomains2>,
+    slot: &'a std::cell::OnceCell<Option<RetainedComponentDomains2>>,
     charts: [ParameterComponentChart2<'_>; 2],
     policy: &CurveContext,
-) -> CurveResult<Classification<&'a RetainedComponentDomains2>> {
+) -> CurveResult<Classification<Option<&'a RetainedComponentDomains2>>> {
+    decided!(crate::policy::poll_work(), Ok);
     if let Some(retained) = slot.get() {
-        return Ok(Classification::Decided(retained));
+        return Ok(Classification::Decided(retained.as_ref()));
     }
-    let charts = decided!(retain_component_charts(charts, policy)?, Ok);
-    let mut owned = [Vec::new(), Vec::new()];
-    for (chart, owned) in charts.iter().zip(&mut owned) {
-        match chart.owned_intervals(policy)? {
-            Classification::Decided(intervals) => *owned = intervals,
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        }
-    }
+    let retained = decided!(retain_component_charts(charts, policy)?, Ok);
+    decided!(crate::policy::poll_work(), Ok);
     Ok(Classification::Decided(
-        slot.get_or_init(|| (charts, owned)),
+        slot.get_or_init(|| retained).as_ref(),
     ))
 }
 
@@ -6707,7 +6703,7 @@ pub(super) fn select_axis_parameter_components_on_chart(
     selected_pairs: &mut Vec<BezierParallelIntersectionParameterPair2>,
     components: &mut Vec<CurveParameterComponent2>,
     query: ParameterComponentQuery2<'_>,
-    retained_charts: &std::cell::OnceCell<RetainedComponentDomains2>,
+    retained_charts: &std::cell::OnceCell<Option<RetainedComponentDomains2>>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
     if factor.len() <= 1 {
@@ -6849,14 +6845,16 @@ pub(super) fn select_axis_parameter_components_on_chart(
                 policy,
             )? {
                 Classification::Decided(true) => {
-                    let (charts, owned) = decided!(
+                    let Some((charts, owned)) = decided!(
                         retained_component_domains(
                             retained_charts,
                             [first_chart, second_chart],
                             policy,
                         )?,
                         Ok
-                    );
+                    ) else {
+                        continue;
+                    };
                     let fixed_axis_index = match fixed_axis {
                         CurveResultantParameter::First => 0,
                         CurveResultantParameter::Second => 1,
@@ -6904,7 +6902,7 @@ pub(super) fn select_axis_parameter_components_on_chart(
                                     components,
                                     CurveParameterComponent2::product(
                                         fixed,
-                                        Arc::clone(charts),
+                                        triomphe::Arc::clone(charts),
                                         intervals,
                                     )
                                 ),
@@ -7185,14 +7183,16 @@ pub(super) fn select_parameter_component_in_domain(
                 match overlap.has_positive_overlap(first_range, second_range, policy)? {
                     Classification::Decided(true) => {
                         if !matches!(query, ParameterComponentQuery2::RetainFinite) {
-                            let (charts, owned) = decided!(
+                            let Some((charts, owned)) = decided!(
                                 retained_component_domains(
                                     &retained_charts,
                                     [first_chart, second_chart],
                                     policy,
                                 )?,
                                 Ok
-                            );
+                            ) else {
+                                continue;
+                            };
                             for first in &owned[0] {
                                 for second in &owned[1] {
                                     match overlap.has_positive_overlap(
@@ -7211,7 +7211,7 @@ pub(super) fn select_parameter_component_in_domain(
                                             &mut components,
                                             CurveParameterComponent2::implicit(
                                                 overlap.clone(),
-                                                Arc::clone(charts),
+                                                triomphe::Arc::clone(charts),
                                                 [first.clone(), second.clone()],
                                             )
                                         ),

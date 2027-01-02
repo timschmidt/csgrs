@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve the incoming visit at a full circle's seam when a zero
+  setback meets a positive chamfer. Reject a proved invalid native
+  restriction even if another bound remains undecided.
+- Stop retaining a chart product when its first ray has no owned
+  interval. Report allocation refusal for chart pairs, their cells
+  and finite overlap records. An interrupted query remains retryable.
+
 - Report refused collocation buffers, uniform cache storage and
   solved control points as NURBS interpolation blockers. Reuse the
   basis workspace across rows and the input vector for solved points.

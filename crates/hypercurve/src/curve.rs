@@ -1699,6 +1699,11 @@ impl Curve2 {
     /// is unchanged. Native scalar ranges use `[0, 1]` result domains except
     /// for splines, which retain the authored knot interval. A refused
     /// native curve owner blocks a proper restriction.
+    ///
+    /// For native scalar cuts, a proved violation of a domain bound or
+    /// strict ordering gives [`CurveError::InvalidCurveParameter`]. If the
+    /// range could be valid but a comparison remains undecided, subdivision
+    /// reports [`crate::UncertaintyReason::Ordering`].
     #[inline(always)]
     pub fn subcurve(
         &self,
@@ -3172,7 +3177,10 @@ impl CurvePath2 {
     /// extensions exclude every closed authored sweep on the same support,
     /// including its endpoints and contacts on other spline charts. Exact
     /// circle contacts retain their point evidence through chart inversion
-    /// and reconstruction. Candidates are returned in deterministic order.
+    /// and reconstruction. At the seam of a single full circle, zero
+    /// incoming setback keeps the final visit at parameter one. Zero
+    /// outgoing setback keeps the initial visit at zero. Candidates are
+    /// returned in deterministic order.
     /// Reconstruction shares the exact chain
     /// machinery used by regions, with a native scalar specialization where
     /// its coordinates and parameters are already available.

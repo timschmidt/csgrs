@@ -1,10 +1,15 @@
 //! Retained parameter components in their certified finite or incident charts.
 //!
 //! A projective chart is retained as a single fractional-linear map. Its
-//! compact endpoint at infinity remains excluded; no affine scalar is made
-//! for it. The finite chart keeps ownership where an incident ray overlaps it.
+//! compact endpoint at infinity stays open and has no affine value.
+//! Where the ray overlaps a finite chart, the finite chart owns the
+//! contacts it includes. A shared chart pair records the remaining
+//! positive-length cells for the current query. Event selection handles
+//! isolated contacts separately. Refused storage or work leaves an
+//! unfinished pair available for retry.
 
 use super::*;
+use triomphe::Arc;
 
 /// A positive-length interval in increasing compact parameter order.
 /// Both bounds retain their comparison authority, including selected roots.
@@ -171,13 +176,14 @@ impl ComponentParameterChart2 {
     /// Each interior cut keeps the complement of the owner's inclusion.
     /// The anchor and barrier stay open even when a cut is clamped to them.
     /// Only positive-length cells survive. A pole on the certified ray or
-    /// inverted cut is an error. Uncertain order prevents a partial result.
+    /// inverted cut is an error. Reserve space only when an interval
+    /// survives. A refusal or uncertain order discards the entire partition.
     pub(super) fn owned_intervals(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<ComponentParameterInterval2>>> {
         let Some((finite, inclusion, direction)) = &self.finite_owner else {
-            return Ok(Classification::Decided(vec![self.interval.clone()]));
+            return Ok(crate::storage::copy(std::slice::from_ref(&self.interval)));
         };
         let endpoints = decided!(finite.ordered_endpoints(policy)?, Ok);
         let (endpoints, inclusion) = if *direction == BezierParameterRayDirection2::Increasing {
@@ -240,7 +246,7 @@ impl ComponentParameterChart2 {
         }
         let [(lower, lower_included), (upper, upper_included)] =
             cuts.map(|cut| cut.expect("both finite boundaries were transported"));
-        let mut intervals = Vec::with_capacity(2);
+        let mut intervals = Vec::new();
         for (start, end, inclusion) in [
             (
                 range.start(),
@@ -255,6 +261,9 @@ impl ComponentParameterChart2 {
         ] {
             match start.cmp_by_refinement(end, policy)? {
                 Classification::Decided(std::cmp::Ordering::Less) => {
+                    if intervals.is_empty() {
+                        intervals = decided!(crate::storage::workspace(2), Ok);
+                    }
                     intervals.push(ComponentParameterInterval2 {
                         range: CurveParameterRange2::new_validated(start.clone(), end.clone()),
                         inclusion,
@@ -330,22 +339,28 @@ impl ComponentParameterChart2 {
     }
 }
 
-/// Retain both maps in solver order for sharing across selected cells.
-/// Failure or uncertainty on either axis prevents publishing the pair.
+/// Retain the owned cells of the chart product in solver order. A chart
+/// without positive-length cells makes the product empty. Stop there,
+/// leaving isolated contacts to event selection. Only nonempty products
+/// require a shared owner. An error or refusal drops any completed axis.
 pub(super) fn retain_component_charts(
     charts: [ParameterComponentChart2<'_>; 2],
     policy: &CurveContext,
-) -> CurveResult<Classification<Arc<[ComponentParameterChart2; 2]>>> {
+) -> CurveResult<Classification<Option<RetainedComponentDomains2>>> {
     let mut retained = [None, None];
-    for (chart, retained) in charts.into_iter().zip(&mut retained) {
-        match ComponentParameterChart2::retain(chart, policy)? {
-            Classification::Decided(chart) => *retained = Some(chart),
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+    let mut owned = [Vec::new(), Vec::new()];
+    for ((chart, retained), cells) in charts.into_iter().zip(&mut retained).zip(&mut owned) {
+        decided!(crate::policy::poll_work(), Ok);
+        let chart = decided!(ComponentParameterChart2::retain(chart, policy)?, Ok);
+        *cells = decided!(chart.owned_intervals(policy)?, Ok);
+        if cells.is_empty() {
+            return Ok(crate::policy::decided_after_work(None));
         }
+        *retained = Some(chart);
     }
-    Ok(Classification::Decided(Arc::new(retained.map(|chart| {
-        chart.expect("both component charts were retained")
-    }))))
+    let charts = retained.map(|chart| chart.expect("both component charts were retained"));
+    Ok(Classification::from(crate::storage::proof_owner(charts))
+        .map(|charts| Some((charts, owned))))
 }
 
 /// A retained locus and its exact clipping domains. Correspondences preserve
@@ -478,11 +493,13 @@ impl CurveParameterComponent2 {
     /// frame, and whether the component uses its incident extension.
     /// Axis 0 or 1 follows external operand order. An unresolved transport
     /// propagates and a pole at a finite boundary is a topology error.
+    /// Work refusal also blocks replay of an already retained range.
     pub(crate) fn source_chart_range(
         &self,
         axis: usize,
         policy: &CurveContext,
     ) -> CurveResult<Classification<(CurveParameterRange2, bool)>> {
+        decided!(crate::policy::poll_work(), Ok);
         let chart = &self.charts[if self.swapped { 1 - axis } else { axis }];
         if let Some((finite, _, _)) = &chart.finite_owner {
             return Ok(Classification::Decided((finite.clone(), true)));
@@ -512,7 +529,7 @@ impl CurveParameterComponent2 {
             );
         }
         let [start, end] = endpoints.map(|endpoint| endpoint.unwrap());
-        Ok(Classification::Decided((
+        Ok(crate::policy::decided_after_work((
             CurveParameterRange2::new_validated(start, end),
             false,
         )))
@@ -739,7 +756,8 @@ impl CurveParameterComponent2 {
 /// records take precedence. For other overlaps, use the rational parallel
 /// map when available or the source map for a source correspondence.
 /// Isolated contacts stay in the kernel result. Any unresolved conversion
-/// stops retention of the whole list.
+/// stops retention of the whole list. Shared chart allocation and list
+/// growth are fallible. Refusal discards every unpublished component.
 pub(super) fn retain_finite_parallel_components(
     first: &BezierParallel2,
     second: &BezierParallel2,
@@ -747,6 +765,7 @@ pub(super) fn retain_finite_parallel_components(
     domains: [CurveParameterDomain2<'_>; 2],
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<CurveParameterComponent2>>> {
+    decided!(crate::policy::poll_work(), Ok);
     debug_assert!(domains.iter().all(|domain| domain.extension.is_none()));
     if intersections.overlaps().is_empty() && intersections.parameter_components().is_empty() {
         return Ok(Classification::Decided(Vec::new()));
@@ -766,21 +785,31 @@ pub(super) fn retain_finite_parallel_components(
     }
     let charts = charts.map(|chart| chart.expect("both finite source domains were retained"));
     let intervals = charts.each_ref().map(|chart| chart.interval.clone());
-    let charts = Arc::new(charts);
+    let charts = decided!(
+        Classification::from(crate::storage::proof_owner(charts)),
+        Ok
+    );
     let mut components = Vec::new();
     let mut rational_images = None;
     for overlap in intersections.overlaps() {
+        decided!(crate::policy::poll_work(), Ok);
         let mut selected = false;
         for source in intersections
             .component_overlaps()
             .iter()
             .filter(|source| source.overlap() == overlap)
         {
-            components.push(CurveParameterComponent2::implicit(
-                source.clone(),
-                Arc::clone(&charts),
-                intervals.clone(),
-            ));
+            decided!(
+                crate::storage::push(
+                    &mut components,
+                    CurveParameterComponent2::implicit(
+                        source.clone(),
+                        Arc::clone(&charts),
+                        intervals.clone(),
+                    )
+                ),
+                Ok
+            );
             selected = true;
         }
         if selected {
@@ -818,38 +847,44 @@ pub(super) fn retain_finite_parallel_components(
             ),
             overlap,
         );
-        components.push(CurveParameterComponent2::correspondence(
-            correspondence,
-            CurveParameterRange2::from_bezier_range(overlap.first_range().clone()),
-            [overlap.includes_start(), overlap.includes_end()],
-            Arc::clone(&charts),
-            intervals.clone(),
-        ));
-    }
-    for component in intersections.parameter_components() {
-        components.push(
-            CurveParameterComponent2::product(
-                [component.first_parameter(), component.second_parameter()]
-                    .map(|parameter| parameter.cloned().map(CurveParameter2::from)),
-                Arc::clone(&charts),
-                intervals.clone(),
-            )
-            .with_point_image(component.point().clone()),
+        decided!(
+            crate::storage::push(
+                &mut components,
+                CurveParameterComponent2::correspondence(
+                    correspondence,
+                    CurveParameterRange2::from_bezier_range(overlap.first_range().clone()),
+                    [overlap.includes_start(), overlap.includes_end()],
+                    Arc::clone(&charts),
+                    intervals.clone(),
+                )
+            ),
+            Ok
         );
     }
-    Ok(Classification::Decided(components))
+    for component in intersections.parameter_components() {
+        decided!(crate::policy::poll_work(), Ok);
+        decided!(
+            crate::storage::push(
+                &mut components,
+                CurveParameterComponent2::product(
+                    [component.first_parameter(), component.second_parameter()]
+                        .map(|parameter| parameter.cloned().map(CurveParameter2::from)),
+                    Arc::clone(&charts),
+                    intervals.clone(),
+                )
+                .with_point_image(component.point().clone()),
+            ),
+            Ok
+        );
+    }
+    Ok(crate::policy::decided_after_work(components))
 }
 
 /// Exact chart ownership and contact selection under both predicate policies.
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::decided_ok as decided;
-
-    /// Build a rational test coordinate from integers with nonzero denominator.
-    fn q(n: i32, d: i32) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
+    use crate::test_support::{decided_ok as decided, ratio as q};
 
     /// Reversing traversal leaves lower/upper ownership unchanged. Each
     /// interior cut belongs to exactly one of the ray and the finite chart.
@@ -889,7 +924,7 @@ mod tests {
                         assert_eq!(owned.len(), if bounded { 1 } else { 2 });
                         for k in 0..=5 {
                             let source = CurveParameter2::from(Real::from(k * sign));
-                            let compact = CurveParameter2::from(q(k, k + 1));
+                            let compact = CurveParameter2::from(q(k.into(), (k + 1).into()));
                             let finite_owns = match k * sign {
                                 t if t == (2 * sign).min(4 * sign) => inclusion[0],
                                 t if t == (2 * sign).max(4 * sign) => inclusion[1],
@@ -992,6 +1027,16 @@ mod tests {
                         range: &range,
                     },
                     &policy,
+                ));
+                let refused = crate::storage::refuse_workspace_for::<ComponentParameterInterval2, _>(
+                    2,
+                    || chart.owned_intervals(&policy),
+                );
+                assert!(matches!(
+                    refused,
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
                 ));
                 let owned = decided(chart.owned_intervals(&policy));
                 assert_eq!(owned.len(), 2);
@@ -1363,6 +1408,183 @@ mod tests {
                     _ => panic!("transported contact violated finite chart ownership"),
                 }
             }
+        }
+    }
+
+    /// Identity chart borrowing the unit range and its query-local bounds.
+    fn unit_chart<'a>(
+        range: &'a CurveParameterRange2,
+        bounds: &'a std::cell::OnceCell<CurveParameterRange2>,
+    ) -> ParameterComponentChart2<'a> {
+        ParameterComponentChart2 {
+            domain: CurveParameterDomain2::new(range, None),
+            mapping: ParameterComponentMap2::Identity,
+            range: bounds,
+        }
+    }
+
+    /// A refused or cancelled shared chart allocation leaves the slot retryable.
+    #[test]
+    fn cut_regression_chart_owner_retry() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let range = CurveParameterRange2::unit();
+            let bounds = std::cell::OnceCell::new();
+            let chart = unit_chart(&range, &bounds);
+            let slot = std::cell::OnceCell::new();
+            let retain = || retained_component_domains(&slot, [chart; 2], &policy);
+            let result = crate::storage::interrupt_owner::<[ComponentParameterChart2; 2], _>(
+                0, None, retain,
+            );
+            assert!(matches!(
+                result,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert!(slot.get().is_none());
+            let token = crate::CancellationToken::new();
+            let attempt = crate::evaluate_with_cancellable_budget(
+                policy.predicate_policy(),
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result = crate::storage::interrupt_owner::<[ComponentParameterChart2; 2], _>(
+                        0,
+                        Some(token.clone()),
+                        retain,
+                    );
+                    assert!(matches!(
+                        result,
+                        Ok(Classification::Uncertain(
+                            UncertaintyReason::BudgetExhausted
+                        ))
+                    ));
+                },
+            );
+            assert_eq!(
+                attempt.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            assert!(slot.get().is_none());
+            assert_eq!(
+                decided(retain()).unwrap().1.each_ref().map(Vec::len),
+                [1, 1]
+            );
+        }
+    }
+
+    /// Refusing the second axis discards the first. Even a warm query
+    /// slot cannot deliver a retained pair after work has stopped.
+    #[test]
+    fn cut_regression_chart_interval_retry() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let range = CurveParameterRange2::unit();
+            let bounds = std::cell::OnceCell::new();
+            let chart = unit_chart(&range, &bounds);
+            let slot = std::cell::OnceCell::new();
+            let retain = || retained_component_domains(&slot, [chart; 2], &policy);
+            let result = crate::storage::interrupt_workspace_for::<ComponentParameterInterval2, _>(
+                1, 1, None, retain,
+            );
+            assert!(matches!(
+                result,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert!(slot.get().is_none());
+            assert_eq!(
+                decided(retain()).unwrap().1.each_ref().map(Vec::len),
+                [1, 1]
+            );
+            crate::test_support::after_denial(|| {
+                assert!(matches!(
+                    retain(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            });
+        }
+    }
+
+    /// A bounded incident ray already owned by the finite chart contributes
+    /// no cells and never needs the opposite axis's interval buffer.
+    #[test]
+    fn cut_regression_finite_owner_covers_ray() {
+        let finite = CurveParameterRange2::unit();
+        let anchor = Real::zero();
+        let barrier = BezierParameter2::Exact(Real::one());
+        let ray = BezierParameterRay2 {
+            anchor: &anchor,
+            direction: BezierParameterRayDirection2::Increasing,
+            barrier: Some(&barrier),
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let ranges = [std::cell::OnceCell::new(), std::cell::OnceCell::new()];
+            let charts = [
+                ParameterComponentChart2 {
+                    domain: CurveParameterDomain2::new(&finite, Some(ray)),
+                    mapping: ParameterComponentMap2::Incident(ray),
+                    range: &ranges[0],
+                },
+                unit_chart(&finite, &ranges[1]),
+            ];
+            let slot = std::cell::OnceCell::new();
+            let retain = || retained_component_domains(&slot, charts, &policy);
+            assert!(decided(retain()).is_none());
+            assert!(matches!(slot.get(), Some(None)));
+            assert!(decided(retain()).is_none());
+            assert!(ranges[1].get().is_none());
+        }
+    }
+
+    /// A finite coincidence preserves the identity map after a refused
+    /// component append. An aborted query cannot publish even a warm chart.
+    #[test]
+    fn cut_regression_finite_component_retry() {
+        use crate::test_support::point as p;
+        let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 2))
+            .parallel_left(Real::zero())
+            .unwrap();
+        let finite = CurveParameterRange2::unit();
+        let domains = [CurveParameterDomain2::new(&finite, None); 2];
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let intersections = decided(parallel.parallel_intersections(&parallel, &policy));
+            let retain = || {
+                retain_finite_parallel_components(
+                    &parallel,
+                    &parallel,
+                    &intersections,
+                    domains,
+                    &policy,
+                )
+            };
+            let result =
+                crate::storage::interrupt_growth::<CurveParameterComponent2, _>(0, None, retain);
+            assert!(matches!(
+                result,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            let components = decided(retain());
+            assert_eq!(components.len(), 1);
+            let t = q(1, 3).into();
+            assert!(decided(components[0].contains_pair(&t, &t, &policy)));
+            assert!(!decided(components[0].contains_pair(
+                &t,
+                &q(2, 3).into(),
+                &policy
+            )));
+            crate::test_support::after_denial(|| {
+                assert!(matches!(
+                    components[0].source_chart_range(0, &policy),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            });
         }
     }
 }

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Circular seam chamfers and native restrictions (2027-01-02)
+
+For a path consisting of one full circle, pass the two chord setbacks
+to `CurvePath2::chamfer_vertex_by_setbacks` in traversal order. Zero
+on the incoming side preserves parameter one. Zero on the outgoing
+side preserves parameter zero. A zero and a diameter now give one
+chord followed by the surviving semicircle in either order.
+
+When handling a failed native scalar `Curve2::subcurve`, reject a
+proved bound violation as `InvalidCurveParameter` even when another
+comparison is unresolved. Reserve an ordering retry for a range that
+could still be admissible. Storage or work refusal during component
+selection requires a fresh attempt with sufficient resources.
+
 ## Full-circle trims and sweep replay (2027-01-02)
 
 `CircularArc2::sweep_fraction` returns zero at the seam. When both
