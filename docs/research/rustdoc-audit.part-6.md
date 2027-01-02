@@ -34198,3 +34198,72 @@ digest `7b36acb42b165549d4d85d6afd8a51c08abe5c35cbfd60407566f255a1b80555`).
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/sturm.rs` `e23c5028d0dc2c0d53dec9879d697b4c465f6a6cba646bd395fd74f4d275bda2`
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/tensor_queries.rs` `ce5c8f70ee55483ce087cea238f8c1136ba2eef675de958aea12554bc827cfa0`
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/trivariate.rs` `cf62566649df08040e16bf49c840cb1260492356f9b4e79bb7b60b5e10945541`
+
+## Tensor retry evidence (2 January 2027)
+
+Finished the [storage test root](../../crates/hypersolve/tests/tensor_sign_storage.rs)
+from `refused_axis_proof` through the final module declarations. The
+[prior review](#tensor-storage-and-qr-retries-2-january-2027) covers
+the opening allocation hooks on the same parent. Rechecked the edited
+tests and both new helpers. All 527 tracked Rust files under
+`crates/hypersolve` now match whole-file review records. The repository
+has 2,287 matching files out of 3,804. These counts track source
+versions separately from generated documentation and mathematical
+qualification.
+
+### What a successful retry establishes
+
+The tests exercise P4–P6, P8–P11 and P35–P37. Reviewed the propagation
+of refused storage and stopped work through root isolation and comparison,
+axis reduction, rational maps, field inverses, determinants, interpolation,
+selected signs, domain diagnostics and coordinate construction. The changes
+affect tests only. On `a110fcc83`, thirteen deliberately corrupted results
+passed their original checks. All thirteen fail after the changes.
+
+- The reversed census for x¹⁰−1 must retain its constraint, symbol,
+  polynomial and interval indices and select +1 before −1. The variation
+  tests check both half-lines, the multiplicity at zero, all eleven Bernstein
+  controls and the single isolating interval on [0,2]. Axis extraction
+  checks both factors and both residual equations.
+- The same sextic equation admits ∛2−√2 and ∛2+√2. The subtraction
+  report must select the negative difference. The affine translation
+  also checks every coefficient of (y−√2)⁶−2 and both translated
+  bounds. Checks on the square, sixth and twelfth roots distinguish
+  positive selections from negative conjugates.
+- The [tagged projection](../../crates/hypersolve/src/algebraic_tensor_image.rs)
+  fixtures check the complete norm up to nonzero scale for y = t and
+  y = t⁶. The factor y²−2 alone passes a vanishing test but loses
+  multiplicity and the other factor. Replay of both real candidates
+  in y−x at x = +√2 gives zero only for +√2.
+- Seventeen exact evaluations determine the degree-at-most-sixteen
+  cleared lift, including its value at the excluded parameter. The tests compare
+  both projective orientations and the rational pullback with binomial
+  coefficient grids. They check every padded tensor row and each ordered
+  quartic spline basis function. Swapping two interior controls
+  preserves their sum and both endpoint functions.
+
+### Validation scope
+
+Stable passed 480 tests with all features and 424 without defaults,
+with focused Clippy and private Rustdoc in both configurations.
+Rust 1.95 and optimized stable each passed 480. WASI passed the same
+477 applicable cases as the parent. Another 208 related tests and
+45 doctests passed. Nightly checked the public and private library
+pages and both expanded test configurations. The two raw test-page
+gaps for generated equality checks on `Authority` and `OwnershipError`
+have verified supplementary notes in each build.
+
+Formatting, the release lockfile test and 115 integration digests
+passed. The scanner found literal documentation on 105,985 of 108,094
+declarations and all 1,299 block locals. The remaining declarations
+use 2,105 module interiors and four README inclusions. Allocation
+layouts cannot identify every allocation site or bound total memory.
+The mutation checks demonstrate gaps in test sensitivity. No solver
+or CORE defect was reproduced here. Full CI was waived.
+
+Local evidence branch `rustdoc-solve-axis-20270102` at
+`e5b3d95ad2b630a5e6a8d8aad13503d33aed13c3` retains
+`docs/evidence/2027-01-02-solve-axis` (65 files, 153,237 bytes,
+digest `bb12b3b89122407c05981a50a0a20ebfbc2274ceb125a817e45e70eb059b8ca3`).
+
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage.rs` `16027f29659754e46d8159b9718d3bf06fa3cb00ddbaeb48e5cc1caa819536a0`

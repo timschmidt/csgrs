@@ -484,12 +484,23 @@ fn refused_census_proof() {
         assert!(refused[0].roots.is_empty());
     }
     let valid = run();
+    assert_eq!(valid.len(), 1);
     assert_eq!(valid[0].status, Status::Represented);
+    assert_eq!(valid[0].constraint_index, 0);
+    assert_eq!(valid[0].symbol, Some(hypersolve::SymbolId(0)));
     assert_eq!(valid[0].roots.len(), 2);
     for (index, root) in valid[0].roots.iter().enumerate() {
         assert_eq!(root.interval_index, index);
         assert_eq!(root.interval, reports[0].intervals[index]);
         assert!(root.is_valid());
+        assert_eq!(root.constraint_index, 0);
+        assert_eq!(root.symbol, hypersolve::SymbolId(0));
+        assert_eq!(
+            root.polynomial_coefficients,
+            ints(&[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+        );
+        // The caller reversed the increasing census, so +1 must come first.
+        support::assert_selects(root, &Real::from([1, -1][index]));
     }
 }
 
@@ -534,12 +545,16 @@ fn refused_axis_content_reaches_topology_and_tensor_callers() {
     factor[10] = ints(&[1]);
     let expected = BivariatePolynomial::new(factor);
     assert_eq!(gcd().unwrap(), expected);
+    let primitive = [1, 2].map(|n| BivariatePolynomial::new(vec![ints(&[n, 1])]));
+    let retry = extract();
+    assert_eq!(retry.status, BivariatePolynomialAxisFactorStatus::Reduced);
     assert_eq!(
-        extract().first_parameter_factor,
+        retry.first_parameter_factor,
         ints(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
     );
+    assert_eq!(retry.second_parameter_factor, ints(&[1]));
+    assert_eq!(retry.reduced_equations.as_ref(), Some(&primitive));
 
-    let primitive = [1, 2].map(|n| BivariatePolynomial::new(vec![ints(&[n, 1])]));
     let source = trivariate_from_axis_bivariate_coefficients(&primitive, 2, [0, 1])
         .unwrap()
         .unwrap();
@@ -640,7 +655,7 @@ fn axis_and_census_dispatch_counts() {
     }
 }
 
-/// The same ninth coefficient buffer is required before degree trimming
+/// The same nine-entry coefficient buffer is required before degree trimming
 /// by isolation, both variation bounds, and the first subdivision count.
 /// Refusal cannot establish zero roots or an unsupported expression.
 #[test]
@@ -713,6 +728,12 @@ fn refused_expression_coefficients() {
     }
     // (2t)^10 − 1 has only its last control above zero.
     let retry = bernstein();
+    assert_eq!(retry[0].degree, Some(10));
+    assert_eq!(retry[0].bernstein_coefficients.len(), 11);
+    assert_eq!(
+        (retry[0].root_at_lower, retry[0].root_at_upper),
+        (Some(false), Some(false))
+    );
     assert_eq!(retry[0].bernstein_coefficients[..10], ints(&[-1; 10]));
     assert_eq!(retry[0].bernstein_coefficients[10], Real::from(1023));
     assert_eq!(
@@ -720,9 +741,33 @@ fn refused_expression_coefficients() {
         (Some(1), Some(1))
     );
     assert_eq!(isolate()[0].intervals.len(), 2);
-    assert_eq!(descartes()[0].status, DescartesRootCountStatus::Counted);
+    let signs = descartes();
+    assert_eq!(signs[0].status, DescartesRootCountStatus::Counted);
+    assert_eq!(signs[0].zero_root_multiplicity, Some(0));
+    assert_eq!(
+        (signs[0].positive_variations, signs[0].negative_variations),
+        (Some(1), Some(1))
+    );
+    assert_eq!(
+        (
+            signs[0].positive_root_count_parity,
+            signs[0].negative_root_count_parity
+        ),
+        (Some(1), Some(1))
+    );
     assert_eq!(bernstein()[0].status, BernsteinRootCountStatus::Counted);
-    assert_eq!(subdivide()[0].status, BernsteinSubdivisionStatus::Completed);
+    let partition = subdivide();
+    assert_eq!(partition[0].status, BernsteinSubdivisionStatus::Completed);
+    assert_eq!(partition[0].intervals.len(), 1);
+    let cell = &partition[0].intervals[0];
+    assert_eq!(
+        cell.status,
+        hypersolve::BernsteinSubdivisionIntervalStatus::Isolating
+    );
+    assert_eq!(cell.lower, Real::zero());
+    assert_eq!(cell.upper, Real::from(2));
+    assert_eq!(cell.variation_bound, Some(1));
+    assert!(cell.exact_root.is_none());
 }
 
 /// Refine (0, upper] for at most two bisections, without a width stop.
@@ -1762,9 +1807,19 @@ fn root_comparison_reports_denied_difference() {
         .result
         .unwrap();
         assert_eq!(retry.comparison.ordering, Some(std::cmp::Ordering::Less));
+        let difference = retry.difference.unwrap();
+        assert_eq!(difference.status, Arithmetic::ComputedRepresentation);
         assert_eq!(
-            retry.difference.unwrap().status,
-            Arithmetic::ComputedRepresentation
+            difference.operation,
+            hypersolve::AlgebraicRootArithmeticOp::Subtract
+        );
+        assert!(difference.exact_result.is_none());
+        // For z = ∛2 − √2, (z + √2)³ = 2. Eliminating √2 gives
+        // (z³ + 6z − 2)² − 2(3z² + 2)². Check the selected sign too.
+        support::assert_selects_root_of(
+            &difference.result_representation.unwrap(),
+            &(support::cbrt(2) - support::sqrt(2)),
+            &[-4, -24, 12, -4, -6, 0, 1],
         );
     }
 }
@@ -2115,11 +2170,27 @@ fn refused_affine_horner_rows() {
     assert_eq!(retry.interval.lower, Real::from(2));
     assert_eq!(retry.interval.upper, Real::from(4));
     let translated = shift().representation.unwrap();
+    // Expand (y − √2)⁶ − 2 independently of the affine Horner pass.
+    let expected = [
+        Real::from(6),
+        Real::from(-24) * &radical,
+        Real::from(60),
+        Real::from(-40) * &radical,
+        Real::from(30),
+        Real::from(-6) * &radical,
+        Real::one(),
+    ];
+    assert_eq!(translated.polynomial_coefficients.len(), expected.len());
+    for (actual, coefficient) in translated.polynomial_coefficients.iter().zip(&expected) {
+        support::assert_equal(actual, coefficient);
+    }
     assert_eq!(translated.polynomial_coefficients[6], Real::one());
     assert_eq!(
         translated.polynomial_coefficients[5],
-        Real::from(-6) * radical
+        Real::from(-6) * &radical
     );
+    support::assert_equal(&translated.interval.lower, &(Real::one() + &radical));
+    support::assert_equal(&translated.interval.upper, &(Real::from(2) + &radical));
 }
 
 /// Pin the exact comparison and primitive-row counts for overlapping
@@ -2805,9 +2876,28 @@ fn tensor_image_reports_refused_norm() {
     );
 }
 
+/// Check the complete tagged projection for y − x with y = t^power,
+/// allowing a common nonzero scale. At each z = ±√2, multiplying
+/// (y−x)² + (z−x)² over x = ±√2 gives (y−z)²((y+z)²+8).
+/// The product over z is (y²−2)²(y⁴+12y²+100). The gaps between
+/// even powers of y must also vanish in the dense t row.
+fn assert_tagged_square_root_norm(coefficients: &[Real], power: usize) {
+    let mut expected = vec![Real::zero(); 8 * power + 1];
+    for (i, coefficient) in [400, -352, 56, 8, 1].into_iter().enumerate() {
+        expected[2 * i * power] = Real::from(coefficient);
+    }
+    assert_eq!(coefficients.len(), expected.len());
+    let leading = coefficients.last().unwrap();
+    assert_ne!(support::certified_sign(leading), RealSign::Zero);
+    for (actual, coefficient) in coefficients.iter().zip(expected) {
+        support::assert_equal(actual, &(leading * coefficient));
+    }
+}
+
 /// At x² = 2, (z − x)² and (y − x)² each need nine entries. Their sum
 /// needs 27 and the norm needs 25. Refuse each grid, the fiber table and
-/// the primitive transpose. Retry must retain the selected y = √2.
+/// the primitive transpose. The norm enumerates both signs of √2.
+/// Only the positive candidate satisfies y − x = 0 at the selected x.
 #[test]
 fn tagged_norm_reports_refused_rows() {
     use hypersolve::{
@@ -2833,6 +2923,26 @@ fn tagged_norm_reports_refused_rows() {
         let retry = solve();
         assert_eq!(retry.status, AlgebraicFiberProjectionStatus::Constructed);
         assert!(retry.coefficients.iter().any(|c| !c.definitely_zero()));
+        assert_tagged_square_root_norm(&retry.coefficients, 1);
+        for (lower, upper, sign, residual) in
+            [(1, 2, 1, RealSign::Zero), (-2, -1, -1, RealSign::Negative)]
+        {
+            let candidate = support::unchecked_root(
+                retry.coefficients.clone(),
+                Real::from(lower),
+                Real::from(upper),
+            );
+            support::assert_selects(&candidate, &(Real::from(sign) * support::sqrt(2)));
+            assert_eq!(
+                dense_polynomial_tuple_sign(
+                    &relation,
+                    &[sources[0].clone(), candidate],
+                    &Context::strict()
+                )
+                .unwrap(),
+                Classification::Decided(residual)
+            );
+        }
         assert_eq!(
             Real::eval_poly(&retry.coefficients, &Real::from(2).sqrt().unwrap()),
             Real::zero()
@@ -3115,6 +3225,11 @@ fn independent_axis_image_stops_before_norm() {
     let root = image.representation.unwrap();
     assert!(root.has_valid_local_evidence());
     assert_eq!(root.polynomial_coefficients, ints(&[-2, 0, 0, 0, 0, 0, 1]));
+    support::assert_selects_root_of(
+        &root,
+        &Real::from(2).root_n(6).unwrap(),
+        &[-2, 0, 0, 0, 0, 0, 1],
+    );
     assert!(
         real_order(&root.interval.lower, &interval.lower).is_ge()
             && real_order(&root.interval.upper, &interval.upper).is_le()
@@ -3362,6 +3477,11 @@ fn tensor_layout_image_substitution_refusals() {
         let root = retry.representation.unwrap();
         assert!(root.has_valid_local_evidence());
         assert_eq!(root.polynomial_coefficients, ints(&[-2, 0, 0, 0, 0, 0, 1]));
+        support::assert_selects_root_of(
+            &root,
+            &Real::from(2).root_n(6).unwrap(),
+            &[-2, 0, 0, 0, 0, 0, 1],
+        );
     }
 }
 
@@ -3615,12 +3735,18 @@ fn axis_reduction_image_refusals() {
         root.polynomial_coefficients,
         ints(&[-2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
     );
+    support::assert_selects_root_of(
+        &root,
+        &Real::from(2).root_n(12).unwrap(),
+        &[-2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+    );
     let projection = tagged();
     assert_eq!(
         projection.status,
         AlgebraicFiberProjectionStatus::Constructed
     );
     assert!(projection.coefficients.iter().any(|c| !c.definitely_zero()));
+    assert_tagged_square_root_norm(&projection.coefficients, 6);
     // The projected equation must vanish modulo t¹² − 2. Evaluate
     // each residue class separately with t¹² replaced by 2.
     for residue in 0..12 {
@@ -3740,6 +3866,7 @@ fn axis_reduction_radical_residual() {
     };
     assert!(retry.has_valid_local_evidence());
     assert_eq!(retry.polynomial_coefficients, ints(&[-2, 0, 1]));
+    support::assert_selects(&retry, &support::sqrt(2));
 }
 
 /// √2 x⁶ − 1 increases strictly on (0, 2) but its derivative vanishes
@@ -5776,7 +5903,8 @@ mod chart_storage {
             let (coefficients, d) = lift().unwrap();
             assert_eq!(d, degree);
             assert_eq!(coefficients.len(), 17);
-            for x in [-2_i64, 0, 1, 2] {
+            // Seventeen distinct values determine the whole degree ≤ 16 row.
+            for x in -8_i64..=8 {
                 let (n, w) = (1 + x, 1 - x);
                 let expected = match axis {
                     First => (1 - x.pow(10)) * w.pow(6) + 3 * n.pow(6),
@@ -5790,6 +5918,33 @@ mod chart_storage {
         }
     }
 
+    /// Check the full coefficient grid after clearing (1−x)^d on
+    /// the substituted axis of 1 + 3t⁶ − s¹⁰. The two binomial rows
+    /// give (1+x)^d and, with alternating signs, (1−x)^d.
+    fn assert_cleared_surface(q: &BivariatePolynomial, axis: hypersolve::CurveResultantParameter) {
+        let mut expected = vec![vec![Real::zero(); 7]; 11];
+        match axis {
+            First => {
+                for (i, n) in [1, 10, 45, 120, 210, 252, 210, 120, 45, 10, 1]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let w = if i % 2 == 0 { n } else { -n };
+                    expected[i][0] = Real::from(w - n);
+                    expected[i][6] = Real::from(3 * w);
+                }
+            }
+            Second => {
+                for (j, n) in [1, 6, 15, 20, 15, 6, 1].into_iter().enumerate() {
+                    let w = if j % 2 == 0 { n } else { -n };
+                    expected[0][j] = Real::from(w + 3 * n);
+                    expected[10][j] = Real::from(-w);
+                }
+            }
+        }
+        assert_eq!(q.coefficients, expected);
+    }
+
     /// The rational substitution keeps the first-axis denominator exponent
     /// ten. Its cleared values at (1,0) and (0,1) are −1024 and 3.
     #[test]
@@ -5801,6 +5956,7 @@ mod chart_storage {
         assert!(refuse_row::<Vec<Real>, _>(11, pull).is_err());
         assert!(refuse_final_row::<Real, _>(7, pull).is_err());
         let result = pull().unwrap();
+        assert_cleared_surface(&result, First);
         for (x, y, value) in [(1, 0, -1024), (0, 1, 3)] {
             assert_eq!(
                 Real::eval_poly(
@@ -5832,6 +5988,7 @@ mod chart_storage {
             assert!(refuse_row::<Vec<Real>, _>(width, compose).is_err());
             assert!(refuse_final_row::<Real, _>(width, compose).is_err());
             let q = compose().unwrap();
+            assert_cleared_surface(&q, axis);
             let (s, t, value) = match axis {
                 First => (2, 1, 4 - 3_i32.pow(10)),
                 Second => (1, 2, 3_i32.pow(7)),
@@ -5869,6 +6026,11 @@ mod chart_storage {
             Err(PolynomialProofError::StorageUnavailable)
         );
         let q = substitute().unwrap().unwrap();
+        let mut expected = vec![ints(&[0, 0]); 17];
+        expected[0] = ints(&[1, 1]);
+        expected[6][0] = Real::from(3);
+        expected[10][0] = Real::from(-1);
+        assert_eq!(q.coefficients, expected);
         assert_eq!(
             bivariate_specialize_first(&q, &Real::one()).unwrap(),
             ints(&[3, 1])
@@ -5912,7 +6074,7 @@ mod chart_storage {
 
     /// Refuse the source and destination tables, a high row and the
     /// final column of P(2x+1,1−y). Check an independent determining grid,
-    /// then repeat the refusal on the identity and collapsed maps.
+    /// then test reversal of the second parameter and collapse to a point.
     #[test]
     fn affine_tables() {
         let p = surface();
@@ -6033,6 +6195,10 @@ fn spline_basis_storage() {
     assert_eq!(retry.unwrap(), rows);
     assert_eq!(rows.len(), 5);
     assert_eq!(rows[0], ints(&[81, -108, 54, -12, 1]));
+    // Expand C(4,i) (u−2)^i (3−u)^(4−i) in increasing control order.
+    assert_eq!(rows[1], ints(&[-216, 324, -180, 44, -4]));
+    assert_eq!(rows[2], ints(&[216, -360, 222, -60, 6]));
+    assert_eq!(rows[3], ints(&[-96, 176, -120, 36, -4]));
     assert_eq!(rows[4], ints(&[16, -32, 24, -8, 1]));
     for power in 0..5 {
         assert_eq!(
@@ -6794,7 +6960,8 @@ fn derivative_storage_dense_rows() {
 }
 
 /// Reject each derivative and convolution, then the extension for a
-/// constant numerator. A cancelled pole still appears in the unsimplified row.
+/// constant numerator. At a removable singularity the raw derivative
+/// numerator still contains the square of the common linear factor.
 #[test]
 fn derivative_storage_quotient() {
     use hypersolve::bivariate_arithmetic::polynomial_quotient_derivative_numerator as tangent;

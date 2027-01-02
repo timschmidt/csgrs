@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,286 Rust files match explicit versions and 1,518
+At this checkpoint 2,287 Rust files match explicit versions and 1,517
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67646,7 +67646,7 @@ independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean
 transverse-crossing filter and arrangement status conversion. Continue with same-side
 equal-order contact beyond the available normalized comparisons.
-Continue [tensor storage](rustdoc-audit.part-6.md#tensor-storage-and-qr-retries-2-january-2027).
+Follow [Hypersolve tensor retries](rustdoc-audit.part-6.md#tensor-retry-evidence-2-january-2027) into Hypercurve’s `bezier_algebraic_image.rs`.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
 parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, qualified evidence in recursive-field chart transport and selected-fiber image promotion,
