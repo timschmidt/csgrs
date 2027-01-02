@@ -18,6 +18,8 @@ use crate::{
 /// kernel to split and regularize. A one-edge full circle is valid because its
 /// start and end incidences match one another. A refused walk buffer or
 /// reversed arc owner blocks construction without publishing any ring.
+/// Check work before validating endpoints and before returning the walks,
+/// including the empty list. Errors name the arc family for mixed input.
 pub(crate) fn assemble_unordered_segment_rings(
     segments: &[Segment2],
     policy: &CurveContext,
@@ -30,6 +32,7 @@ pub(crate) fn assemble_unordered_segment_rings(
     let operation = CurveOperation2::Construction;
     let blocked = |reason| ExactCurveError::blocked(operation, family, reason);
     let error = |cause| ExactCurveError::invalid(operation, family, cause);
+    storage::proof_slots(crate::policy::poll_work()).map_err(blocked)?;
     validate_endpoint_degree_two(segments, policy).map_err(blocked)?;
 
     let mut used =
@@ -70,21 +73,28 @@ pub(crate) fn assemble_unordered_segment_rings(
 
         ExactCurveError::decided_for(operation, family, storage::push(&mut rings, ring))?;
     }
-    Ok(rings)
+    ExactCurveError::decided_for(operation, family, crate::policy::decided_after_work(rings))
 }
 
 /// Compare all endpoint occurrences under the active policy. Each occurrence
 /// needs exactly one partner, including the opposite end of a full circle.
 /// An open or branching vertex reports `Boundary`. Work is quadratic in
 /// the number of segments, in addition to scalar predicate costs.
+/// Reserve two borrowed points per segment before comparing them.
+/// A slot count overflow or refusal reports `StorageUnavailable`.
 fn validate_endpoint_degree_two(
     segments: &[Segment2],
     policy: &CurveContext,
 ) -> Result<(), UncertaintyReason> {
-    let endpoints = segments
-        .iter()
-        .flat_map(|segment| [segment.start(), segment.end()])
-        .collect::<Vec<_>>();
+    let count = segments
+        .len()
+        .checked_mul(2)
+        .ok_or(UncertaintyReason::StorageUnavailable)?;
+    let mut endpoints = storage::proof_slots(storage::workspace(count))?;
+    for segment in segments {
+        endpoints.push(segment.start());
+        endpoints.push(segment.end());
+    }
     for (endpoint_index, endpoint) in endpoints.iter().enumerate() {
         let mut match_count = 0_usize;
         for (candidate_index, candidate) in endpoints.iter().enumerate() {
@@ -148,15 +158,19 @@ fn unique_unused_incident_segment(
 
 /// Decide whether squared Cartesian distance is zero under this context.
 /// A terminal decision contributes to the enclosing operation's certainty.
+/// Check work even on structural zeros so a cancelled comparison cannot
+/// authorize a walk or become a boundary diagnostic.
 fn exact_points_match(
     left: &Point2,
     right: &Point2,
     policy: &CurveContext,
 ) -> Classification<bool> {
-    match crate::classify::is_zero(&left.distance_squared(right), policy) {
-        Some(value) => Classification::Decided(value),
-        None => Classification::Uncertain(UncertaintyReason::RealSign),
-    }
+    let same = crate::classify::is_zero(&left.distance_squared(right), policy);
+    decided!(crate::policy::poll_work());
+    same.map_or(
+        Classification::Uncertain(UncertaintyReason::RealSign),
+        Classification::Decided,
+    )
 }
 
 #[cfg(test)]
@@ -189,8 +203,27 @@ mod tests {
                     if b.operation()==CurveOperation2::Construction && b.family()==Some(CurveFamily2::CircularArc)
                     && b.reason()==UncertaintyReason::StorageUnavailable));
             }
+            #[cfg(feature = "dispatch-trace")]
+            let ring = {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                let result = trace::with_recording(run);
+                // Twelve ordered endpoint comparisons, three checks of the
+                // first junction and one check that the reversed arc closes.
+                assert_eq!(
+                    trace::take_trace().path_count(
+                        "real",
+                        "product_sum",
+                        "exact-rational-known-shared-denom",
+                    ),
+                    16
+                );
+                result
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let ring = run();
             assert_eq!(
-                run().unwrap(),
+                ring.unwrap(),
                 [vec![segments[0].clone(), segments[1].reversed().unwrap()]]
             );
         }
@@ -253,6 +286,123 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The four endpoint occurrences belong to one chord and one semicircle.
+    /// A refused degree table blocks both the adapter and the public operation.
+    #[test]
+    fn endpoint_table_refusal_reaches_construction() {
+        let p = Point2::from_values;
+        let segments = [
+            Segment2::Line(LineSeg2::try_new(p(-1, 0), p(1, 0)).unwrap()),
+            Segment2::Arc(
+                CircularArc2::try_from_center(p(1, 0), p(-1, 0), p(0, 0), false).unwrap(),
+            ),
+        ];
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let assemble = || assemble_unordered_segment_rings(&segments, &policy);
+            let arrange = || {
+                crate::CurveRegion2::arrange_unordered_segments_with_policy(
+                    &segments,
+                    crate::FillRule::NonZero,
+                    &policy,
+                )
+            };
+            let error = ExactCurveError::blocked(
+                CurveOperation2::Construction,
+                CurveFamily2::CircularArc,
+                UncertaintyReason::StorageUnavailable,
+            );
+            assert_eq!(
+                storage::refuse_workspace_for::<&Point2, _>(4, assemble).unwrap_err(),
+                error
+            );
+            assert_eq!(
+                storage::refuse_workspace_for::<&Point2, _>(4, arrange).unwrap_err(),
+                error
+            );
+            assert_eq!(assemble().unwrap(), [segments.to_vec()]);
+            let region = crate::test_support::certified(arrange().unwrap());
+            assert_eq!(region.len(), 1);
+            assert!(
+                crate::test_support::certified(
+                    region
+                        .boolean_region_with_policy(&region, crate::BooleanOp::Xor, &policy)
+                        .unwrap()
+                )
+                .is_empty()
+            );
+        }
+    }
+
+    /// Denial precedes empty success and an open endpoint diagnostic.
+    /// Cancellation while appending the completed ring leaves no output.
+    #[test]
+    fn ring_assembly_stops_before_publication() {
+        let p = Point2::from_values;
+        let triangle = [(0, 0, 2, 0), (0, 0, 0, 2), (2, 0, 0, 2)]
+            .map(|(x, y, u, v)| Segment2::Line(LineSeg2::try_new(p(x, y), p(u, v)).unwrap()));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = |n: usize| assemble_unordered_segment_rings(&triangle[..n], &policy);
+            let denied = ExactCurveError::blocked(
+                CurveOperation2::Construction,
+                CurveFamily2::Line,
+                UncertaintyReason::BudgetExhausted,
+            );
+            crate::test_support::after_denial(|| {
+                for n in [0, 1, 3] {
+                    assert_eq!(query(n).unwrap_err(), denied);
+                }
+            });
+            for last in [false, true] {
+                let token = crate::CancellationToken::new();
+                let attempt = crate::evaluate_with_cancellable_budget(
+                    policy.predicate_policy(),
+                    crate::WorkBudget::UNLIMITED,
+                    &token,
+                    || {
+                        let result = if last {
+                            storage::interrupt_growth::<Vec<Segment2>, _>(
+                                0,
+                                Some(token.clone()),
+                                || query(3),
+                            )
+                        } else {
+                            // Even structural zero and nonzero comparisons must
+                            // preserve a cancellation before reporting an open end.
+                            storage::interrupt_workspace_for::<&Point2, _>(
+                                2,
+                                0,
+                                Some(token.clone()),
+                                || query(1),
+                            )
+                        };
+                        assert_eq!(result.unwrap_err(), denied);
+                    },
+                );
+                assert_eq!(
+                    attempt.result.unwrap_err().kind(),
+                    crate::WorkKind::Cancellation
+                );
+            }
+            assert!(query(0).unwrap().is_empty());
+            assert_eq!(
+                query(1).unwrap_err(),
+                ExactCurveError::blocked(
+                    CurveOperation2::Construction,
+                    CurveFamily2::Line,
+                    UncertaintyReason::Boundary
+                )
+            );
+            assert_eq!(
+                query(3).unwrap(),
+                [vec![
+                    triangle[0].clone(),
+                    triangle[2].clone(),
+                    triangle[1].reversed().unwrap()
+                ]]
+            );
         }
     }
 }

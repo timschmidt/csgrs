@@ -1,4 +1,12 @@
-//! Fragment locations and off-boundary classification.
+//! Locate split fragments and select their contribution to a Boolean result.
+//!
+//! Pair incidence must isolate every change of face before a single
+//! witness can label an open piece. A shared span instead needs its
+//! overlap correspondence and the material on both sides. The first
+//! operand owns the result when those sides differ.
+//!
+//! Geometrically inconclusive probes can try another direction. A refused
+//! allocation or exhausted work scope cannot authorize another witness.
 
 use super::*;
 
@@ -11,10 +19,11 @@ thread_local! {
 }
 
 impl<'a> CurveRegionBooleanContext<'a> {
-    /// Classifies an already split open-curve piece against the other operand.
-    /// The local range belongs to its original prepared source span.
-    /// A polynomial piece already carries its trim. Refusal of the temporary
-    /// fragment box blocks classification for this carrier.
+    /// Classify an open piece after splitting at all contacts with the other operand.
+    /// Polynomial, retained and restricted pieces already carry their trims.
+    /// For a native Bézier piece the supplied local range selects the open
+    /// interval on the original span. Multiple spans are a topology error.
+    /// Refusal of the temporary polynomial fragment box blocks this carrier.
     pub(crate) fn trim_piece_location(
         &self,
         carrier_index: usize,
@@ -435,7 +444,27 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Ok(last_reason.map(Classification::Uncertain))
     }
 
-    /// Try direct and ray classification, then probe with the original selected point when needed.
+    /// Borrow the lazy cache for one operand (first at slot zero).
+    /// Bounds and strict native queries share the same allocation. A failed
+    /// first attempt leaves nothing to reuse. Concurrent initializers keep
+    /// the first published cache and drop any redundant allocation.
+    fn operand_bounds(&self, slot: usize) -> Classification<&RegionOperandBounds<'a>> {
+        let cell = &self.data.operand_bounds[slot];
+        if let Some(bounds) = cell.get() {
+            return crate::policy::decided_after_work(bounds);
+        }
+        let bounds = decided!(crate::policy::classify_with_work(|| {
+            storage::boxed(RegionOperandBounds::default())
+        }));
+        let _ = cell.set(bounds);
+        Classification::Decided(cell.get().expect("a complete operand cache was installed"))
+    }
+
+    /// Try direct and ray classification, then probe with the original selected point.
+    /// Only unbudgeted strict Cartesian queries share a prepared native
+    /// classifier. A resource failure at any stage stops the search.
+    /// The caller supplies the operand containing the boundary, which
+    /// can differ from the carrier that supplied the witness.
     pub(super) fn classify_point_evidence_off_boundary(
         &self,
         owner_carrier_index: usize,
@@ -461,7 +490,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         {
                             return region.classify_point(point, policy);
                         }
-                        let bounds = self.data.operand_bounds[slot].get_or_init(Box::default);
+                        let bounds = decided!(self.operand_bounds(slot));
                         match bounds.native_query.get_or_try_init(|| {
                             #[cfg(feature = "dispatch-trace")]
                             hyperreal::dispatch_trace::record(
@@ -571,6 +600,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
 
     /// Test the selected graph incidence, then try finite exterior chords. Each usable probe
     /// needs complete incidence and exact crossing order for the requested face or parity decision.
+    /// A contact at the target establishes boundary membership. Elsewhere,
+    /// an uncertified transverse sign disqualifies the direction. Group
+    /// equal parameters for a simple loop, or use the last contact's
+    /// material side for a filled region. An empty carrier slice is outside
+    /// only while work is still permitted.
     pub(super) fn classify_retained_point_off_boundary_by_probe_once(
         &self,
         owner_carrier_index: usize,
@@ -578,6 +612,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         boundary_operand: CurveRegionBooleanOperand2,
         classification_kind: RetainedPointProbeClassification,
     ) -> ExactCurveResult<Classification<RegionPointLocation>> {
+        decided!(crate::policy::poll_work(), Ok);
         let boundary_region = match boundary_operand {
             CurveRegionBooleanOperand2::First => self.data.first,
             CurveRegionBooleanOperand2::Second => self.data.second,
@@ -767,8 +802,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 continue;
             }
 
-            let mut crossings =
-                Vec::<(&CurveParameter2, bool, usize)>::with_capacity(evidence.contacts().len());
+            // Each transverse contact contributes at most one crossing.
+            // Stop before sorting or selecting a side if the row is refused.
+            let mut crossings = decided!(
+                crate::policy::classification_after_work(storage::workspace(
+                    evidence.contacts().len()
+                )),
+                Ok
+            );
             let mut ambiguous = false;
             for contact in evidence.contacts() {
                 // An unresolved or stationary contact can still cross the
@@ -1011,7 +1052,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
             // Each operand/refinement owns one lazy envelope. Rebuilding this
             // union for every fragment is another Cartesian scan, even after
             // the pair broad phase has discarded all distant components.
-            let other_bounds = self.data.operand_bounds[other_operand].get_or_init(Box::default);
+            let other_bounds = ExactCurveError::decided_for(
+                CurveOperation2::Boolean,
+                carrier.family,
+                self.operand_bounds(other_operand),
+            )?;
             // When both sides' envelopes are exact at level zero, refined
             // levels repeat the same boxes; this optional shortcut stops there.
             let invariant = carrier_bounds_refinement_invariant(carrier)
@@ -1194,6 +1239,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// a span made internal by another loop of the same operand. The boundary
     /// side-ray kernel skips each owning source fragment at the common point,
     /// so no finite epsilon or inexact displacement is introduced.
+    ///
+    /// A geometric decline on the first chord permits a witness on the
+    /// corresponding second range. Resource refusal stops the operation.
+    /// Return `None` for an inapplicable support or point representation
+    /// so the caller can apply the overlap's oriented fill sides.
     pub(super) fn shared_algebraic_chord_action(
         &self,
         overlap: &CarrierOverlap,
@@ -1210,12 +1260,17 @@ impl<'a> CurveRegionBooleanContext<'a> {
         ) {
             return Ok(None);
         }
-        let representative = match first_chord
+        let representative = first_chord
             .representative_point(&self.data.policy)
-            .map_err(|cause| self.invalid(overlap.first_carrier_index, cause))?
-        {
+            .map_err(|cause| self.invalid(overlap.first_carrier_index, cause))?;
+        #[cfg(test)]
+        let representative = certified_successor_tests::INJECTED_LOCATION_FAILURE
+            .take()
+            .map_or(representative, Classification::Uncertain);
+        let representative = match representative {
             Classification::Decided(representative) => representative,
             Classification::Uncertain(first_reason) => {
+                self.retryable_witness_reason(overlap.first_carrier_index, first_reason)?;
                 let CurveSupport2::Line(second_chord) =
                     &self.data.carriers[overlap.second_carrier_index].geometry
                 else {
@@ -1485,4 +1540,231 @@ fn native_fragment_filter_refusal_is_retryable() {
         query(),
         Classification::Decided(RegionPointLocation::Inside)
     );
+}
+
+/// A failed first allocation on either path must leave the shared
+/// operand slot empty. A retry can prepare it and prove separation.
+#[test]
+fn operand_cache_allocation_retries_both_paths() {
+    use super::certified_successor_tests::square_region;
+    use crate::Point2;
+    let first = square_region(0, 0, 4, 4);
+    let second = square_region(6, 0, 10, 4);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new(&first, &second, &policy).unwrap();
+        let separate = || context.carrier_bounds_are_outside_other_region(0);
+        assert_eq!(
+            storage::refuse_box_for::<RegionOperandBounds<'_>, _>(separate),
+            Err(context.blocked(0, UncertaintyReason::StorageUnavailable))
+        );
+        assert!(context.data.operand_bounds[1].get().is_none());
+        let denied = || {
+            assert_eq!(
+                separate(),
+                Err(context.blocked(0, UncertaintyReason::BudgetExhausted))
+            );
+        };
+        crate::test_support::after_denial(denied);
+        assert!(context.data.operand_bounds[1].get().is_none());
+        assert_eq!(separate(), Ok(true));
+        crate::test_support::after_denial(denied);
+        assert_eq!(separate(), Ok(true));
+        assert!(
+            context.data.operand_bounds[1].get().unwrap().refinements[0]
+                .get()
+                .is_some()
+        );
+        assert!(context.data.operand_bounds[0].get().is_none());
+        if policy == CurveContext::STRICT {
+            let locate = || {
+                context.classify_point_evidence_off_boundary(
+                    context.data.first_carrier_count,
+                    pt!(2, 1).into(),
+                    CurveRegionBooleanOperand2::First,
+                )
+            };
+            assert_eq!(
+                storage::refuse_box_for::<RegionOperandBounds<'_>, _>(locate),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            );
+            assert!(context.data.operand_bounds[0].get().is_none());
+            assert_eq!(
+                locate(),
+                Ok(Classification::Decided(RegionPointLocation::Inside))
+            );
+            assert!(
+                context.data.operand_bounds[0]
+                    .get()
+                    .unwrap()
+                    .native_query
+                    .get()
+                    .is_some()
+            );
+        }
+    }
+}
+
+/// Probe from (−1,−1) to (2,1) through the bottom edge at (1/2,0).
+/// A denied crossing row must end both direction and policy search.
+#[test]
+fn retained_crossings_require_storage() {
+    use super::certified_successor_tests::square_region;
+    use crate::Point2;
+    use RetainedPointProbeClassification::{FilledRegion, LoopParity};
+    let square = square_region(0, 0, 4, 4);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new_unary(&square, &policy).unwrap();
+        for kind in [FilledRegion, LoopParity] {
+            let query = || {
+                context.classify_retained_point_off_boundary_by_probe(
+                    0,
+                    pt!(2, 1).into(),
+                    CurveRegionBooleanOperand2::First,
+                    kind,
+                )
+            };
+            let expected = Ok(Classification::Decided(RegionPointLocation::Inside));
+            assert_eq!(query(), expected);
+            assert_eq!(
+                storage::refuse_workspace_for::<(&CurveParameter2, bool, usize), _>(1, query),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            );
+            let token = crate::CancellationToken::new();
+            let attempt = crate::evaluate_with_cancellable_budget(
+                policy.predicate_policy(),
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let stopped = storage::interrupt_workspace_for::<
+                        (&CurveParameter2, bool, usize),
+                        _,
+                    >(1, 0, Some(token.clone()), query);
+                    assert_eq!(
+                        stopped,
+                        Ok(Classification::Uncertain(
+                            UncertaintyReason::BudgetExhausted
+                        ))
+                    );
+                },
+            );
+            assert_eq!(
+                attempt.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace as trace;
+                let operation = match kind {
+                    FilledRegion => "retained-point-probe",
+                    LoopParity => "retained-loop-parity-probe",
+                };
+                trace::reset();
+                assert_eq!(trace::with_recording(query), expected);
+                assert_eq!(
+                    trace::take_trace().path_count("hypercurve", operation, "inside"),
+                    1
+                );
+            }
+            #[cfg(not(feature = "dispatch-trace"))]
+            assert_eq!(query(), expected);
+        }
+        // Nesting consumes the same parity result through the loop adapter.
+        let nesting = || {
+            classify_retained_point_evidence_against_loop_by_probe(
+                &square,
+                0,
+                pt!(2, 1).into(),
+                &policy,
+            )
+        };
+        assert_eq!(
+            storage::refuse_workspace_for::<(&CurveParameter2, bool, usize), _>(1, nesting),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        assert_eq!(
+            nesting(),
+            Ok(Classification::Decided(ContourPointLocation::Inside))
+        );
+    }
+}
+
+/// A boundary with no carriers has no owner for an error. Report
+/// exhausted work through the classification before deciding outside.
+#[test]
+fn empty_probe_stops_on_denial() {
+    let empty = CurveRegion2::empty();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context =
+            CurveRegionBooleanContext::try_new_curve_boundary(&[], &empty, &policy).unwrap();
+        let query = || {
+            context.classify_retained_point_off_boundary_by_probe(
+                0,
+                crate::Point2::new(Real::zero(), Real::zero()).into(),
+                CurveRegionBooleanOperand2::Second,
+                RetainedPointProbeClassification::FilledRegion,
+            )
+        };
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                query(),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            );
+        });
+        assert_eq!(
+            query(),
+            Ok(Classification::Decided(RegionPointLocation::Outside))
+        );
+    }
+}
+
+/// Two copies of the same directed edge have a usable second witness.
+/// Only geometric uncertainty permits the second copy to decide the side.
+#[test]
+fn shared_chord_witness_requires_resources() {
+    use super::certified_successor_tests::{INJECTED_LOCATION_FAILURE, square_region};
+    let square = square_region(0, 0, 4, 4);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new(&square, &square, &policy).unwrap();
+        let split = context.build_split_topology().unwrap();
+        let query = |index: usize, operation| {
+            context.shared_fragment_action(
+                index,
+                &split.split_fragments[index][0].fragment,
+                &split.overlaps,
+                operation,
+            )
+        };
+        for (operation, expected) in [
+            (BooleanOp::Union, RegionFragmentAction::Keep),
+            (BooleanOp::Intersection, RegionFragmentAction::Keep),
+            (BooleanOp::Difference, RegionFragmentAction::Discard),
+            (BooleanOp::Xor, RegionFragmentAction::Discard),
+        ] {
+            for reason in [
+                UncertaintyReason::StorageUnavailable,
+                UncertaintyReason::BudgetExhausted,
+            ] {
+                INJECTED_LOCATION_FAILURE.set(Some(reason));
+                let refused = query(0, operation);
+                assert_eq!(INJECTED_LOCATION_FAILURE.take(), None);
+                assert_eq!(refused, Err(context.blocked(0, reason)));
+            }
+            INJECTED_LOCATION_FAILURE.set(Some(UncertaintyReason::Unsupported));
+            assert_eq!(query(0, operation), Ok(expected));
+            assert_eq!(INJECTED_LOCATION_FAILURE.take(), None);
+            assert_eq!(query(0, operation), Ok(expected));
+            assert_eq!(
+                query(context.data.first_carrier_count, operation),
+                Ok(RegionFragmentAction::Discard)
+            );
+        }
+    }
 }

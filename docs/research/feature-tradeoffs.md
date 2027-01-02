@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Fragment witnesses and native walks (2 January 2027)
+
+Keep the [fallible cache, crossing and endpoint tables](rustdoc-audit.part-6.md#fragment-classification-and-winding-recovery-2-january-2027).
+The square probes and two-edge walk retained their decisions, directed
+segments and certainty. All 24 first and repeat dispatch traces matched
+across the two policies. After those calls each face or parity probe
+made 356 allocation or resize requests for 42,600 bytes. The chord and
+semicircle walk made five for 666 bytes. Counts and requested bytes on
+the calling thread matched each baseline for all six queries.
+
+The unoptimized test binary with fragment probes grew from 139,225,504
+to 139,235,144 bytes. In a separate comparison the binary with ring
+probes shrank from 139,338,336 to 139,321,384 bytes. These builds have
+different fixtures. Shipped size, elapsed time and peak memory remain
+unmeasured. Recheck when changing witness search or ring assembly.
+
 ### Boolean line reconstruction (2 January 2027)
 
 Keep the [checked line merge and ID validation](rustdoc-audit.part-6.md#boolean-reconstruction-and-probe-selection-2-january-2027).

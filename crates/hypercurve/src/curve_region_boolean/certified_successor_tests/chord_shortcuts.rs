@@ -1,4 +1,9 @@
 //! Resource refusals and exact retries at retained chord shortcuts.
+//!
+//! Adjacent edges already share an authored vertex. A cross-operand
+//! endpoint can instead be an explicit contact, and a second root may
+//! survive after accounting for that endpoint. Check the retained chart
+//! parameters separately from the contact image and tangent signs.
 
 use super::*;
 use crate::test_support::{after_denial, assert_same_point, certified, decided_ok};
@@ -666,10 +671,13 @@ fn shared_image_endpoints_distinguish_simple_and_triple_roots() {
             assert!(result.blockers.is_empty() && result.overlaps.is_empty());
             assert_eq!(result.contacts.len(), 2);
             let arc = &context.data.carriers[arc_index];
-            for (parameter, expected) in [
-                (&arc.start, RealSign::Zero),
+            let line = &context.data.carriers[chord_index];
+            for (parameter, on_line, point, expected) in [
+                (&arc.start, &line.end, pt!(0, 0), RealSign::Zero),
                 (
                     &arc.end,
+                    &line.start,
+                    pt!(4, 0),
                     if first == chord_index {
                         RealSign::Negative
                     } else {
@@ -688,6 +696,13 @@ fn shared_image_endpoints_distinguish_simple_and_triple_roots() {
                         }
                     })
                     .unwrap();
+                let line_parameter = if first == chord_index {
+                    &contact.first_parameter
+                } else {
+                    &contact.second_parameter
+                };
+                assert_eq!(line_parameter, on_line);
+                assert_same_point(contact.point().unwrap(), &point.into(), &policy);
                 assert_eq!(contact.tangent_cross_sign, Some(expected));
                 assert_eq!(
                     contact.is_certified_transverse(),

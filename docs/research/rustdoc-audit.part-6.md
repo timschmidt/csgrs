@@ -34801,3 +34801,118 @@ digest `8786785e211c4730c8f12aa4aa14f4fe22e6fe811b868b067779de95a5892789`).
 - Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/line_run_tests.rs` `68f774acea048ce8e3b75044f61d1d9cf53b825dca4de587327d6242d86ad904`
 - Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/oblique_probe_tests.rs` `095334385f9f3b5461c3b422f3112943867636f78eb7591145a1c9c0cf67de7a`
 - Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/sector_tests.rs` `a6c4bdcd0436a0b216c4de161c56016e246cfd18043b9fcfcfdd6707f67d6702`
+
+## Fragment classification and winding recovery (2 January 2027)
+
+Read the twelve files below through the recorded versions, starting at
+`1746f8934c4da6b972000226994bf9de199e0819`. The work covers typed
+resource failure, exact incidence, material ownership and composition
+(P6, P12–P20, P35–P37). Checked the callers in trim, regularization,
+point location and native promotion without claiming whole-file
+coverage for those callers. Verified all 16 membership cases
+of the unchanged public `BooleanOp` on stable Rust and Rust 1.95.
+Difference keeps the original operand order even on the second boundary.
+
+**Fragment classification.** The original 20 selected tests passed.
+Four added tests failed before the fix. Lazy operand caches and the
+crossing list bypassed the checked allocator. An empty probe returned
+outside after work denial. Injecting one storage refusal at a shared
+chord's first witness let the second witness return Keep for union.
+The new checks stop those attempts. A geometric decline still permits
+the second chord. Tests cover both policies, all four shared-edge
+actions, cold and warm caches, loop nesting and cancellation during
+crossing allocation. A separate cancellation after disabling two faces
+restores both winding flags and prior counts. The quartic's simple
+and triple contacts now check both parameters and Cartesian images
+in both operand orders.
+
+**Unordered segments.** The 15 selected tests passed before adding
+two failing cases. Endpoint collection missed the requested reservation
+and the internal adapter accepted empty input under denied work. The
+public constructor already checked work on entry. The adapter now
+reserves two endpoint references per segment, polls after distance
+comparisons and checks work before returning the walks. Tests inject refusal
+through the constructor's policy implementation and interrupt an open
+walk and the last ring append. Retries verify traversal, the open-end
+diagnostic and empty symmetric difference. Endpoint matching remains
+quadratic. These reservations cover table storage only.
+
+The [tradeoff record](feature-tradeoffs.md#fragment-witnesses-and-native-walks-2-january-2027)
+compares the matched decisions, dispatch and allocations.
+
+**Grid consumer.** Reviewed marching squares through the same adapter.
+Its shared edge crossings and center rule define a polygonal proposal.
+The exterior border protects adjacency checks on doubled zero edges.
+The represented set carries no claim about the underlying continuous
+field. The grid code documents separate limits for primary buffers and
+does not promise bounded cancellation latency in the sampling loops.
+
+**Planar metaballs.** Checked Hypersdf's inverse-square field and both
+integration fixtures, including the two package-local uncertainty
+controls. The singular influence raises division by zero at a center.
+The normalized field extends there to −1 after strict validation of
+the whole source list. A unit source at distance 101/100 has value
+201/20201, so linear interpolation to the center places the diamond
+vertex at 20201/20200. The sign-equivalent field is not a metric.
+
+Followed the x-fast grid and the extraction receipt
+in csgrs. Rechecked the 625 signs independently with rational enclosures.
+The sign changes on shared edges form cycles of 76 and 12 cuts. The
+center is exterior. At (1, 1) only the northeast corner of the containing
+cell is exterior. Both chord endpoints satisfy `x + y > 7 * pitch > 2`,
+placing the query on the material side. Checked the other four interior
+probes in cells with uniform signs.
+
+**Validation.** The wider run before the native adapter edit passed
+271 library tests. On the final sources 53 focused cases passed on
+stable, on Rust 1.95, without default features and on WASI. Release
+passed 134 integration tests including 32 generated pairs in the Boolean
+property test with seed 174620270102. Debug passed 12 promotion cases,
+16 Boolean regression and matrix cases, eight grid tests, one native
+arrangement case and 22 doctests. The arrangement example ran.
+HyperBREP, Hypercircuit and HyperDRC passed 48 tests in total. The
+csgrs planar metaball consumer passed 12 release tests. All five
+Hypersdf field tests passed.
+
+Stopped an earlier duplicate debug path run after matching all 13
+test names to release passes. Twelve had finished in debug. Only
+`repeated_finite_chamfers_preserve_selected_cuts` was pending. Stopped the
+duplicate debug metaball run after 11 passes and the same comparison.
+Only `a_ring_of_sources_preserves_its_hole` was pending. The session
+waiver covers the full CI matrix.
+
+Formatting, scoped Clippy and private docs passed. Checked links on
+603 public, 4,224 private and 5,154 expanded Hypercurve test and library
+pages. For csgrs with curve and metaballs enabled, checked 366 public
+and 606 private pages and 371 fields. Hypersdf added 150 public and
+359 private pages and 263 fields. Both integration targets passed
+link checks across 15 pages and documented all 17 test registrations.
+Library derived-method checks passed. Verified supplementary notes for 46
+compiler-generated equality checks without raw test-page prose. All
+4,092 expanded Hypercurve test registrations had documentation. Source inventory
+found 106,046 literal docs in 108,158 declarations, 2,108 modules with
+inner docs and four README inclusions. All 1,299 block-local items
+had literal docs.
+
+The audit covers 2,333 of 3,807 Rust files, including 443 of 609 in
+Hypercurve. Continue at retained point location, Boolean pair kernels,
+regularization and the remaining certified successor tests. No new
+CORE defect surfaced.
+
+Local evidence branch `rustdoc-winding-20270102` at
+`3c05791767c5b360e00f986b3ac523f16d4dcd91` retains
+`docs/evidence/2027-01-02-winding` (152 files, 333,030 bytes,
+digest `34e2b82a728dfd919a38bb4817cf31846e9df763b1fdaab8369706d79ae17537`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/winding.rs` `35865822a0e222b6e3867404807bae59e2118371b215c0edaac760bb8cb8c7e1`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/certified_successor_tests/chord_shortcuts.rs` `86670273dba23c92f7ebd33cee331e639723918e71ad1ad44df0c318a51fa342`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/fragment_location.rs` `5b36514879c5f586823c031f83d417c483ec4553875b4311eefb90150b80e9b4`
+- Whole-file SHA-256 `crates/hypercurve/src/boolean_op.rs` `32ce4e7e2f69d56ff9155f09cd58e91b51b296b9c167db9bcb6d4b77db914307`
+- Whole-file SHA-256 `crates/hypercurve/src/region_nesting.rs` `8dad147980f4d443c9202e497573be28b2d608284a40c0e0ce4b5d6e9c071585`
+- Whole-file SHA-256 `crates/hypercurve/src/marching_squares.rs` `dff03ea0902bbfeb3a5e891bc04e0b193c015a7d92c6d79168f201e90c126fa6`
+- Whole-file SHA-256 `src/curve/metaballs.rs` `6c74d6a136131bb809d2f88284d053049fc5b089993406436106f279ae970ece`
+- Whole-file SHA-256 `crates/hypersdf/src/metaball.rs` `80d69846e5ae51d5c7c9a2502a3c87eab8bfba84c80ac7cc08a2620ebb11ab27`
+- Whole-file SHA-256 `crates/hypersdf/tests/metaball_field.rs` `4e4f33022a069f48bc3dd49dc4acd80fc090d1654c155a021098c9a04ae46735`
+- Whole-file SHA-256 `tests/curve_metaball_failures.rs` `5aa62ebaaee3b151957bbf3da7c1668abd547ec1b2dbb3b3996b94a54e90b126`
+- Whole-file SHA-256 `crates/hypersdf/tests/support/uncertainty.rs` `a18607b759e14b5db7efdff4eacfa38cea9e002033e8ba70debcb8242a724954`
+- Whole-file SHA-256 `tests/support/uncertainty.rs` `a18607b759e14b5db7efdff4eacfa38cea9e002033e8ba70debcb8242a724954`

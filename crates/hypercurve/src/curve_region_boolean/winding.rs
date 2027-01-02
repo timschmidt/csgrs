@@ -6,6 +6,11 @@
 //! coincident span. Conflicting equations disable that connected component
 //! so the caller can fall back to direct classification. Resource and
 //! arithmetic failures leave prior winding evidence and validity intact.
+//!
+//! The builder supplies reciprocal links, one shared loop numbering and
+//! at most one aggregate term per loop. The solver assigns signed counts
+//! before the caller applies any fill rule. An unreached face has no
+//! winding evidence, even when all known neighbors have zero winding.
 
 use crate::policy::check_curve_work;
 use crate::storage::require_slots;
@@ -259,8 +264,10 @@ fn propagate_regularized_face_windings(
 
 /// Propagate one exterior seed or both sides of a geometric decision.
 /// Disable only components contradicted by the new evidence. Return true
-/// if callers need to recompute derived actions. A failed retry restores
-/// the original validity flags and leaves every prior winding intact.
+/// if callers need to recompute derived actions after losing a component.
+/// New assignments alone return false. Seeds on disabled faces are ignored.
+/// A failed retry restores the original validity flags and leaves every
+/// prior winding intact, including the component about to be disabled.
 pub(super) fn seed_regularized_face_windings<const N: usize>(
     face_windings: &mut [Option<LoopWindings>],
     equation_faces_valid: &mut [bool],
@@ -637,6 +644,47 @@ mod regularized_face_winding_tests {
                 )
             });
             assert_eq!(refused, Err(crate::CurveError::StorageUnavailable));
+            assert_eq!(valid, [true; 4]);
+            assert_eq!(dense(&windings), [Some(vec![1]), Some(vec![0]), None, None]);
+        }
+        // Only the second component has a nonzero seed. Cancel while
+        // copying it, after both flags on the first component changed.
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let token = crate::CancellationToken::new();
+            let attempt = crate::evaluate_with_cancellable_budget(
+                policy,
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result = crate::storage::interrupt_workspace_for::<(usize, i32), _>(
+                        1,
+                        0,
+                        Some(token.clone()),
+                        || {
+                            seed_regularized_face_windings(
+                                &mut windings,
+                                &mut valid,
+                                &adjacency,
+                                &jumps,
+                                [(0, &[0]), (3, &[3])],
+                            )
+                        },
+                    );
+                    assert_eq!(
+                        result,
+                        Err(crate::CurveError::UncertainFiniteCurveProjection {
+                            reason: crate::UncertaintyReason::BudgetExhausted,
+                        })
+                    );
+                },
+            );
+            assert_eq!(
+                attempt.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
             assert_eq!(valid, [true; 4]);
             assert_eq!(dense(&windings), [Some(vec![1]), Some(vec![0]), None, None]);
         }
