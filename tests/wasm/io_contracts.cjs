@@ -270,6 +270,20 @@ scoped("display handles unused, collapsed and cancelling directions explicitly",
   }
 });
 
+scoped("nearly opposite faces retain a display direction after cancellation", ({ keep }) => {
+  const faces = Uint32Array.of(0,1,2,0,1,3);
+  for (const tilt of [2 ** -600, -3 * 2 ** -540, Number.MIN_VALUE]) {
+    // The two equal-length face normals have opposite Z and identical Y.
+    const rows = Float64Array.of(0,0,0, 1,0,0, 0,1,-tilt, 0,-1,-tilt);
+    const mesh = keep(MeshJs.fromArrays(rows, faces));
+    const y = Math.sign(tilt);
+    const expected = Float64Array.of(0,y,0, 0,y,0, 0,tilt,1, 0,tilt,-1);
+    assert.deepEqual(mesh.normals(), expected);
+    assert.deepEqual(mesh.toArrays(), { positions: rows, normals: expected, indices: faces });
+    assert.deepEqual(mesh.positions(), rows);
+  }
+});
+
 scoped("array nonfinite failures retain the invalid-input category", () => {
   for (const value of [NaN, Infinity, -Infinity]) {
     geometryError(capture(() => MeshJs.fromArrays(Float64Array.from([value, 0, 0]), new Uint32Array())));

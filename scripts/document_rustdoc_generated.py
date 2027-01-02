@@ -418,7 +418,8 @@ def binding_note(kind, trait, name):
     safety = "Unsafe. Supply a live, owned array from the matching glue exactly once. "
     if numeric:
         return safety + ("Casts numbers to the underlying integer before matching tags. "
-                         "Fractions can truncate to a valid tag. A non-number or unmatched tag throws.")
+                         "Fractions truncate toward zero, NaN becomes zero and out-of-range numbers "
+                         "saturate. A non-number or unmatched tag throws.")
     return safety + ("Each wrapper must have the expected class and no conflicting borrow. "
                      "A throw can occur after earlier elements have already moved.")
 

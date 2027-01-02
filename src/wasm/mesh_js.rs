@@ -131,8 +131,10 @@ impl MeshJs {
     }
 
     /// Copy only smooth display normals. Weight incident unit face normals
-    /// equally, ignoring proved zero cross products. Unused vertices and
-    /// cancelling sums stay zero. Accumulation and normalization use binary64.
+    /// equally, ignoring proved zero cross products. Accumulate in binary64
+    /// and normalize each finite nonzero sum, including tiny residuals.
+    /// Unused vertices and sums rounded to zero stay zero. Near cancellation
+    /// can amplify projection error. Unavailable component views yield NaN.
     /// Invalid indices, failed storage and undecided or failed native direction
     /// calculations throw. No inference about topology follows from a normal.
     pub fn normals(&self) -> Result<Float64Array, JsValue> {

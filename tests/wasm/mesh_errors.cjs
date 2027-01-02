@@ -261,6 +261,29 @@ test("generated count documentation preserves operation descriptions without Rus
   assert.match(declarations, /Constructs a regular polygon centered at the origin/);
   assert.match(declarations, /noninteger counts.*invalid_input/);
 });
+test("matrix argument names and imported values follow one-based row-major order", () => {
+  const declarations = require("node:fs").readFileSync(
+    path.resolve(path.dirname(process.argv[2]), "csgrs.d.ts"), "utf8");
+  const signature = declarations.match(/class Matrix4Js\s*\{[^}]*?constructor\(([^)]*)\)/);
+  assert.ok(signature);
+  const labels = Array.from({ length: 16 }, (_, i) => `m${1 + Math.floor(i / 4)}${1 + i % 4}`);
+  assert.deepEqual(signature[1].split(",").map(p => p.split(":")[0].trim()), labels);
+  const coefficients = labels.map(name => Number(name.slice(1)));
+  for (const [i, label] of labels.entries()) {
+    const bad = coefficients.slice();
+    bad.fill(Infinity, i);
+    const error = capture(() => new Matrix4Js(...bad));
+    invalid(error);
+    assert.ok(error.message.includes(label), error.message);
+  }
+  const matrix = new Matrix4Js(...coefficients);
+  try {
+    const copy = matrix.toArray();
+    assert.deepEqual(Array.from(copy), coefficients);
+    copy.fill(0);
+    assert.deepEqual(Array.from(matrix.toArray()), coefficients);
+  } finally { matrix.free(); }
+});
 test("geometry counts reach validation without integer truncation or wrapping", () => {
   const cube = MeshJs.cube(1), empty = new MeshJs(), profile = new CurveRegionJs();
   try {

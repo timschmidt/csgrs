@@ -1329,6 +1329,8 @@ class DerivedMethodTests(unittest.TestCase):
         """A safe inbound function or a different ABI cannot inherit the same explanation."""
         trait = "wasm_bindgen::convert::traits::VectorFromWasmAbi"
         self.assertIn("truncate", binding_note("enum", trait, "vector_from_abi"))
+        self.assertIn("NaN becomes zero", binding_note("enum", trait, "vector_from_abi"))
+        self.assertIn("saturate", binding_note("enum", trait, "vector_from_abi"))
         self.assertIn("borrow", binding_note("struct", trait, "vector_from_abi"))
         member = {"function": {"header": {"is_unsafe": False}}}
         with self.assertRaisesRegex(ValueError, "safety"):

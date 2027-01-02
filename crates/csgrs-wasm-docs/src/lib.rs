@@ -78,8 +78,9 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     Ok(quote!(#file))
 }
 
-/// Locate each reviewed member once. A patched generator may already
-/// supply its own description. Never overwrite or repeat such prose.
+/// Require one occurrence of each reviewed member. Keep existing attributes
+/// and supply prose when there is no nonblank literal description. An alias
+/// alone cannot document a conversion. Computed prose needs expansion review.
 fn document(file: &mut syn::File, class: bool) -> syn::Result<()> {
     let mut seen = std::collections::BTreeSet::new();
     for entry in &mut file.items {
@@ -104,7 +105,17 @@ fn document(file: &mut syn::File, class: bool) -> syn::Result<()> {
             if !seen.insert((name.clone(), method)) {
                 return Err(syn::Error::new_spanned(ident, "duplicate binding member"));
             }
-            if !attrs.iter().any(|a| a.path().is_ident("doc")) {
+            let described = attrs.iter().any(|attr| {
+                let Meta::NameValue(doc) = &attr.meta else {
+                    return false;
+                };
+                let syn::Expr::Lit(expr) = &doc.value else {
+                    return false;
+                };
+                doc.path.is_ident("doc")
+                    && matches!(&expr.lit, syn::Lit::Str(s) if !s.value().trim().is_empty())
+            });
+            if !described {
                 attrs.push(syn::parse_quote!(#[doc = #prose]));
             }
         }
@@ -156,7 +167,8 @@ fn description(trait_name: &str, member: &str, class: bool) -> Option<&'static s
         }
         ("VectorFromWasmAbi", "vector_from_abi", false) => {
             "Allocate a boxed slice of variants in array order. Numbers are cast to the underlying \
-             integer before matching, so fractions can truncate to a valid tag. \
+             integer before matching. Fractions truncate toward zero, NaN becomes zero \
+             and out-of-range numbers saturate. The resulting tag can be valid. \
              Non-numbers and unmatched tags throw.\n\n\
              # Safety\n\n\
              Pass the matching glue's live, uniquely owned array exactly once."
@@ -229,6 +241,40 @@ mod tests {
             assert_eq!(count, 6);
             assert_eq!(quote!(#original).to_string(), before);
         }
+    }
+
+    /// An alias and a blank line cannot explain an unsafe conversion.
+    /// Keep both attributes and any existing substantive description.
+    #[test]
+    fn metadata_does_not_replace_inbound_safety_docs() {
+        let Ok(tokens) = wasm_bindgen_macro_support::expand(
+            TokenStream::new(),
+            quote! { pub enum Tag { A, B } },
+        ) else {
+            panic!("valid numeric enum");
+        };
+        let mut file: syn::File = syn::parse2(tokens).unwrap();
+        for item in &mut file.items {
+            let Item::Impl(block) = item else { continue };
+            for member in &mut block.items {
+                let ImplItem::Fn(f) = member else { continue };
+                if f.sig.ident == "vector_from_abi" {
+                    f.attrs.push(syn::parse_quote!(#[doc(alias = "inbound")]));
+                    f.attrs.push(syn::parse_quote!(#[doc = "  "]));
+                } else if f.sig.ident == "vector_into_abi" {
+                    f.attrs
+                        .push(syn::parse_quote!(#[doc = "Existing outbound description."]));
+                }
+            }
+        }
+        document(&mut file, false).unwrap();
+        let once = quote!(#file).to_string();
+        assert!(once.contains("alias = \"inbound\""));
+        assert!(once.contains("Existing outbound description."));
+        assert!(!once.contains(description("VectorIntoWasmAbi", "vector_into_abi", false).unwrap()));
+        assert_eq!(once.matches("# Safety").count(), 1);
+        document(&mut file, false).unwrap();
+        assert_eq!(once, quote!(#file).to_string());
     }
 
     /// Refuse inputs outside the reviewed attribute form and incomplete member sets.

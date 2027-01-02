@@ -1,10 +1,10 @@
 //! JavaScript wrapper for 4x4 transform matrices.
 
-use crate::wasm::{geometry_exception, real_from_js, real_to_js};
+use crate::wasm::{invalid_input, real_from_js, real_to_js};
 use hyperlattice::{Matrix4, Real};
 use wasm_bindgen::prelude::*;
 
-/// Owned native 4-by-4 matrix with row-major JS ingress and finite display-array egress.
+/// Owned native 4-by-4 matrix with row-major JS input and a lossy display array.
 /// Construction checks finite numeric inputs, not affine form or invertibility.
 #[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
@@ -13,32 +13,34 @@ pub struct Matrix4Js {
     pub(crate) inner: Matrix4,
 }
 
-/// Promotes all sixteen row-major binary64 values exactly, stopping at the first nonfinite value.
-fn matrix_from_js_values(values: [f64; 16]) -> Option<Matrix4> {
+/// Promote the sixteen binary64 values exactly, or return the zero-based
+/// row-major index of the first nonfinite coefficient.
+fn matrix_from_js_values(values: [f64; 16]) -> Result<Matrix4, usize> {
     let mut promoted: [Real; 16] = std::array::from_fn(|_| Real::zero());
-    for (slot, value) in promoted.iter_mut().zip(values) {
-        *slot = real_from_js(value)?;
+    for (index, (slot, value)) in promoted.iter_mut().zip(values).enumerate() {
+        *slot = real_from_js(value).ok_or(index)?;
     }
-    Some(Matrix4::from_row_major(promoted))
+    Ok(Matrix4::from_row_major(promoted))
 }
 
 #[wasm_bindgen]
 impl Matrix4Js {
     /// Imports sixteen finite numbers in positional row-major order.
-    /// A nonfinite entry throws `GeometryError` with code `invalid_input`.
-    /// Historical argument labels are irregular: rows are `(m11,m12,m13,m20)`,
-    /// `(m21,m22,m23,m30)`, `(m31,m32,m33,m34)` and `(m41,m42,m43,m44)`.
+    /// A nonfinite entry throws `GeometryError` with code `invalid_input`
+    /// and names the first invalid coefficient in row-major order.
+    /// Indices start at one. The first four arguments form the first row.
+    /// For an affine transform, `m14`, `m24` and `m34` are the XYZ translations.
     /// No affine, nonsingular or rigid-transform precondition is enforced here.
     #[wasm_bindgen(constructor)]
     pub fn new(
         m11: f64,
         m12: f64,
         m13: f64,
-        m20: f64,
+        m14: f64,
         m21: f64,
         m22: f64,
         m23: f64,
-        m30: f64,
+        m24: f64,
         m31: f64,
         m32: f64,
         m33: f64,
@@ -49,13 +51,14 @@ impl Matrix4Js {
         m44: f64,
     ) -> Result<Matrix4Js, JsValue> {
         let matrix = matrix_from_js_values([
-            m11, m12, m13, m20, m21, m22, m23, m30, m31, m32, m33, m34, m41, m42, m43, m44,
+            m11, m12, m13, m14, m21, m22, m23, m24, m31, m32, m33, m34, m41, m42, m43, m44,
         ])
-        .ok_or_else(|| {
-            geometry_exception(
-                "matrix components must be finite",
-                crate::errors::ValidationErrorKind::InvalidInput,
-            )
+        .map_err(|index| {
+            invalid_input(&format!(
+                "matrix component m{}{} must be finite",
+                index / 4 + 1,
+                index % 4 + 1
+            ))
         })?;
         Ok(Matrix4Js { inner: matrix })
     }
@@ -114,7 +117,7 @@ mod tests {
             1.0,
         ]);
 
-        assert!(matrix.is_none());
+        assert_eq!(matrix, Err(4));
     }
 
     /// Requires the Rust wrapper conversion to preserve the native identity matrix exactly.

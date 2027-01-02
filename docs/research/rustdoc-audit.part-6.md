@@ -32878,3 +32878,113 @@ digest `e7d0ba3dbdf72b0c6bb3601bad574d309452af2ecb30902a499f8f4cc9e36e97`).
 - Whole-file SHA-256 `scripts/coverage-lines/src/rustdoc_locals.rs` `c0757a2d70774345913a95a6d41ed61c4ee1b314b34d920a2bb4474cb0bcee07`
 - Whole-file SHA-256 `scripts/coverage-lines/tests/fixture/src/lib.rs` `dd894bb7fbec20d8b4a7297d1d385ebd8dd121688a92fdef009c861752ead992`
 - Whole-file SHA-256 `scripts/coverage-lines/tests/report.rs` `c8eafbc6c406ce6170f8f035a0c062e4fc00c669ff1c8d9aa36da325d699a845`
+
+## WebAssembly display and binding contracts (1 January 2027)
+
+Reviewed eleven Rust files at the versions below, starting from
+`1fcb13cea`. Followed the Wasm wrappers into native validation, planar
+admission, query classification, projection, export and the generated
+Node and TypeScript callers. The affected contracts are P6, P8–P9,
+P14, P19, P25–P30, P35 and P37. This finishes the current source reads
+under `src/wasm` together with the earlier vector and I/O error reviews.
+
+### Conversion and evidence
+
+- Finite numeric inputs enter at their binary value. The 12 curve and
+  six mesh count adapters validate integral values in the inclusive
+  unsigned 32-bit range before narrowing. Passing this check says
+  nothing about admissible counts for a particular operation. Polygon
+  admission can remove a repeated closing point and still has to
+  validate the material contour and its holes.
+- [Array import](../../src/wasm/arrays.rs) checks the typed views and
+  triple lengths, reserves both tables, promotes even unused vertices
+  and checks every referenced index. It establishes neither a closed
+  surface nor inherited construction evidence. Reimporting display
+  arrays starts a new model.
+- [Query results](../../src/wasm/context_js.rs) distinguish uncertainty
+  from a decided boundary. A planar boundary has no containment Boolean.
+  Mesh boundary points yield a decided `false`. Planar indecision
+  can become an uncertain result while resource errors still throw.
+  An approximate zero cannot establish a usable plane normal. Callers
+  need the construction receipt when extracting a bare plane or matrix.
+  [Mesh results](../../src/wasm/mesh_js.rs) retain construction evidence
+  separately from local decisions and the fidelity of projected or
+  sampled output. The JavaScript exception exposes a category and
+  message, without the native error chain.
+
+### Reproduced failures and regression coverage
+
+- For the shared directed unit X edge and third vertices `(0,±1,-t)`,
+  equally weighted projected face normals sum to `(0,2t,0)` at both
+  endpoints in the small positive cases. At `t = 3 × 2^-540` the old
+  Wasm result had Y component 0.75. At `2^-600` it retained `2^-599`.
+  Squaring rounded or erased the length. For squared lengths below
+  the smallest positive normal binary64 value, divide a nonzero sum
+  by its largest component magnitude first. The new squared length
+  lies in [1,3]. Exact cancellation in the projected sum stays zero.
+  This display step cannot recover prior rounding losses and changes
+  no native predicate. Rust tests include both signs, zero, the smallest
+  subnormal and a 3-to-4 component ratio. The [Node test](../../tests/wasm/io_contracts.cjs)
+  checks both normal exports and unchanged source rows.
+- The [matrix constructor](../../src/wasm/matrix_js.rs) preserved row
+  order but published `m20` and `m30` for the fourth entries in rows
+  one and two. These now read `m14` and `m24`. The first nonfinite
+  entry is named in the invalid-input error. The [generated client](../../tests/wasm/mesh_errors.cjs)
+  checks all sixteen labels, values, failure positions and copy isolation.
+  Both new Node cases failed against the original bindings.
+- An alias and blank literal on an expanded enum conversion prevented
+  the [documentation macro](../../crates/csgrs-wasm-docs/src/lib.rs)
+  from attaching its safety section. The expansion test saw zero
+  sections before the fix and one after two passes. Existing prose
+  and metadata survive. Computed descriptions still require inspection
+  after expansion. The [ABI notes](../../crates/csgrs-wasm-docs/src/enum_abi.md)
+  and supplementary renderer now explain integer casts before tag
+  matching. In an isolated wasm-bindgen 0.2.126 vector round trip,
+  `[0,1,0.75,1.75,-1,NaN,-Infinity]` became `[0,1,0,1,0,0,0]`.
+  Positive infinity, 2, a huge positive value and nonnumbers failed.
+  This tests the generated enum conversion alone.
+
+### Checks and limits
+
+- Formatting, targeted Clippy on Linux and wasm32, private Rustdoc,
+  16 native wrapper tests with and without dispatch tracing, six
+  certainty tests and four macro package tests passed. Expanded test
+  descriptions matched all 90 root library, six certainty and four
+  macro package test listings. Only the selected library tests ran.
+- With default features off and `wasm` enabled, the eight wrapper files
+  had direct prose on 329 of 585 Linux and 348 of 604 wasm32 named
+  records. The raw checker flagged only 256 derived trait members per
+  target. Their source, line, kind and name matched between hidden
+  and ordinary private inventories. Both private builds passed the
+  crate checker and rendered checks of 481 derived methods and 148
+  associated types each. The two private builds and the public wasm32
+  build each verified 96 generated members. All 18 counted declarations
+  matched their prose on both targets and all 18 wasm32 adapters
+  included the count restriction. The macro library inventory passed on five of five items.
+- The binding script passed all six Node clients, including capped
+  memory refusal and retry, and the TypeScript 5.7.3 checks. The same
+  two manifest warnings about unused `csgrs-wasm-docs` and
+  `doc-image-embed` appeared before and after the change.
+- The tracked scan found direct literal documentation on 105,898 of
+  107,997 declarations, including all 1,299 block-local declarations.
+  The remainder resolved to 2,095 inner module docs and four README
+  inclusions. All 115 integration digests and the release lockfile
+  check passed. Full CI was waived. Browser engines, other generator
+  versions and CORE were outside this run.
+
+Local evidence branch `rustdoc-js-20270101` at
+`ed58359b4ff28f450a50c6f48d05fb2c69a78584` retains
+`docs/evidence/2027-01-01-js` (76 files, 163,388 bytes,
+digest `22a575352d4e84b4a76c424acd14be413b1ae77338ae2bdffcbe2eaa46d4927f`).
+
+- Whole-file SHA-256 `crates/csgrs-wasm-docs/src/lib.rs` `1fa0ae46872a2c3259d359d35aad7c97605082bfb1ab31f7c44c3cde03cfd924`
+- Whole-file SHA-256 `crates/csgrs-wasm-docs/tests/generated_bindings.rs` `071ce8d3796e141b409eb084336db33c289325203f09077aa4fbc5a1a499e372`
+- Whole-file SHA-256 `src/wasm/arrays.rs` `4578bb1de9bbdd10487cb2174f9d18c90dd4a6d96d2c29e99d8979f953a8a547`
+- Whole-file SHA-256 `src/wasm/context_js.rs` `e159246c644b799ccc952adb46ba91bd9965de0056965a2ed94737b794ee704f`
+- Whole-file SHA-256 `src/wasm/curve_js.rs` `c3fbfedc977479315862bdff2dcbd7b0a716d7bf520f6aa8c8937e5cc5fbdffa`
+- Whole-file SHA-256 `src/wasm/matrix_js.rs` `67a0b6a84a1ae344f058030417b51e25791fbc49fa221994cfc7ecfecc92a6bc`
+- Whole-file SHA-256 `src/wasm/mesh_js.rs` `7107ba4665641ef7e53cb1060c542dce32f3b769807d402db91140f738b28765`
+- Whole-file SHA-256 `src/wasm/mod.rs` `782cf0e92d17a95b0d23eb6558df2f8a4c7f367b4d85cc1382540fcf90d558b4`
+- Whole-file SHA-256 `src/wasm/plane_js.rs` `ca052cd57cd96008a287720aac5079986e22b3fa42574f6bab9c25745125edd9`
+- Whole-file SHA-256 `src/wasm/point_js.rs` `5c83a1d7151b66a39703a17aa3b8c34866ff70c79d0339500a5ffe1f359ac61c`
+- Whole-file SHA-256 `tests/wasm_certainty.rs` `75695bdb7bf510bc09d2a40a68fca8958f4af9fbc61bde78dbc339a7be60a015`

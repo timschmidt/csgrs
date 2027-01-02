@@ -168,7 +168,9 @@ pub(super) fn indices(mesh: &TriangleMesh) -> Result<Vec<u32>, ValidationError> 
 
 /// Sum projected unit face normals at each incident vertex, then normalize
 /// in binary64. A proved zero cross product contributes no direction.
-/// Unused vertices and cancelling sums stay zero. An undecided length or
+/// Unused vertices and sums that cancel in binary64 stay zero. Rescale
+/// tiny surviving sums before normalization. This cannot recover bits
+/// already lost in projection or addition. An undecided native length or
 /// other scalar failure blocks the buffer. Resolve indices before use.
 pub(super) fn normals(mesh: &TriangleMesh) -> Result<Vec<f64>, ValidationError> {
     let mut result = triples::<f64>(mesh.positions.len())?;
@@ -187,9 +189,20 @@ pub(super) fn normals(mesh: &TriangleMesh) -> Result<Vec<f64>, ValidationError> 
             }
         }
     }
+    let squared_length = |[x, y, z]: [f64; 3]| x * x + y * y + z * z;
     for normal in result.as_chunks_mut::<3>().0 {
-        let length =
-            (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        let mut squared = squared_length(*normal);
+        if squared < f64::MIN_POSITIVE {
+            // Squaring can erase even a normal (non-subnormal) component.
+            // Divide directly so a subnormal scale needs no reciprocal.
+            let scale = normal[0].abs().max(normal[1].abs()).max(normal[2].abs());
+            if scale == 0.0 {
+                continue;
+            }
+            normal.iter_mut().for_each(|v| *v /= scale);
+            squared = squared_length(*normal);
+        }
+        let length = squared.sqrt();
         if length > 0.0 {
             normal.iter_mut().for_each(|component| *component /= length);
         }
@@ -280,6 +293,57 @@ mod tests {
                 }
             ))
         ));
+    }
+
+    /// Two faces share the directed X edge. Their unit Z components
+    /// cancel exactly, so any surviving tilt must give a unit Y direction
+    /// at both endpoints, even when its square underflows in binary64.
+    #[test]
+    fn nearly_opposing_faces_keep_the_projected_direction() {
+        for tilt in [
+            0.0,
+            2.0_f64.powi(-600),
+            -3.0 * 2.0_f64.powi(-540),
+            f64::from_bits(1),
+        ] {
+            let rows = [0., 0., 0., 1., 0., 0., 0., 1., -tilt, 0., -1., -tilt];
+            let corners = [0, 1, 2, 0, 1, 3];
+            let mesh =
+                mesh_from_rows(4, 2, |i| rows[i as usize], |i| corners[i as usize]).unwrap();
+            let expected = if tilt == 0.0 { 0.0 } else { tilt.signum() };
+            let result = normals(&mesh).unwrap();
+            assert_eq!(&result[..6], &[0., expected, 0., 0., expected, 0.]);
+            assert_eq!(&result[6..], &[0., tilt, 1., 0., tilt, -1.]);
+            assert_eq!(positions(&mesh).unwrap(), rows);
+        }
+    }
+
+    /// The incident directions are proportional to (3t,4t,±1). Their
+    /// binary64 sum has two subnormal components in the ratio 3 to 4.
+    #[test]
+    fn subnormal_normalization_preserves_component_ratio() {
+        let t = f64::from_bits(1);
+        let rows = [
+            0.,
+            0.,
+            0.,
+            1.,
+            0.,
+            -3. * t,
+            0.,
+            1.,
+            -4. * t,
+            0.,
+            1.,
+            4. * t,
+            1.,
+            0.,
+            3. * t,
+        ];
+        let corners = [0, 1, 2, 0, 3, 4];
+        let mesh =
+            mesh_from_rows(5, 2, |i| rows[i as usize], |i| corners[i as usize]).unwrap();
+        assert_eq!(&normals(&mesh).unwrap()[..3], &[0.6, 0.8, 0.]);
     }
 
     /// Pin the two native direction decisions and the exact row order before
