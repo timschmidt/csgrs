@@ -154,10 +154,7 @@ impl SphericalTransverseMercator {
         let mut delta = longitude.angle().as_radians() - centre;
         if !longitude.transverse_range(centre) {
             if self.parameters().longitude_policy == TransverseLongitudePolicy::WrapToChart {
-                delta = Longitude::wrap_signed(Angle::radians(delta), context)?
-                    .angle()
-                    .as_radians()
-                    .clone();
+                delta = crate::units::signed_radians(&delta, context)?;
             }
             closed_chart("transverse longitude domain", &delta, context, decisions)?;
         }

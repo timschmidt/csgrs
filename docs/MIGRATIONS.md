@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Signed longitude wrapping (2027-01-01)
+
+In Hyperspatial, call `longitude.wrap_signed(&mut context)?` on an
+existing longitude. This preserves its input qualifications and any
+approximate decisions. For a new angle, use
+`Longitude::unrolled(angle).wrap_signed(&mut context)?`. The former
+`Longitude::wrap_signed(angle, &mut context)` accepted only a bare angle,
+so normalizing a derived longitude lost its receipt. The signed range
+remains `[-π, π)`. A transverse inverse relation is reusable only if
+the represented longitude is unchanged and the other chart checks pass.
+
 ## First-parameter products (2027-01-01)
 
 `hypersolve::bivariate_arithmetic::bivariate_multiply_first_parameter`

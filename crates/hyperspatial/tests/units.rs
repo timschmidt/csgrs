@@ -45,7 +45,7 @@ fn longitude_wrap_is_explicit_and_preserves_unrolled_input() {
     let mut context = context();
     let longitude = Longitude::unrolled(Angle::degrees(540.into()));
     assert_eq!(longitude.angle().as_degrees(), Real::from(540));
-    let wrapped = Longitude::wrap_signed(longitude.angle().clone(), &mut context).unwrap();
+    let wrapped = longitude.wrap_signed(&mut context).unwrap();
     assert_eq!(wrapped.angle().as_degrees(), Real::from(-180));
     assert!(wrapped.is_wrapped());
     assert!(!longitude.is_wrapped());
@@ -101,5 +101,37 @@ fn empty_batch_charges_only_admitted_checkpoints() {
             ));
         }
         assert_eq!(ctx.steps_used(), budget);
+    }
+}
+
+/// A refused exit checkpoint must leave the original unrolled value
+/// usable. Cancellation takes precedence even when no work remains.
+#[test]
+fn signed_wrap_checks_cancellation_and_both_work_boundaries() {
+    let raw = Longitude::unrolled(Angle::degrees((-541).into()));
+    for max_steps in 0..=2 {
+        let mut ctx = Context::new(
+            PredicatePolicy::STRICT,
+            Limits {
+                max_steps,
+                ..Limits::default()
+            },
+        );
+        let result = raw.wrap_signed(&mut ctx);
+        if max_steps < 2 {
+            assert!(matches!(
+                result,
+                Err(Error::ResourceExhausted("work checkpoints"))
+            ));
+        } else {
+            let wrapped = result.unwrap();
+            assert_eq!(wrapped.angle().as_degrees(), Real::from(179));
+            assert!(wrapped.receipt().is_none());
+        }
+        ctx.cancellation_signal()
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(matches!(raw.wrap_signed(&mut ctx), Err(Error::Cancelled)));
+        assert_eq!(ctx.steps_used(), max_steps);
+        assert_eq!(raw.angle().as_degrees(), Real::from(-541));
     }
 }

@@ -240,7 +240,8 @@ impl GeodeticPosition {
     pub fn reference(&self) -> &ReferenceFrame {
         &self.reference
     }
-    /// Input and latitude/ellipsoid validation evidence.
+    /// Ingress or inverse evidence, including the reference surface,
+    /// latitude validation and any inherited longitude qualification.
     pub fn receipt(&self) -> &Receipt {
         &self.receipt
     }

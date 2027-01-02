@@ -311,3 +311,127 @@ proptest! {
         prop_assert!(operations.contains("latitude domain"));
     }
 }
+
+/// A longitude recovered outside the signed strip carries the survey receipt
+/// even after wrapping, repeated wrapping and independent geodetic ingress.
+#[test]
+fn wrapping_inverse_longitude_keeps_the_observation() {
+    let survey = InputProvenance::new("survey", InputAccuracy::Qualified("observed".into()));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut ctx = Context::new(policy, Limits::default());
+        let sphere = Arc::new(Ellipsoid::sphere(Length::metres(1.into()), &mut ctx).unwrap());
+        let chart = SphericalMercator::new(
+            sphere.clone(),
+            reference(),
+            MercatorParameters::greenwich(LongitudePolicy::Unrolled),
+            &mut ctx,
+        )
+        .unwrap();
+        let point = chart
+            .position(
+                Point3::new(Real::from(3) * Real::pi(), 0.into(), 0.into()),
+                survey.clone(),
+                &mut ctx,
+            )
+            .unwrap();
+        let inverse = chart.unproject(&point, &mut ctx).unwrap();
+        let longitude = inverse.longitude();
+        equal(&longitude.angle().as_degrees(), &Real::from(540));
+        let wrapped = longitude.wrap_signed(&mut ctx).unwrap();
+        let again = wrapped.wrap_signed(&mut ctx).unwrap();
+        for meridian in [wrapped, again] {
+            assert!(meridian.is_wrapped());
+            equal(&meridian.angle().as_degrees(), &Real::from(-180));
+            let independent = GeodeticPosition::new(
+                Latitude::new(Angle::degrees(0.into()), &mut ctx).unwrap(),
+                meridian,
+                Length::metres(0.into()),
+                sphere.clone(),
+                reference(),
+                input(),
+                &mut ctx,
+            )
+            .unwrap();
+            let selected = UtmSelection::select(&independent, &mut ctx).unwrap();
+            assert_eq!(selected.zone().number(), 1);
+            assert_eq!(
+                selected
+                    .receipt()
+                    .ancestry()
+                    .filter(|node| node.input() == Some(&survey))
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+/// A transverse inverse at the chart centre proves zero relative longitude.
+/// Reuse that proof at zero turns, but reject a wrapped point a full turn
+/// away from a chart whose origin is explicitly unrolled.
+#[test]
+fn wrapping_preserves_only_applicable_transverse_relations() {
+    let mut ctx = context();
+    for degrees in [0, 360] {
+        let mut parameters =
+            TransverseMercatorParameters::greenwich(TransverseLongitudePolicy::RejectOutsideChart);
+        parameters.central_meridian = Longitude::unrolled(Angle::degrees(degrees.into()));
+        let chart = SphericalTransverseMercator::new(
+            Length::metres(1.into()),
+            reference(),
+            parameters,
+            &mut ctx,
+        )
+        .unwrap();
+        let point = chart
+            .position(Point3::new(0.into(), 0.into(), 0.into()), input(), &mut ctx)
+            .unwrap();
+        let inverse = chart
+            .unproject(&point, PoleMeridian::Reject, &mut ctx)
+            .unwrap();
+        let wrapped = inverse.longitude().wrap_signed(&mut ctx).unwrap();
+        equal(wrapped.angle().as_radians(), &Real::zero());
+        assert!(wrapped.receipt().is_some());
+        let fresh = GeodeticPosition::new(
+            inverse.latitude().clone(),
+            wrapped,
+            Length::metres(0.into()),
+            chart.ellipsoid().clone(),
+            reference(),
+            input(),
+            &mut ctx,
+        )
+        .unwrap();
+        let result = chart.project(&fresh, &mut ctx);
+        if degrees == 0 {
+            let restored = result.unwrap();
+            assert_eq!(restored.coordinates(), point.coordinates());
+            assert!(
+                !restored
+                    .receipt()
+                    .decisions()
+                    .iter()
+                    .any(|d| d.claim() == "transverse longitude domain")
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(Error::InvalidInput("outside transverse Mercator chart"))
+            ));
+        }
+    }
+}
+
+/// At a mathematically exact but unproved half-turn, neither policy may
+/// estimate which turn to remove. Keep the scalar exhaustion category.
+#[test]
+fn signed_wrap_never_estimates_the_turn_count() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut ctx = Context::new(policy, Limits::default());
+        let raw = Longitude::unrolled(Angle::radians(Real::pi() + unresolved_zero()));
+        assert!(matches!(
+            raw.wrap_signed(&mut ctx),
+            Err(Error::Scalar(hyperreal::Problem::Exhausted))
+        ));
+    }
+}

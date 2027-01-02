@@ -172,6 +172,9 @@ let point = chart.project(&station, &mut ctx)?;
 let inverse = chart.unproject(&point, &mut ctx)?;
 assert_eq!(inverse.longitude().angle().as_radians(), &(-Real::pi()));
 assert_eq!(inverse.receipt().certainty(), Certainty::Exact);
+let signed = inverse.longitude().wrap_signed(&mut ctx)?;
+assert!(signed.receipt().unwrap().ancestry()
+    .filter_map(Receipt::input).any(|input| input.source() == "east seam"));
 assert_eq!(chart.project(&inverse, &mut ctx)?.coordinates(), point.coordinates());
 # Ok::<(), hyperspatial::Error>(())
 ```
@@ -197,6 +200,9 @@ Changing the latitude or central meridian invalidates reuse of that relation.
 Longitudes from the ECEF and Mercator inverses carry their source qualification
 and numerical certainty in `Longitude::receipt`. Cloning the longitude into
 a new position, projection definition or pole convention preserves that history.
+For a longitude in `[-π, π)`, call `longitude.wrap_signed(&mut context)?`.
+This keeps the receipt even when removing full turns. Copying only the
+angle into a new longitude starts a fresh input without that evidence.
 
 `UtmSelection` classifies canonical angles in longitude [-180°,180°), latitude
 [-80°,84°), including Norway/Svalbard exceptions. It retains the original

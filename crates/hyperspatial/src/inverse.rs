@@ -103,10 +103,8 @@ impl EcefPosition {
                 Angle::degrees(Real::from(if z_sign == Ordering::Less { -90 } else { 90 }));
             (latitude, z.abs() - b, longitude.clone(), Some(longitude))
         } else {
-            let longitude = Longitude::wrap_signed(
-                Angle::radians(point.y.clone().atan2(point.x.clone())?),
-                context,
-            )?;
+            let principal = point.y.clone().atan2(point.x.clone())?;
+            let longitude = Longitude::unrolled(Angle::radians(principal)).wrap_signed(context)?;
             let (latitude, height) = if z_sign == Ordering::Equal {
                 if shape == Ordering::Greater {
                     let cusp = ((a * a - b * b) / a)?;

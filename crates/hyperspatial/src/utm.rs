@@ -44,8 +44,9 @@ impl UtmZone {
 ///
 /// This is angular grid selection, not ellipsoidal Transverse Mercator. The
 /// canonical input domain is longitude [-180°,180°), latitude [-80°,84°).
-/// Norway/Svalbard exceptions are included. Wrap explicitly before selection;
-/// UPS and out-of-area fallbacks are not implicit.
+/// Norway and Svalbard exceptions are included. For other longitude turns,
+/// use [`Longitude::wrap_signed`] before constructing the position.
+/// Selection never falls back to UPS or another grid.
 #[derive(Clone, Debug)]
 pub struct UtmSelection {
     /// Chosen zone after applying the Norway and Svalbard boundaries.

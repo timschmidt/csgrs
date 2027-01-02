@@ -32988,3 +32988,150 @@ digest `22a575352d4e84b4a76c424acd14be413b1ae77338ae2bdffcbe2eaa46d4927f`).
 - Whole-file SHA-256 `src/wasm/plane_js.rs` `ca052cd57cd96008a287720aac5079986e22b3fa42574f6bab9c25745125edd9`
 - Whole-file SHA-256 `src/wasm/point_js.rs` `5c83a1d7151b66a39703a17aa3b8c34866ff70c79d0339500a5ffe1f359ac61c`
 - Whole-file SHA-256 `tests/wasm_certainty.rs` `75695bdb7bf510bc09d2a40a68fca8958f4af9fbc61bde78dbc339a7be60a015`
+
+## Signed longitude and chart evidence (1 January 2027)
+
+Read all 13 Hyperspatial library sources, 15 integration targets, five
+shared development workflows or helpers and four fuzz drivers at the
+versions below. Started from `9c2c21d07`. This review covers the scalar
+boundary, explicit policy, preservation of evidence across transformations
+and failure promotion (P1, P4, P6, P8–P11, P19, P26, P30, P35–P37).
+
+### Evidence through coordinate changes
+
+- [Context](../../crates/hyperspatial/src/context.rs) checks cancellation
+  before charging each checkpoint. A refused exit can discard a completed
+  computation. The batch reserves once, visits in order and publishes
+  only after its final check. Receipt depth, element count and steps
+  have independent caps. They bound neither scalar storage nor time.
+  [Receipt](../../crates/hyperspatial/src/evidence.rs) summarizes the
+  weakest arithmetic decision. Its ancestry visits shared nodes once,
+  while direct parent links keep repeated roles. Physical qualifications
+  remain attached to ingress nodes.
+- Reference names and epoch presence must match. Two epochs require a
+  policy decision. Surface axes are positive and need no fixed ordering.
+  Signed heights follow the normal. A certified closest-point inverse
+  can replay its Cartesian input. A fresh geodetic position must evaluate
+  the forward law. Pole meridians determine local orientation. The local
+  basis rotates vectors and translates only points. Matching coordinates
+  alone cannot substitute a different prepared anchor.
+- The two longitudinal Mercator families share the relative strip test.
+  Fresh projected input can use a certified comparison in metres to
+  recover the western endpoint. Open latitude evidence and the selected
+  axis ratio govern reuse of the inverse equation. The spherical
+  transverse chart uses joint inverse evidence and handles pole selection
+  separately. [UTM selection](../../crates/hyperspatial/src/utm.rs)
+  consumes canonical angles, applies half-open regional exceptions and
+  transfers evidence to both parameters and the selected meridian. It
+  produces no ellipsoidal projected coordinates.
+
+### Failures and acceptance
+
+The old signed-wrap constructor required a bare angle. In the
+[composition test](../../crates/hyperspatial/tests/adversarial.rs),
+a qualified survey at 540° reduced to −180° and selected zone 1, but
+the selection contained zero survey observations. In the
+[UTM test](../../crates/hyperspatial/tests/utm.rs) a strict chart built
+from a wrapped, approximately selected meridian reported `Exact`.
+
+[Longitude::wrap_signed](../../crates/hyperspatial/src/units.rs) now
+borrows the longitude and shares its source receipt. Direct ingress has
+no inherited receipt. The [migration](../MIGRATIONS.md#signed-longitude-wrapping-2027-01-01)
+covers new input and existing values. Chart differences use the same
+certified Euclidean remainder. An unproved turn count still propagates
+scalar exhaustion under both policies. The operation checks context
+capacity before and after successful reduction. It adds no receipt node.
+
+The transverse relation survives only a structural match of the original
+and reduced radians. An equivalent but differently represented value
+can require fresh chart checks. The existing meridian, latitude and
+certainty checks still apply. In separate temporary builds, forcing
+reuse let a wrapped point through a chart centred at 360°. Forcing
+invalidation repeated the range decision at 0°. The new test rejected
+both mutations and passed after restoration. Repeated wrapping kept
+the survey observation exactly once and strict reuse kept the earlier
+approximation.
+
+The [strip dispatch fixture](../../crates/hyperspatial/tests/mercator_strip_dispatch.rs)
+already failed on the starting revision. The same input at `61de3f86c`
+used 332 events cold and 268 on the second pass. On the parent and
+final patch it used 328 and 263. Changes include pooled reciprocals,
+fewer word-sized additions and no quadratic-surd event. Every recorded
+path count matched between parent and patch. The test now pins the lower
+totals and the certified ordering, difference and unresolved sign paths.
+The seam still costs eight checkpoints and five predicate events with
+zero approximations. Interior counts remain six, two and zero with 20
+dispatches. [Signed wrapping](../../crates/hyperspatial/tests/longitude_dispatch.rs)
+kept 26 then 24 events in its own test process. These counts depend on
+the fixture and cache order.
+
+### Verification and limits
+
+- Passed 85 focused native tests without defaults and 87 with all
+  features, nine doctests each and nine standalone README consumers.
+  The optimized run with assertions and overflow checks passed 94
+  tests, including the four 484-pair matrices. Three additional scalar
+  cache layouts passed 40 cases each. Rust 1.95 passed 22 cases and
+  private docs. Qualified grids retain the known map_3d high-orbit
+  discrepancy and two proj4rs equatorial northing discrepancies.
+- Formatting, native all-target and wasm32 library Clippy, four fuzz
+  driver builds, private docs and 23 driver tooling tests passed.
+  Each driver ran five fixed inputs without sanitizer hooks. No
+  randomized fuzz campaign or performance measurement is claimed.
+- Public and private Rustdoc checked 40 exports per view with and
+  without dispatch tracing.
+  Both private inventories had 458 directly documented records and
+  83 derived methods checked on 39 pages. With hidden items enabled,
+  the three generated `Eq::assert_fields_are_eq` methods on
+  `InputAccuracy`, `InputProvenance` and `UtmZone` lack raw prose.
+  Verified their supplementary notes against paired HTML and JSON.
+  Checked 125 fields, links on 72 pages and 54 expanded tests against
+  matching listings.
+- The tracked scan found direct literal docs on 105,904 of 108,003
+  declarations including all 1,299 block-local declarations. The
+  remainder resolved to 2,095 inner module docs and four README
+  inclusions. All 115 integration hashes and the release lockfile
+  check passed. Full CI was waived. CORE was outside these paths.
+
+Local evidence branch `rustdoc-spatial-20270101` at
+`124012556e43906c24d1782c775a0b4e7670feb2` retains
+`docs/evidence/2027-01-01-spatial` (78 files, 211,000 bytes,
+digest `c648fe4c5882ea2160ca4a00fc64a1575b2240f5a7f7a13457376a55d7a86631`).
+
+- Whole-file SHA-256 `crates/hyperspatial/dev/ellipsoidal_mercator.rs` `3fbd8ae5795c09bb86a80e956cd0074e3cadc7e7cf06afd10f464761cc58aab9`
+- Whole-file SHA-256 `crates/hyperspatial/dev/inverse_isometric.rs` `741453c16f9e79162f19e53a1ca2a0c2cec7b7b1f994f214ffdc2a4a049a7ce4`
+- Whole-file SHA-256 `crates/hyperspatial/dev/mercator.rs` `974b50b72d29695280063715023022f78f7bf42648aa6afa704572a252d66143`
+- Whole-file SHA-256 `crates/hyperspatial/dev/oracle_residual.rs` `112598e3d57534ec44de6a386d87f708e7af7eddf55e08d736cf0fb8a5c5d7c3`
+- Whole-file SHA-256 `crates/hyperspatial/dev/transverse_mercator.rs` `9dbc6dc64f265bd9c21181b3b9fa0ab187a3b039606daf4002c5e95784ecde87`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/ellipsoidal_mercator.rs` `2399b5b92a27a14539017f455f37efa1e3fa12419b5d705103a8bf1447eff588`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/inverse_isometric.rs` `30adfa63c689e048ba4f4a2ee536c38185e9d5c80465b8d67fe1bc6165e9302c`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/mercator.rs` `653e4bfbf477243c61c1ba2630a59af6e24d79c67ad71e56591b0d83476bb066`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/transverse_mercator.rs` `01d2472717636c72438f2c0d6ed35cfa3f77dceed38d8ef2b88e390044fb0f8e`
+- Whole-file SHA-256 `crates/hyperspatial/src/context.rs` `4370af11926eb26e5ce0520bc421599532552e7a36f4202cb85e9d8060f2c2e8`
+- Whole-file SHA-256 `crates/hyperspatial/src/ellipsoidal_mercator.rs` `d48c44729872cd2b169a2b707d4bc3e7b00f1a10e6b13bd809c1c8fb83b489ab`
+- Whole-file SHA-256 `crates/hyperspatial/src/error.rs` `75e134b7f43a9cc1144059f7e6cf868792dd3cdc17a9234ae46b6b0dc96f85c3`
+- Whole-file SHA-256 `crates/hyperspatial/src/evidence.rs` `af8f011c44fb4290c1212052d86b1b65683808920d5792ca474a4a94a93b4080`
+- Whole-file SHA-256 `crates/hyperspatial/src/geodesy.rs` `f264016f3b0830d8f93db98275942ea8fb883c6aed288ebe9c5ab91cd865a2b6`
+- Whole-file SHA-256 `crates/hyperspatial/src/inverse.rs` `b7932a7db8759a63e0e2a93cf15357d1cb6529af7a12783d9371a5775f3c05e8`
+- Whole-file SHA-256 `crates/hyperspatial/src/lib.rs` `1011adf01d295fe56327aabf129d53523e5444c7506fd1795620878fb0cef029`
+- Whole-file SHA-256 `crates/hyperspatial/src/local.rs` `7a5d5abb7bace8fd7d612b90abd85d8a7649df52207eeef4aff472ff999b69e4`
+- Whole-file SHA-256 `crates/hyperspatial/src/mercator.rs` `ef12e408e461c77d24531d05972fcd69d599b92e5492a3e9f0090d424bd4c83f`
+- Whole-file SHA-256 `crates/hyperspatial/src/mercator_common.rs` `e4019803a0979efc0bb571f5b18ed7efcfb92b91e4ec08601b4d7806d252d25b`
+- Whole-file SHA-256 `crates/hyperspatial/src/transverse_mercator.rs` `b487c182d08a049bd34e542585832877938eb6abf08f07c211d2179057bc5d89`
+- Whole-file SHA-256 `crates/hyperspatial/src/units.rs` `35fc57089949fb6a6be7a3f0d57cb2f9167c70e2272a5a649b99d3740e671704`
+- Whole-file SHA-256 `crates/hyperspatial/src/utm.rs` `9386046cf187471f54c5c659ba78a8ad2e96033f7953bea5b845a506a9557c65`
+- Whole-file SHA-256 `crates/hyperspatial/tests/adversarial.rs` `910ae9c58bc1e65f074e181f4171ac26897fa0731fad0546e229023ffba90a7d`
+- Whole-file SHA-256 `crates/hyperspatial/tests/dispatch.rs` `71755d604e22cba53a71b1bba1de890b644867633bc56a39deba32a27a789f55`
+- Whole-file SHA-256 `crates/hyperspatial/tests/ellipsoidal_dispatch.rs` `4cb9ed59dd7320629ae5e50c6ce254ebdb9a243c02e377a5d8d1d65e9b669a67`
+- Whole-file SHA-256 `crates/hyperspatial/tests/geodesy.rs` `0b479740e07faac795c7b6a4523bb2562e2bf3e877ef6302d44d9ad53f2ee0d7`
+- Whole-file SHA-256 `crates/hyperspatial/tests/isometric_dispatch.rs` `ee63207b3e2935d2a62236b1c91550523a1b923a62fb07f185c64d2147c91af9`
+- Whole-file SHA-256 `crates/hyperspatial/tests/longitude_dispatch.rs` `f682a4db1f6abaf212713561dc3a67ea951eb689d33f04eac1076d46b15535bb`
+- Whole-file SHA-256 `crates/hyperspatial/tests/mercator_strip.rs` `54d3854603fd2dcad1ac02dcc9bdde1ef6f3c20da3649c31f61bf339019bdacb`
+- Whole-file SHA-256 `crates/hyperspatial/tests/mercator_strip_dispatch.rs` `75d379036e3ac0d49375d72a0ec42d0741d6abb5c6d4140d8a20a8a3a275d28b`
+- Whole-file SHA-256 `crates/hyperspatial/tests/oracles.rs` `649d065d9cd528177c3b9685230ef86cc2ae265ae907ef224209eb343a672e6a`
+- Whole-file SHA-256 `crates/hyperspatial/tests/projection_dispatch.rs` `2a5c851b60bbeafaeab760319613979a5eb586c0853b66e7d9842745f36f2084`
+- Whole-file SHA-256 `crates/hyperspatial/tests/projection_oracles.rs` `19819ddf2e221d8bb18db30e49c4e0bde01812efa149fa5978ac7a44d454be4e`
+- Whole-file SHA-256 `crates/hyperspatial/tests/representations.rs` `3bb7bb856e3e2aee3f573c0b2b06b1b0fd3a95303dcdffbb54c3246426987895`
+- Whole-file SHA-256 `crates/hyperspatial/tests/transverse_representations.rs` `c26a3d88a8345110b7e7c801f9b9abd737710793442a0f2309b2f7a00eccdfc4`
+- Whole-file SHA-256 `crates/hyperspatial/tests/units.rs` `ab6b489dd43dddffa6b978c322225d6a737801df35abf4e2cd5e9680ed858d34`
+- Whole-file SHA-256 `crates/hyperspatial/tests/utm.rs` `3be50c6ba53f3803f4b7f7ae493595463029e7c2c1a7db6086f21db26a1cc021`

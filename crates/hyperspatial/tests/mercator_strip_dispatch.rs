@@ -17,9 +17,9 @@ fn strip_proof_precedes_approximation() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         // The second pass reuses scalar facts from the first exact seam.
         let seam_events = if policy == PredicatePolicy::STRICT {
-            332
+            328
         } else {
-            268
+            263
         };
         for (seam, steps, dispatch, predicates) in [(false, 6, 20, 2), (true, 8, seam_events, 5)] {
             let mut setup = context();
@@ -43,7 +43,20 @@ fn strip_proof_precedes_approximation() {
             let projected = chart.position(coords, input(), &mut ctx).unwrap();
             drop(recording);
 
-            let trace = hyperreal::dispatch_trace::snapshot_trace().correlation_summary();
+            let snapshot = hyperreal::dispatch_trace::snapshot_trace();
+            let trace = snapshot.correlation_summary();
+            assert_eq!(
+                snapshot.path_count("hyperlimit", "compare_reals", "certified-real-ordering"),
+                2
+            );
+            assert_eq!(
+                snapshot.path_count("hyperlimit", "compare_reals", "difference-sign-cascade"),
+                u64::from(seam)
+            );
+            assert_eq!(
+                snapshot.path_count("hyperlimit", "resolve_real_sign_direct", "unknown"),
+                u64::from(seam)
+            );
             assert_eq!(projected.receipt().certainty(), Certainty::Exact);
             assert_eq!(ctx.steps_used(), steps);
             assert_eq!(trace.dispatch_events, dispatch);

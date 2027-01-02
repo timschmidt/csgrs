@@ -202,10 +202,7 @@ pub(crate) fn project<P: Mercator>(
             delta = definition.principal_domain(delta, None, context, &mut decisions)?;
         }
         LongitudePolicy::WrapSigned => {
-            delta = Longitude::wrap_signed(Angle::radians(delta), context)?
-                .angle()
-                .as_radians()
-                .clone()
+            delta = crate::units::signed_radians(&delta, context)?;
         }
     }
     let coordinates = if let Some(original) = P::original(source)

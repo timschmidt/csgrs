@@ -172,6 +172,14 @@ fn unresolved_selection_stays_unknown_and_approximate_parameter_evidence_is_stic
         parameters.receipt().unwrap().certainty(),
         Certainty::Approximate
     );
+    let wrapped = parameters
+        .central_meridian
+        .wrap_signed(&mut strict)
+        .unwrap();
+    let mut fresh = MercatorParameters::greenwich(LongitudePolicy::Unrolled);
+    fresh.central_meridian = wrapped;
+    let chart = SphericalMercator::new(sphere.clone(), reference(), fresh, &mut strict).unwrap();
+    assert_eq!(chart.receipt().certainty(), Certainty::Approximate);
     let mut independent_parameters = MercatorParameters::greenwich(LongitudePolicy::Unrolled);
     independent_parameters.central_meridian = parameters.central_meridian.clone();
     let reused = SphericalMercator::new(

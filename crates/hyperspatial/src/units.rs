@@ -219,7 +219,8 @@ struct TransverseRelation {
 }
 
 impl Longitude {
-    /// Retains all turns; useful for path parameters and explicit pole meridians.
+    /// Import a bare angle with all turns and no inherited evidence.
+    /// To normalize an existing longitude, use [`Self::wrap_signed`] directly.
     pub fn unrolled(angle: Angle) -> Self {
         Self {
             angle,
@@ -228,17 +229,26 @@ impl Longitude {
             transverse: None,
         }
     }
-    /// Wraps to [-pi, pi) using Hyperreal's certified Euclidean remainder.
-    pub fn wrap_signed(angle: Angle, context: &mut Context) -> Result<Self> {
-        context.checkpoint()?;
-        let pi = Real::pi();
-        let radians = (angle.as_radians() + &pi).rem_euclid_certified(&(&pi * Real::from(2)))? - pi;
-        context.checkpoint()?;
+
+    /// Return a longitude in `[-π, π)`, preserving any source receipt.
+    ///
+    /// The turn count must be certified even under an approximate policy.
+    /// A scalar failure propagates as [`Error::Scalar`]. The context checks
+    /// cancellation and work capacity before and after the reduction.
+    /// A transverse chart proof applies only to the original represented
+    /// longitude. Removing a turn can put the result outside that chart.
+    pub fn wrap_signed(&self, context: &mut Context) -> Result<Self> {
+        let radians = signed_radians(self.angle.as_radians(), context)?;
+        let transverse = self
+            .transverse
+            .as_ref()
+            .filter(|_| radians == *self.angle.as_radians())
+            .cloned();
         Ok(Self {
             angle: Angle::radians(radians),
             wrapped: true,
-            receipt: None,
-            transverse: None,
+            receipt: self.receipt.clone(),
+            transverse,
         })
     }
 
@@ -299,7 +309,8 @@ impl Longitude {
     pub fn receipt(&self) -> Option<&Receipt> {
         self.receipt.as_ref()
     }
-    /// Longitude angle with its chosen wrapping interpretation.
+    /// Borrow the represented angle. The receipt and chart relation belong
+    /// to the longitude and do not travel with a copy of this angle.
     pub fn angle(&self) -> &Angle {
         &self.angle
     }
@@ -307,4 +318,14 @@ impl Longitude {
     pub fn is_wrapped(&self) -> bool {
         self.wrapped
     }
+}
+
+/// Reduce an absolute longitude or a chart-relative difference to `[-π, π)`.
+/// The caller retains the evidence for the operands and the choice of origin.
+pub(crate) fn signed_radians(value: &Real, context: &mut Context) -> Result<Real> {
+    context.checkpoint()?;
+    let pi = Real::pi();
+    let radians = (value + &pi).rem_euclid_certified(&(&pi * Real::from(2)))? - pi;
+    context.checkpoint()?;
+    Ok(radians)
 }
