@@ -454,24 +454,43 @@ fn graph_document(records: &[Vec<u8>], path: &[usize]) -> String {
 /// Checks that invalid isolators and restrictions fail even for unused graph nodes.
 #[test]
 fn invalid_root_selectors_and_domains_never_become_geometry() {
+    let records = |start, end| {
+        [
+            native_record(),
+            scalar_record(start),
+            end,
+            restriction_record(0, 1, 2),
+        ]
+    };
+    // Root 0 uses the parabola directly and leaves the trim unused.
+    // A valid unreferenced definition must not change the path.
+    let valid = records(0.into(), root_record(&[-1, 0, 2], q(1, 2), q(3, 4)));
+    let imported = import_svg_document(&graph_document(&valid, &[0])).unwrap();
+    let [path] = imported.paths() else {
+        panic!("expected one path")
+    };
+    let [curve] = path.curves() else {
+        panic!("expected the native parabola")
+    };
+    assert_eq!(curve.geometry(), source().geometry());
+
+    let reject = |table: &[Vec<u8>]| {
+        for root in [3, 0] {
+            assert!(
+                matches!(
+                    import_svg_document(&graph_document(table, &[root])),
+                    Err(SvgError::Exact(ExactCurveError::Invalid { .. }))
+                ),
+                "root {root}"
+            );
+        }
+    };
     for selected in [
         root_record(&[1, 0, 1], q(1, 2), q(3, 4)),
         root_record(&[-1, 0, 1], (-2).into(), 2.into()),
         root_record(&[-1, 0, 2], q(1, 10), q(1, 5)),
     ] {
-        let document = graph_document(
-            &[
-                native_record(),
-                scalar_record(0.into()),
-                selected,
-                restriction_record(0, 1, 2),
-            ],
-            &[3],
-        );
-        assert!(matches!(
-            import_svg_document(&document),
-            Err(SvgError::Exact(ExactCurveError::Invalid { .. }))
-        ));
+        reject(&records(0.into(), selected));
     }
     for (start, end) in [
         (q(-1, 2), q(1, 2)),
@@ -479,19 +498,7 @@ fn invalid_root_selectors_and_domains_never_become_geometry() {
         (q(3, 4), q(1, 4)),
         (q(1, 2), q(1, 2)),
     ] {
-        let document = graph_document(
-            &[
-                native_record(),
-                scalar_record(start),
-                scalar_record(end),
-                restriction_record(0, 1, 2),
-            ],
-            &[3],
-        );
-        assert!(matches!(
-            import_svg_document(&document),
-            Err(SvgError::Exact(ExactCurveError::Invalid { .. }))
-        ));
+        reject(&records(start, scalar_record(end)));
     }
 }
 

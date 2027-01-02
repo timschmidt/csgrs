@@ -14,6 +14,9 @@ use crate::{BezierSplitFragment2, BezierSubcurve2, CurveFamily2};
 #[cfg(test)]
 #[path = "curve_support_intersection/endpoint_admission_tests.rs"]
 mod endpoint_admission_tests;
+#[cfg(test)]
+#[path = "curve_support_intersection/projection_tests.rs"]
+mod projection_tests;
 
 /// Accumulate incidences in span order before publishing an immutable intersection
 /// report. A resource failure discards the pending report.
@@ -71,38 +74,57 @@ pub(super) fn spans(curve: &Curve2, policy: &CurveContext) -> ExactCurveResult<V
     )
 }
 
+impl Span {
+    /// Keep local endpoints in increasing parameter order. An owned polynomial
+    /// fragment transfers its branch box directly. Cached authored restrictions
+    /// borrow their native fragments and retain the original chart.
+    fn project(fragment: Cow<'_, BezierSplitFragment2>, chart: CurveSpanRange2) -> Self {
+        Self {
+            range: if matches!(*fragment, BezierSplitFragment2::Materialized { .. }) {
+                CurveParameterRange2::unit()
+            } else {
+                fragment.curve_region_parameter_range()
+            },
+            chart,
+            reversed: fragment.source_is_reversed(),
+            endpoint_points: match &*fragment {
+                BezierSplitFragment2::SelectedFiber(fragment) => Some(if fragment.is_reversed() {
+                    [fragment.end_point().clone(), fragment.start_point().clone()]
+                } else {
+                    [fragment.start_point().clone(), fragment.end_point().clone()]
+                }),
+                _ => None,
+            },
+            support: match fragment {
+                Cow::Owned(BezierSplitFragment2::Polynomial(branch)) => {
+                    CurveSupport2::Polynomial(branch)
+                }
+                _ => CurveSupport2::from_fragment(&fragment),
+            },
+        }
+    }
+}
+
 /// Keep errors preparing an individual operand separate from a refusal
-/// to allocate the support table, which a pair query attributes to both
-/// operands. Borrow cached ranges and stream the other fragments.
+/// to allocate or finish the support table, which a pair query attributes
+/// to both operands. Check work before each cached projection and before
+/// publication. Cancellation discards the row and preserves the source cache.
 fn collect_spans(
     curve: &Curve2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Classification<Vec<Span>>> {
-    let project = |span: &crate::curve::CurveSourceSpan2| Span {
-        support: CurveSupport2::from_fragment(&span.fragment),
-        range: if matches!(span.fragment, BezierSplitFragment2::Materialized { .. }) {
-            CurveParameterRange2::unit()
-        } else {
-            span.fragment.curve_region_parameter_range()
-        },
-        chart: span.chart(),
-        reversed: span.fragment.source_is_reversed(),
-        endpoint_points: match &span.fragment {
-            BezierSplitFragment2::SelectedFiber(fragment) => Some(if fragment.is_reversed() {
-                [fragment.end_point().clone(), fragment.start_point().clone()]
-            } else {
-                [fragment.start_point().clone(), fragment.end_point().clone()]
-            }),
-            _ => None,
-        },
-    };
     let operation = CurveOperation2::Intersection;
     if let Some(spans) = curve.restricted_source_spans(policy, operation)? {
-        let mut result = decided!(crate::storage::workspace(spans.len()), Ok);
-        result.extend(spans.iter().map(project));
-        return Ok(Classification::Decided(result));
+        let row = crate::storage::collect_proof(spans.iter().map(|span| {
+            crate::storage::proof_slots(crate::policy::poll_work())?;
+            Ok(Span::project(Cow::Borrowed(&span.fragment), span.chart()))
+        }));
+        return Ok(row.into());
     }
-    curve.map_uncached_source_spans(policy, operation, |span| project(&span))
+    curve.map_uncached_source_spans(policy, operation, |span| {
+        let chart = span.chart();
+        Span::project(Cow::Owned(span.fragment), chart)
+    })
 }
 
 /// Test finite parameter membership and report unresolved order against the queried
@@ -825,7 +847,7 @@ impl Pair<'_> {
         Ok(())
     }
 
-    /// Use a certified chord endpoint when available. Otherwise intersect the full
+    /// Admit a certified sole endpoint directly. Otherwise intersect the full
     /// selected semicircle with the chord and admit each retained visit.
     fn circle_chord(
         &self,
@@ -834,30 +856,32 @@ impl Pair<'_> {
         circle_first: bool,
         result: &mut Evidence,
     ) -> ExactCurveResult<()> {
-        let intersections = match decided(
+        let mut admit =
+            |contact: crate::bezier_offset::BezierAlgebraicCuspSemicircleRetainedChordContact2| {
+                self.circle_contact(
+                    circle,
+                    contact.cusp_parameter,
+                    CurveParameter2::from_algebraic_chord(contact.chord_parameter),
+                    Some(contact.point),
+                    Some(contact.tangent_cross_sign),
+                    circle_first,
+                    result,
+                )
+            };
+        if let Some(contact) = decided(
             circle
                 .certified_chord_endpoint_contact(chord, self.policy)
                 .map(optional_specialization),
             CurveFamily2::CircularArc,
         )? {
-            Some(contact) => vec![contact],
-            None => decided(
-                circle.semicircle().chord_intersections(chord, self.policy),
-                CurveFamily2::CircularArc,
-            )?,
-        };
-        for contact in intersections {
-            self.circle_contact(
-                circle,
-                contact.cusp_parameter,
-                CurveParameter2::from_algebraic_chord(contact.chord_parameter),
-                Some(contact.point),
-                Some(contact.tangent_cross_sign),
-                circle_first,
-                result,
-            )?;
+            return admit(contact);
         }
-        Ok(())
+        decided(
+            circle.semicircle().chord_intersections(chord, self.policy),
+            CurveFamily2::CircularArc,
+        )?
+        .into_iter()
+        .try_for_each(admit)
     }
 
     /// Transfer contacts selected in the source fiber to the common circle admission
@@ -2653,13 +2677,15 @@ impl Pair<'_> {
         let pair = self;
         let attribute_refusal = |error| attribute_pair_refusal(error, self.families());
         let rational = |curve: &BezierSubcurve2| {
-            RationalBezier2::try_from_subcurve(curve).map_err(|cause| {
-                ExactCurveError::invalid(
-                    CurveOperation2::Intersection,
-                    CurveFamily2::RationalBezier,
-                    cause,
-                )
-            })
+            RationalBezier2::try_from_subcurve(curve)
+                .map_err(|cause| {
+                    ExactCurveError::invalid(
+                        CurveOperation2::Intersection,
+                        CurveFamily2::RationalBezier,
+                        cause,
+                    )
+                })
+                .map_err(attribute_refusal)
         };
         // Native scheduling may retain a shared circle certificate or an
         // injective lineage map. Publication still uses the same authority
@@ -3535,6 +3561,58 @@ mod circle_dispatch_tests {
                     }
                 }
             }
+        }
+    }
+
+    /// The tangent y=1 touches the selected left unit half only at its
+    /// upper endpoint. Reuse the certified contact without allocating
+    /// a temporary one-element row before admission.
+    #[test]
+    fn tangent_chord_uses_endpoint_directly() {
+        use crate::bezier_offset::{
+            BezierAlgebraicCuspSemicircleRetainedChordContact2 as Contact, matching_rows,
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let source = circle(0, 2, &policy);
+            let first = spans(&source, &policy).unwrap().pop().unwrap();
+            let CurveSupport2::Circle(arc) = &first.support else {
+                panic!("expected circle")
+            };
+            let endpoint = exact(arc.endpoint_point_evidence(true, &policy).unwrap()).unwrap();
+            same(&endpoint, &p(0, 1).into(), &policy);
+            let line = Curve2::try_line(endpoint.clone(), p(2, 1).into()).unwrap();
+            let second = spans(&line, &policy).unwrap().pop().unwrap();
+            let CurveSupport2::Line(chord) = &second.support else {
+                panic!("expected chord")
+            };
+            let proof = || {
+                exact(
+                    arc.certified_chord_endpoint_contact(chord, &policy)
+                        .unwrap(),
+                )
+                .unwrap()
+            };
+            assert_eq!(proof().tangent_cross_sign, hyperreal::RealSign::Zero);
+            let pair = Pair {
+                first: &first,
+                second: &second,
+                indices: [0, 0],
+                policy: &policy,
+            };
+            let mut result = Evidence::default();
+            let rows = matching_rows::<Contact>(1, || {
+                pair.circle_chord(arc, chord, true, &mut result).unwrap();
+            });
+            let [contact] = result.contacts.as_slice() else {
+                panic!("expected one tangent")
+            };
+            same(contact.point(), &endpoint, &policy);
+            assert_eq!(
+                contact.tangent_cross_sign(),
+                Some(hyperreal::RealSign::Zero)
+            );
+            assert!(!contact.is_certified_transverse());
+            assert_eq!(rows, 0);
         }
     }
 

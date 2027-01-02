@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Intersection spans (2 January 2027)
+
+Keep [checked projection and direct contact admission](rustdoc-audit.part-6.md#intersection-spans-and-contact-publication-2-january-2027).
+The same six queries ran on both revisions with the five new tests
+present. Under STRICT and APPROXIMATE_512 all 24 dispatch traces
+matched for the first two calls. The third call measured allocation
+and resize requests on the calling thread, including the assertions.
+Both policies gave the following counts on x86-64 Linux.
+
+| Completed query | Prior requests | Current requests | Prior bytes | Current bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Native line spans | 1 | 1 | 440 | 440 |
+| Cached middle half of that line | 1 | 1 | 440 | 440 |
+| Selected diagonal spans | 5 | 4 | 1,720 | 1,184 |
+| Selected semicircle and tangent chord | 1,149 | 1,148 | 101,512 | 101,424 |
+| Quadratic and transverse chord, either order | 45 | 45 | 5,010 | 5,010 |
+
+Running the three span probes alone changed the first strict line
+trace on both revisions. It used word-sized rational multiplication
+where the combined run reused a retained product. Compare the same
+query order. The development test executable grew from 139,940,320 to
+139,945,584 bytes. Shipped size, peak storage and latency remain
+unmeasured. Repeat the comparison when changing fragment ownership,
+candidate staging or the cancellation checks.
+
 ### Authored ranges (2 January 2027)
 
 Keep [fallible range construction and span projection](rustdoc-audit.part-6.md#authored-ranges-and-span-publication-2-january-2027).

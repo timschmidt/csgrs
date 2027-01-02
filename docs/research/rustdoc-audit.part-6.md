@@ -35272,3 +35272,115 @@ digest `c3c2038b1ad6eba9ccb6d677b72094c4445e7e7bdb4f5cf3ff7befbe5b5e2d2a`).
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_range.rs` `2a90b455f75cc34db294ccb9f1749cd513c2946a1d2153eba88be16b741b64ae`
 - Whole-file SHA-256 `crates/hypercurve/src/curve_fidelity.rs` `991b750e8628d7a572080771b47912727493f7bdfd0062e80f5257fd021e32b7`
 - Whole-file SHA-256 `crates/hypercurve/tests/parallel_fidelity.rs` `14c6fad244b30ff129229b99c3d1af106a8d0cff120034cc4a4cf7b3aa552792`
+
+## Intersection spans and contact publication (2 January 2027)
+
+Reviewed seven complete Hypercurve files against
+`c200a80a91c388d950904ef66da5fc5d943b4efd` and the staged patch.
+Current whole-file records cover 2,369 of 3,810 Rust files with 1,441
+open, including 479 of 612 reviewed in Hypercurve. All 527 Hypersolve
+records still match. This review concerns P6, P8–P10, P14–P20 and
+P35–P37.
+
+### Reproduction and repair
+
+All 60 selected parent tests passed. Four new witnesses failed there.
+The fifth confirmed that refusing the second operand's two-slot span
+table already identified both operands. All five passed after repair.
+
+- Cancelling the reservation for a warmed two-span restriction returned
+  the complete table from the single-operand intersection helper. The
+  pair wrapper already checked work on return. The cached path now
+  checks before projection of each span and before publication. Retry
+  on the reversed middle of `(2t, 0)` recovers both knot charts and
+  local half intervals. A vertical segment at `x = 5/2` meets it once.
+- A refused quadratic control row during rational promotion reported
+  only a rational Bézier. The pair now attributes the refusal to the
+  original supports in operand order. Retrying `(2t, 4t(1−t))` against
+  the upward chord at `x = 1` gives the transverse contact `(1, 1)`
+  with opposite determinant signs on exchange.
+- Projecting the selected diagonal allocated a second branch box by
+  cloning. Transfer the owned box into the intersection support. The
+  checked initial box can still be refused. The test checks the complete
+  branch and domain against the original after retry.
+- A certified sole endpoint on the left unit semicircle took a temporary
+  one-entry vector. Admit it directly. The tangent from `(0, 1)` to
+  `(2, 1)` keeps its zero cross sign. Both allocation regressions count
+  matching layouts on the test thread. The [cost record](feature-tradeoffs.md#intersection-spans-2-january-2027)
+  compares completed queries.
+
+### Domain and replay review
+
+Reviewed clipping, competing parameter witnesses, orientation, prepared
+and native pair dispatch, self-incidence and report publication. On
+an injective chart the retained endpoint can settle a selected fiber
+without refinement. On a retraced quadratic the same point does not
+admit the other preimage. The self-contact cases keep the two visits
+at ±1 on the nodal cubic, exclude the diagonal fold on `(t², t⁴)`
+and check the normal sheet of the displaced node using the quartic in
+`t²` and the strict bounds `9/10 < t² < 1`. Overlap tests transport
+both local parameters, including a nonlinear correspondence and repeated
+clipping. The constant-image cases check free axes and denominator
+guards separately.
+
+The segment scan allows only declared junctions, including both seams
+of a closed two-edge cycle. Its horizontal schedule prunes only separated
+enclosures. The rational tests distinguish infinite line contacts from
+finite cuts and retain the approximate receipt on the π-weighted conic.
+The map tests cover a guarded removable pole, shear and reflection
+order and sixteen joint projective images followed by their inverse.
+
+The SVG test promised validation of unused definitions but referenced
+the invalid trim in every case. Each of three invalid isolators and
+four invalid domains now runs with the trim selected and with the
+native parabola selected instead. A valid unused trim leaves that
+parabola intact. The suite also tests fresh-process replay, a subsequent
+intersection, shared projective roots, changed display data and
+independent native byte and segment limits.
+
+### Verification and remaining work
+
+The same 26 focused cases passed on stable with all features, without
+default features, on Rust 1.95 and on wasm32-wasip1. The broader set
+passed 224 cases, including the original 60 and all 26 focused cases.
+Also passed 35 consumer tests, 22 doctests, 360 tests across 23
+optimized targets and 48 downstream tests in HyperDRC, HyperBRep and
+Hypercircuit. The ten selected SVG cases passed in debug and again
+in release on the final patch. Formatting, Hypercurve library and
+test Clippy with warnings denied in both feature configurations,
+and private documentation on Rust 1.95 and without default features
+passed. The owner waived the full CI matrix for this session.
+
+The library checks covered 603 public and 4,223 private pages, 3,452
+fields and 671 public and 2,321 private derived methods. Checked 26
+rendered passages. The expanded unit target covered 5,161 pages,
+3,475 fields and 4,124 documented tests. Of 1,720 derived methods,
+46 compiler-generated Eq assertions lacked raw documentation.
+Supplemental notes verified against the annotated pages. Both the raw
+report and the notes are retained. The selected SVG target passed
+link checks on 26 pages and documented all ten tests.
+
+The repository inventory found literal documentation on 106,085 of
+108,200 declarations, inner documentation on 2,111 and four README
+inclusions. All 1,299 block-local items and 115 integration digests
+checked out. These counts track presence separately from whole-file
+review. No new CORE issue surfaced here.
+
+Next, review the remaining box clone in `CurveSupport2::from_fragment`
+for borrowed polynomial inputs, including Boolean consumers. Check
+failure at the first of two mapped locations during self-incidence
+and cancellation within long horizontal scans. The earlier corner,
+fidelity and Boolean leads remain open.
+
+Local evidence branch `rustdoc-projection-20270102` at
+`751b4466f7ac12b101baf4a0437d495b9fa82a11` retains
+`docs/evidence/2027-01-02-projection` (108 files, 264,740 bytes,
+digest `7a32aeb41c0bb4270403e4ca53d93ad375895b80b5172913d9fe662fab7f236b`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support_intersection.rs` `b6f2f0717323dd566d2e9218812c77da35facb5783f4ecfc7f91aeecc549326b`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support_intersection/projection_tests.rs` `9668124f6baad55bd26dd6973c01bd2f109df839eaa6f13d2388778f5d61a946`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support_intersection/endpoint_admission_tests.rs` `9b825393da3e2d0c18556430bed79897403c4fe5694be4a52c55c3d23d6d0052`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_selected_replay.rs` `7ac2b4271f00a8178e6801ea68e27362fee27bdda23e3f21e6e3c1145d189a92`
+- Whole-file SHA-256 `crates/hypercurve/src/self_intersect.rs` `edf68a4bdb5f316db02f7eab67190cf800b4c308f3c41078f33136fa2fa62820`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_map/tests.rs` `dc2a4ac9ad4e5afa9e774ab4a6b235faf783437aedb2d50dbe9ab75ddb43a6ef`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_tests.rs` `a852acac932294a1440f41df418032ca189849a6f0050db91f114bc285488ec6`
