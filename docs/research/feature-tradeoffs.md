@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Stationary circle contacts (2 January 2027)
+
+Keep the [finite zero-offset solve](rustdoc-audit.part-6.md#circle-equations-and-stationary-contacts-2-january-2027).
+An unseeded query now isolates the original source equation and
+differentiates it at contacts. This avoids requiring a normal at a
+stationary point. Supplied tangent multiplicities still need a
+regularity certificate before division.
+
+For the quadratic representing (2t,−1) and the circle centered at
+(1,−1) with radius 1/2, both policies returned the same two
+parameters and radial signs. With a prepared differential, exact
+rational multiplications fell from 61 to 25. Comparisons stayed
+at 27. The nonzero unit offset against the translated circle kept
+133 products and 100 comparisons. These dispatch counts measure
+arithmetic on the fixture. Timing, allocation bytes and binary
+size remain unmeasured for this change.
+
 ### Selected polynomial owners (2 January 2027)
 
 Keep the [shared graph and checked Boolean endpoint pair](rustdoc-audit.part-6.md#selected-polynomial-owners-and-boolean-endpoints-2-january-2027).

@@ -37944,3 +37944,128 @@ digest `7da829259160835b66b919c49bcb3ce93f64421971637b817946fc0e0e893967`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/source_tangent.rs` `3fd5d714c80efe3d33d69cd155d232e6b8be549170659b613b5a4808f96845f7`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/source_tangent/tests.rs` `f95929cff7bf5d1a588379467108748e890a2b7a3cfa85ab0096dcd5c414afe2`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_tangent_order.rs` `82c35431b8ee7956af7738b1536ba5a0a2e243eb4242d9abdf93630c5a1a8490`
+
+## Circle equations and stationary contacts (2 January 2027)
+
+At `485a28c786b351b7981b9edcdd77182564221453` I traced source,
+finite parallel and exterior circle queries through corner cuts,
+fillet centers, the rational conic solver and Boolean pair dispatch.
+I read the extracted equations and tests and the full retained
+corner editor. I refreshed the changed refusal tests in
+`circular_incidence_tests.rs`. The remaining `parallel.rs` methods
+and consuming chain and arrangement files have partial review only.
+This covers P4–P6, P8–P10, P14–P20, P30 and P37. The records match
+2,470 of 3,814 Rust files, including 580 of 616 in Hypercurve.
+All 527 Hypersolve records match.
+
+### Stationary contacts and the original equation
+
+For x = (2t−1)² and y = 0 on the unit interval, the circle centered
+at (1,0) with radius one gives (2t−1)²((2t−1)²−2) = 0.
+Only t = 1/2 belongs to the range. The parent source query
+found that double root. The parallel query at zero displacement
+returned boundary uncertainty because the source speed vanished.
+The unseeded finite solve now uses the original equation and
+differentiates it before any loss of multiplicity. The certified
+contact has zero radial derivative. The differential cache stays
+empty. The same chart with nonzero displacement still needs a frame.
+
+I checked the independent role of tangent certificates. If the
+squared relation at zero distance contains the radial square times
+a nonvanishing speed square, an order bound m gives a radial bound
+of ceil(m/2). The seeded path still requires that regularity proof.
+Duplicate certificates contribute the maximum bound. They return
+one contact even if a residual factor survives deflation.
+
+### Signed normal selection and storage
+
+For a source (X,Y)/W, D = (X,Y) − WC and tangent H, the signed
+terms are A = D·D + (d²−R²)W² and B = 2dW(H × D).
+A²(H·H) − B² supplies both sheets. Select opposite signs or two
+zeros for A |H| + B = 0. Check weight and speed independently.
+The ray stops before its first barrier. For x = t/(2−t) and
+a circle centered at (1,0) of radius three, only 8/5 survives.
+The other parameter 4 lies beyond the pole at 2.
+
+The parent missed a five-slot source row and both finite and
+exterior eleven-slot eliminants in debug and release. Existing
+work denial on the source query already propagated. The revised
+implementation checks the center rows, products, combinations,
+denominator copy, deflation copy and contact reservations.
+The tests include cancellation during the final difference, retry,
+both homogeneous signs, reversed ray order, and false candidates
+from the other normal direction. Additional refusal positions keep
+the earlier quotient and root checks reachable after introducing
+checked projection rows. These tests cover collection slots.
+Scalar internals have separate storage requirements.
+
+For (2t,−1), radius 1/2 and a center on the selected line, both
+policies retain entry at 1/4 and exit at 3/4. The unseeded zero
+offset changed from 61 to 25 rational products at 27 comparisons.
+The nonzero finite solve kept 100 comparisons and 133 products.
+The source equation kept 0 and 22, the source ray 60 and 23 and
+the parallel ray 230 and 125. The dispatch tests require zero
+approximation events. These counts give no wall-time bound.
+
+### Retained corner review and open issues
+
+I traced the directed seam rule, complementary halves, overlap
+maps, ancestor selection and one-traversal search. I checked
+prefix and suffix orientation, all twelve extension cases, strict
+source interval tests, closed traces with coincident endpoints,
+retained scalar witnesses, circular cell counts and provenance
+reset when a cap becomes a material contour. The chain calls
+`retain_corner_extension_interval` for both shared replacements
+and single cuts with one untouched endpoint.
+
+Next, fix that replacement owner and its callers. On the parent,
+a probe for (2t,2t²) on [−1/2,3/2] missed the refused shared
+fragment owner. Both replacement slots were published. The
+infallible allocation remains in the unchanged corner editor.
+The archive includes the failing `corner-owner.patch`. Also
+investigate uncertainty fallbacks in `retained_cusp_run_candidate_cut`,
+`retained_cusp_smooth_run_neighbor` and the selected semicircle
+point locator. Several arms retry on every uncertainty. Reproduce
+which paths can lose a work or storage refusal before changing them.
+
+### Documentation and verification
+
+The inventory found 106,348 literal descriptions among 108,467
+parsed declarations, 2,115 inner module docs and four included
+READMEs. All 1,306 block-local declarations and 115 integration
+digests matched. I refreshed ten interval candidates. Only locations
+changed and the 14 inventory tests passed.
+
+Link checks covered 603 public, 4,245 private and 5,200 unit pages.
+Library checks covered 3,458 fields and 671 public and 2,321 private
+derived methods. Unit checks covered 3,481 fields, 1,720 derived
+methods and 4,284 expanded test descriptions. The 46 generated Eq
+witnesses without inline prose retain raw findings and separately
+verified notes. I checked 35 rendered passages and the eight new
+test descriptions in the expansion.
+
+The parent passed 98 selected cases. Native debug, release and
+Rust 1.95 passed the same 113 revised cases. The minimal run passed
+94, excluding exactly 19 SVG cases. WASI passed 26 focused cases.
+The 143 Boolean successor cases, 134 release integration tests
+including fresh-process replay, two Hyperbrep archive tests and
+eight csgrs storage tests passed. Additional release selections
+passed 87 corner, projection and related tests and 25 trim and
+splice tests. The selections overlap.
+
+Clippy flagged a cloned singleton in a new assertion. After the
+test-only edit I repeated the focused tests on all five builds
+and checked the expanded unit docs again. Formatting, 22 doctests,
+private documentation and selected library and test Clippy checks
+with warnings denied passed. Full CI was waived. No new CORE
+finding arose.
+
+Local evidence branch `rustdoc-circle-incidence-20270102` at
+`39e40c227791bdb0f2e5d891f086741b490ccca8` retains
+`docs/evidence/2027-01-02-circle-incidence` (102 files, 304,231 bytes,
+digest `130ba4a0f8cdf5d66f4632067a2110837632c1ab040000380344d1dc1ce37d20`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/circle_equation.rs` `fedfd33dbdeb0d21228c3a9d55521349e96915fa6ad639aaa3290f35b914af18`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/circle_equation/tests.rs` `19f8e893887631d4d0e57f07f276c96fabca7eb7484db29043a63d0dfaabb76c`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/circular_incidence_tests.rs` `c056dab23b2a0ee3142637422f166817c1b7a796581be87ed9aec56159a36c6b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/corner_edit.rs` `bc5aa040b44e741b46363c21c45fbb1cad08e9dfec363052f742bb1087f77293`

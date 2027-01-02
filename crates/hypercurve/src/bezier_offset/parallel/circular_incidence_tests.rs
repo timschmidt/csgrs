@@ -84,17 +84,21 @@ fn circle_inverse_chart_preserves_refusal_and_retries() {
             cancelled.result.unwrap_err().kind(),
             crate::WorkKind::Cancellation
         );
-        // Squaring admits both y=15 and y=13. Deflating the first
-        // represented crossing of these sheets needs four slots.
+        // Squaring admits both y=15 and y=13. Four projection rows
+        // precede the first four-slot deflation of a represented root.
         assert_eq!(
             crate::storage::with_refused_workspace(4, 0, solve).unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            crate::storage::with_refused_workspace(4, 4, solve).unwrap(),
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
         );
         // Refuse root ordering, the batch of multiplicity checks,
         // the retained root list and the contact staging buffers.
         // No refusal may start a second solve.
         let intersect = || parallel.intersections(&circle, &policy);
-        for (slots, skip) in [(4, 1), (4, 2), (4, 3), (2, 0)] {
+        for (slots, skip) in [(4, 1), (4, 2), (4, 3), (4, 5), (4, 6), (4, 7), (2, 0)] {
             assert_eq!(
                 crate::storage::with_refused_workspace(slots, skip, intersect).unwrap(),
                 Classification::Uncertain(UncertaintyReason::StorageUnavailable)
@@ -736,6 +740,21 @@ fn circle_deflation_storage_refusal_preserves_tangent_order() {
                 Classification::Uncertain(UncertaintyReason::StorageUnavailable)
             );
         }
+        // The first nine- and seven-slot rows now hold the squares
+        // of the radial and normal terms. Reach both quotients too.
+        for size in [9, 7] {
+            assert_eq!(
+                crate::storage::interrupt_workspace_for::<Real, _>(size, 1, None, query).unwrap(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<(BezierParameter2, Option<RealSign>), _>(
+                1, query
+            )
+            .unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
         assert_eq!(
             query().unwrap(),
             Classification::Decided(vec![(

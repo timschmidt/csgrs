@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve stationary circle contacts when a zero offset needs no
+  tangent certificate. Report refused coefficient storage for source
+  and parallel circle queries, including endpoint extensions.
+
 - Report storage refusal while building source tangent fields and
   comparing tangent directions on analytic parallels. A cancelled
   reversal leaves the shared field available for retry. Denied work
