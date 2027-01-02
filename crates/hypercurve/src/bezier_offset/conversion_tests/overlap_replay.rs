@@ -607,6 +607,98 @@ fn selected_overlap_rejects_other_parameter_outside_the_cell() {
     }
 }
 
+/// A strict pass can exclude u=2 using the upper bound alone. The
+/// alternate lower selection at zero requires a qualified comparison
+/// and remains necessary for an interior point.
+#[test]
+fn selected_overlap_opposite_bound() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let (_, _, mut overlap) = selected_fiber_rational_quarter_overlap(&CurveContext::STRICT);
+    let base = overlap
+        .other_start
+        .data
+        .authority
+        .data
+        .retained_parameter
+        .clone();
+    let cut = |value| {
+        BezierAlgebraicSelectedFiberAuthority2::exact_parameter(base.clone(), value, &policy)
+            .unwrap()
+    };
+    let outside = cut(r!(2));
+    let inside = cut(r!(1 / 2));
+    overlap.other_start = qualified_observation(|| {
+        policy.observe_approximate_512();
+        cut(r!(0))
+    });
+    let check = |parameter| overlap.contains_other_parameter(parameter, &policy);
+    assert!(matches!(
+        policy.strict_predicate_pass(|| check(&inside)),
+        Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+    ));
+    assert!(decided_ok(qualified_observation(|| check(&inside))));
+    for forced in [true, false] {
+        let query = || {
+            assert!(!decided_ok(check(&outside)));
+            assert!(matches!(
+                overlap.cusp_parameter_for_other(&outside, &policy),
+                Err(CurveError::InvalidCurveParameter)
+            ));
+            assert!(matches!(
+                overlap.point_evidence_for_other(&outside, &policy),
+                Err(CurveError::InvalidCurveParameter)
+            ));
+            let upper = overlap.other_end_parameter();
+            let mapped = decided_ok(overlap.cusp_parameter_for_other(&upper, &policy));
+            assert!(mapped.shares_exact_evidence(&overlap.cusp_end_parameter()));
+        };
+        evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+            if forced {
+                policy.strict_predicate_pass(query)
+            } else {
+                query()
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+    crate::test_support::after_denial(|| {
+        assert!(matches!(
+            check(&outside),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted
+            ))
+        ));
+    });
+    assert!(!decided_ok(check(&outside)));
+}
+
+/// A tangent equation can have roots at both cell ends. Only the
+/// interior visit belongs to an open cell, in either chart direction.
+#[test]
+fn open_overlap_strips_both_endpoints() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for reversed in [false, true] {
+            for (start, end) in [(r!(0), r!(1)), (r!(1), r!(0))] {
+                let range = CurveParameterRange2::try_new(start.into(), end.into()).unwrap();
+                let query = |closed| {
+                    retain_unique_overlap_parameter(
+                        vec![r!(0), r!(1 / 3), r!(1)],
+                        &range,
+                        reversed,
+                        closed,
+                        &policy,
+                        |_| Ok(Classification::Decided(RealSign::Zero)),
+                    )
+                };
+                assert!(matches!(query(true), Err(CurveError::Topology(_))));
+                let expected = if reversed { r!(2 / 3) } else { r!(1 / 3) };
+                assert_eq!(decided_ok(query(false)), CurveParameter2::from(expected));
+            }
+        }
+    }
+}
+
 /// A denied solve must stop before a selected endpoint or a live
 /// inverse can publish a result. Retry the same cuts on the same map.
 #[test]

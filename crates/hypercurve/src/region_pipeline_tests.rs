@@ -92,8 +92,8 @@ fn graph(fragments: Vec<BezierArrangementFragment2>) -> BezierArrangementGraph2 
     BezierArrangementGraph2::from_certified_fragments(fragments)
 }
 
-/// Preserve source and local fragment indices while concatenating split outputs for
-/// traversal.
+/// Concatenate split outputs in source order. Restart fragment numbering
+/// at zero on each source and keep both indices for traversal.
 fn split_graph(
     splits: &[crate::bezier_split::BezierSplitMaterialization2],
 ) -> BezierArrangementGraph2 {
@@ -687,6 +687,42 @@ fn retained_boundary_loop_constructor_rejects_forged_source_endpoint_image() {
     ));
 }
 
+/// Both sources meet the return arch at (1,0) when t = 1/2. The
+/// derivative of x = 2t is 2, whereas x = 4t − 1 gives 4. Keeping
+/// the loop closed isolates the endpoint evidence check from the
+/// separate connectivity failure of an open fragment.
+#[test]
+fn closed_loop_requires_the_selected_source_velocity() {
+    let source = line_midpoint_curve(0, 1, 2);
+    let different_speed = line_midpoint_curve(-1, 1, 3);
+    let closing = BezierSplitFragment2::Materialized {
+        start: BezierParameter2::Exact(r(0)),
+        end: BezierParameter2::Exact(r(1)),
+        curve: BezierSubcurve2::Quadratic(QuadraticBezier2::new(
+            p(1, 0),
+            Point2::new(q(1, 2), r(1)),
+            p(0, 0),
+        )),
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let admit = |end_image| {
+            let first = BezierSplitFragment2::RetainedBezier {
+                reversed: false,
+                start: BezierParameter2::Exact(r(0)),
+                end: BezierParameter2::Algebraic(algebraic_midpoint_parameter()),
+                source_curve: BezierSubcurve2::Quadratic(source.clone()),
+                start_image: None,
+                end_image,
+            };
+            CurveRegionBoundaryLoop2::new(vec![first, closing.clone()], &policy)
+        };
+        assert_topology_error(admit(Some(algebraic_image(&different_speed))));
+        assert_topology_error(admit(None));
+        let boundary = admit(Some(algebraic_image(&source))).unwrap();
+        assert_eq!(boundary.len(), 2);
+    }
+}
+
 /// Replay nested selected edges through native recognition, area, membership and a cloned
 /// region.
 #[test]
@@ -1000,8 +1036,8 @@ fn retained_curve_envelope_uses_source_bounds_for_algebraic_split_fragments() {
     assert_eq!(curve_envelope.envelope().max(), &p(4, 2));
 }
 
-/// The forward and reversed restriction share an enclosure extending through the isolator's x
-/// = 3 edge.
+/// In either direction, x = 4t reaches the isolator bound 3 at t = 3/4.
+/// The selected end itself has x = 2√2, so the enclosure is conservative.
 #[test]
 fn retained_curve_envelope_uses_algebraic_parameter_interval_hull() {
     let curve = QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0));
@@ -1025,8 +1061,8 @@ fn retained_curve_envelope_uses_algebraic_parameter_interval_hull() {
     assert_eq!(envelope.envelope().max(), &Point2::new(q(3, 1), q(2, 1)));
 }
 
-/// The selected relation 8t² = 1 supplies an exact endpoint even though the isolator is
-/// wider.
+/// For x = 8t² the selected relation gives x = 1 exactly. Using the
+/// upper isolator bound 2/5 alone would extend the box to 32/25.
 #[test]
 fn retained_curve_envelope_uses_algebraic_endpoint_image_before_interval_hull() {
     let curve = QuadraticBezier2::new(p(0, 0), p(0, 0), p(8, 0));

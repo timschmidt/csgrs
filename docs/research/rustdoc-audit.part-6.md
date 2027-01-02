@@ -36834,3 +36834,163 @@ digest `4125c88994994967de7f183f8695ee2b42952135b3d9c89c082a6c3789edd94b`).
 - Whole-file SHA-256 `crates/hypercurve/tests/polynomial_algebraic_pairs.rs` `7d245829911ccaf72763b0939505128a1541b0f232c779b3f4b803de72b22ca9`
 - Whole-file SHA-256 `crates/hypercurve/tests/support/polynomial_curves.rs` `612e9d6d1df60508f84c0e959a8bf56c0baeb5e49a4b574e153ba4c8da3742d7`
 - Whole-file SHA-256 `crates/hypercurve/tests/svg_point_replay.rs` `c66329408426e78945042530b3f9f1facf8b467418dd1291fd6d9bc776adb312`
+
+## Selected overlap bounds and SVG point replay (2 January 2027)
+
+Parent `786d5ee707bfa236a1454f41df03ba415d5959b2`. Read the Hypercurve
+root, native-region and region-pipeline tests, inline SVG codec, SVG
+atlas module and Bézier flattening module in full. Refreshed the overlap
+replay tests and SVG graph codec. The changed sections in
+`cusp_semicircle.rs` and `conversion_tests.rs` remain partial. This
+brings the manual record to 2,443 of 3,810 Rust files, including 553 of
+612 in Hypercurve. The public signatures and wire formats are unchanged.
+
+### Selected cuts and policy scope
+
+- For P4, P6, P8–P10 and P14–P20, followed both endpoints through
+  clipping, inversion, point construction and reuse. In
+  `retain_unique_overlap_parameter`, the ordered range check already
+  handles both bounds before the open-end comparisons. No failure was
+  reproduced there. With candidate roots 0, 1/3 and 1, open traversal
+  selects 1/3 or its reversed chart image 2/3. Closed traversal reports
+  ambiguity. The regression covers ascending and descending ranges and
+  both policies.
+- On a selected rational quarter, a separately qualified cut at zero
+  made the first comparison unresolved during a strict pass. The parent
+  returned `Unsupported` for 2 even though the certified upper cut at
+  1 excludes it. The overlap now asks whether both strict interior
+  conditions hold. A failed condition distinguishes an exterior point
+  from equality at a paired endpoint. The existing conjunction helper
+  checks the opposite condition before retrying unresolved comparisons
+  with a permitted terminal. A refusal or error still stops the query.
+- Preserve increasing source order for containment and angular order
+  for endpoint lookup, including reversed visits. The strict pass keeps
+  the caller's fiber authority. Correspondence admission precedes mapping.
+  The exterior cut fails both mapping and point evidence, and 1 reuses
+  the paired angular cut. Neither consumes a terminal. The interior 1/2
+  still needs the lower qualification. Checked work denial and retry.
+- A separate WASI failure reduced to two tests on the untouched parent.
+  The structural inversion test consumed approximate source provenance
+  outside an observation scope. The next test, `mapped_cache_scalar_box`,
+  then built qualified evidence and failed strict replay with
+  `IncompatiblePredicatePolicy`. The cache test alone, its 39-test module
+  and a different preceding circle test passed. A native assertion
+  confirmed that the retained policy changed from strict to approximate.
+  Scoped each inversion independently, checked both receipts and required
+  restoration of the original policy. All three parallel and rational
+  combinations still map 1/3 to 2/3.
+- The isolated-visit fixture uses the unit circle chart with
+  `v=(t−1/4)²(t−3/4)`. The double root gives a stationary contact
+  before the positive-length upper arc. Reversal moves the isolated
+  visit to 3/4. Both component kinds must survive the same query.
+
+### Exact interchange and display
+
+- The SVG codec owns P6, P15–P20 and P30 at point reconstruction.
+  Traced the eight inline family tags, length-prefixed exact scalars,
+  signed bulge and center checks, count bounds, strict joins and graph
+  reuse. The binary length limit precedes hex encoding and leaves
+  temporary storage and evaluation work separately accountable.
+- On the parent, a denied coordinate owner went unused in
+  `ExactReader::read_point`. The reader now calls `Point2::try_new` after
+  reading x and y and uses the graph's construction error mapping.
+  A shared point can precede its consuming family. Refused each of the
+  three controls of the same quadratic under both policies in HCP3,
+  HCP4 and HCP5. All 18 attempts must withhold the geometry with a
+  storage blocker. Each retry from the original bytes recovers the
+  original curve sequence.
+- The atlas changes decimal coordinates as well as input width. It
+  measures subpaths, boundary fragments and exported UTF-8 bytes in
+  different sweeps. Checked the generated path grammar, signed fractional
+  prefix, rounded controls, arc radii, setup failures and import watchdog.
+  Four chords form a diamond of area 2,000,000,000,000. The new test
+  checks native metadata, both areas and empty XOR after replay.
+- Flattening bounds distance to a finite chord. For the cubic x = t³
+  the chord image is exact while the same-parameter separation at 1/2
+  is 3/8. Reviewed endpoint disks, perpendicular distance, mixed weights,
+  denominator checks, left-first subdivision and all-or-nothing output.
+  The new x = 8t(1−t) fixture reaches 2 and returns to zero. A radius
+  of four admits its control hull at depth zero. The span keeps both
+  ends and the aggregate coalesces them. A radius of one requires two
+  edges at depth one. Both results count one source fragment. This
+  certificate alone gives no topology or binary64 rounding guarantee.
+
+### Region evidence and public surface
+
+- P12–P20 require evidence for the selected source as well as connected
+  edges. A lone open fragment can fail connectivity regardless of its
+  endpoint record. The new closed return arch meets both candidate
+  images at (1,0). At t = 1/2 the sources x = 2t and x = 4t−1 have
+  velocities 2 and 4. Only the first image admits the two-piece loop.
+  The missing and wrong-velocity records both fail under both policies.
+- Distinguished the conservative enclosure x ≤ 3 from the selected
+  coordinate 2√2. For x = 8t² the defining relation gives exactly 1
+  inside the isolator bound 32/25. Reviewed retained endpoints without
+  independent coordinates, reversal, re-entry into Booleans and reuse
+  after translation. Nested quadratic lenses give signed areas 64/3
+  and −8/3. The two crossing squares have parity area 20. Recursive
+  hole ownership gives components of area 112, 48 and 16.
+- Checked native fill across contours and unordered walks, open boundary
+  blockers, parity nesting, empty operations and invalid input, refused
+  work and retry, circle junctions and chart counts. Exact endpoints
+  2⁵⁴ and 2⁵⁴+1 project to the same binary64 value.
+- Followed the root's policies, worker receipts, 267 named reexports,
+  closed range versus component membership, symbolic offsets, tangent
+  and overlap results, and angle versus rational parameterization.
+  For a quarter circle the half angle corresponds to the rational
+  chart parameter √2−1. Verified the rendered public summaries and the
+  carrier trait tests.
+
+### Verification and remaining scope
+
+- For P35–P37, retained parent controls, intermediate patches, a
+  separate exact-arithmetic check and test identities. The 92-case
+  baseline passed. The focused selection passed 160 cases on stable,
+  Rust 1.95 and WASI, 162 in release and 105 without default features.
+  The native and release selections began before test isolation was
+  corrected. Rechecked the affected cases after the correction. The
+  final combined selection passed the same 57 tests in all four full
+  configurations and 55 without SVG and dispatch tracing. Node warns
+  that WASI is experimental. The lens property runs without source-file
+  failure persistence in the guest.
+- Passed 43 root tests, six carrier trait cases, 60 native-region tests,
+  nine atlas tests in three profiles, four flattening consumers and
+  26 downstream csgrs cases. The 14 SVG integration targets passed 158
+  tests and Hypercurve passed 22 doctests in each of debug and release.
+- A separate caller linked to the local library imported a quadratic
+  cap of area six, translated it by eight and united the two pieces.
+  Both policies certified two loops, area twelve, empty XOR across
+  export and replay, and a subsequent difference recovering the original
+  cap. Segmentation marked the new boundary lossy. This does not verify
+  package installation. The rational overlap and finite projection
+  benchmarks ran at their default iteration counts.
+- Formatting, affected Clippy, private docs, lockfile and link checks
+  passed. Checked 76 rendered passages, 671 public and 2,321 private
+  derived methods and all nine expanded atlas tests. The library test
+  expansion documented 4,238 of 4,238 tests. All 46 generated
+  `Eq::assert_fields_are_eq` methods without inline prose have
+  separately verified notes. The field check caught a missing tuple
+  field comment on the paired endpoint before the final build.
+- The scan found literal documentation on 106,259 of 108,374 declarations.
+  Reconciled 2,111 inner module docs and four README includes. All
+  1,305 block-local declarations had literal documentation. No universal
+  completion, throughput, memory or size claim follows. Full CI was
+  waived for this session. No new CORE defect was reproduced.
+- Continue with the finite projection consumers of `convex_hull_controls`.
+  Check the evidence for coincident and very short chords when the
+  binary64 endpoints coincide, including the treatment of unresolved
+  chord length. The exact-scalar disk fixture does not settle these cases.
+
+Local evidence branch `rustdoc-selected-bounds-20270102` at
+`10242a3eeb8b144af60de8760233921cbc9be3d3` retains
+`docs/evidence/2027-01-02-selected-bounds` (192 files, 515,957 bytes,
+digest `23da976c52cc840b048f12b18c443c87af686d68dfc63981bd895317dbca666c`).
+
+- Whole-file SHA-256 `crates/hypercurve/examples/perf_atlas/svg.rs` `f70c8b2328f18f3ecbcd38875f442dc9da7b31cbf03f7ecd40f3960a53b4a20a`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_flatten.rs` `37b25178d3a154f64dac06dd486ce2848a494ebbeab2da79c1f5a842990f4cf4`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/overlap_replay.rs` `41ac7fe34f047e3bc7bcbeea5be6b0b3e408d12c38b3edbb487984d85e727cfb`
+- Whole-file SHA-256 `crates/hypercurve/src/lib.rs` `09649abd8e3366af43b4ec2979af1ba7c5c8eef75c84bc196ff0099327af1ebf`
+- Whole-file SHA-256 `crates/hypercurve/src/native_region_tests.rs` `5f893ceff885fe42bca6a19569808f520dfb6f861eabe6fa93446cabc158d882`
+- Whole-file SHA-256 `crates/hypercurve/src/region_pipeline_tests.rs` `23ab5d79bc6b2df60e93f06b6b2ceece0a5ad2c1da431fee519a8cd326515abe`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact.rs` `2244c1fb97ddcea5851efe03fcfd99a8d723e444f62eb2388e37d5a71f1495af`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph.rs` `e460ac12fa9bb57603439760f31cfa495c1dd5524a25a1be18abfeb06aedce37`

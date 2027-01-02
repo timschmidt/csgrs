@@ -7,8 +7,11 @@ use perf_atlas::{Atlas, Rng, Shaped, powers_of_two};
 use std::f64::consts::PI;
 use std::fmt::Write as _;
 
-/// Path data of n commands of one kind along a zigzag, with coordinates
-/// carrying exactly `digits` fractional digits when digit jitter is enabled.
+/// Start at the origin and append `n` drawing commands along a zigzag.
+/// Use lines, quadratics or cubics for L, Q or C and unit-radius arcs
+/// otherwise. At zero digits, write the template coordinates unchanged.
+/// A positive width truncates or randomly extends their fractional parts,
+/// so it can change the path. The initial move, radii and flags stay fixed.
 fn path_data(kind: char, n: usize, digits: u32, rng: &mut Rng) -> String {
     let mut number = |value: f64| -> String {
         if digits == 0 {
@@ -60,9 +63,12 @@ fn path_data(kind: char, n: usize, digits: u32, rng: &mut Rng) -> String {
     d
 }
 
-/// A closed regular-polygon-based path of n commands of one kind. `A`
-/// arcs have radius R (nearly co-circular with the vertex circle), `B`
-/// arcs radius 2R. Exact centers depend on the rounded endpoints.
+/// Join `n` equally spaced samples of a circle of radius R = 1,000,000,
+/// rounded to integer coordinates. The atlas uses at least four samples.
+/// L draws chords and C uses rounded tangent controls. A requests arcs
+/// of radius R and B requests radius 2R. Both emit SVG A commands.
+/// Rounding can give successive arcs different centers. The final drawing
+/// command returns to the first vertex before the explicit close.
 fn closed_document(kind: char, n: usize) -> String {
     let r = 1_000_000.0;
     let vertex = |i: usize| {
@@ -96,7 +102,12 @@ fn closed_document(kind: char, n: usize) -> String {
     format!(r#"<svg xmlns="http://www.w3.org/2000/svg"><path d="{d}"/></svg>"#)
 }
 
-/// Register single-subpath parsing, document import and native-plus-display export.
+/// Sweep drawing command counts separately from decimal input width.
+/// Parsing counts subpaths. Guarded import counts boundary fragments
+/// across all loops and requires a certified result. Export imports its
+/// fixture outside the timed call and counts UTF-8 bytes including both
+/// replay metadata and display geometry. A failed setup remains an error.
+/// The arc export sweep stops at 64 commands to limit setup work.
 pub(super) fn register(atlas: &mut Atlas, segments: &[f64]) {
     atlas.operation(
         "svg",
@@ -212,6 +223,31 @@ pub(super) fn register(atlas: &mut Atlas, segments: &[f64]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Four chords form a diamond with both diagonals equal to two
+    /// million. Replay the export as a filled region and compare sets.
+    #[test]
+    fn polygon_export_replays_the_filled_diamond() {
+        let input = import_svg_document(&closed_document('L', 4)).unwrap();
+        let options = SvgOptions {
+            curve_tolerance: 100.0,
+            ..SvgOptions::default()
+        };
+        let document = export_svg_document_with_options(&input, options).unwrap();
+        assert!(document.contains("data-hypercurve-path="));
+        let replay = import_svg_document(&document).unwrap();
+        for geometry in [&input, &replay] {
+            assert_eq!(
+                geometry.region().filled_area().unwrap(),
+                Some(hypercurve::Real::from(2_000_000_000_000_i64))
+            );
+        }
+        let difference = input
+            .region()
+            .boolean_region(replay.region(), hypercurve::BooleanOp::Xor)
+            .unwrap();
+        assert!(difference.is_empty());
+    }
 
     /// The second quadratic control has negative half-unit y before jittering.
     #[test]

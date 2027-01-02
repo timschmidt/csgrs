@@ -17224,8 +17224,11 @@ fn selected_fiber_mapped_cut_inverts_on_analytic_overlap() {
 
 /// Reverse a circular parallel and its rational chart. Each mixed or
 /// analytic overlap maps the visit at 1/3 to the single preimage 2/3.
+/// Observe each source separately. Consuming its retained policy must
+/// leave the next independent construction on this thread unaffected.
 #[test]
 fn mapped_point_inversion_maps_every_structural_overlap_carrier_directly() {
+    let prior = CurveContext::APPROXIMATE_512.retained_object_policy();
     let one_third = r!(1 / 3);
     let two_thirds = Real::one() - &one_third;
 
@@ -17256,8 +17259,20 @@ fn mapped_point_inversion_maps_every_structural_overlap_carrier_directly() {
             BezierParameter2::Exact(one_third.clone()),
         );
         let expected = region_parameter(BezierParameter2::Exact(two_thirds.clone()));
-        let assert_mapped = |result: CurveResult<Classification<Option<Vec<CurveParameter2>>>>| {
-            let Classification::Decided(Some(parameters)) = result.unwrap() else {
+        let assert_mapped = |source: BezierAlgebraicCuspSemicircleMappedPointSource2,
+                             target: &BezierParallel2| {
+            let outcome = crate::policy::resolve_certified_value(&policy, |attempt| {
+                source.point_parameter_candidates(target, &CurveParameterRange2::unit(), attempt)
+            });
+            assert_eq!(
+                outcome.certainty,
+                if policy == CurveContext::STRICT {
+                    CurveCertainty::Certified
+                } else {
+                    CurveCertainty::Approximate512Consumed
+                }
+            );
+            let Classification::Decided(Some(parameters)) = outcome.value.unwrap() else {
                 panic!("the structural overlap must map without tangent fallback");
             };
             let [parameter] = parameters.as_slice() else {
@@ -17274,38 +17289,30 @@ fn mapped_point_inversion_maps_every_structural_overlap_carrier_directly() {
                 parallel: parallel.clone(),
                 parameter: source_parameter.clone(),
                 policy,
-            }
-            .point_parameter_candidates(
-                &reversed_carrier.parallel_left(Real::zero()).unwrap(),
-                &CurveParameterRange2::unit(),
-                &policy,
-            ),
+            },
+            &reversed_carrier.parallel_left(Real::zero()).unwrap(),
         );
         assert_mapped(
             BezierAlgebraicCuspSemicircleMappedPointSource2::Rational {
                 curve: reversed_carrier,
                 parameter: source_parameter.clone(),
                 policy,
-            }
-            .point_parameter_candidates(
-                &parallel,
-                &CurveParameterRange2::unit(),
-                &policy,
-            ),
+            },
+            &parallel,
         );
         assert_mapped(
             BezierAlgebraicCuspSemicircleMappedPointSource2::Parallel {
                 parallel,
                 parameter: source_parameter,
                 policy,
-            }
-            .point_parameter_candidates(
-                &reversed_parallel,
-                &CurveParameterRange2::unit(),
-                &policy,
-            ),
+            },
+            &reversed_parallel,
         );
     }
+    assert_eq!(
+        CurveContext::APPROXIMATE_512.retained_object_policy(),
+        prior
+    );
 }
 
 /// Refuse the first homogeneous coefficient row of a constant rational

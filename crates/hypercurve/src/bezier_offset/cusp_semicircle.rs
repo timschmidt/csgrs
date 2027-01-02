@@ -6843,6 +6843,21 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
     }
 }
 
+/// Location on one selected rational visit, whose ends can both lie
+/// strictly inside the supporting semicircle.
+enum SelectedCellPosition<'a> {
+    /// Strictly below the first source cut or above the last.
+    Outside,
+    /// The source cut equals one of the two cell boundaries.
+    Endpoint(
+        /// Borrow the paired angular cut from this visit, accounting for
+        /// reversed traversal without reconstructing its selected point.
+        &'a BezierAlgebraicCuspSemicircleParameter2,
+    ),
+    /// Strictly between the two source cuts.
+    Interior,
+}
+
 impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
     /// Consume the coincidence proof before using the overlap's chart or bounds.
     pub(crate) fn consume_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
@@ -6951,27 +6966,72 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
         )
     }
 
-    /// Check the map receipt and both bounds before publishing an image.
-    /// Return the paired angular endpoint on equality. Interior cuts lie
-    /// on opposite sides of the two ends in either orientation.
+    /// Test strict interior in the requested source order. Either a
+    /// strict exclusion or equality settles the location by itself because
+    /// the two cell boundaries are strictly ordered. Only unresolved
+    /// comparisons may use a permitted terminal. Keep the caller's fiber
+    /// authority in the strict pass and stop on any resource refusal.
+    fn locate_other_parameter(
+        &self,
+        parameter: &BezierAlgebraicSelectedFiberParameter2,
+        order: CurveOverlapOrientation2,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<SelectedCellPosition<'_>>> {
+        use std::cmp::Ordering::{Greater, Less};
+        let mut bounds = self.corresponding_endpoints();
+        if self.orientation != order {
+            bounds.reverse();
+        }
+        let [first, second] = bounds;
+        let inward = if order == CurveOverlapOrientation2::Same {
+            Greater
+        } else {
+            Less
+        };
+        let mut position = SelectedCellPosition::Outside;
+        let interior = crate::classify::all_required_results(
+            [(first, inward), (second, inward.reverse())],
+            policy,
+            |((bound, cusp), inside), context| {
+                let compare = || parameter.cmp_by_refinement(bound, policy);
+                let comparison = if context.permits_approximate_512() {
+                    compare()
+                } else {
+                    policy.strict_predicate_pass(compare)
+                };
+                Ok::<_, CurveError>(comparison?.map(|ordering| {
+                    if ordering.is_eq() {
+                        position = SelectedCellPosition::Endpoint(cusp);
+                    }
+                    ordering == inside
+                }))
+            },
+        )?;
+        Ok(interior.map(|inside| {
+            if inside {
+                SelectedCellPosition::Interior
+            } else {
+                position
+            }
+        }))
+    }
+
+    /// Admit the correspondence before using the angular identity, even
+    /// for an endpoint. Follow angular order and reject exterior cuts.
     fn cusp_endpoint_for_other(
         &self,
         parameter: &BezierAlgebraicSelectedFiberParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<&BezierAlgebraicCuspSemicircleParameter2>>> {
         decided!(self.consume_policy(policy)?, Ok);
-        let mut first_order = None;
-        for (endpoint, cusp) in self.corresponding_endpoints() {
-            let order = decided!(parameter.cmp_by_refinement(endpoint, policy)?, Ok);
-            if order.is_eq() {
-                return Ok(Classification::Decided(Some(cusp)));
-            }
-            if first_order == Some(order) {
-                return Err(CurveError::InvalidCurveParameter);
-            }
-            first_order = Some(order);
+        match decided!(
+            self.locate_other_parameter(parameter, self.orientation, policy)?,
+            Ok
+        ) {
+            SelectedCellPosition::Outside => Err(CurveError::InvalidCurveParameter),
+            SelectedCellPosition::Endpoint(cusp) => Ok(Classification::Decided(Some(cusp))),
+            SelectedCellPosition::Interior => Ok(Classification::Decided(None)),
         }
-        Ok(Classification::Decided(None))
     }
 
     /// Map a selected cut in this closed cell to the semicircle. Reuse
@@ -7025,18 +7085,16 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
         ))
     }
 
-    /// Compare with both closed bounds in source order. Propagate any
-    /// unresolved comparison.
+    /// Test the closed source cell from lower to upper. Either bound
+    /// can exclude a candidate even if the other comparison is unresolved.
     pub(super) fn contains_other_parameter(
         &self,
         parameter: &BezierAlgebraicSelectedFiberParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        let start = decided!(parameter.cmp_by_refinement(&self.other_start, policy)?, Ok);
-        let end = decided!(parameter.cmp_by_refinement(&self.other_end, policy)?, Ok);
-        Ok(Classification::Decided(
-            start != std::cmp::Ordering::Less && end != std::cmp::Ordering::Greater,
-        ))
+        Ok(self
+            .locate_other_parameter(parameter, CurveOverlapOrientation2::Same, policy)?
+            .map(|position| !matches!(position, SelectedCellPosition::Outside)))
     }
 
     /// Express each candidate in the retained center field and filter by the

@@ -77,6 +77,11 @@ impl BezierFlatteningOptions {
 }
 
 /// Distance tolerance and subdivision statistics for an accepted polyline.
+/// Each point of a span lies within the tolerance of its finite chord.
+/// The closest chord point can have a different parameter. For example,
+/// the cubic `(t³, 0)` lies on its unit chord but at `t = 1/2` its
+/// abscissa differs from the linear interpolation by `3/8`.
+///
 /// The surrounding policy evaluation records whether any approximate terminal
 /// was consumed. These fields alone cannot recover that certainty receipt.
 #[derive(Clone, Debug, PartialEq)]
@@ -106,7 +111,8 @@ impl BezierFlatteningCertificate {
     }
 }
 
-/// A polyline produced by certified Bezier flattening.
+/// A flattened Bézier span with one initial point and one endpoint per
+/// accepted chord. A chord with coincident ends retains both entries.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierPolyline2 {
     /// Exact-scalar vertices in traversal order.
@@ -115,7 +121,9 @@ pub struct CertifiedBezierPolyline2 {
     certificate: BezierFlatteningCertificate,
 }
 
-/// An exact-scalar polyline produced by certified subdivision of a top-level curve or path.
+/// A flattened curve or path with exact-scalar vertices. Consecutive
+/// vertices that compare equal share one entry, including both ends of
+/// a collapsed chord. Source fragments are counted before this step.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedCurvePolyline2 {
     /// Exact-scalar vertices in traversal order.
@@ -139,7 +147,7 @@ impl CertifiedBezierPolyline2 {
 }
 
 impl CertifiedCurvePolyline2 {
-    /// Returns exact `Real` vertices; no finite scalar conversion occurs.
+    /// Borrow the traversal vertices in their original `Real` coordinates.
     pub fn points(&self) -> &[Point2] {
         &self.points
     }
@@ -149,7 +157,8 @@ impl CertifiedCurvePolyline2 {
         &self.certificate
     }
 
-    /// Returns the number of native Bezier/conic spans covered by the certificate.
+    /// Count each native Bézier span and each retained chord consumed
+    /// directly as an exact line, regardless of subdivision depth.
     pub const fn source_fragment_count(&self) -> usize {
         self.source_fragment_count
     }
@@ -218,7 +227,10 @@ impl BezierSubcurve2 {
 }
 
 impl Curve2 {
-    /// Segments this top-level curve into exact-scalar chords with a certified error bound.
+    /// Flatten the curve's native Bézier spans in traversal order. A
+    /// retained chord with an exact line image can contribute its ends
+    /// directly after its policy check. Failed promotion, unresolved
+    /// hull tests or exhausted subdivision return no partial polyline.
     pub fn segment_certified(
         &self,
         options: &BezierFlatteningOptions,
@@ -240,7 +252,10 @@ impl Curve2 {
 }
 
 impl CurvePath2 {
-    /// Segments every retained span in this path without converting coordinates to `f64`.
+    /// Apply [`Curve2::segment_certified`] across the path and coalesce
+    /// adjacent equal vertices, including shared joins. The certificate
+    /// records the greatest depth used by any span. Failure on any curve
+    /// withholds the entire output.
     pub fn segment_certified(
         &self,
         options: &BezierFlatteningOptions,
@@ -583,7 +598,11 @@ where
     )
 }
 
-/// Checks the control polygon against the chord strip and endpoint disks. Inconclusive ordering stops the proof.
+/// The closed tolerance neighborhood of a segment is convex, so testing
+/// all controls suffices. For coincident ends use one disk. Otherwise the
+/// dot product selects the nearer endpoint outside the chord or the
+/// perpendicular distance inside it. Compare squared quantities to avoid
+/// a square root. An unavailable hull requests subdivision.
 fn curve_is_flat<C>(
     curve: &C,
     max_error_squared: &Real,
@@ -712,6 +731,40 @@ mod tests {
         assert_eq!(polyline.points(), &[point(0, 0), point(2, 0)]);
         assert_eq!(polyline.certificate().segment_count(), 1);
         assert_eq!(polyline.certificate().max_depth(), 0);
+    }
+
+    /// For x = 8t(1−t) both ends are zero and the turning point is 2.
+    /// The control at 4 fits the closed radius-four disk. A radius of
+    /// one forces a split into two monotone line images.
+    #[test]
+    fn coincident_ends_use_the_closed_endpoint_disk() {
+        let span = QuadraticBezier2::new(point(0, 0), point(4, 0), point(0, 0));
+        let curve = Curve2::try_from(span.clone()).unwrap();
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            crate::evaluate_under(policy, || {
+                let loose = BezierFlatteningOptions::try_new(r!(4), 1).unwrap();
+                let chord = span.flatten_certified(&loose).unwrap();
+                assert_eq!(chord.points(), &[point(0, 0), point(0, 0)]);
+                assert_eq!(chord.certificate().segment_count(), 1);
+                assert_eq!(chord.certificate().max_depth(), 0);
+                let single = curve.segment_certified(&loose).unwrap();
+                assert_eq!(single.points(), &[point(0, 0)]);
+                assert_eq!(single.certificate().segment_count(), 0);
+                assert_eq!(single.source_fragment_count(), 1);
+
+                let tight = BezierFlatteningOptions::try_new(Real::one(), 1).unwrap();
+                let split = curve.segment_certified(&tight).unwrap();
+                assert_eq!(split.points(), &[point(0, 0), point(2, 0), point(0, 0)]);
+                assert_eq!(split.certificate().segment_count(), 2);
+                assert_eq!(split.certificate().max_depth(), 1);
+                assert_eq!(split.source_fragment_count(), 1);
+            })
+            .certified()
+            .unwrap();
+        }
     }
 
     #[test]

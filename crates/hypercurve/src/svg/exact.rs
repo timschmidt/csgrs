@@ -1,5 +1,10 @@
-//! Native SVG extension encoding and exact curve reconstruction. The graph format
-//! shares this scalar and curve codec with the original authored-path format.
+//! Exact SVG metadata for single paths and compound boundaries.
+//!
+//! An authored path can carry inline curve records (HCP3). A path with
+//! shared definitions uses HCP4. Compound boundaries share one graph
+//! across roots (HCP5). All three use this scalar and curve codec.
+//! The byte limit counts binary payload bytes before hexadecimal expansion.
+//! It does not bound scalar evaluation or the memory used by replay.
 
 /// Inspect and replay native parallel-fidelity definitions shared with downstream interchange.
 mod native_fidelity;
@@ -302,7 +307,8 @@ impl ExactWriter {
     }
 
     /// Write the native family tag and its authoring data. Selected carriers need the graph encoder.
-    /// Write the directed bulge. A sign change can allocate a scalar before encoding.
+    /// For a circular arc retain both the center and the directed bulge when available.
+    /// A sign change can allocate a scalar before encoding.
     fn write_curve(&mut self, curve: &CurveGeometry2) -> SvgResult<()> {
         match curve {
             CurveGeometry2::Line(line) => {
@@ -471,9 +477,11 @@ impl<'a> ExactReader<'a> {
         })
     }
 
-    /// Restore x and y in wire order as exact coordinates.
+    /// Decode x then y before reserving the shared point. A refused owner
+    /// blocks construction of the entire path or graph. Retry from the
+    /// original payload because the reader has consumed both scalars.
     fn read_point(&mut self) -> SvgResult<Point2> {
-        Ok(Point2::new(self.read_real()?, self.read_real()?))
+        Point2::try_new(self.read_real()?, self.read_real()?).map_err(construction_error)
     }
 
     /// Check the minimum wire size before decoding. Grow the result
@@ -637,6 +645,15 @@ impl<'a> ExactReader<'a> {
     }
 }
 
+/// A shared point or graph record can precede the curve that uses it.
+/// Preserve the exact cause without guessing the consuming family.
+fn construction_error(cause: crate::CurveError) -> SvgError {
+    SvgError::Exact(ExactCurveError::invalid_unattributed(
+        CurveOperation2::Construction,
+        cause,
+    ))
+}
+
 /// Attribute a rejected native constructor to the curve family in the archive.
 pub(super) fn native_error(family: CurveFamily2, cause: CurveError) -> SvgError {
     SvgError::Exact(ExactCurveError::invalid(
@@ -693,7 +710,7 @@ fn validate_arc_bulge(
 
 #[cfg(test)]
 mod tests {
-    //! Exercise the legacy authored-path format through public SVG import.
+    //! Check authored and graph records through the codec and public SVG import.
     use super::*;
     use crate::{
         CurveCertainty, CurveError, ExactCurveError, PredicatePolicy, import_svg_document,
@@ -761,6 +778,41 @@ mod tests {
                     .len(),
                 2
             );
+        }
+    }
+
+    /// Every quadratic control needs its own coordinate owner in both
+    /// single-path encodings and the compound graph. A denied control must
+    /// withhold the path, even after earlier controls have been decoded.
+    #[test]
+    fn native_coordinate_storage_retry() {
+        let p = Point2::from_values;
+        let curve = QuadraticBezier2::new(p(-2, 0), p(-1, 1), p(0, 0));
+        let path = CurvePath2::try_new(vec![Curve2::try_from(curve).unwrap()]).unwrap();
+        let paths = std::slice::from_ref(&path);
+        for encoded in [
+            encode_path(&path, 4096, 64).unwrap(),
+            graph::encode_path(&path, 4096, 64).unwrap(),
+            encode_paths(paths, 4096, 64).unwrap(),
+        ] {
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                crate::evaluate_under(policy, || {
+                    let decode = || decode_paths(&encoded, 4096, 64, 64);
+                    for skip in 0..3 {
+                        assert!(matches!(
+                            Point2::refuse_storage(skip, decode),
+                            Err(SvgError::Exact(ExactCurveError::Blocked(blocker)))
+                                if blocker.operation() == CurveOperation2::Construction
+                                    && blocker.reason() == crate::UncertaintyReason::StorageUnavailable
+                        ));
+                        let retry = decode().unwrap();
+                        assert_eq!(retry.len(), 1);
+                        assert_eq!(retry[0].curves(), path.curves());
+                    }
+                })
+                .certified()
+                .unwrap();
+            }
         }
     }
 

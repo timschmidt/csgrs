@@ -6,7 +6,8 @@
 //! Version 5 shares the same definitions across multiple boundary paths.
 
 use super::{
-    ExactReader, ExactWriter, checked_storage, encode_bytes, extension_overflow, malformed, storage,
+    ExactReader, ExactWriter, checked_storage, construction_error, encode_bytes,
+    extension_overflow, malformed, storage,
 };
 use crate::{
     BezierAlgebraicParameter2, BezierParallel2, BezierParallelSource2, BezierParameter2,
@@ -561,15 +562,6 @@ fn scalar_parameter_reference(
             "exact path extension has an invalid scalar parameter reference",
         )),
     }
-}
-
-/// Keep construction failures, including refused parallel owners, in the
-/// exact geometry channel while decoding the graph.
-fn construction_error(cause: crate::CurveError) -> SvgError {
-    SvgError::Exact(ExactCurveError::invalid_unattributed(
-        CurveOperation2::Construction,
-        cause,
-    ))
 }
 
 /// Publish a retained graph node only after its curve owners are reserved.
