@@ -2,8 +2,9 @@
 //!
 //! Private Rustdoc omits function-local items. Parse the original files so
 //! disabled branches and nested declarations remain visible. This pass
-//! reads the declaration syntax of `thread_local!` and `proptest!` but cannot
-//! expand macros, follow module paths or evaluate attribute expressions.
+//! reads `thread_local!` keys, `proptest!` cases, `fuzz_target!` closures and
+//! `counted_bindings!` methods. It cannot expand macros, follow module paths
+//! or evaluate attribute expressions.
 //! Review those separately alongside the compiler's output.
 
 use proc_macro2::{Punct, Spacing, TokenTree};
@@ -127,6 +128,51 @@ impl Audit {
         }
         Ok(())
     }
+
+    /// Read each key as a static, including attributes and initializer blocks.
+    fn thread_locals(&mut self, node: &syn::Macro) -> syn::Result<()> {
+        // The macro accepts a final key without the semicolon required by ItemStatic.
+        let mut tokens = node.tokens.clone();
+        if !tokens.is_empty()
+            && !matches!(tokens.clone().into_iter().last(), Some(TokenTree::Punct(p)) if p.as_char() == ';')
+        {
+            tokens.extend([TokenTree::Punct(Punct::new(';', Spacing::Alone))]);
+        }
+        let parse = |input: ParseStream<'_>| {
+            while !input.is_empty() {
+                self.visit_item_static(&input.parse::<syn::ItemStatic>()?);
+            }
+            Ok(())
+        };
+        syn::parse::Parser::parse2(parse, tokens)
+    }
+
+    /// Visit the optional libFuzzer initializer and the callback as written.
+    /// The generated entry points have no declarations at this source site.
+    fn fuzz_target(&mut self, input: ParseStream<'_>) -> syn::Result<()> {
+        if input.peek(syn::Ident) {
+            let key: syn::Ident = input.parse()?;
+            if key != "init" {
+                return Err(syn::Error::new(key.span(), "expected init"));
+            }
+            input.parse::<Token![:]>()?;
+            self.visit_expr(&input.parse()?);
+            input.parse::<Token![,]>()?;
+        }
+        self.visit_expr_closure(&input.parse()?);
+        Ok(())
+    }
+
+    /// Skip the receiving class reference, then visit each authored Rust
+    /// method once. The wasm32 adapters need a separate expansion check.
+    fn counted_bindings(&mut self, input: ParseStream<'_>) -> syn::Result<()> {
+        input.parse::<syn::Ident>()?;
+        input.parse::<Token![;]>()?;
+        while !input.is_empty() {
+            self.visit_impl_item_fn(&input.parse()?);
+        }
+        Ok(())
+    }
 }
 
 /// Inspect a declaration at its identifier and continue through its children.
@@ -175,7 +221,8 @@ impl<'ast> Visit<'ast> for Audit {
         visit_foreign_item_type: ForeignItemType,
     }
 
-    /// Count the definition itself without treating its template as Rust items.
+    /// Count a named definition without traversing its template. Dispatch
+    /// unnamed invocations to the supported source grammars.
     fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
         if let Some(id) = &node.ident {
             self.check(id, id.span(), &node.attrs);
@@ -198,36 +245,29 @@ impl<'ast> Visit<'ast> for Audit {
                 _ => false,
             }
         };
-        if matches_path("proptest", "proptest") {
-            if let Err(error) =
-                node.parse_body_with(|input: ParseStream<'_>| self.properties(input))
-            {
-                self.error.get_or_insert_with(|| {
-                    syn::Error::new(error.span(), format!("proptest!: {error}"))
-                });
-            }
+        let (name, result) = if matches_path("proptest", "proptest") {
+            (
+                "proptest",
+                node.parse_body_with(|input: ParseStream<'_>| self.properties(input)),
+            )
+        } else if matches_path("libfuzzer_sys", "fuzz_target") {
+            (
+                "fuzz_target",
+                node.parse_body_with(|input: ParseStream<'_>| self.fuzz_target(input)),
+            )
+        } else if node.path.is_ident("counted_bindings") {
+            (
+                "counted_bindings",
+                node.parse_body_with(|input: ParseStream<'_>| self.counted_bindings(input)),
+            )
+        } else if matches_path("std", "thread_local") {
+            ("thread_local", self.thread_locals(node))
+        } else {
             return;
-        }
-        if !matches_path("std", "thread_local") {
-            return;
-        }
-
-        // The macro accepts a final key without the semicolon required by ItemStatic.
-        let mut tokens = node.tokens.clone();
-        if !tokens.is_empty()
-            && !matches!(tokens.clone().into_iter().last(), Some(TokenTree::Punct(p)) if p.as_char() == ';')
-        {
-            tokens.extend([TokenTree::Punct(Punct::new(';', Spacing::Alone))]);
-        }
-        let parse = |input: ParseStream<'_>| {
-            while !input.is_empty() {
-                self.visit_item_static(&input.parse::<syn::ItemStatic>()?);
-            }
-            Ok(())
         };
-        if let Err(error) = syn::parse::Parser::parse2(parse, tokens) {
+        if let Err(error) = result {
             self.error.get_or_insert_with(|| {
-                syn::Error::new(error.span(), format!("thread_local!: {error}"))
+                syn::Error::new(error.span(), format!("{name}!: {error}"))
             });
         }
     }
@@ -495,6 +535,85 @@ mod tests {
             }
         });
         assert!(audit.error.is_some());
+    }
+
+    /// The fixed interval decoder defines a type and the primitive root
+    /// driver defines two macros inside their callbacks. Count these even
+    /// when the entry point itself exists only after expansion.
+    #[test]
+    fn fuzz_callback_declarations() {
+        let source = r#"
+            fuzz_target!(|data: &[u8]| {
+                type Fixed = FixedInterval<i32, 30>;
+            });
+            libfuzzer_sys::fuzz_target!(|data: [u64; 2]| {
+                macro_rules! fixed { () => { fn generated() {} } }
+                /// Check the directed root before replay.
+                macro_rules! ieee { () => {} }
+            });
+            ::libfuzzer_sys::fuzz_target!(init: { fn setup() {} setup() },
+                |input: [u8; { const LEN: usize = 2; LEN }]| -> () {
+                    #[cfg(any())] fn disabled() {}
+                });
+            fuzz_target!(|bytes| check(bytes));
+            other::fuzz_target!(unknown syntax);
+        "#;
+        for all_items in [false, true] {
+            let (count, gaps) = inspect_scope(source, all_items);
+            assert_eq!(count, 6);
+            assert_eq!(gaps, ["Fixed", "fixed", "setup", "LEN", "disabled"]);
+        }
+    }
+
+    /// Check each Rust binding at its method name. The class, JS name
+    /// and generated adapter are references or expansion products.
+    #[test]
+    fn binding_methods_and_local_helpers() {
+        let source = r#"
+            counted_bindings! { Shape;
+                #[js_export(js_refine, refine)]
+                pub fn refine(&self, n: u32) -> Mesh {
+                    fn validate() {}
+                    build(n)
+                }
+                #[doc = "Construct a sampled disk."]
+                #[js_export(js_circle, circle)]
+                pub fn circle(n: usize) -> Shape { build(n) }
+            }
+            foreign::counted_bindings! { another grammar }
+        "#;
+        let (count, gaps) = inspect(source);
+        assert_eq!(count, 1);
+        assert_eq!(gaps, ["validate"]);
+        let (count, gaps) = inspect_scope(source, true);
+        assert_eq!(count, 3);
+        assert_eq!(gaps, ["refine", "validate"]);
+    }
+
+    /// Neither a valid prefix nor a successful outer parse can conceal
+    /// a failed scan. Preserve the first nested diagnostic.
+    #[test]
+    fn malformed_driver_or_binding_invalidates_counts() {
+        for (source, name) in [
+            ("fuzz_target!(init: setup(), |x|);", "fuzz_target"),
+            (
+                "libfuzzer_sys::fuzz_target!(start: f(), |x| {});",
+                "fuzz_target",
+            ),
+            (
+                "counted_bindings! { Mesh; pub fn valid() {} pub fn }",
+                "counted_bindings",
+            ),
+            (
+                "fuzz_target!(|x| { thread_local!(static A: u8 = ;); });",
+                "thread_local",
+            ),
+        ] {
+            let mut audit = Audit::new(true);
+            audit.visit_file(&syn::parse_file(source).unwrap());
+            let diagnostic = audit.error.unwrap().to_string();
+            assert!(diagnostic.starts_with(&format!("{name}!:")), "{diagnostic}");
+        }
     }
 
     /// File-scope syntax cannot credit a separate module body or an unevaluated

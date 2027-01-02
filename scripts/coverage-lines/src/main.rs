@@ -100,7 +100,6 @@ impl<'ast> Visit<'ast> for TestLines<'_> {
 }
 
 /// One entry per physical line, absent for unmapped lines or excluded definitions.
-#[derive(Default)]
 struct FileCounts {
     /// Captured hit flags keyed by one-based line number, merged across listings.
     mapped: BTreeMap<usize, bool>,
@@ -150,22 +149,7 @@ fn library_sources(workspace: &Path, deps: &str) -> BTreeSet<PathBuf> {
         .collect()
 }
 
-/// Accept integer counts and LLVM's abbreviated positive counts such as
-/// `1.23k`. Malformed columns cannot contribute a hit.
-fn executed(count: &str) -> Result<bool, Box<dyn std::error::Error>> {
-    if let Ok(value) = count.parse::<u64>() {
-        return Ok(value != 0);
-    }
-    if let Some(number) = count.strip_suffix(['k', 'M', 'G', 'T', 'P', 'E']) {
-        if number.parse::<f64>().is_ok_and(|n| n.is_finite() && n > 0.0) {
-            return Ok(true);
-        }
-    }
-    Err(format!("invalid LLVM execution count: {count}").into())
-}
-
 /// LLVM's named LCOV records or its human-readable annotated source listing.
-#[derive(Clone, Copy)]
 enum Listing {
     /// Per-object export with SF source paths and DA line/count pairs.
     Lcov,
@@ -174,8 +158,33 @@ enum Listing {
 }
 
 impl Listing {
+    /// Both formats accept unsigned decimal counts that fit in `u64`.
+    /// Only annotated text can abbreviate a positive count as a decimal
+    /// followed by a scale suffix. Reject signs and exponents before
+    /// checking that the displayed coefficient parses as finite and
+    /// positive in binary64. The original count cannot be recovered.
+    fn executed(&self, count: &str) -> Result<bool, Box<dyn std::error::Error>> {
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if digits(count) {
+            if let Ok(value) = count.parse::<u64>() {
+                return Ok(value != 0);
+            }
+        } else if matches!(self, Self::Annotated) {
+            if let Some(number) = count.strip_suffix(['k', 'M', 'G', 'T', 'P', 'E']) {
+                let valid = match number.split_once('.') {
+                    Some((whole, fraction)) => digits(whole) && digits(fraction),
+                    None => digits(number),
+                };
+                if valid && number.parse::<f64>().is_ok_and(|n| n.is_finite() && n > 0.0) {
+                    return Ok(true);
+                }
+            }
+        }
+        Err(format!("invalid LLVM execution count: {count}").into())
+    }
+
     /// Return a new source section even if it lies outside the eligible crate.
-    fn source(self, line: &str) -> Option<&Path> {
+    fn source<'line>(&self, line: &'line str) -> Option<&'line Path> {
         match self {
             Self::Lcov => line.strip_prefix("SF:").map(Path::new),
             Self::Annotated => line
@@ -189,7 +198,7 @@ impl Listing {
     /// unrelated record types carry no measurement. Invalid counts and
     /// mapped line numbers outside the host index range fail the report.
     fn measurement(
-        self,
+        &self,
         line: &str,
     ) -> Result<Option<(usize, bool)>, Box<dyn std::error::Error>> {
         match self {
@@ -202,7 +211,7 @@ impl Listing {
                 let count = count
                     .split_once(',')
                     .map_or(count, |(count, _checksum)| count);
-                Ok(Some((number.parse()?, count.parse::<u64>()? != 0)))
+                Ok(Some((number.parse()?, self.executed(count)?)))
             },
             Self::Annotated => {
                 let mut fields = line.splitn(3, '|');
@@ -224,7 +233,7 @@ impl Listing {
                 if fields.next().is_none() {
                     return Err(format!("invalid annotated source line: {line}").into());
                 }
-                Ok(Some((number, executed(count)?)))
+                Ok(Some((number, self.executed(count)?)))
             },
         }
     }
@@ -232,7 +241,9 @@ impl Listing {
 
 /// Union hits by physical source path and line. Foreign sections and
 /// test-only lines do not enter the denominator. Resolve absolute names
-/// before testing crate membership. Stale line numbers fail.
+/// before testing crate membership. Ignore relative section names.
+/// Out-of-range lines in eligible files fail. In-range numbers alone
+/// cannot establish that the listing and sources share a revision.
 fn summarize(
     crate_dir: &Path,
     library: &BTreeSet<PathBuf>,
@@ -285,8 +296,8 @@ fn summarize(
 /// Read stdin as annotated text, or as an LLVM export with `--lcov`. The
 /// positional arguments select the crate, workspace, combined rustc depfile
 /// and optional minimum percentage. Print per-file and aggregate counts,
-/// then fail on an empty denominator or a percentage below the minimum
-/// before rounding for display.
+/// then fail on an empty denominator or a binary64 percentage below
+/// the minimum. The comparison precedes rounding for display.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1).peekable();
     let listing = if args.next_if(|arg| arg == "--lcov").is_some() {

@@ -6,7 +6,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-/// Execute the public CLI against the fixture with source text supplied on stdin.
+/// Run the reporter on a synthetic LLVM listing with the fixture's library depfile.
 fn report(options: &[&str], listing: &str, threshold: &str) -> Output {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture");
     run_with_input(
@@ -109,15 +109,35 @@ fn empty_reports_and_invalid_thresholds_cannot_pass() {
     }
 }
 
-/// LLVM abbreviates large counts. An unrecognized token must fail the report.
+/// LLVM abbreviates large counts in display text. Reject signs and
+/// exponents even if a general-purpose numeric parser accepts them.
 #[test]
 fn recognizes_display_counts_and_rejects_malformed_measurements() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture/src/lib.rs");
     let listing = |count: &str| format!("{}:\n4|{count}|fn before() {{}}\n", root.display());
     assert!(report(&[], &listing("1.02k"), "100").status.success());
-    for count in ["unknown", "NaNM", "-1"] {
+    for count in ["1.58M", "2G", "18446744073709551615"] {
+        assert!(report(&[], &listing(count), "100").status.success());
+    }
+    for count in [
+        "unknown",
+        "NaNM",
+        "-1",
+        "+7",
+        "+2k",
+        "1e2k",
+        "8.3E-1M",
+        ".5G",
+        "1.k",
+        "0.0k",
+        "1..2T",
+        "18446744073709551616",
+        &format!("{}k", "9".repeat(400)),
+        &format!("0.{}1k", "0".repeat(400)),
+    ] {
         let output = report(&[], &listing(count), "0");
-        assert!(!output.status.success());
+        assert!(!output.status.success(), "{count}");
+        assert!(output.stdout.is_empty());
         assert!(String::from_utf8(output.stderr)
             .unwrap()
             .contains("invalid LLVM execution count"));
@@ -145,7 +165,14 @@ fn lcov_unions_physical_lines_across_path_spellings() {
             .collect::<Vec<_>>(),
         ["TOTAL", "2", "1", "1", "50.00%"]
     );
-    for invalid in ["DA:4", "DA:4,x", "DA:0,1", "DA:1000,1"] {
+    for invalid in [
+        "DA:4",
+        "DA:4,x",
+        "DA:0,1",
+        "DA:1000,1",
+        "DA:4,+7",
+        "DA:4,1.02k",
+    ] {
         let input = listing.clone() + &record("src/lib.rs", invalid);
         assert!(
             !report(&["--lcov"], &input, "0").status.success(),

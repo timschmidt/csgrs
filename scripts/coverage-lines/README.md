@@ -24,8 +24,16 @@ Absolute LLVM paths are resolved before checking whether they belong to the
 crate. LLVM paths and ordinary library depfiles identify the same physical
 source, including modules loaded through a relative `#[path]` attribute.
 The gate counts each mapped physical line once across configurations and
-credits a hit if any mapping executed it. Rustdoc item
-coverage, branches and correctness need separate checks.
+credits a hit if any mapping executed it. Only absolute source headings
+can enter the report. Use the source revision that produced the listing.
+Out-of-range lines fail, but edits can leave stale numbers in range.
+Rustdoc item coverage, branches and correctness need separate checks.
+
+In eligible files, LCOV counts must be unsigned decimal integers that fit
+in `u64`. Annotated listings also accept positive abbreviations such as
+`1.02k` and `1.58M`. A decimal point needs digits on both sides. A sign
+or exponent invalidates the count. The reporter uses the abbreviation
+only to establish a hit.
 
 Empty reports fail. Hypersolve defaults to an 85% minimum and Hypertri to
 95%. The corresponding overrides are `HYPERSOLVE_MIN_PRODUCTION_LINE_COVERAGE`
@@ -73,12 +81,21 @@ and macro definitions. It reads each static inside `thread_local!`,
 Place the key's documentation inside the invocation, directly above the
 static. The scan also visits blocks inside module-level key initializers.
 
+For `fuzz_target!` and `libfuzzer_sys::fuzz_target!`, the scan visits
+blocks in the optional `init:` expression, the closure signature and its
+body. For the repository's `counted_bindings!` macro it visits each Rust
+method body. Use `--all-items` to check the method declarations themselves
+at file scope. Each written method counts once. Check libFuzzer entry
+points and generated wasm32 adapters separately in compiler output.
+
 For `proptest!` and `proptest::proptest!`, including absolute paths, the
 checker visits blocks in configurations, strategies, input types and case
 bodies. It understands both named cases and anonymous closures. A shared
 configuration counts once at its source location. Document each named case
 above its function inside the invocation. Check helpers in the body separately.
-An unreadable key list or property invocation invalidates the scan.
+An unreadable invocation of any recognized form invalidates the scan.
+Parsing these forms checks source coverage. Only expansion and compilation
+can establish that the macro accepts the input.
 
 ## Checking declarations throughout a file
 

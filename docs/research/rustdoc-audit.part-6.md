@@ -32785,3 +32785,96 @@ digest `9bb85677563bde05588f07979b1c24849fa29ecbcc9ff048b00a539a4346feb0`).
 - Whole-file SHA-256 `fuzz/src/profile.rs` `b32265187e1ce732eaff35f81503c885a7844986e94cfaad90e0e270ca4bffa0`
 - Whole-file SHA-256 `fuzz/src/program.rs` `4b41aed6f21dddc5df14a57afc05b44685bd81da196708a5a1c871743c16ac73`
 - Whole-file SHA-256 `tests/support/downstream_workloads.rs` `33bceefde1b6dde71ef3cf62effa177fdfe6cbfc73702f89820e1a4138ad5139`
+
+## Documentation and line coverage tools (1 January 2027)
+
+Reviewed both [coverage tools](../../scripts/coverage-lines/README.md),
+the CLI suite and the shared source fixture under P35–P37. Both binaries
+are host tools. No geometry crate, policy, dependency or shipped API
+changed. Repository-wide counts describe the working tree at this
+checkpoint. They cannot establish semantic review.
+
+### Declarations inside macros
+
+On `9d1a552bc` the source checker reported zero local declarations in
+each of the Hyperinterval constructor and primitive root fuzz drivers.
+It counted 46 declarations in the curve bindings and 59 in the mesh
+bindings. Removing the prose in the relevant invocations in copies of
+those four files left each result unchanged.
+
+- [The visitor](../../scripts/coverage-lines/src/rustdoc_locals.rs)
+  now walks libFuzzer initialization expressions, closure signatures
+  and bodies. It visits the written methods of `counted_bindings!`
+  once, preserving the distinction between file and block scope.
+  Tests cover unqualified and absolute paths, unrelated namespaces,
+  disabled items, macro templates, truncated syntax and a nested
+  parse failure. The first unreadable recognized invocation invalidates
+  the inventory even when the surrounding syntax parses.
+- The same removals now report exactly the local type, both macro
+  definitions and all 18 methods. The unchanged binding files count
+  58 and 65 respectively. In separate copies of all 202 fuzz targets,
+  inserting one undocumented function per callback exposed 202 gaps
+  in both debug and release. The originals have seven documented
+  block-local declarations across those files.
+- Nightly expansion retained all three local descriptions inside
+  the two Hyperinterval callbacks. With the root crate's `wasm`
+  feature and no defaults, private Rustdoc matched all 18 method
+  descriptions on native Linux and wasm32. Only wasm32 emitted the
+  18 corresponding adapters, each with the additional argument check.
+  This comparison concerns emitted text. The rest of the binding
+  files still need their own semantic reviews. Other macro grammars,
+  aliases, generated names, external modules and computed prose need
+  separate inspection.
+
+### Line measurements
+
+The [reporter](../../scripts/coverage-lines/src/main.rs) combines
+maps by physical file and line. It filters ordinary library depfiles
+and recognized test-only spans, retaining mixed source lines. Only a
+mapped line in an eligible file enters the denominator. An in-range
+line number cannot rule out a stale listing. The percentage gate uses
+binary64 before rounding for display.
+
+Malformed annotated counts such as `1e2k` and `8.3E-1M` passed a
+100% gate on a single mapped line. Both formats accepted `+7`. The
+[CLI regressions](../../scripts/coverage-lines/tests/report.rs)
+failed on the parent parser. Both formats now require unsigned decimal
+digits for plain counts. Only annotated text permits positive scaled
+decimals. The display value establishes a hit without restoring its
+exact magnitude. The instrumented loop fixture produced `1.02k` and
+`1.58M` for counts 1,023 and 1,580,043. With the fixture source path
+mapped into the test crate, both listings gave the same six hits on
+six mapped lines. The end-to-end runner passed its real Cargo and
+LLVM checks including missed coverage, aliases and cleanup.
+
+### Private Rustdoc and verification
+
+- Nightly found two undocumented derived members. Every file count
+  starts with a parsed source and exclusion mask, so the unused
+  default constructor was removed. All lines borrow one listing
+  format, removing the need for copy and clone implementations.
+- Stable formatting, locked builds, strict private Clippy, private
+  HTML and all 22 tests passed. The private JSON inventories cover
+  22 and 41 named items, including 20 generated visitor methods.
+  All 70 anonymous records are implementations. With test helpers
+  enabled the scanner has 44 documented named items. The CLI suite
+  and fixture passed private checks with and without test cfg.
+  The 14 scanner and eight CLI test descriptions matched expanded
+  code and libtest listings.
+- All 22 Hyperreal acceptance-checker tests and the release lockfile
+  test passed. This does not qualify a new Hyperreal assessment.
+  The tracked source scan found literal prose on 105,895 of 107,994
+  declarations, including all 1,299 block-local declarations. The
+  other sites resolve to 2,095 inner module docs and four README
+  inclusions. All 115 integration digests matched. Full CI was
+  waived. No CORE behavior was exercised.
+
+Local evidence branch `rustdoc-coverage-20270101` at
+`7d09f49a2e6cca4c764913dfc70f6bf39e0e54ce` retains
+`docs/evidence/2027-01-01-coverage-tools` (67 files, 128,102 bytes,
+digest `e7d0ba3dbdf72b0c6bb3601bad574d309452af2ecb30902a499f8f4cc9e36e97`).
+
+- Whole-file SHA-256 `scripts/coverage-lines/src/main.rs` `f959701efec60208841719484f8a4bf44db240413b3592b42753cde9e54fffa7`
+- Whole-file SHA-256 `scripts/coverage-lines/src/rustdoc_locals.rs` `c0757a2d70774345913a95a6d41ed61c4ee1b314b34d920a2bb4474cb0bcee07`
+- Whole-file SHA-256 `scripts/coverage-lines/tests/fixture/src/lib.rs` `dd894bb7fbec20d8b4a7297d1d385ebd8dd121688a92fdef009c861752ead992`
+- Whole-file SHA-256 `scripts/coverage-lines/tests/report.rs` `c8eafbc6c406ce6170f8f035a0c062e4fc00c669ff1c8d9aa36da325d699a845`
