@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Stop parallel intersection replay when either rational image,
+  root pairing or tangent proof loses work or storage. A failed
+  derivative allocation can no longer look like a missing crossing proof.
+- Split the cubic offset benchmark at both cusps on each path.
+  The [parallel pair check](PERFORMANCE.md#parallel-pair-benchmark-2027-01-02)
+  exercises the full source ranges and checks the surviving contact.
+
 - Fit and verify polynomial parallels without a recursive call per
   subdivision. Report refused storage for pending spans and derivative
   rows, including degree elevation.

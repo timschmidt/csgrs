@@ -412,14 +412,12 @@ impl BezierParallelSource2 {
 
     /// Embed a polynomial source with unit weights at the same Bernstein degree and
     /// parameter. Preserve a quadratic’s directed line support when present. A rational
-    /// source shares its existing representation.
+    /// source shares its existing representation. A refused control or weight
+    /// row stops the polynomial conversion before publication.
     pub(crate) fn to_rational_bezier(&self) -> CurveResult<RationalBezier2> {
         match self {
             Self::Quadratic(source) => RationalBezier2::try_from_quadratic(source),
-            Self::Cubic(source) => RationalBezier2::try_new(
-                source.control_points().into_iter().cloned().collect(),
-                vec![Real::one(); 4],
-            ),
+            Self::Cubic(source) => RationalBezier2::try_from_cubic(source),
             Self::Rational(source) => Ok(source.clone()),
         }
     }

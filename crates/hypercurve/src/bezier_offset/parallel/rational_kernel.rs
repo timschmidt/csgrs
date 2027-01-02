@@ -802,6 +802,8 @@ impl BezierParallel2 {
     /// The point constructor takes the second operand's parameter and may retain
     /// a source or fiber handle. Its resource failures stop replay immediately.
     /// Other unresolved point constructions leave an incomplete contact set.
+    /// Refused range tests, root pairings or signed branch checks abort
+    /// replay before publication of any contacts.
     /// Reuse the oriented ranges from discovery. Check excluded pairs only
     /// against residual candidates, before admitting boundary contacts.
     #[allow(clippy::too_many_arguments)]
@@ -915,6 +917,9 @@ impl BezierParallel2 {
                 {
                     Classification::Decided(true) => {}
                     Classification::Decided(false) => continue,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => {
                         incomplete = true;
                         continue;
@@ -960,6 +965,9 @@ impl BezierParallel2 {
                     &mut parameter_lifts,
                 )? {
                     Classification::Decided(replay) => replay,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => {
                         incomplete = true;
                         continue;
@@ -980,6 +988,9 @@ impl BezierParallel2 {
                     match sign {
                         Classification::Decided(RealSign::Positive) => {}
                         Classification::Decided(RealSign::Negative | RealSign::Zero) => continue,
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                         Classification::Uncertain(_) => {
                             incomplete = true;
                             continue;
@@ -1086,6 +1097,9 @@ impl BezierParallel2 {
                 {
                     Classification::Decided(true) => {}
                     Classification::Decided(false) => continue,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => {
                         incomplete = true;
                         continue;

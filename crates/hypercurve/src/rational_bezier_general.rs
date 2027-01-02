@@ -1774,6 +1774,15 @@ impl RationalBezier2 {
         }
     }
 
+    /// Embed all four cubic controls in the same parameterization.
+    /// Refusing either row stops before creating a rational lineage.
+    pub(crate) fn try_from_cubic(curve: &crate::CubicBezier2) -> CurveResult<Self> {
+        Self::try_new(
+            copy_control_row(curve.control_points())?,
+            copy_control_row([&Real::one(); 4])?,
+        )
+    }
+
     /// A missing rational specialization permits another geometric proof.
     /// Propagate resource refusal before searching for another witness.
     pub(crate) fn optional_from_subcurve(curve: &BezierSubcurve2) -> Classification<Option<Self>> {
@@ -1787,10 +1796,7 @@ impl RationalBezier2 {
     pub(crate) fn try_from_subcurve(curve: &BezierSubcurve2) -> CurveResult<Self> {
         match curve {
             BezierSubcurve2::Quadratic(curve) => Self::try_from_quadratic(curve),
-            BezierSubcurve2::Cubic(curve) => Self::try_new(
-                copy_control_row(curve.control_points())?,
-                copy_control_row([&Real::one(); 4])?,
-            ),
+            BezierSubcurve2::Cubic(curve) => Self::try_from_cubic(curve),
             BezierSubcurve2::RationalQuadratic(curve) => Self::try_from(curve),
             BezierSubcurve2::Rational(curve) => Ok(curve.clone()),
         }

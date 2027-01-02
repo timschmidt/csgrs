@@ -294,14 +294,17 @@ fn bench_bezier_parallel_intersections(
     Ok(())
 }
 
-/// Intersects two retained unit-domain parallels. The checksum adds isolated contacts, overlaps
-/// and one for each incomplete report.
+/// Intersect two regular unit spans. Require the expected counts of
+/// isolated contacts and common intervals separately. A blocker or
+/// point-image parameter family invalidates the measurement.
 fn bench_bezier_parallel_pair_intersections(
     name: &str,
     first: &hypercurve::BezierParallel2,
     second: &hypercurve::BezierParallel2,
     iterations: u32,
+    expected: (usize, usize),
 ) -> CurveResult<()> {
+    use crate::support::IntoCertified;
     let policy = PredicatePolicy::STRICT;
     let first_curve = unit_parallel_curve(first)?;
     let second_curve = unit_parallel_curve(second)?;
@@ -312,12 +315,12 @@ fn bench_bezier_parallel_pair_intersections(
             first_curve.intersect_curve(black_box(&second_curve))
         })
         .expect("the benchmark contact replay must remain exact")
-        .value;
-        contact_count += black_box(
-            contacts.contacts().len()
-                + contacts.overlaps().len()
-                + usize::from(!contacts.is_complete()),
-        );
+        .into_certified();
+        assert!(contacts.is_complete(), "{name}");
+        assert!(contacts.parameter_components().is_empty(), "{name}");
+        let counts = (contacts.contacts().len(), contacts.overlaps().len());
+        assert_eq!(counts, expected, "{name}");
+        contact_count += black_box(counts.0 + counts.1);
     }
     let contact_elapsed = started.elapsed();
     println!(
@@ -337,6 +340,7 @@ fn bench_bezier_parallel_pair_general_contact() -> CurveResult<()> {
         &general_first,
         &general_second,
         100,
+        (1, 0),
     )
 }
 
@@ -356,6 +360,7 @@ fn bench_bezier_parallel_pair_intersection_lanes() -> CurveResult<()> {
         &shared_first,
         &shared_partial,
         100,
+        (0, 1),
     )?;
     let shared_unequal = shared_source.parallel_left(s(2))?;
     bench_bezier_parallel_pair_intersections(
@@ -363,18 +368,88 @@ fn bench_bezier_parallel_pair_intersection_lanes() -> CurveResult<()> {
         &shared_first,
         &shared_unequal,
         25,
+        (0, 0),
     )?;
 
     let residual_source = CubicBezier2::new(p(0, 0), p(1, 2), p(2, -2), p(3, 0));
     let residual_first = residual_source.parallel_left(s(1))?;
     let residual_second = residual_source.parallel_left(s(2))?;
-    bench_bezier_parallel_pair_intersections(
-        "bezier_parallel_pair_residual_algebraic_contact",
-        &residual_first,
-        &residual_second,
-        3,
-    )?;
+    bench_residual_parallel_paths(&residual_first, &residual_second, 3);
     Ok(())
+}
+
+/// Build the complete unit path for one of the two cubic offsets.
+/// Each has two interior cusps. Keep those exact parameters as shared
+/// endpoints so every open span has a regular parallel tangent.
+fn cubic_parallel_path(parallel: &hypercurve::BezierParallel2) -> CurvePath2 {
+    let analysis = parallel
+        .singularity_analysis(&CurveParameterRange2::unit())
+        .expect("regular cubic source");
+    assert!(analysis.source_is_regular());
+    let [a, b] = analysis.parallel_cusps() else {
+        panic!("expected two interior cubic cusps")
+    };
+    let cuts = [
+        BezierParameter2::Exact(Real::zero()),
+        a.clone(),
+        b.clone(),
+        BezierParameter2::Exact(Real::one()),
+    ];
+    let pieces = cuts
+        .windows(2)
+        .map(|w| {
+            let range = BezierParameterRange2::try_new(w[0].clone(), w[1].clone())
+                .expect("ordered cubic cuts");
+            Curve2::try_analytic_parallel(parallel.clone(), range).expect("regular cubic span")
+        })
+        .collect();
+    CurvePath2::try_new(pieces).expect("cusp cuts join exactly")
+}
+
+/// Time complete path intersection after splitting both cubics outside
+/// the timer. Removing the shared source must leave exactly one isolated
+/// visit with two algebraic parameters and no overlapping interval.
+fn bench_residual_parallel_paths(
+    first: &hypercurve::BezierParallel2,
+    second: &hypercurve::BezierParallel2,
+    iterations: u32,
+) {
+    use crate::support::IntoCertified;
+    let first = cubic_parallel_path(first);
+    let second = cubic_parallel_path(second);
+    let started = Instant::now();
+    let mut count = 0;
+    for _ in 0..iterations {
+        let hits = crate::support::under(black_box(&PredicatePolicy::STRICT), || {
+            first.intersect_path(black_box(&second))
+        })
+        .expect("exact cubic path intersection")
+        .into_certified();
+        assert!(hits.is_complete());
+        assert!(hits.overlaps().is_empty() && hits.parameter_components().is_empty());
+        let [hit] = hits.contacts() else {
+            panic!("one residual cubic contact")
+        };
+        // The crossing lies at 0.34 < t < 0.35 and 0.85 < u < 0.87.
+        // These are respectively before the first cusp of the unit
+        // offset and between the two cusps of the double offset.
+        assert_eq!((hit.first_curve_index(), hit.second_curve_index()), (0, 1));
+        for location in [hit.contact().first(), hit.contact().second()] {
+            assert!(
+                location
+                    .parameter()
+                    .expect("retained contact")
+                    .scalar()
+                    .is_none()
+            );
+        }
+        count += black_box(hits.contacts().len());
+    }
+    let elapsed = started.elapsed();
+    println!(
+        "bezier_parallel_pair_residual_algebraic_contact_contacts: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={count}",
+        elapsed / iterations
+    );
 }
 
 /// Builds the degree-six rational target used to test overlap with the unit left parallel of a

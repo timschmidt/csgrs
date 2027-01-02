@@ -10,6 +10,28 @@ optimization experiments were retained or rejected. The governing constraint is
 that a speedup may not weaken exact topology, erase retained evidence, or move a
 finite approximation across a predicate boundary.
 
+## Parallel pair benchmark (2027-01-02)
+
+Run [the pair regression](scripts/test-offset-pair-bench.sh) with
+`sh scripts/test-offset-pair-bench.sh --all-features` from this crate.
+It runs the `bezier-pair-intersection` group of the offset benchmark.
+The three quadratic cases require one isolated contact, one partial
+overlap and an empty intersection respectively. An incomplete report
+fails the measurement.
+
+For the cubic with controls `(0,0), (1,2), (2,-2), (3,0)`, the left
+offsets at distances one and two each have two interior cusps. A single
+`Curve2` cannot span either pair of cusps. The benchmark isolates them
+and constructs both connected three-span paths before timing. Each timed
+iteration intersects the complete paths and checks the recovered source
+parameters. The only contact joins the first span of the unit offset
+to the middle span of the double offset. Both parameters retain their
+algebraic selections.
+
+The [August component measurements](#exact-parallel-pair-component-checkpoint-2026-08-02)
+describe the earlier kernel workload. The cubic row now includes path
+intersection, span ownership and contact checks.
+
 ## R24 per-output parallel fidelity (2026-11-04)
 
 At baseline `628ede94d28404cd9e81b85442c81102de6c35d4`, extracted curves

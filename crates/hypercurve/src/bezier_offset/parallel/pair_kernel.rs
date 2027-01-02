@@ -1,12 +1,36 @@
-//! Parallel/parallel and self intersections.
+//! Intersect signed normal parallels in their source parameters. Rational
+//! images, one-sided branch frames and general projections share the same
+//! contact records. An unresolved geometric test can leave residual
+//! candidates. Work and storage refusals stop replay and discard the prefix.
 
 use super::*;
+
+/// Can unit-chart evidence cover both finite cells? A geometric
+/// decline sends the pair to domain projection. Stop on refused work
+/// or storage before trying either the next endpoint or another proof.
+fn unit_covers_pair(
+    unit: &CurveParameterRange2,
+    ranges: [&CurveParameterRange2; 2],
+    policy: &CurveContext,
+) -> Classification<bool> {
+    let domain = CurveParameterDomain2::new(unit, None);
+    for range in ranges {
+        if decided!(optional_coordinate_proof(
+            domain.contains_finite_range(range, policy)
+        )) != Some(true)
+        {
+            return Classification::Decided(false);
+        }
+    }
+    Classification::Decided(true)
+}
 
 impl BezierParallel2 {
     #[cfg(test)]
     /// Constructs complete polynomial parameter projections against another parallel.
     ///
-    /// Let `Delta=Q-P`, homogeneous tangent numerators be `Hp,Hq`, squared
+    /// For sources `P,Q`, let `Delta=W(Q-P)` after clearing the two weights.
+    /// Let homogeneous tangent numerators be `Hp,Hq`, squared
     /// speeds be `Sp,Sq`, tangent cross product be `C`, tangent dot product be
     /// `T`, source-weight product be `W`, and signed distances be `d,e`.
     /// Every contact satisfies
@@ -63,8 +87,11 @@ impl BezierParallel2 {
             sampled_fibers_suggest_component([&system.first_equation, &system.second_equation]),
             Ok
         ) && matches!(
-            certified_parallel_source_overlap(self, other, policy)?,
-            Classification::Decided(CertifiedParallelSourceOverlap2 {
+            decided!(
+                optional_predicate(certified_parallel_source_overlap(self, other, policy)?),
+                Ok
+            ),
+            Some(CertifiedParallelSourceOverlap2 {
                 kind: CertifiedParallelSourceOverlapKind2::Selected(_)
                     | CertifiedParallelSourceOverlapKind2::Excluded,
                 ..
@@ -241,8 +268,10 @@ impl BezierParallel2 {
                 CertifiedParallelSourceOverlapKind2::Excluded,
             ));
         let unit = CurveParameterRange2::unit();
-        let increasing =
-            BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![-Real::one()]]);
+        let increasing = decided!(
+            storage::affine_grid(&-Real::one(), &Real::one(), &Real::zero()),
+            Ok
+        );
         let Some(BezierParallelPairDomainProjection2::Enumerated {
             projection,
             retained_contacts,
@@ -495,12 +524,7 @@ impl BezierParallel2 {
             && first_frame.is_none()
             && second_frame.is_none()
             && matches!(query, ParameterComponentQuery2::RetainFinite)
-            && ranges.iter().all(|range| {
-                matches!(
-                    CurveParameterDomain2::new(&unit, None).contains_finite_range(range, policy),
-                    Ok(Classification::Decided(true))
-                )
-            })
+            && decided!(unit_covers_pair(&unit, ranges, policy), Ok)
             && let Some(overlap) = structural_parallel_overlap(self, other, policy)?
         {
             let source_overlap =
@@ -1198,9 +1222,7 @@ impl BezierParallel2 {
         if off_diagonal {
             debug_assert_eq!(distance_sign, RealSign::Zero);
             let diagonal = decided!(
-                crate::storage::bivariate_rows(
-                    [&[Real::zero(), Real::one()][..], &[-Real::one()]].into_iter()
-                ),
+                storage::affine_grid(&-Real::one(), &Real::one(), &Real::zero()),
                 Ok
             );
             // Two rational images may select opposite normal sheets of one
@@ -1483,9 +1505,11 @@ impl BezierParallel2 {
             },
             None => None,
         };
-        let diagonal =
-            BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![-Real::one()]]);
-        let off_diagonal = bivariate_multiply(&diagonal, &diagonal);
+        let diagonal = decided!(
+            storage::affine_grid(&-Real::one(), &Real::one(), &Real::zero()),
+            Ok
+        );
+        let off_diagonal = decided!(coefficient_storage(diagonal.product(&diagonal)), Ok);
         let mut source_isolated_projection = None;
         let mut retained_contacts = Vec::new();
         let mut domain_components = Vec::new();
@@ -1639,16 +1663,12 @@ impl BezierParallel2 {
         let strict = policy.strict_counterpart();
         let complete_unit =
             ranges.is_none_or(|ranges| ranges.into_iter().all(|range| range == &unit));
-        let covered_by_unit = complete_unit
-            || ranges.is_some_and(|ranges| {
-                let unit_domain = CurveParameterDomain2::new(&unit, None);
-                ranges.into_iter().all(|range| {
-                    matches!(
-                        unit_domain.contains_finite_range(range, &strict),
-                        Ok(Classification::Decided(true))
-                    )
-                })
-            });
+        let covered_by_unit = match ranges {
+            Some(ranges) if !complete_unit => {
+                decided!(unit_covers_pair(&unit, ranges, &strict), Ok)
+            }
+            _ => true,
+        };
         if covered_by_unit {
             let native = self.rational_unit_parallel_pair_intersections(other, ranges, policy);
             if complete_unit && !matches!(&native, Ok(Classification::Decided(None))) {
@@ -1727,6 +1747,8 @@ impl BezierParallel2 {
     /// checks extension frames before invoking this route. If both images materialize,
     /// replay coordinate equality. Otherwise use the other parallel's one-sided field
     /// and the mixed equations. The result restores the original axis order.
+    /// A geometric decline can swap the roles. Work or storage refusal on
+    /// either axis terminates the query before any mixed or swapped retry.
     pub(in crate::bezier_offset) fn rational_parallel_pair_intersections_in_regular_domains(
         &self,
         other: &Self,
@@ -1745,25 +1767,24 @@ impl BezierParallel2 {
                 (self, other, domains)
             };
             let ranges = domains.map(|domain| domain.finite);
-            let Ok(Classification::Decided(Some(component))) =
-                strict.bounded_exact_predicate_pass(|| {
-                    rational.exact_rational_parallel_component_on_regular_range(ranges[1], &strict)
-                })
-            else {
+            let image = |parallel: &Self, range: &CurveParameterRange2| {
+                optional_specialization(
+                    strict
+                        .bounded_exact_predicate_pass(|| {
+                            parallel
+                                .exact_rational_parallel_component_on_regular_range(range, &strict)
+                        })
+                        .unwrap_or_else(crate::policy::projection_failure),
+                )
+            };
+            let Some(component) = decided!(image(rational, ranges[1]), Ok) else {
                 continue;
             };
             let zero = component.curve().parallel_left(Real::zero())?;
             // When both images exist, coordinate equality is sufficient.
-            // Keeping an unnecessary radical here would raise the equation
-            // degree and repeat component extraction for the same exact curves.
-            let first_image = match strict.bounded_exact_predicate_pass(|| {
-                parallel.exact_rational_parallel_component_on_regular_range(ranges[0], &strict)
-            }) {
-                Ok(Classification::Decided(Some(component))) => {
-                    Some(component.curve().parallel_left(Real::zero())?)
-                }
-                _ => None,
-            };
+            let first_image = decided!(image(parallel, ranges[0]), Ok)
+                .map(|component| component.curve().parallel_left(Real::zero()))
+                .transpose()?;
             let regular_parallel_range = first_image.is_none().then_some(ranges[0]);
             let parallel = first_image.as_ref().unwrap_or(parallel);
             return Ok(parallel
@@ -1805,38 +1826,45 @@ impl BezierParallel2 {
             Classification::Decided(Some(other)) => {
                 // Native line and circle supports can prove complete image
                 // separation without a second general intersection solve.
-                if let Classification::Decided(Some(first)) =
-                    self.exact_rational_parallel_component(policy)?
-                {
-                    if let Classification::Decided(BezierLineImageFitRelation::Fit(first)) =
-                        first.fit_exact_line_image_with_policy(policy)?
-                        && let Classification::Decided(BezierLineImageFitRelation::Fit(second)) =
-                            other.fit_exact_line_image_with_policy(policy)?
-                        && matches!(
-                            first
-                                .line()
-                                .intersect_line_with_policy(second.line(), policy)?,
-                            crate::LineLineIntersection::None
-                        )
-                    {
+                if let Some(first) = decided!(
+                    optional_specialization(self.exact_rational_parallel_component(policy)?),
+                    Ok
+                ) {
+                    if let Some(BezierLineImageFitRelation::Fit(first)) = decided!(
+                        optional_predicate(first.fit_exact_line_image_with_policy(policy)?),
+                        Ok
+                    ) && let Some(BezierLineImageFitRelation::Fit(second)) = decided!(
+                        optional_predicate(other.fit_exact_line_image_with_policy(policy)?),
+                        Ok
+                    ) && matches!(
+                        first
+                            .line()
+                            .intersect_line_with_policy(second.line(), policy)?,
+                        crate::LineLineIntersection::None
+                    ) {
                         return Ok(BezierParallelPairIntersectionSet2::complete([], []).map(Some));
                     }
                     let strict = policy.strict_counterpart();
-                    if let Classification::Decided(Some(first)) =
-                        crate::arc_bezier::rational_bezier_circular_arc(&first, &strict)?
-                        && let Classification::Decided(Some(second)) =
-                            crate::arc_bezier::rational_bezier_circular_arc(&other, &strict)?
-                        && matches!(
-                            crate::intersect::circle_relation_from_supports(
-                                first.center(),
-                                first.radius_squared_ref(),
-                                second.center(),
-                                second.radius_squared_ref(),
-                                &strict
-                            )?,
-                            crate::CircleCircleRelation::Disjoint
-                        )
-                    {
+                    if let Some(first) = decided!(
+                        optional_specialization(crate::arc_bezier::rational_bezier_circular_arc(
+                            &first, &strict
+                        )?),
+                        Ok
+                    ) && let Some(second) = decided!(
+                        optional_specialization(crate::arc_bezier::rational_bezier_circular_arc(
+                            &other, &strict
+                        )?),
+                        Ok
+                    ) && matches!(
+                        crate::intersect::circle_relation_from_supports(
+                            first.center(),
+                            first.radius_squared_ref(),
+                            second.center(),
+                            second.radius_squared_ref(),
+                            &strict
+                        )?,
+                        crate::CircleCircleRelation::Disjoint
+                    ) {
                         return Ok(BezierParallelPairIntersectionSet2::complete([], []).map(Some));
                     }
                 }
@@ -1899,6 +1927,9 @@ impl BezierParallel2 {
     /// scales at stationary endpoints. Common-component events and residual roots
     /// share contact evidence. An unresolved pairing can leave an incomplete result
     /// with its candidate projections, even when some contacts have been certified.
+    /// Refused pair, normal or tangent proofs stop the operation. Only
+    /// ordinary geometric uncertainty can leave signs absent or a
+    /// projection incomplete.
     pub(in crate::bezier_offset) fn replay_parallel_pair_projection_with_ranges(
         &self,
         other: &Self,
@@ -1908,6 +1939,7 @@ impl BezierParallel2 {
         regular_ranges: Option<[&CurveParameterRange2; 2]>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierParallelPairIntersectionSet2>> {
+        decided!(crate::policy::poll_work(), Ok);
         if let Some(radical_component_projection) = projection.radical_component_projection.take() {
             let radical_component = decided!(
                 self.replay_parallel_pair_projection_with_ranges(
@@ -2054,6 +2086,7 @@ impl BezierParallel2 {
         };
         for first_parameter in first_parameters {
             for second_parameter in second_parameters {
+                decided!(crate::policy::poll_work(), Ok);
                 if let (Some(overlap), Some(correspondence)) =
                     (overlap.as_ref(), overlap_correspondence.as_ref())
                 {
@@ -2146,23 +2179,26 @@ impl BezierParallel2 {
                     )? {
                         Classification::Decided(BivariateParameterPairReplay::Rejected) => continue,
                         Classification::Decided(replay) => replay,
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                         Classification::Uncertain(_) => {
                             incomplete = true;
                             continue;
                         }
                     }
                 };
-                let tangent_cross = match signed_bivariate_for_replay_or_parameter_box(
-                    &system.tangent_cross,
-                    first_parameter,
-                    second_parameter,
-                    first_replay,
-                    &first_lifts,
-                    policy,
-                )? {
-                    Classification::Decided(sign) => Some(sign),
-                    Classification::Uncertain(_) => None,
-                };
+                let tangent_cross = decided!(
+                    optional_predicate(signed_bivariate_for_replay_or_parameter_box(
+                        &system.tangent_cross,
+                        first_parameter,
+                        second_parameter,
+                        first_replay,
+                        &first_lifts,
+                        policy,
+                    )?),
+                    Ok
+                );
                 // For independent regular tangents the two selected radical
                 // equations determine the separation vector uniquely. Their
                 // norm eliminant is then an algebraic consequence, so avoid a
@@ -2184,6 +2220,9 @@ impl BezierParallel2 {
                     )? {
                         Classification::Decided(BivariateParameterPairReplay::Rejected) => continue,
                         Classification::Decided(replay) => replay,
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                         Classification::Uncertain(_) => {
                             incomplete = true;
                             continue;
@@ -2208,46 +2247,57 @@ impl BezierParallel2 {
                 )? {
                     Classification::Decided(true) => {}
                     Classification::Decided(false) => continue,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => {
                         incomplete = true;
                         continue;
                     }
                 }
                 let tangent_relation = match (
-                    derivative_scale_sign(self, first_parameter, 0)?,
-                    derivative_scale_sign(other, second_parameter, 1)?,
+                    decided!(
+                        optional_predicate(derivative_scale_sign(self, first_parameter, 0)?),
+                        Ok
+                    ),
+                    decided!(
+                        optional_predicate(derivative_scale_sign(other, second_parameter, 1)?),
+                        Ok
+                    ),
                 ) {
                     (
-                        Classification::Decided(first @ (RealSign::Positive | RealSign::Negative)),
-                        Classification::Decided(second @ (RealSign::Positive | RealSign::Negative)),
+                        Some(first @ (RealSign::Positive | RealSign::Negative)),
+                        Some(second @ (RealSign::Positive | RealSign::Negative)),
                     ) => {
                         let scale = product_sign(first, second);
-                        let cross = match signed_bivariate_for_either_replay(
-                            &system.tangent_cross,
-                            first_parameter,
-                            second_parameter,
-                            first_replay,
-                            &first_lifts,
-                            second_replay,
-                            second_replay_lifts,
-                            policy,
-                        )? {
-                            Classification::Decided(sign) => Some(product_sign(sign, scale)),
-                            Classification::Uncertain(_) => None,
-                        };
-                        let dot = match signed_bivariate_for_either_replay(
-                            &system.tangent_dot,
-                            first_parameter,
-                            second_parameter,
-                            first_replay,
-                            &first_lifts,
-                            second_replay,
-                            second_replay_lifts,
-                            policy,
-                        )? {
-                            Classification::Decided(sign) => Some(product_sign(sign, scale)),
-                            Classification::Uncertain(_) => None,
-                        };
+                        let cross = decided!(
+                            optional_predicate(signed_bivariate_for_either_replay(
+                                &system.tangent_cross,
+                                first_parameter,
+                                second_parameter,
+                                first_replay,
+                                &first_lifts,
+                                second_replay,
+                                second_replay_lifts,
+                                policy,
+                            )?),
+                            Ok
+                        )
+                        .map(|sign| product_sign(sign, scale));
+                        let dot = decided!(
+                            optional_predicate(signed_bivariate_for_either_replay(
+                                &system.tangent_dot,
+                                first_parameter,
+                                second_parameter,
+                                first_replay,
+                                &first_lifts,
+                                second_replay,
+                                second_replay_lifts,
+                                policy,
+                            )?),
+                            Ok
+                        )
+                        .map(|sign| product_sign(sign, scale));
                         (cross, dot)
                     }
                     _ => (None, None),
@@ -2259,11 +2309,14 @@ impl BezierParallel2 {
                     certified_transverse: matches!(
                         tangent_cross_sign,
                         Some(RealSign::Positive | RealSign::Negative)
-                    ) || self.certified_transverse_parallel_contact(
-                        other,
-                        first_parameter,
-                        second_parameter,
-                        policy,
+                    ) || decided!(
+                        self.certified_transverse_parallel_contact(
+                            other,
+                            first_parameter,
+                            second_parameter,
+                            policy,
+                        ),
+                        Ok
                     ),
                     tangent_cross_sign,
                     tangent_dot_sign,
@@ -2284,6 +2337,7 @@ impl BezierParallel2 {
             }
         }
         for pair in &selected_pairs {
+            decided!(crate::policy::poll_work(), Ok);
             let first_parameter = &pair.parallel_parameter;
             let second_parameter = &pair.other_parameter;
             match parallel_parameter_pair_is_overlap_boundary(
@@ -2343,6 +2397,9 @@ impl BezierParallel2 {
                         equations_hold = false;
                         break;
                     }
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => {
                         incomplete = true;
                         equations_hold = false;
@@ -2366,32 +2423,47 @@ impl BezierParallel2 {
             )? {
                 Classification::Decided(true) => {}
                 Classification::Decided(false) => continue,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => {
                     incomplete = true;
                     continue;
                 }
             }
             let tangent_relation = match (
-                derivative_scale_sign(self, first_parameter, 0)?,
-                derivative_scale_sign(other, second_parameter, 1)?,
-                signed_bivariate_at_parameter_pair(
-                    &system.tangent_cross,
-                    first_parameter,
-                    second_parameter,
-                    policy,
-                )?,
-                signed_bivariate_at_parameter_pair(
-                    &system.tangent_dot,
-                    first_parameter,
-                    second_parameter,
-                    policy,
-                )?,
+                decided!(
+                    optional_predicate(derivative_scale_sign(self, first_parameter, 0)?),
+                    Ok
+                ),
+                decided!(
+                    optional_predicate(derivative_scale_sign(other, second_parameter, 1)?),
+                    Ok
+                ),
+                decided!(
+                    optional_predicate(signed_bivariate_at_parameter_pair(
+                        &system.tangent_cross,
+                        first_parameter,
+                        second_parameter,
+                        policy,
+                    )?),
+                    Ok
+                ),
+                decided!(
+                    optional_predicate(signed_bivariate_at_parameter_pair(
+                        &system.tangent_dot,
+                        first_parameter,
+                        second_parameter,
+                        policy,
+                    )?),
+                    Ok
+                ),
             ) {
                 (
-                    Classification::Decided(first @ (RealSign::Positive | RealSign::Negative)),
-                    Classification::Decided(second @ (RealSign::Positive | RealSign::Negative)),
-                    Classification::Decided(cross),
-                    Classification::Decided(dot),
+                    Some(first @ (RealSign::Positive | RealSign::Negative)),
+                    Some(second @ (RealSign::Positive | RealSign::Negative)),
+                    Some(cross),
+                    Some(dot),
                 ) => {
                     let scale = product_sign(first, second);
                     (
@@ -2408,11 +2480,14 @@ impl BezierParallel2 {
                 certified_transverse: matches!(
                     tangent_cross_sign,
                     Some(RealSign::Positive | RealSign::Negative)
-                ) || self.certified_transverse_parallel_contact(
-                    other,
-                    first_parameter,
-                    second_parameter,
-                    policy,
+                ) || decided!(
+                    self.certified_transverse_parallel_contact(
+                        other,
+                        first_parameter,
+                        second_parameter,
+                        policy,
+                    ),
+                    Ok
                 ),
                 tangent_cross_sign,
                 tangent_dot_sign,

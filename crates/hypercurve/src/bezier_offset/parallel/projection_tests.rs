@@ -668,3 +668,211 @@ fn affine_root_merge_retry() {
         );
     }
 }
+
+/// Two degree-two charts meet only at (1,0), with positive determinant.
+/// A refused unit-weight embedding of either axis must stop the regular
+/// pair route before a mixed or swapped search can mask the refusal.
+#[test]
+fn parallel_pair_image_storage() {
+    let first = line();
+    let second = QuadraticBezier2::new(point(1, -1), point(1, 0), point(1, 1))
+        .parallel_left(Real::zero())
+        .unwrap();
+    let range = CurveParameterRange2::new_validated(ratio(1, 4).into(), ratio(3, 4).into());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || {
+            first.rational_parallel_pair_intersections_in_regular_domains(
+                &second,
+                [CurveParameterDomain2::new(&range, None); 2],
+                ParameterComponentQuery2::RetainFinite,
+                &policy,
+            )
+        };
+        let unit = || first.rational_unit_parallel_pair_intersections(&second, None, &policy);
+        for skip in 0..2 {
+            assert!(matches!(
+                crate::storage::interrupt_workspace_for::<Point2, _>(3, skip, None, run),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+        }
+        let regular = crate::test_support::check_rational_dispatch((22, 294), run);
+        let regular = decided_ok(regular).unwrap().intersections;
+        let native = decided_ok(crate::test_support::check_rational_dispatch(
+            (20, 100),
+            unit,
+        ))
+        .unwrap();
+        for set in [&regular, &native] {
+            assert!(set.is_complete());
+            let [contact] = set.contacts() else {
+                panic!("expected one contact")
+            };
+            assert!(contact.is_certified_transverse());
+            for parameter in [contact.first_parameter(), contact.second_parameter()] {
+                assert!(decided_ok(
+                    parameter.same_value(&ratio(1, 2).into(), &policy)
+                ));
+            }
+        }
+        let contact = &regular.contacts()[0];
+        assert_eq!(contact.tangent_cross_sign(), Some(RealSign::Positive));
+        assert_eq!(contact.tangent_dot_sign(), Some(RealSign::Zero));
+    }
+}
+
+/// At zero displacement the cubic P(t)=(3t,0) keeps its four controls.
+/// Both the affine control row and its unit weights must be available
+/// even when only the zero-distance rational image is requested.
+#[test]
+fn parallel_pair_cubic_storage() {
+    let cubic = CubicBezier2::new(point(0, 0), point(1, 0), point(2, 0), point(3, 0))
+        .parallel_left(Real::zero())
+        .unwrap();
+    let embed = || cubic.source().to_rational_bezier();
+    assert!(matches!(
+        crate::storage::refuse_workspace_for::<Point2, _>(4, embed),
+        Err(CurveError::StorageUnavailable)
+    ));
+    assert!(matches!(
+        crate::storage::refuse_workspace_for::<Real, _>(4, embed),
+        Err(CurveError::StorageUnavailable)
+    ));
+    let image = embed().unwrap();
+    assert_eq!(
+        image.affine_control_points().unwrap().unwrap(),
+        &[point(0, 0), point(1, 0), point(2, 0), point(3, 0)]
+    );
+    assert_eq!(
+        image.weights().cloned().collect::<Vec<_>>(),
+        &[Real::one(), Real::one(), Real::one(), Real::one()]
+    );
+}
+
+/// At zero the eastward and northward sources have left unit
+/// offsets meeting at (0,1). Denied work is terminal during signed
+/// replay, including a projection with no independent roots.
+#[test]
+fn parallel_pair_selected_work() {
+    let first = QuadraticBezier2::new(point(0, 0), point(1, 0), point(2, 1))
+        .parallel_left(Real::one())
+        .unwrap();
+    let second = QuadraticBezier2::new(point(1, 1), point(1, 2), point(2, 3))
+        .parallel_left(Real::one())
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let system = decided_ok(parallel_pair_equation_system(
+            &first, &second, false, &policy,
+        ))
+        .unwrap();
+        let run = || {
+            first.replay_parallel_pair_projection(
+                &second,
+                &system,
+                BezierParallelPairProjection2 {
+                    candidates: CurveIntersectionCandidates2::NoIntersection,
+                    basis: BezierParallelPairProjectionBasis2::ProjectionEquations,
+                    overlap: None,
+                    component_overlap_evidence: Vec::new(),
+                    selected_pairs: vec![BezierParallelIntersectionParameterPair2 {
+                        parallel_parameter: BezierParameter2::Exact(Real::zero()),
+                        other_parameter: BezierParameter2::Exact(Real::zero()),
+                    }],
+                    residual_equations: None,
+                    radical_component_projection: None,
+                },
+                BezierParallelPairParameterSelection2::All,
+                &policy,
+            )
+        };
+        let token = crate::CancellationToken::new();
+        let cancelled = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                token.cancel();
+                assert!(matches!(
+                    run(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            },
+        );
+        assert_eq!(
+            cancelled.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        let result = decided_ok(run());
+        assert!(result.is_complete());
+        let [contact] = result.contacts() else {
+            panic!("one selected endpoint")
+        };
+        assert_eq!(contact.tangent_cross_sign(), Some(RealSign::Positive));
+        assert_eq!(contact.tangent_dot_sign(), Some(RealSign::Zero));
+    }
+}
+
+/// A direct fallback cannot turn refusal of a derivative row into
+/// evidence of a tangent contact. The directions at zero cross.
+#[test]
+fn parallel_pair_derivative_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = RationalBezier2::try_new(
+            vec![point(0, 0), point(1, 0), point(2, 1)],
+            vec![Real::one(); 3],
+        )
+        .unwrap();
+        let first = source.parallel_left(Real::one()).unwrap();
+        let second = QuadraticBezier2::new(point(1, 1), point(1, 2), point(2, 3))
+            .parallel_left(Real::one())
+            .unwrap();
+        let t = BezierParameter2::Exact(Real::zero());
+        let run = || first.certified_transverse_parallel_contact(&second, &t, &t, &policy);
+        let denied = crate::storage::refuse_workspace_for::<Real, _>(3, run);
+        assert_eq!(
+            denied,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(run(), Classification::Decided(true));
+    }
+}
+
+/// For P(t)=(2t,t²) at distance one, x' is at least one.
+/// Removing the identity diagonal leaves no off-diagonal contacts.
+#[test]
+fn parallel_pair_diagonal_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = QuadraticBezier2::new(point(0, 0), point(1, 0), point(2, 1))
+            .parallel_left(Real::one())
+            .unwrap();
+        let range = CurveParameterRange2::unit();
+        let unit = || source.unit_self_intersections(&policy);
+        let restricted = || {
+            source.self_intersections_in_domain(
+                [CurveParameterDomain2::new(&range, None); 2],
+                ParameterComponentQuery2::RetainFinite,
+                false,
+                &policy,
+            )
+        };
+        assert!(decided_ok(unit()).is_empty());
+        assert!(decided_ok(restricted()).intersections.is_empty());
+        let a = crate::storage::refuse_workspace_for::<Vec<Real>, _>(2, unit);
+        assert!(matches!(
+            a,
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let b = crate::storage::refuse_workspace_for::<Vec<Real>, _>(2, restricted);
+        assert!(matches!(
+            b,
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+    }
+}

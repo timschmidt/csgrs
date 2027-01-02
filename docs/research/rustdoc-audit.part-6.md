@@ -37327,3 +37327,111 @@ digest `67e14b5c1e56861c768bdd09aef79c2f3492e064aea98821edad1ef62e52d83a`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/approximation.rs` `11391b560e48a16d7fac37c996fa024e07b84852cd8cb7b0781d42e41282470b`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel_construction.rs` `76d1b89044c3c5877696dbbc8890a62488f0c749b2a326563be111a51a4b1d10`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel_construction/tests.rs` `046a61e362540a9f77c9e9b4a7f424107e0ef89e4876f56904447a40197b8b74`
+
+## Parallel pair replay and cusp partitions (2 January 2027)
+
+At `71004817228358a92760b1668f62e23fc93f7472` I read the parallel pair
+kernel and chord builder tests end to end. I rechecked the projection tests
+and refreshed the rational kernel and offset benchmark against their
+recorded versions. I traced the edited portions of the parallel and source
+adapters through support intersection, fillet, region Boolean, path and
+replay callers. The three larger files `parallel.rs`, `bezier_offset.rs`
+and `rational_bezier_general.rs` remain open. Current whole-file matches
+total 2,455 of 3,810 with 1,355 open. Of those reviewed, 565 are in
+Hypercurve, which has 612 Rust files. Continue with `bezier_offset/parallel/point.rs`.
+
+### Failed proofs and refused work
+
+P4, P6, P8–P10, P14–P20, P30 and P35–P37 apply to the retained finite
+cells, unit charts and subsequent uses of their contacts. A geometric
+decline can leave candidates for another proof. A resource refusal must
+stop the search, including at an optional sign, root pairing or overlap
+test. The revised kernel keeps that distinction through signed replay,
+range checks and transverse fallback. Its projection uses the weighted
+difference `W(Q-P)` when clearing the source denominators.
+
+- At zero displacement the quadratic charts `(2t,0)` and `(1,2u-1)`
+  have one crossing at both parameters 1/2. The regular search on
+  `[1/4,3/4]²` masked refusal of either three-point embedding. The unit
+  route already stopped. Under both policies the regression requires
+  storage refusal and complete retry. Regular and unit calls retain
+  respectively 22/294 and 20/100 exact rational comparisons/multiplies.
+  Both certify transversality. Only the regular route here supplies the
+  optional positive cross and zero dot signs.
+- The zero-offset cubic `(3t,0)` bypassed the workspace hook. The source
+  and subcurve routes now share the fallible four-control and unit-weight
+  copies. Both rows have denial coverage.
+- For rational charts of `(2t,t²)` and `(1+t²,1+2t)` the left unit offsets
+  meet at `(0,1)` at zero. The tangent scales are 1/2 and 3/2 and the
+  determinant is 3. On the parent a refused derivative row returned
+  false and retry returned true. Both policies now require typed refusal
+  followed by the crossing proof.
+- Selected replay already stopped on cancelled work. For the first
+  parabola the offset x derivative is `2-(1+t²)^(-3/2) >= 1`. Both
+  self searches must be empty after removal of the identity component.
+  The first matching two-scalar refusal already stopped on the parent
+  and may precede diagonal construction. The kernel now also builds
+  diagonal factors and their product fallibly. The test cannot identify
+  each individual allocation.
+
+The chord tests cover inherited approximation under strict replay,
+reflection and cache invalidation, reversal, displacement, tangent
+identity, collinear combination and selected fields. For directions
+`(1,8)` and `(2,3)` the cross and dot are -13 and 26. The anchor
+`(65,3)` gives 517 and 89 against the first direction, cancelling
+`89*517-517*89` exactly.
+
+### Complete benchmark paths
+
+The parent completed three quadratic cases then rejected the unsplit
+cubic at an interior cusp. The [pair driver](../../crates/hypercurve/scripts/test-offset-pair-bench.sh)
+checks all four rows. Both full cubic paths retain all three spans.
+For `r=2t-1`, velocity `H=(3,9r²-3)` gives curvature `108r/|H|³`.
+The derivative numerator `18+108r²-405r⁴` has one positive zero.
+Independent rational bounds put the unit cuts in (0.68,0.69) and
+(0.91,0.92), and the double cuts in (0.63,0.64) and (0.97,0.98).
+In (0.34,0.35) × (0.85,0.87) both heights decrease. At equal height
+the first x increases and the second decreases. Integer square root
+bounds in `fixtures.py` bracket one transverse crossing there. Global
+completeness and the single selected parameter pair in spans 0 and 1
+are checked on the full path result separately.
+
+Two runs with cores exchanged gave the same four checksums (100, 100,
+0, 3) using the final driver on parent and candidate libraries. The cubic
+row took 5.284/5.303 s on the parent and 5.289/5.266 s on the candidate
+for three iterations each. Peak RSS was 62,460 KiB in all four runs.
+The development benchmark grew from 23,449,088 to 23,455,160 bytes.
+These measurements cover only this group.
+
+### Checks and limits
+
+The 52 parent tests and five regressions passed on stable, Rust 1.95,
+WASI and stable without defaults. Other selections passed 35 chord,
+163 related replay, 50 corner and related cases, 154 release tests,
+two Hyperbrep and six csgrs tests, and 22 doctests. Selections overlap.
+Formatting, affected Clippy with warnings denied, private docs and the
+release lockfile check passed. The owner waived full CI for this session.
+No new CORE failure was observed.
+
+Link checks passed on 603 public, 4,237 private, 5,185 unit and 54
+benchmark pages. The field checks covered 3,456 library, 3,479 unit
+and two benchmark fields. All 4,255 expanded tests had documentation.
+Of 1,720 derived unit methods, 46 generated `Eq::assert_fields_are_eq`
+methods still lack inline prose. Their separate notes verified. Library
+derived checks passed for 671 public and 2,321 private methods and the
+benchmark passed for one. Checked 27 rendered passages. The repository
+scan found 1,306 documented locals and 106,298 of 108,413 literal
+declarations with the remainder accounted for by 2,111 inner comments
+and four README inclusions. All 115 integration records matched.
+
+Local evidence branch `rustdoc-parallel-pair-20270102` at
+`bb3b49b27227136f5aa6c3acb8155a87cd8e6d01` retains
+`docs/evidence/2027-01-02-parallel-pair` (110 files, 233,454 bytes,
+digest `c7170bba87a868e839c70dc9b5121fb9cd5f9933cc22404207ef1598078f601a`).
+
+- Whole-file SHA-256 `crates/hypercurve/benches/offset.rs` `62a7fab50eb8ef0d3d7e00e42c33c0f70b304e8934373e253300e8f338544df9`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_builders.rs` `b0b7c613a15387f4b3d878b6cfc796b8df33ee3792f9f31c696650373097f83b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/pair_kernel.rs` `26b5dd66870ceaa409e002fa82b31def5d7e3a3931f3d2fd0f6c4b63d82bd44e`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/projection_tests.rs` `a82b8cddb86ab9dbbe002b51813792f46b563c963773c84a2609f25719359f8b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs` `84ce6562b122a60b5225b28af3c70c7a6eec2e8394c102407496e3375621fc48`
+- Whole-file SHA-256 `crates/hypercurve/scripts/test-offset-pair-bench.sh` `48c86c3f07877fe9a0c3821ae0d38f7e0eb0993cf2134c379a943c4ccf6a6306`

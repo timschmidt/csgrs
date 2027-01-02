@@ -5804,39 +5804,37 @@ impl BezierParallel2 {
         }))
     }
 
-    /// For two scalar parameters, require a decided nonzero derivative cross product to
-    /// certify a transverse crossing. Unavailable coordinates or derivatives leave
-    /// transversality unproved.
+    /// Certify transversality from scalar derivatives when the retained
+    /// tangent signs do not already prove it. False leaves the crossing
+    /// unproved. A refused derivative or exhausted scope stops replay.
     pub(super) fn certified_transverse_parallel_contact(
         &self,
         other: &Self,
         first_parameter: &BezierParameter2,
         second_parameter: &BezierParameter2,
         policy: &CurveContext,
-    ) -> bool {
-        let (Some(first_parameter), Some(second_parameter)) =
-            (first_parameter.scalar(), second_parameter.scalar())
+    ) -> Classification<bool> {
+        let (Some(first), Some(second)) = (first_parameter.scalar(), second_parameter.scalar())
         else {
-            return false;
+            return decided_after_work(false);
         };
-        let Ok(Classification::Decided(first_derivative)) =
-            self.derivative_at_with_policy(first_parameter, policy)
-        else {
-            return false;
+        let Some(first) = decided!(optional_coordinate_proof(
+            self.derivative_at_with_policy(first, policy)
+        )) else {
+            return Classification::Decided(false);
         };
-        let Ok(Classification::Decided(second_derivative)) =
-            other.derivative_at_with_policy(second_parameter, policy)
-        else {
-            return false;
+        let Some(second) = decided!(optional_coordinate_proof(
+            other.derivative_at_with_policy(second, policy)
+        )) else {
+            return Classification::Decided(false);
         };
-        !matches!(
+        decided_after_work(matches!(
             real_sign(
-                &(first_derivative.dx() * second_derivative.dy()
-                    - first_derivative.dy() * second_derivative.dx()),
-                policy,
+                &(first.dx() * second.dy() - first.dy() * second.dx()),
+                policy
             ),
-            Some(RealSign::Zero) | None
-        )
+            Some(RealSign::Positive | RealSign::Negative)
+        ))
     }
 
     /// Returns the parallel/source derivative orientation at this exact
