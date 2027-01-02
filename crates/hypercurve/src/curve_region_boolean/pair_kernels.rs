@@ -2427,7 +2427,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         if let Some(side) = retained_side {
                             return Ok(Classification::Decided(side));
                         }
-                        let interval = chord.strict_oriented_side_by_local_interval_refinement(
+                        let interval = chord.oriented_side_by_local_interval_refinement(
                             &point,
                             &self.data.policy,
                         )?;

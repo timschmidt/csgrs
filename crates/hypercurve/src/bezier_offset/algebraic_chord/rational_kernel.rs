@@ -1088,7 +1088,7 @@ impl BezierAlgebraicChord2 {
                     Ok
                 );
                 let side = match decided!(
-                    self.strict_oriented_side_by_local_interval_refinement(&point, policy)?,
+                    self.oriented_side_by_local_interval_refinement(&point, policy)?,
                     Ok
                 ) {
                     crate::classify::LineSide::Left => RealSign::Positive,

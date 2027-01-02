@@ -1,4 +1,9 @@
-//! Chord tangent relations, cross/dot signs and oriented sides.
+//! Compare oriented algebraic chords without requiring represented unit vectors.
+//! Cross and dot products use traversal directions, so a common positive
+//! scale drops out of each weighted sign. Side predicates also need a point
+//! on the actual support. A normal displacement preserves direction but
+//! moves that support. The pair kernel orders sides by finite endpoint,
+//! leaving contact selection and clipping to the intersection code.
 
 use super::*;
 use hyperreal::AffineDet2ExactWordFilter;
@@ -55,7 +60,8 @@ impl BezierAlgebraicChord2 {
     /// Returns the original direction authority and whether this traversal is
     /// reversed relative to it. Exact parallel construction preserves this
     /// relation structurally, even when its normalized vector is not a pair of
-    /// represented `Real`s.
+    /// represented `Real`s. The returned line can be displaced from this
+    /// chord. Use it for directions only.
     pub(in crate::bezier_offset) fn tangent_authority(&self) -> (&Self, bool) {
         let mut current = self;
         let mut reversed = false;
@@ -157,6 +163,8 @@ impl BezierAlgebraicChord2 {
     /// authored analytic tangent line.  Unlike the direction-only predicate
     /// above, incidence also requires the same parallel distance, frame, and
     /// translation so the two constructions share the exact affine origin.
+    /// Strip finite restrictions and structurally zero displacements only.
+    /// Failure to recognize the origin leaves the side open for other proofs.
     pub(in crate::bezier_offset) fn contains_authored_source_tangent_origin(
         &self,
         point: &BezierAnalyticParallelPoint2,
@@ -167,11 +175,14 @@ impl BezierAlgebraicChord2 {
         {
             return false;
         }
-        let (authority, _) = self.tangent_authority();
+        let (authority, _) = self.smallest_retained_support();
         let (
             CurvePoint2(CurvePointData2::AnalyticParallel(start)),
             CurvePoint2(CurvePointData2::AnalyticParallel(end)),
-        ) = (authority.start(), authority.end())
+        ) = (
+            authority.start().zero_displacement_origin(),
+            authority.end().zero_displacement_origin(),
+        )
         else {
             return false;
         };
@@ -377,15 +388,21 @@ impl BezierAlgebraicChord2 {
 
     /// Cancels the anchors and positive speed denominators of two retained
     /// tangent displacements before signing their polynomial directions.
-    /// Selected parameters remain authoritative; equality can identify one
-    /// shared scalar even when the two witnesses use different root carriers.
-    pub(in crate::bezier_offset) fn analytic_tangent_pair_linear_combination_sign(
+    /// Equal selected parameters use a single power row. Otherwise two
+    /// Bézier charts use a tensor grid. A geometric decline allows another
+    /// proof. A refused row, grid or work request stops the query.
+    fn analytic_tangent_pair_linear_combination_sign(
         &self,
         other: &Self,
         cross_scale: &Real,
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Option<RealSign>> {
+        use crate::bezier_algebraic_image::quotient::product;
+        use crate::bezier_power::{polynomial_difference, polynomial_scaled, polynomial_sum};
+        use crate::policy::optional_projection;
+        use crate::storage::require_slots;
+
         let (
             CurvePoint2(CurvePointData2::AnalyticParallel(first)),
             CurvePoint2(CurvePointData2::AnalyticParallel(first_end)),
@@ -398,9 +415,10 @@ impl BezierAlgebraicChord2 {
         policy.bounded_exact_predicate_pass(|| {
             let mut orientation = RealSign::Positive;
             for (start, end) in [(first, first_end), (second, second_end)] {
-                let Some(Classification::Decided(sign)) =
-                    start.shared_tangent_displacement_sign(end, policy)
-                else {
+                let Some(sign) = start.shared_tangent_displacement_sign(end, policy) else {
+                    return Ok(None);
+                };
+                let Some(sign) = optional_projection(sign)? else {
                     return Ok(None);
                 };
                 orientation = product_sign(orientation, sign);
@@ -410,42 +428,34 @@ impl BezierAlgebraicChord2 {
             let first_parameter = first.data.parameter.curve_parameter();
             let second_parameter = second.data.parameter.curve_parameter();
             let strict = policy.strict_counterpart();
-            let sign = if matches!(
-                first_parameter.same_value(&second_parameter, &strict)?,
-                Classification::Decided(true)
-            ) {
-                let cross = polynomial_subtract(
-                    &polynomial_multiply(first_x, second_y),
-                    &polynomial_multiply(first_y, second_x),
-                );
-                let dot = polynomial_add(
-                    &polynomial_multiply(first_x, second_x),
-                    &polynomial_multiply(first_y, second_y),
-                );
+            let shared =
+                optional_projection(first_parameter.same_value(&second_parameter, &strict)?)?;
+            let sign = if shared == Some(true) {
+                let cross = polynomial_difference(
+                    &require_slots(product(first_x, second_y))?,
+                    &require_slots(product(first_y, second_x))?,
+                )?;
+                let dot = polynomial_sum(
+                    &require_slots(product(first_x, second_x))?,
+                    &require_slots(product(first_y, second_y))?,
+                )?;
                 first.parameter_polynomial_sign(
-                    &polynomial_add(
-                        &polynomial_scale(&cross, cross_scale),
-                        &polynomial_scale(&dot, dot_scale),
-                    ),
+                    &polynomial_sum(
+                        &polynomial_scaled(cross, cross_scale),
+                        &polynomial_scaled(dot, dot_scale),
+                    )?,
                     &strict,
                 )?
             } else if let (Some(first_parameter), Some(second_parameter)) = (
                 first_parameter.as_bezier_parameter(),
                 second_parameter.as_bezier_parameter(),
             ) {
-                let cross = bivariate_subtract(
-                    &bivariate_outer_product(first_x, second_y)?,
-                    &bivariate_outer_product(first_y, second_x)?,
-                );
-                let dot = bivariate_add(
-                    &bivariate_outer_product(first_x, second_x)?,
-                    &bivariate_outer_product(first_y, second_y)?,
-                );
+                let cross = bivariate_outer_product(first_x, second_y)?
+                    .difference(&bivariate_outer_product(first_y, second_x)?)?;
+                let dot = bivariate_outer_product(first_x, second_x)?
+                    .sum(&bivariate_outer_product(first_y, second_y)?)?;
                 signed_bivariate_at_parameter_pair(
-                    &bivariate_add(
-                        &bivariate_scale(cross, cross_scale),
-                        &bivariate_scale(dot, dot_scale),
-                    ),
+                    &bivariate_scale(cross, cross_scale).sum(&bivariate_scale(dot, dot_scale))?,
                     first_parameter,
                     second_parameter,
                     &strict,
@@ -453,10 +463,7 @@ impl BezierAlgebraicChord2 {
             } else {
                 return Ok(None);
             };
-            Ok(match sign {
-                Classification::Decided(sign) => Some(product_sign(orientation, sign)),
-                Classification::Uncertain(_) => None,
-            })
+            optional_projection(sign.map(|sign| product_sign(orientation, sign)))
         })
     }
 
@@ -1797,10 +1804,12 @@ impl BezierAlgebraicChord2 {
         })()))
     }
 
-    /// Returns the exact traversal cross sign from the two compact projective
-    /// support lines when bounded local arithmetic can decide it. For line
+    /// Sign the traversal cross product from two projective supports. For line
     /// coefficients `(a,b,c)=(-dy,dx,c)`, `a1*b2-b1*a2` is
     /// `cross(tangent1,tangent2)` up to the positive projective scales.
+    /// A bounded pass stops after local evidence. A full pass can record
+    /// approximate zero after a complete unresolved level-512 interval,
+    /// before attempting a field join. A strict pass forbids that terminal.
     pub(in crate::bezier_offset) fn recursive_support_tangent_cross_sign(
         &self,
         other: &Self,
@@ -2369,8 +2378,10 @@ impl BezierAlgebraicChord2 {
         Ok(Classification::Uncertain(UncertaintyReason::Predicate))
     }
 
-    /// Try the bounded exact side proof first. A geometric decline allows the full
-    /// 512-step pass when the caller permits it. Preserve a work or storage refusal.
+    /// Start with an eight-step exact pass. Outside a bounded scope, retry a
+    /// geometric decline through level 512 under either policy. Work or
+    /// storage refusal stops both passes. Only an approximation-enabled
+    /// pass may record an unresolved terminal determinant as on-support.
     pub(in crate::bezier_offset) fn oriented_side_by_refinement(
         &self,
         point: &CurvePoint2,
@@ -2400,8 +2411,10 @@ impl BezierAlgebraicChord2 {
 
     /// Bound the determinant with construction-local endpoint boxes. The interval
     /// phase can refine to 512 steps. Missing boxes leave that phase unresolved.
-    /// Boolean callers run it inside a strict predicate pass for exact incidence.
-    pub(crate) fn strict_oriented_side_by_local_interval_refinement(
+    /// Run inside a strict predicate pass to require exact incidence.
+    /// Otherwise APPROXIMATE_512 may record an unresolved complete
+    /// terminal interval as on-support after the exact fallbacks decline.
+    pub(crate) fn oriented_side_by_local_interval_refinement(
         &self,
         point: &CurvePoint2,
         policy: &CurveContext,
@@ -3572,5 +3585,188 @@ fn shared_vertex_enclosure_refusal() {
             )
         });
         assert_eq!(sign(), Classification::Decided(expected));
+    }
+}
+
+#[cfg(test)]
+mod tangent_tests {
+    //! Analytic tangent origins, displaced chords and signed traversal products.
+    use super::*;
+    use crate::QuadraticBezier2;
+    use crate::classify::LineSide::{Left, On, Right};
+    use crate::test_support::{after_denial, check_rational_dispatch, decided_ok};
+
+    /// Return the unit segment on either side of P(t) = (2t, height t²)
+    /// along its increasing tangent, together with the analytic center.
+    fn frame(
+        height: i32,
+        parameter: Real,
+        policy: &CurveContext,
+    ) -> (BezierAlgebraicChord2, CurvePoint2) {
+        let parallel = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, height))
+            .parallel_left(Real::zero())
+            .unwrap();
+        let at = |distance| {
+            CurvePoint2::from(BezierAnalyticParallelPoint2::new_with_tangent_distance(
+                parallel.clone(),
+                BezierParameter2::Exact(parameter.clone()),
+                Real::from(distance),
+                policy,
+            ))
+        };
+        (
+            decided_ok(BezierAlgebraicChord2::try_new(at(-1), at(1), policy)),
+            at(0),
+        )
+    }
+
+    /// The original center lies on the right for every positive left
+    /// offset. Reversal flips the side and cancelling offsets restore incidence.
+    #[test]
+    fn normal_shift() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let (base, point) = frame(2, r!(1 / 2), &policy);
+            let shifted = base.parallel_left_retained(Real::one(), &policy).unwrap();
+            for (chord, expected) in [
+                (base.clone(), On),
+                (shifted.clone(), Right),
+                (shifted.reversed().unwrap(), Left),
+                (base.parallel_left_retained(r!(-1), &policy).unwrap(), Left),
+                (shifted.parallel_left_retained(r!(-1), &policy).unwrap(), On),
+                (
+                    shifted.parallel_left_retained(r!(-2), &policy).unwrap(),
+                    Left,
+                ),
+            ] {
+                assert_eq!(
+                    chord
+                        .retained_procedural_point_side(&point, &policy)
+                        .unwrap(),
+                    Some(expected)
+                );
+                let evaluator = decided_ok(BezierAlgebraicChordSupportPredicate2::try_new(
+                    &chord, &policy,
+                ));
+                assert_eq!(
+                    decided_ok(evaluator.oriented_side(&point, &policy)),
+                    expected
+                );
+            }
+        }
+    }
+
+    /// The normal segment from (1,1/2) to (0,3/2) crosses the displaced
+    /// midpoint at parameter 1/√2. Both finite parameters are interior.
+    #[test]
+    fn interior_normal_crossing() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let (base, point) = frame(2, r!(1 / 2), &policy);
+            let shifted = base.parallel_left_retained(Real::one(), &policy).unwrap();
+            let normal = decided_ok(BezierAlgebraicChord2::try_new(
+                point,
+                pt!(0, r!(3 / 2)).into(),
+                &policy,
+            ));
+            assert!(matches!(
+                decided_ok(shifted.pair_sides_by_refinement(&normal, true, &policy)),
+                BezierAlgebraicChordPairSides2::Complete([Left, Right], [Right, Left])
+            ));
+            let BezierAlgebraicChordPairIntersection2::Contact(contact) =
+                decided_ok(shifted.chord_intersections(&normal, &policy))
+            else {
+                panic!("expected a single transverse contact");
+            };
+            assert_eq!(contact.tangent_cross_sign, RealSign::Positive);
+            assert!(
+                contact
+                    .first_parameter
+                    .is_certified_strict_interior_of(&shifted)
+            );
+            assert!(
+                contact
+                    .second_parameter
+                    .is_certified_strict_interior_of(&normal)
+            );
+        }
+    }
+
+    /// Directions (2,2) and (2,4) give cross 4 and dot 12 before
+    /// normalization. Test both parameter charts on either side of
+    /// cancellation and reverse exactly one traversal.
+    #[test]
+    fn weighted_pair() {
+        use RealSign::{Negative, Positive, Zero};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let (a, _) = frame(2, r!(1 / 2), &policy);
+            for (h, t, products) in [(4, r!(1 / 2), 22), (8, r!(1 / 4), 20)] {
+                let (b, _) = frame(h, t, &policy);
+                let query = |other, weight| {
+                    a.tangent_cross_dot_linear_combination_sign(
+                        other,
+                        &Real::from(weight),
+                        &r!(-1),
+                        &policy,
+                    )
+                };
+                let zero = || query(&b, 3);
+                assert_eq!(
+                    decided_ok(check_rational_dispatch((0, products), zero)),
+                    Zero
+                );
+                after_denial(|| {
+                    assert_eq!(
+                        query(&b, 3).unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    )
+                });
+                assert_eq!(
+                    decided_ok(check_rational_dispatch((0, products), zero)),
+                    Zero
+                );
+                assert_eq!(decided_ok(query(&b, 2)), Negative);
+                assert_eq!(decided_ok(query(&b, 4)), Positive);
+                assert_eq!(decided_ok(query(&b.reversed().unwrap(), 4)), Negative);
+            }
+        }
+    }
+
+    /// Refuse each of four products, the two bilinear rows and their sum.
+    /// Cancellation during the last reservation must also block publication.
+    #[test]
+    fn weighted_pair_workspace() {
+        use crate::{CancellationToken, WorkBudget, WorkKind, storage::interrupt_workspace_for};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let (a, _) = frame(2, r!(1 / 2), &policy);
+            let (b, _) = frame(4, r!(1 / 2), &policy);
+            let query =
+                || a.tangent_cross_dot_linear_combination_sign(&b, &r!(3), &r!(-1), &policy);
+            assert_eq!(decided_ok(query()), RealSign::Zero);
+            for skip in 0..7 {
+                assert!(matches!(
+                    interrupt_workspace_for::<Real, _>(3, skip, None, query),
+                    Err(CurveError::StorageUnavailable)
+                ));
+            }
+            let token = CancellationToken::new();
+            let attempt = hypersolve::work_budget::with_cancellable_budget(
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result =
+                        interrupt_workspace_for::<Real, _>(3, 6, Some(token.clone()), query);
+                    assert!(
+                        matches!(
+                            result,
+                            Err(CurveError::Blocked {
+                                reason: UncertaintyReason::BudgetExhausted
+                            })
+                        ),
+                        "{result:?}"
+                    );
+                },
+            );
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+            assert_eq!(decided_ok(query()), RealSign::Zero);
+        }
     }
 }

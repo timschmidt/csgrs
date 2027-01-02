@@ -1810,7 +1810,7 @@ fn conic_owned_endpoint_degree_guard_preserves_cubic_crossings() {
                 );
                 assert_eq!(
                     chord
-                        .strict_oriented_side_by_local_interval_refinement(
+                        .oriented_side_by_local_interval_refinement(
                             &source.start().clone().into(),
                             &policy,
                         )
@@ -4826,7 +4826,7 @@ fn retained_chord_side_and_finite_incidence_preserve_refinement_denial() {
             BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(2, 1).into(), &policy).unwrap(),
         );
         let left = CurvePoint2::from(pt!(1, 2));
-        let side = |point| chord.strict_oriented_side_by_local_interval_refinement(point, &policy);
+        let side = |point| chord.oriented_side_by_local_interval_refinement(point, &policy);
         let denied = with_budget(WorkBudget::ZERO, || {
             consume(WorkKind::RootRefinement, 1).unwrap_err();
             for point in [chord.start(), &left] {

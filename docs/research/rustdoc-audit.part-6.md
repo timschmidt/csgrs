@@ -37719,3 +37719,117 @@ digest `54ca609b64f3a1edc79629c10be0f62e225b0ff7dc2b1b592e5eeff30235442f`).
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_region_boolean.rs` `ec4eda759a181ec2d934aa4fe7ca9cb6a1dcbf0aa3542385225358f59281a928`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_region_boolean_fuzz.rs` `350a21472047fc280ada4f1356d766c380d2f5a02a6c6c6da2af75f3d2903563`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_open_path_compositions.rs` `e83b06b859941c3c04f38226c7aef391a858b8677138ccdb5317088ae6d31386`
+
+## Displaced chord tangents and weighted signs (2 January 2027)
+
+I read Hypercurve's `bezier_offset/algebraic_chord/tangent.rs`
+line by line from `3b9163c7f` through the correction and new tests.
+I rechecked the changed calls in the previously reviewed rational
+kernel and side replay tests. The two uses in `conversion_tests.rs`
+and the parallel endpoint dispatcher in `curve_region_boolean/pair_kernels.rs`
+are partial reviews. This brings Hypercurve to 574 of 612 matching
+Rust files. The main obligations were exact incidence and subsequent
+use, preservation of policy evidence and terminal resource failures
+(P4, P6, P8–P10, P12–P20, P30).
+
+### Direction and incidence
+
+A split or reversal can preserve an affine support. A normal shift
+preserves the traversal direction while moving that support.
+The previous incidence shortcut followed the direction through
+nonzero shifts. On the parent, both a retained point query and a
+prepared line test called the original center on-support. An
+independent finite intersection returned the start of the normal
+segment and certified neither parameter as interior.
+
+Take P(t) = (2t, 2t²) at t = 1/2 with center Q = (1, 1/2),
+unit tangent U = (1, 1)/√2 and unit left normal N = (−1, 1)/√2.
+For endpoints Q + dN ± U, the determinant at Q is −2d.
+The shifted chord at d = 1 crosses the segment from Q to (0, 3/2)
+at Q + N. Its parameters are 1/2 and 1/√2 respectively.
+The corrected shortcut follows retained supports and unwraps only
+proved zero displacements. Both policies check the two directions
+of displacement, reversal, exact cancellation and overshoot. The
+pair kernel must give four strict sides, a positive crossing and
+two certified interior parameters.
+
+I checked cardinal and joint-field precedence, radial reversal,
+shared vertices, retained direction transport, positive denominator
+clearing, projective joins, endpoint enclosure schedules, early
+separation and the order of the two side arrays. A complete
+unresolved determinant at level 512 can authorize an approximate
+zero in an enabled pass. The local interval method now omits
+`strict_` from its name. All callers use the single new name.
+The three tangent inventory rows match a fresh lexical scan.
+
+### Weighted products
+
+For P(t) = (2t, ht²), the choices (h, t) = (2, 1/2), (4, 1/2)
+and (8, 1/4) give directions (2, 2), (2, 4) and (2, 4).
+Pairing the first with either other direction gives cross 4 and
+dot 12. Before positive normalization, weighting the cross by
+2, 3 or 4 and subtracting the dot gives −4, 0 or 4. Reversing
+one traversal negates both products. On both revisions the equality
+test takes zero rational comparisons and 22 or 20 rational
+multiplications for the shared or independent charts, respectively.
+The trace records no approximation on those calls.
+
+The parent missed a refused three-slot coefficient reservation.
+The shared row now uses checked products, difference and sums,
+scaling the two intermediate rows in place. Independent charts use
+checked outer products and fallible grid sums and differences.
+Orientation, selected-parameter equality and the final sign preserve
+resource refusals before fallback. The new tests deny each of seven
+row allocations on warm inputs, cancel during the last reservation,
+deny work on both charts and retry. The grid allocation contract
+was checked by inspection. This run did not inject Hypersolve grid
+failure or bound scalar storage.
+
+### Documentation and verification
+
+The repository scan found literal docs on 106,319 of 108,434 parsed
+declarations. I reconciled 2,111 module declarations with inner
+docs and four with included READMEs. All 1,306 block-local
+declarations have literal docs. The 115 integration digests matched.
+
+Nightly checked 603 public, 4,238 private and 5,189 unit pages
+without link errors. Library checks covered 3,456 fields, 671
+public and 2,321 private derived methods. The unit checks covered
+3,479 fields and all 4,268 expanded test descriptions. Among
+1,720 unit derived methods, 46 compiler-generated Eq witnesses
+still have no inline prose. The raw findings and separately verified
+notes are retained. I checked twelve rendered passages and all four
+new descriptions in the expansion. The interval inventory suite
+passed 14 tests.
+
+The unmodified parent passed 135 selected tests. The initial
+side and reservation probes failed in debug and release. A separate
+parent run confirmed the false finite endpoint and the unchanged
+weighted sign counts. The corrected code passed the same 219
+selected cases in native debug and release, Rust 1.95 and WASI.
+The no-default-features build passed 218, omitting only
+`finite_pair_dispatch` behind its trace feature. Another 87 tangent,
+contact and carrier replay cases passed. Ten release integration
+suites passed 134 tests including fresh-process replay. The two
+Hyperbrep archive cases and eight csgrs storage cases passed.
+All 143 Boolean successor cases passed, including reversed
+two-cusp boundaries, normalization and another expansion.
+Selections overlap. Formatting, 22 doctests, private docs and
+Hypercurve library and test Clippy with warnings denied passed
+for the selected configurations. Full CI was waived. No new
+CORE finding arose.
+
+Next, check the separate source-tangent products in
+`bezier_offset/parallel.rs`. Their outer products reserve storage,
+but the surrounding grid sums and differences still use infallible
+helpers. Review those consumers and the selected-root ordering in
+`bezier_tangent_order.rs` before extending the coverage claim.
+
+Local evidence branch `rustdoc-chord-tangents-20270102` at
+`678046c48bb4f337fac35ee840bc0d6b827c7bf7` retains
+`docs/evidence/2027-01-02-chord-tangents` (81 files, 192,641 bytes,
+digest `471bbd32f04e61c35c82f88753a39bddfd9a4c7adb2515df73befedc2cd5d67e`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/rational_kernel.rs` `f4322d1e864a260f39c231b24ef48275d6142ccec2c9dc4e81e79f74656620c3`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs` `190983705afa1ffc729f8371449e87d853c43a62e4229caac5ab7be96af9b363`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/side_replay.rs` `c6200928e26912cc278d77f5b987853965458aea5abb7f3dc73b2ecec76ad121`

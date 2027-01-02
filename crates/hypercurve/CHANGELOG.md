@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Classify the original tangent point against the displaced chord.
+  A nonzero normal offset could turn an interior crossing into a false
+  endpoint contact. Opposite offsets still restore exact incidence.
+- Stop weighted tangent comparisons when coefficient storage or work
+  is refused. Both shared and independent parameter charts use checked
+  coefficient buffers.
+
 - Report refused storage when checking whether a known endpoint accounts
   for every contact between a chord and a conic. A failed proof could
   previously return a successful empty list of remaining contacts.

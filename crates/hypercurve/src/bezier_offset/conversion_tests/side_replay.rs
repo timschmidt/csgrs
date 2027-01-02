@@ -222,7 +222,7 @@ fn shared_endpoint() {
 fn local_side() {
     let a = qualified_horizontal();
     assert_eq!(
-        qualified_replay(|| a.strict_oriented_side_by_local_interval_refinement(
+        qualified_replay(|| a.oriented_side_by_local_interval_refinement(
             &pt!(0, 0).into(),
             &CurveContext::APPROXIMATE_512
         )),
