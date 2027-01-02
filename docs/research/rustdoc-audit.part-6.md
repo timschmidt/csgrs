@@ -36994,3 +36994,146 @@ digest `23da976c52cc840b048f12b18c443c87af686d68dfc63981bd895317dbca666c`).
 - Whole-file SHA-256 `crates/hypercurve/src/region_pipeline_tests.rs` `23ab5d79bc6b2df60e93f06b6b2ceece0a5ad2c1da431fee519a8cd326515abe`
 - Whole-file SHA-256 `crates/hypercurve/src/svg/exact.rs` `2244c1fb97ddcea5851efe03fcfd99a8d723e444f62eb2388e37d5a71f1495af`
 - Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph.rs` `e460ac12fa9bb57603439760f31cfa495c1dd5524a25a1be18abfeb06aedce37`
+
+## Rounded chords and sampled vertices (2 January 2027)
+
+Parent `b4acf23543964017f4fd746326266a26f2e8c1d2`. Reviewed the entire
+finite projection module file and four Hypercurve UI files covering
+the editor, retained geometry tests, corner scenes and pairwise Boolean
+workload. Only parts of the offset conversion tests were read, including
+the new regressions and their selected-circle fixtures. No whole-file
+credit for that suite. The manual record covers 2,448 of 3,810 Rust
+files, including 558 of 612 in Hypercurve.
+
+### Projection and sampled modeling
+
+- For P4, P6, P8–P10, P14–P20 and P30, followed finite output from native
+  strings, paths, contours and filled regions through export and sampled
+  modeling. The closure bit records how the caller treated the traversal.
+  Strings project as open, contours and rings close, and paths consult
+  their source seam. Area closes the displayed sequence implicitly.
+  A vertex mean counts a singleton once. Neither measurement decides
+  native orientation or containment.
+- The arch x = 2⁵⁴ + t², y = 8t(1−t) has distinct endpoints which round
+  together. The emitted chord has zero length on the first test and
+  requires a disk bound. Error 1/2 cannot even contain the last endpoint
+  on this grid. Error 1 gives three vertices through height 2 with the
+  open flag intact. Checked both policies and retry. The finite capsule
+  uses exact binary rationals for the emitted endpoints. Its strip
+  branch requires both strict interior comparisons. Native string lines
+  simply round their ends. The public options now distinguish these cases.
+- Reviewed retained point and trim refinement, projective weight scaling
+  and denominator checks, directed bulges, selection of material and hole
+  profiles, and policy checks on subsequent sampling. Finite grouping by
+  signed display area and containment after a native decline supplies no
+  proof of source topology. In sampled contours the incident spans share
+  one join. A native coordinate can survive there even if the sampler
+  needed its finite image. Followed this distinction into csgrs profile
+  construction, triangulation and sampling evidence.
+- The parent allocated a promoted display point through the infallible
+  constructor. On the closed return arch from (4,0) through (2,4) to
+  (0,0), error 1 requires the interior sample (2,2). Tracing showed that
+  the first two point owners belong to the box and the next six to the
+  two de Casteljau halves. Refusal of the ninth went unused. The sampler
+  now calls `Point2::try_new`. Under each policy, refusing any of the
+  nine allocations blocks evaluation with `StorageUnavailable`. Reusing
+  the warm profile recovers all three segments and no holes each time.
+
+### Selected semicircles
+
+- A unit chart with cuts 0 and 2⁻²⁸ needs two chords for error 2⁻⁵⁸.
+  The parent subtracted a rounded cosine from one and accepted a single
+  chord. Independent rational inequalities put the unsplit height above
+  2⁻⁵⁷ and each half below three quarters of the requested error.
+  The chart doubles the direction angle of (1−t,t). Form the determinant
+  as the exact cut difference before rounding and normalize it with the
+  dot product. For half sweep a, compute the height as
+  (R sin a) sin a / (1 + cos a). This also preserves the small sine when
+  both cuts round to one. Missing endpoints use the corresponding chord
+  estimate. These remain binary64 estimates.
+- A zero-edge caller previously kept growing scratch storage after the
+  first excess edge. A denied second growth then replaced the expected
+  oversized result with a storage blocker. Count from the previously
+  emitted join and stop subdivision after the first excess distinct edge.
+  Verified the denial remains available to an independent push. Neither
+  the limit response nor a failed traversal publishes partial geometry.
+- The first change to report depth exhaustion stopped too early for a
+  mapped cut with a retained endpoint. At t = 1/3 the unit point is
+  (3/5,4/5). Its first separated bracket [1/4,1/2] can still exceed
+  the error after 32 splits. Bisect between the inner bounds and test
+  the outer bounds. Signal the local depth stop separately so the caller
+  can tighten a nontrivial bracket and discard the attempt. Denied work
+  and storage still propagate immediately. Checked both directions,
+  monotone samples and chord lengths. Strict construction certifies, and
+  an incident point carrying approximate policy retains that qualification.
+  With exact cuts, a request of 2⁻¹³⁰ on the short arc exhausts depth 32
+  and a fresh request at 2⁻⁵⁸ succeeds.
+
+### UI consumers
+
+- The single and dual editors replace only the visible prefix. The list
+  replaces all rings. Validation checks fresh controls, connectivity,
+  claimed closure and rational denominators before publication. Table
+  copies keep matching snapshots. Typed JSON decoding rejects duplicate
+  operands and reauthors controls. Traced the 2⁻⁶⁰ extension through
+  resampling, exact reconstruction, Boolean reuse and loss on JSON import.
+  Reviewed role changes, invalidation of incident handles, failed drags,
+  offset collapse, interrupted projection and extreme arc and weight scales.
+- The corner demonstration computes all trims on the original charts.
+  Its seven noncircular storage families are affine in the parameter.
+  Forward tangent joins at the arcs stay untouched. The 36 turns use
+  equal Euclidean setbacks or a radius times the half-angle tangent.
+  Checked both slider endpoints, contact conditions, clearing failed
+  results and retained path replay. The secondary display bin contains
+  three crossing paths and one interior path. Plotting combines both
+  bins under even-odd fill. The source region owns the actual roles.
+- The sparse generator lifts binary64 vertices exactly. It clamps edge
+  counts before applying the 160,000-edge cap per layer. Restoration
+  uses the requested counts and seed. One frame tries up to eight paired
+  operations, counting failures separately. Success requires the exact
+  region and both displays. These input and batch limits give no bound
+  on predicate work, elapsed time or memory.
+
+### Checks and remaining scope
+
+- The three parent failures and the mapped-cut failure on the first
+  candidate are preserved with separate patches. On the final source
+  the same 56 selected tests passed on stable debug and release, Rust
+  1.95 and Node WASI. Without default features 53 passed, omitting
+  three trace-dependent tests. Node labels WASI experimental.
+- Passed 90 Hypercurve integration cases, 22 doctests and 18 downstream
+  csgrs tests. The UI passed all 127 tests and a browser-target build
+  check. Formatting, affected Clippy and private docs passed. Both stable and
+  1.95 passed checks on 4,236 private pages, with 3,879 checked on
+  stable without default features. The four
+  finite projection benchmark workloads completed with checksums
+  22,200, 68,000, 4,000,000 and 4,000,000. No performance comparison.
+- Nightly Hypercurve library pages had no broken links across 603
+  public and 4,236 private pages. Checked 3,456 fields and 671 public
+  and 2,321 private derived methods. The expanded test builds covered
+  4,244 Hypercurve and 127 UI tests, with 3,479 and 199 fields. The raw
+  test pages still lack prose for 46 and two generated
+  `Eq::assert_fields_are_eq` methods respectively. Verified the
+  corresponding annotation copies independently. Rechecked 36 passages
+  on library and UI pages.
+- Across the repository, 106,266 of 108,381 parsed declarations carried
+  literal docs. Reconciled the rest with 2,111 inner module docs and
+  four README includes. All 1,305 local declarations carried docs.
+  Full CI was waived. No new CORE defect was reproduced.
+- The finite disk test settles the rounded arch. The separate
+  exact-scalar flattening path still warrants a witness for an unresolved
+  squared chord length. Also follow differing display representatives
+  of one closed seam through coalescing and ring closure. Neither case
+  has a reproduced incorrect result here. Continue with the remaining
+  UI geometry and scene consumers.
+
+Local evidence branch `rustdoc-rounded-chords-20270102` at
+`646e8b7677a82f05223929d4fd274f5951ee4e7b` retains
+`docs/evidence/2027-01-02-rounded-chords` (124 files, 287,382 bytes,
+digest `872a5fbab8c1cd82b0ddff7ebbeffcb080a932b3a7ec899ef24dd6578e8aa89a`).
+
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/corner_scenes.rs` `e4521af9bf6c83f8a6981e463214160f6393025e08af537da231bc24e890dbfd`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/editor.rs` `30b866a17984e6fdd2f6980fe416f9683c1c3696129e81476b25989b8889f824`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained/tests.rs` `06b661ced33f2e3646a1a86b4dc2d6f5804837b990c00c02e7e728fc511bd949`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/torture_scene.rs` `4a991f85bf38856a79d532831022683cec262a0babe1d53b23c8e45ad064bd8d`
+- Whole-file SHA-256 `crates/hypercurve/src/finite_projection.rs` `d92d42081ed7e3d28c92e0c857ecf0f3ce22010e619bfa25e3da36f361d13a6c`

@@ -23326,6 +23326,151 @@ fn synthetic_selected_cusp_semicircle(
     }
 }
 
+/// With h = 2⁻²⁸ the unit arc from 0 to h has sagitta
+/// 1 − (1−h)/sqrt((1−h)²+h²), just above 2⁻⁵⁷. One chord
+/// exceeds the budget even when binary64 rounds the cosine to one.
+#[test]
+fn selected_circle_short_arc_projection() {
+    use crate::{Curve2, CurvePath2, FiniteProjectionOptions};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle =
+            synthetic_independent_unit_cusp_semicircle_with_center_x(vec![-Real::one()], &policy);
+        let end = Real::from(2).powi_i64(-28).unwrap();
+        let fragment =
+            crate::test_support::decided_ok(BezierAlgebraicCuspSemicircleFragment2::try_new(
+                circle,
+                BezierAlgebraicCuspSemicircleParameter2::Exact(Real::zero()),
+                BezierAlgebraicCuspSemicircleParameter2::Exact(end),
+                false,
+                &policy,
+            ));
+        let options = FiniteProjectionOptions::try_new(2.0_f64.powi(-58)).unwrap();
+        for arc in [fragment.clone(), fragment.reversed()] {
+            let path = CurvePath2::try_new(vec![Curve2::try_from(arc).unwrap()]).unwrap();
+            crate::evaluate_under(policy.predicate_policy(), || {
+                let full = path.project_to_finite_polyline(&options).unwrap();
+                assert_eq!(full.points().len(), 3);
+                assert!(!full.is_closed());
+                let t = 2.0_f64.powi(-29);
+                let y = 2.0 * t * (1.0 - t) / ((1.0 - t) * (1.0 - t) + t * t);
+                assert!((full.points()[1][1] - y).abs() <= options.chord_error());
+                assert!(
+                    path.project_with_segment_limit(&options, &policy, 1)
+                        .unwrap()
+                        .is_none()
+                );
+                assert_eq!(
+                    path.project_with_segment_limit(&options, &policy, 2)
+                        .unwrap(),
+                    Some(full)
+                );
+                // Even the first leaf at depth 32 exceeds this request.
+                let tiny = FiniteProjectionOptions::try_new(2.0_f64.powi(-130)).unwrap();
+                assert!(matches!(path.project_to_finite_polyline(&tiny),
+                    Err(crate::ExactCurveError::Blocked(b)) if b.operation()==crate::CurveOperation2::Evaluation
+                    && b.reason()==UncertaintyReason::BudgetExhausted));
+                assert_eq!(path.project_to_finite_polyline(&options).unwrap().points().len(),3);
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+}
+
+/// A retained point at t = 1/3 has an initial separated bracket
+/// [1/4, 1/2]. Its width alone can defeat every bisection of
+/// the interior. Refine the bracket and preserve the incident
+/// point's policy when publishing the display.
+#[test]
+fn selected_circle_mapped_projection() {
+    use crate::{Curve2, CurvePath2, FiniteProjectionOptions, test_support::decided_ok};
+    let check = |policy: CurveContext| {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let point = CurvePoint2::from(Point2::new(r!(3 / 5), r!(4 / 5)));
+        let radial = decided_ok(common_point_displacement(
+            &point,
+            &pt!(0, 0).into(),
+            &policy,
+        ));
+        let cut = BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
+            BezierAlgebraicCuspSemicircleMappedParameterData2::IncidentPoint {
+                semicircle: circle.clone(),
+                point,
+                radial: crate::storage::share(radial).unwrap(),
+                policy,
+            },
+        ));
+        assert_eq!(
+            decided_ok(cut.finite_projection_interval(2, &policy)),
+            (r!(1 / 4), r!(3 / 8), r!(1 / 2))
+        );
+        let fragment = decided_ok(BezierAlgebraicCuspSemicircleFragment2::try_new(
+            circle,
+            BezierAlgebraicCuspSemicircleParameter2::Exact(Real::zero()),
+            cut,
+            false,
+            &policy,
+        ));
+        let options = FiniteProjectionOptions::try_new(0.01).unwrap();
+        for (arc, reversed) in [(fragment.clone(), false), (fragment.reversed(), true)] {
+            let path = CurvePath2::try_new(vec![Curve2::try_from(arc).unwrap()]).unwrap();
+            let full = path.project_to_finite_polyline(&options).unwrap();
+            let mut points = full.points().to_vec();
+            if reversed {
+                points.reverse();
+            }
+            assert_eq!(points.first(), Some(&[1.0, 0.0]));
+            assert_eq!(points.last(), Some(&[0.6, 0.8]));
+            assert!(points.len() > 2);
+            for pair in points.windows(2) {
+                assert!(pair[0][1] < pair[1][1]);
+                let dx = pair[0][0] - pair[1][0];
+                let dy = pair[0][1] - pair[1][1];
+                assert!(dx * dx + dy * dy <= 4.0 * (1.0 - 0.99_f64.powi(2)));
+            }
+        }
+    };
+    crate::evaluate_under(crate::PredicatePolicy::STRICT, || {
+        check(CurveContext::STRICT)
+    })
+    .certified()
+    .unwrap();
+    qualified_observation(|| check(CurveContext::APPROXIMATE_512));
+}
+
+/// A zero-edge consumer needs only the first distinct chord. The
+/// singleton scratch buffer grows once for that chord. Check that the
+/// next growth is still available to probe after rejecting the prefix.
+#[test]
+fn selected_circle_sample_limit() {
+    use crate::{Curve2, CurvePath2, FiniteProjectionOptions};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let arc = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy);
+        let path = CurvePath2::try_new(vec![Curve2::try_from(arc).unwrap()]).unwrap();
+        let options = FiniteProjectionOptions::try_new(0.01).unwrap();
+        crate::evaluate_under(policy.predicate_policy(), || {
+            crate::storage::interrupt_growth::<[f64; 2], _>(1, None, || {
+                assert_eq!(
+                    path.project_with_segment_limit(&options, &policy, 0),
+                    Ok(None)
+                );
+                let mut probe = Vec::<[f64; 2]>::new();
+                assert_eq!(
+                    crate::storage::push(&mut probe, [0.0, 0.0]),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+            });
+            let full = path.project_to_finite_polyline(&options).unwrap();
+            assert_eq!(full.points().first(), Some(&[1.0, 0.0]));
+            assert!(full.points().contains(&[0.0, 1.0]));
+            assert_eq!(full.points().last(), Some(&[-1.0, 0.0]));
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
 /// A denied endpoint lookup must leave the shared image slot available for a
 /// fresh request. Reversing traversal still selects the same source endpoint.
 #[test]

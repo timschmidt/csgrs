@@ -21,6 +21,7 @@ use crate::{
     CurveResult, CurveString2, Point2, Segment2,
 };
 use hyperreal::Real;
+use std::ops::ControlFlow;
 
 /// Exact enclosure tests shared by the finite path samplers.
 #[path = "finite_projection_capsule.rs"]
@@ -31,7 +32,13 @@ mod chart_tests;
 #[path = "finite_projection_polynomial.rs"]
 mod polynomial;
 
-/// Options for projecting native curves to finite `f64` polylines.
+/// Options for projecting native curves to binary64 polylines.
+///
+/// The requested distance controls sampling. Its interpretation depends
+/// on the carrier. Native strings round line endpoints directly, Bézier
+/// spans test their control hulls and selected semicircles estimate arc
+/// height in binary64. None of these operations certifies the topology
+/// of the emitted vertices.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FiniteProjectionOptions {
     /// Requested maximum distance from a curve to its display chords.
@@ -134,8 +141,11 @@ impl FinitePolyline2 {
         self.chord_error
     }
 
-    /// Report whether the source traversal was closed. Two distinct endpoints
-    /// can round to the same pair even when this flag is false.
+    /// Report whether projection treated the traversal as closed.
+    /// Contours and region rings request closure. A [`CurvePath2`] checks
+    /// its source seam under the active policy. A [`CurveString2`] projects
+    /// as an open sequence even if its endpoints coincide. Distinct
+    /// endpoints can also round to the same pair.
     pub const fn is_closed(&self) -> bool {
         self.closed
     }
@@ -197,14 +207,15 @@ impl CurveRegionProfile2<'_> {
     /// endpoints. Reusing this profile requires a policy compatible with the
     /// normalization and hole-ownership decisions that selected it.
     ///
-    /// Unlike finite export, coordinates that already inhabit [`Point2`] do not
-    /// pass through `f64`. Each certified join uses one endpoint representation.
+    /// Each certified join uses one endpoint representation. A native
+    /// endpoint keeps its exact coordinates in the returned contour even
+    /// when sampling its incident curve required a finite projection.
     /// Nonlinear interiors and endpoints without native coordinates use the
     /// existing finite projection. This is a sampled modeling boundary, not an
     /// exact representation of the source curves or a topology/error certificate.
     /// Consumers must retain the sampling and coordinate-projection qualification.
-    /// Denied work or storage for fragments, joins, output segments or holes
-    /// blocks sampling even when all joins already have native coordinates.
+    /// Denied work or storage for fragments, joins, promoted sample points,
+    /// output segments or holes blocks the entire result.
     pub fn sample_to_linear_contours(
         &self,
         options: &FiniteProjectionOptions,
@@ -286,10 +297,11 @@ fn sample_modeling_loop(
         ExactCurveError::decided(operation, crate::policy::optional_predicate(native))
     };
     let finite_to_native = |[x, y]: [f64; 2]| -> crate::ExactCurveResult<Point2> {
-        Ok(Point2::new(
+        Point2::try_new(
             Real::try_from(x).map_err(|cause| invalid(cause.into()))?,
             Real::try_from(y).map_err(|cause| invalid(cause.into()))?,
-        ))
+        )
+        .map_err(invalid)
     };
     // A joint is shared by both incident spans. Prefer a native point on either
     // side, including a line whose curved neighbour has a selected endpoint.
@@ -468,7 +480,9 @@ fn checked_shoelace_sum(sum: f64, start: [f64; 2], end: [f64; 2]) -> CurveResult
 impl CurveString2 {
     /// Projects this curve string to a finite polyline for IO and display.
     ///
-    /// Lines emit rounded endpoints. Arcs use rational circle charts and accept
+    /// Treat the string as open and coalesce adjacent equal display
+    /// vertices. Lines emit rounded endpoints without a distance test.
+    /// Arcs use rational circle charts and accept
     /// each chord when its error capsule contains the chart’s control hull.
     /// The arc and chord checks use strict predicates even inside a display preview.
     /// Subdivision reports exhaustion at depth 32 or on exceeding the selected
@@ -488,8 +502,12 @@ impl CurvePath2 {
     /// use whole-interval bounds in the source chart. Each accepted hull lies
     /// within the requested distance of the actual binary64 segment. Reaching
     /// the subdivision cap returns a typed evaluation blocker. Selected Bézier
-    /// trims can use a display representative of an isolated endpoint. The
-    /// original path retains its exact sources and parameters. Refinement
+    /// trims can use a display representative of an isolated endpoint.
+    /// Selected semicircles use a binary64 estimate of arc height above
+    /// the chord, with three quarters of the tolerance for this estimate
+    /// and a depth limit of 32. That estimate does not certify rounding
+    /// of the emitted vertices. The original path retains its exact
+    /// sources and parameters. Refinement
     /// may retry an inconclusive geometric bound. Denied work or storage
     /// stops the projection even when another representative might fit.
     ///
@@ -535,7 +553,8 @@ impl CurvePath2 {
 
     /// Returns the complete projection or `None` after more than the allowed
     /// number of successive finite segments have been produced. A rejected
-    /// prefix remains local. Bézier and parallel subdivision can stop inside a span.
+    /// prefix remains local. Bézier, parallel and selected semicircle
+    /// subdivision can stop inside a span.
     pub(crate) fn project_with_segment_limit(
         &self,
         options: &FiniteProjectionOptions,
@@ -1232,8 +1251,8 @@ fn project_curve_region_loop(
     Ok(FinitePolyline2::new(points, options.chord_error, true))
 }
 
-/// Appends one fragment. A Bézier span may stop once its output proves the
-/// caller's segment limit was exceeded. Unlimited callers pass `usize::MAX`.
+/// Append one fragment. Subdivision can stop as soon as the emitted
+/// edges exceed the caller's limit. Unlimited callers pass `usize::MAX`.
 fn append_curve_fragment_samples(
     points: &mut Vec<[f64; 2]>,
     fragment: &BezierSplitFragment2,
@@ -1284,7 +1303,7 @@ fn append_curve_fragment_samples(
             )?;
         }
         BezierSplitFragment2::AlgebraicCuspSemicircle(fragment) => {
-            append_algebraic_cusp_semicircle_samples(points, fragment, options, policy)?;
+            append_algebraic_cusp_semicircle_samples(points, fragment, options, policy, limit)?;
         }
         BezierSplitFragment2::SelectedFiber(fragment) => {
             append_selected_fiber_samples(points, fragment, options, policy, limit)?;
@@ -1490,13 +1509,29 @@ fn finite_cusp_parameter_projection(
     })
 }
 
+/// Compute the sine and cosine of half the sweep between two ordered
+/// unit cuts. The chart doubles the angle of (1−t, t), so the determinant
+/// of the two half-angle vectors is simply upper − lower. Subtract before
+/// rounding to preserve a small separation near the end of the chart.
+/// These display estimates carry no exact angular or incidence proof.
+fn finite_cusp_half_angle(lower: &Real, upper: &Real) -> CurveResult<(f64, f64)> {
+    let a = finite_display_scalar(lower)?;
+    let b = finite_display_scalar(upper)?;
+    let cross = finite_display_scalar(&(upper - lower))?;
+    let dot = (1.0 - a) * (1.0 - b) + a * b;
+    let norm = cross.hypot(dot);
+    Ok((cross / norm, dot / norm))
+}
+
 /// Prefer retained traversal endpoints, refining separated parameter boxes for missing
-/// endpoints. Commit the sampled span only after its subdivision succeeds.
+/// endpoints. Commit only a successful traversal or the first oversized prefix
+/// needed by a bounded caller. Discard failed attempts locally.
 fn append_algebraic_cusp_semicircle_samples(
     points: &mut Vec<[f64; 2]>,
     fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
     options: &FiniteProjectionOptions,
     policy: &CurveContext,
+    limit: usize,
 ) -> CurveResult<()> {
     let finite_endpoint = |start_endpoint| -> CurveResult<Option<[f64; 2]>> {
         require_projection(optional_specialization(
@@ -1509,6 +1544,7 @@ fn append_algebraic_cusp_semicircle_samples(
     let retained_start = finite_endpoint(true)?;
     let retained_end = finite_endpoint(false)?;
     let radius = finite_display_scalar(&fragment.semicircle().radial_distance().abs())?;
+    let remaining = limit.saturating_sub(points.len().saturating_sub(1));
     let mut last_error = None;
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let range_start =
@@ -1530,14 +1566,10 @@ fn append_algebraic_cusp_semicircle_samples(
             (&range_start, &range_end)
         };
         let projected_endpoint = |range: &FiniteParameterProjection2| -> CurveResult<Option<_>> {
-            let angle = |parameter: &Real| {
-                let parameter = finite_display_scalar(parameter)?;
-                Ok::<_, CurveError>(
-                    (2.0 * parameter * (1.0 - parameter)).atan2(1.0 - 2.0 * parameter),
-                )
-            };
-            let angular_width = angle(&range.upper)? - angle(&range.lower)?;
-            if 2.0 * radius * (angular_width * 0.5).sin().abs() > options.chord_error * 0.125 {
+            let (sine, _) = finite_cusp_half_angle(&range.lower, &range.upper)?;
+            // The endpoint chord has length 2R sin(a) and gets one
+            // eighth of the tolerance. Avoid doubling a large radius.
+            if radius * sine.abs() > options.chord_error / 16.0 {
                 return Ok(None);
             }
             let Some(point) = require_projection(optional_predicate(
@@ -1564,21 +1596,40 @@ fn append_algebraic_cusp_semicircle_samples(
                 None => continue,
             },
         };
+        // Count edges from the vertex already emitted at the shared join.
+        let start = points.last().copied().unwrap_or(start);
         let mut projected = require_projection(crate::storage::singleton(start))?;
+        // Bisect inside both cuts. An outer endpoint box can still be
+        // too wide for its adjacent chord even at the depth limit.
+        let (first, last) = if fragment.is_reversed() {
+            (&range_end.lower, &range_start.upper)
+        } else {
+            (&range_start.upper, &range_end.lower)
+        };
         match append_cusp_parameter_samples(
             &mut projected,
             fragment,
-            &start_range.value,
-            &end_range.value,
+            first,
+            last,
             &range_start.lower,
             &range_end.upper,
             end,
             radius,
             options.chord_error,
             policy,
+            remaining,
             0,
         ) {
-            Ok(()) => {
+            Ok(ControlFlow::Break(())) => {
+                let exhausted = CurveError::Blocked {
+                    reason: crate::UncertaintyReason::BudgetExhausted,
+                };
+                if range_start.lower == range_start.upper && range_end.lower == range_end.upper {
+                    return Err(exhausted);
+                }
+                last_error = Some(exhausted);
+            }
+            Ok(ControlFlow::Continue(())) => {
                 // Each caller appends consecutive spans of one validated
                 // path, boundary, or source subdivision. Their shared exact
                 // vertex already has a projection in `points`.
@@ -1605,8 +1656,10 @@ fn append_algebraic_cusp_semicircle_samples(
     }))
 }
 
-/// Bisect a semicircle parameter interval until its finite sagitta fits three quarters of
-/// the chord tolerance. A branch that reaches depth 32 with excess sagitta fails.
+/// Bisect until the estimated sagitta fits three quarters of the chord
+/// tolerance. Stop after the first excess edge. Break at depth 32
+/// so the caller can refine any remaining endpoint brackets before
+/// reporting exhaustion. Errors propagate independently of this limit.
 #[allow(clippy::too_many_arguments)]
 fn append_cusp_parameter_samples(
     points: &mut Vec<[f64; 2]>,
@@ -1619,26 +1672,25 @@ fn append_cusp_parameter_samples(
     radius: f64,
     chord_error: f64,
     policy: &CurveContext,
+    limit: usize,
     depth: usize,
-) -> CurveResult<()> {
+) -> CurveResult<ControlFlow<()>> {
     /// Maximum number of bisections along one subdivision branch.
     const MAX_DEPTH: usize = 32;
-    let half_circle_angle = |parameter: f64| {
-        let radial = 1.0 - 2.0 * parameter;
-        let tangent = 2.0 * parameter * (1.0 - parameter);
-        tangent.atan2(radial)
-    };
-    let angular_span = half_circle_angle(finite_display_scalar(bounds_upper)?)
-        - half_circle_angle(finite_display_scalar(bounds_lower)?);
-    let sagitta = radius * (1.0 - (angular_span * 0.5).cos());
+    if points.len().saturating_sub(1) > limit {
+        return Ok(ControlFlow::Continue(()));
+    }
+    let (sine, cosine) = finite_cusp_half_angle(bounds_lower, bounds_upper)?;
+    // 1 − cos(a) = sin²(a)/(1 + cos(a)). For a half sweep in
+    // [0, π/2] the denominator is at least one. Multiply by the
+    // radius first so a tiny sine need not survive squaring alone.
+    let sagitta = (radius * sine) * (sine / (1.0 + cosine));
     if sagitta <= chord_error * 0.75 {
         push_if_new(points, end_point)?;
-        return Ok(());
+        return Ok(ControlFlow::Continue(()));
     }
     if depth >= MAX_DEPTH {
-        return Err(CurveError::Topology(
-            "finite selected-circle projection exceeded its subdivision depth".into(),
-        ));
+        return Ok(ControlFlow::Break(()));
     }
     let midpoint = ((start_parameter + end_parameter) / Real::from(2_u8))?;
     let midpoint_evidence =
@@ -1660,7 +1712,7 @@ fn append_cusp_parameter_samples(
     } else {
         (&midpoint, bounds_upper, bounds_lower, &midpoint)
     };
-    append_cusp_parameter_samples(
+    if let ControlFlow::Break(()) = append_cusp_parameter_samples(
         points,
         fragment,
         start_parameter,
@@ -1671,8 +1723,11 @@ fn append_cusp_parameter_samples(
         radius,
         chord_error,
         policy,
+        limit,
         depth + 1,
-    )?;
+    )? {
+        return Ok(ControlFlow::Break(()));
+    }
     append_cusp_parameter_samples(
         points,
         fragment,
@@ -1684,6 +1739,7 @@ fn append_cusp_parameter_samples(
         radius,
         chord_error,
         policy,
+        limit,
         depth + 1,
     )
 }
@@ -3290,6 +3346,94 @@ mod projection_boundaries {
 
     use super::*;
     use crate::{CurveOperation2, ExactCurveError, FillRule, LineSeg2, UncertaintyReason};
+
+    /// At the far end of the semicircle, two distinct cuts can round
+    /// to one. Their exact difference still determines the half-angle
+    /// sine to binary64 precision.
+    #[test]
+    fn short_sweep_survives_equal_display_parameters() {
+        let gap = Real::from(2).powi_i64(-60).unwrap();
+        let lower = Real::one() - gap;
+        assert_eq!(finite_display_scalar(&lower), Ok(1.0));
+        assert_eq!(
+            finite_cusp_half_angle(&lower, &Real::one()),
+            Ok((2.0_f64.powi(-60), 1.0))
+        );
+    }
+
+    /// The open arch has x = 2⁵⁴ + t² and y = 8t(1−t). All abscissas
+    /// round to 2⁵⁴. The midpoint still requires a split. A tolerance
+    /// below one cannot cover the exact last endpoint on this grid.
+    #[test]
+    fn rounded_chord_keeps_the_open_arch() {
+        let base = 1_i64 << 54;
+        let point = |dx: i64, y: i32| Point2::from_values(base + dx, y);
+        let arch = crate::QuadraticBezier2::new(point(0, 0), point(0, 4), point(1, 0));
+        let path = CurvePath2::try_new(vec![arch.try_into().unwrap()]).unwrap();
+        let x = base as f64;
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            crate::evaluate_under(policy, || {
+                let project = |error| {
+                    path.project_to_finite_polyline(
+                        &FiniteProjectionOptions::try_new(error).unwrap(),
+                    )
+                };
+                assert!(matches!(project(0.5), Err(ExactCurveError::Blocked(b))
+                    if b.operation() == CurveOperation2::Evaluation
+                    && b.reason() == UncertaintyReason::BudgetExhausted));
+                let sampled = project(1.0).unwrap();
+                assert!(!sampled.is_closed());
+                assert_eq!(sampled.points(), &[[x, 0.0], [x, 2.0], [x, 0.0]]);
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+
+    /// The return arch splits once at (2,2). Two box corners and three
+    /// de Casteljau points per half precede promotion of the interior
+    /// sample to a modeling vertex. Deny each owner and retry the loop.
+    #[test]
+    fn sampled_vertex_storage_retry() {
+        use crate::test_support::point;
+        let base = LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap();
+        let arch = crate::QuadraticBezier2::new(point(4, 0), point(2, 4), point(0, 0));
+        let path =
+            CurvePath2::try_new(vec![base.try_into().unwrap(), arch.try_into().unwrap()]).unwrap();
+        let region = CurveRegion2::try_from_boundary_paths(&[path], FillRule::EvenOdd).unwrap();
+        let profile = region.boundary_profiles().unwrap().remove(0);
+        let options = FiniteProjectionOptions::try_new(1.0).unwrap();
+        let sample = || profile.sample_to_linear_contours(&options);
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            crate::evaluate_under(policy, || {
+                let (material, holes) = sample().unwrap();
+                assert!(holes.is_empty());
+                assert_eq!(material.segments().len(), 3);
+                assert!(
+                    material
+                        .segments()
+                        .iter()
+                        .any(|s| s.start() == &point(2, 2))
+                );
+                for skip in 0..=8 {
+                    assert!(matches!(Point2::refuse_storage(skip, sample),
+                        Err(ExactCurveError::Blocked(b)) if b.operation() == CurveOperation2::Evaluation
+                        && b.reason() == UncertaintyReason::StorageUnavailable), "owner {skip}");
+                    let (retry, holes) = sample().unwrap();
+                    assert!(holes.is_empty());
+                    assert_eq!(retry.segments(), material.segments());
+                }
+            })
+            .certified()
+            .unwrap();
+        }
+    }
 
     /// A fully certified triangle has cheap line witnesses at every join.
     /// Even a warm profile must stop after denied work, and a fresh scope
