@@ -1,5 +1,5 @@
 //! Interrupt graph construction before a transformation or proposal can escape.
-//! Small integer inputs avoid allocating scalar payloads in the tested operations.
+//! Use small integers and initialize shared scalar caches before counting graph storage.
 
 use super::{budget, interrupt_each};
 use hyperreal::Real;
@@ -156,8 +156,15 @@ fn transition() {
 #[cfg(feature = "qr-coordinates")]
 #[test]
 fn qr() {
+    use hyperlimit::{Certainty, PredicateOutcome, Sign};
     use hypersolve::expression_program::QrCoordinateRequest;
-    // Initialize scalar reciprocal storage before counting graph requests.
+
+    // The shared unit records the first square extraction and can store
+    // its reduction on the second. Initialize both scalar caches before
+    // counting requests. Every QR graph and evidence row stays in scope.
+    for _ in 0..2 {
+        assert_eq!(Real::one().sqrt().unwrap(), Real::one());
+    }
     assert_eq!(Real::one().inverse().unwrap(), Real::one());
     let p = source();
     let result = interrupt_each(|| {
@@ -173,10 +180,59 @@ fn qr() {
     assert_eq!(result.norm_evidence().len(), 3);
     assert_eq!(result.coordinates().inverse_evidence().len(), 9);
     assert_eq!(result.reconstruction_evidence().len(), 9);
+    for (proofs, expected) in [
+        (result.norm_evidence(), Sign::Positive),
+        (result.coordinates().inverse_evidence(), Sign::Zero),
+        (result.reconstruction_evidence(), Sign::Zero),
+    ] {
+        for proof in proofs {
+            assert!(matches!(
+                proof,
+                PredicateOutcome::Decided {
+                    value,
+                    certainty: Certainty::Exact | Certainty::Filtered,
+                    ..
+                } if *value == expected
+            ));
+        }
+    }
+    assert_eq!(
+        result.squared_norms(),
+        [Real::one(), Real::one(), Real::one()]
+    );
+    let expected = chart();
+    assert_eq!(result.request().variables, expected.variables);
+    assert_eq!(result.request().basis, expected.to_source);
+    assert_eq!(result.request().origin, expected.origin);
+    let coordinates = result.coordinates();
+    assert_eq!(coordinates.source().definition(), p.definition());
+    assert_eq!(coordinates.change().variables, expected.variables);
+    assert_eq!(coordinates.change().origin, expected.origin);
+    assert_eq!(coordinates.change().to_source, expected.to_source);
+    assert_eq!(coordinates.change().from_source, expected.from_source);
     assert_eq!(result.upper(), chart().to_source);
     assert_eq!(
         evaluate(result.coordinates().program()),
         [4, -4, 4].map(Real::from)
+    );
+}
+
+/// Run the identity sweep before any sibling can populate the shared
+/// rational unit's cache. Require the exact test to run in this binary.
+#[cfg(all(feature = "qr-coordinates", not(target_arch = "wasm32")))]
+#[test]
+fn qr_in_fresh_process() {
+    let case = "expressions::adapters::qr";
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", case, "--format=pretty", "--color=never"])
+        .output()
+        .unwrap();
+    let output = String::from_utf8(child.stdout).unwrap();
+    let passed = format!("test {case} ... ok");
+    assert!(
+        child.status.success() && output.lines().any(|line| line == passed),
+        "{output}\n{}",
+        String::from_utf8_lossy(&child.stderr)
     );
 }
 

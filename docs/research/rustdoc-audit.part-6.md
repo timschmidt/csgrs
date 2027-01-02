@@ -34124,3 +34124,77 @@ digest `bc66c5cddad0f0b15aeaf8fb55c8f1cf963077d113cfeb8d39d091516097e71d`).
 - Whole-file SHA-256 `crates/hypersolve/benches/support/sketch_checks.rs` `a2d385eb2ecc078a39de5268ce467502422f5892875fb141718cbf7b6ecfe2a9`
 - Whole-file SHA-256 `crates/hypersolve/tests/binary_image_ownership.rs` `ecc57602a110bdf87001b0ced91572e54fb45a871bd6282f2aa045b92c30c12b`
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_benchmarks.rs` `23fea3ccfdd0f928685f156d6a7191b647b86b5ae7c43d6abb8911f9651f95bf`
+
+## Tensor storage and QR retries (2 January 2027)
+
+Reviewed the allocation hooks through `axis_equations` in the
+[storage test root](../../crates/hypersolve/tests/tensor_sign_storage.rs),
+the last-match helpers and the pending-cell fixture. The root remains
+a partial review. Its current SHA-256 is
+`d87888313bd033a6acfdef47f43fff708020ff67d5d56730bd2164d53d3766bf`.
+Continue at `refused_axis_proof` on line 408. Checked changes to the
+previously reviewed [graph sweep](../../crates/hypersolve/tests/tensor_sign_storage/expressions.rs)
+and [adapter checks](../../crates/hypersolve/tests/tensor_sign_storage/adapters.rs).
+The changes concern test evidence under P4–P6, P8–P9 and P35–P37.
+Solver and scalar implementations are unchanged.
+
+### A cold QR sweep
+
+On `b192d87e3` the QR identity fixture failed on request 38 of 39
+using zero-based indices. It failed in all 12 fresh isolated processes
+and nine of 12 parallel suite runs. All 12 serial suite runs passed.
+The shared rational unit observes the first square extraction and can
+[retain its reduction](../../crates/hyperreal/src/rational/arithmetic/squares_powers.rs)
+on the second. The old reciprocal setup still left one 176-byte cache
+request in the first measured QR call on this 64-bit debug build.
+
+The fixture now exercises the unit square root twice before counting
+graph requests. Three traced calls changed from 39, 38, 38 requests
+to 38 each. Removing the identified cache request from the first
+trace left identical sizes and alignments in order across all six.
+Each graph sweep checks both refusal and cancellation at every observed
+ordinal and now compares the retry count with the baseline. QR also
+checks the full identity chart, source definition, positive norms and
+certified zero residuals. The new native child test reproduced the
+failure on the parent. All 36 repeat runs passed after the fix.
+
+### Exact retries
+
+Moved 34 tests into three reviewed modules. The archive maps every
+old test name to its qualified name. The earlier release suite and
+the revised one matched by name after accounting for the added child.
+
+- [Tensor queries](../../crates/hypersolve/tests/tensor_sign_storage/tensor_queries.rs)
+  check the basis slot and the rank of each zero tensor. Exchanging the
+  first and second radical coefficients after retry preserved the old
+  counts. The revised test rejects that exchange at the first radical.
+  The output-reduction case also checks the cancellation receipt.
+- [Trivariate arithmetic](../../crates/hypersolve/tests/tensor_sign_storage/trivariate.rs)
+  checks ragged copies, padded grids, substitutions and resultant rows.
+  The lift case now requires a cancellation receipt.
+- [Sturm proofs](../../crates/hypersolve/tests/tensor_sign_storage/sturm.rs)
+  check the first repeated-root point and the partition for −3, −1 and 2
+  after a stack spill. The negative fifth-degree input spans zero.
+  Neither requested square-root branch may return an image for it.
+
+Stable tests, focused Clippy, private Rustdoc and nightly expanded test
+documentation passed with all features (480), no default features (424)
+and QR alone (435). Checked supplementary equality notes for Authority
+and OwnershipError in each configuration. Rust 1.95 and optimized stable
+passed 480 cases. WASI passed all 477 applicable cases, omitting the
+native child, native small-stack test and 64-bit digit layout test.
+Another 271 related tests and 45 doctests passed. Formatting, source
+inventory, integration digests, lockfile validation and nightly public
+and private library documentation passed. Layout matches alone cannot
+establish allocation identity or a total memory bound. Full CI was waived.
+
+Local evidence branch `rustdoc-solve-tensor-20270102` at
+`5c92ad82dbca5b13db0dade30c59a1fbbf790024` retains
+`docs/evidence/2027-01-02-solve-tensor` (81 files, 208,700 bytes,
+digest `7b36acb42b165549d4d85d6afd8a51c08abe5c35cbfd60407566f255a1b80555`).
+
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/expressions.rs` `47f6b962a552ceb42480812c744a7aacdd15a34f570772f7cfbe3f1a4001af8d`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/adapters.rs` `1f148559d541bf0ae7bb5865c8aca0ab95f612635c51a3117edd42fd5831ec71`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/sturm.rs` `e23c5028d0dc2c0d53dec9879d697b4c465f6a6cba646bd395fd74f4d275bda2`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/tensor_queries.rs` `ce5c8f70ee55483ce087cea238f8c1136ba2eef675de958aea12554bc827cfa0`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/trivariate.rs` `cf62566649df08040e16bf49c840cb1260492356f9b4e79bb7b60b5e10945541`

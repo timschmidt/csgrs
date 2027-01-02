@@ -32,19 +32,24 @@ fn definition() -> ExpressionDefinition {
 
 /// Count requests after setup, then refuse and cancel at each ordinal
 /// independently. Build owned inputs outside the armed allocator. Return
-/// the last successful retry on a fresh budget. Use only fixtures with
-/// no allocating scalar arithmetic.
+/// the last successful retry on a fresh budget and check that its request
+/// count still matches the sweep. Initialize any shared scalar caches before
+/// entry. Scalar allocations would otherwise shift the graph ordinals.
 fn interrupt_each<T, F>(prepare: impl Fn() -> F) -> T
 where
     F: FnOnce(&mut ExpressionBudget) -> Result<T, ExpressionError>,
 {
-    let mut graph = budget();
-    let run = prepare();
-    REFUSAL.set(Some((0, usize::MAX)));
-    let first = run(&mut graph);
-    let count = usize::MAX - REFUSAL.take().unwrap().1;
+    let measure = || {
+        let mut graph = budget();
+        let run = prepare();
+        REFUSAL.set(Some((0, usize::MAX)));
+        let result = run(&mut graph);
+        let count = usize::MAX - REFUSAL.take().unwrap().1;
+        (result.unwrap(), count)
+    };
+    let (first, count) = measure();
     assert!(count > 0);
-    drop(first.unwrap());
+    drop(first);
     for at in 0..count {
         for cancel in [false, true] {
             let token = CancellationToken::new();
@@ -70,7 +75,9 @@ where
             );
         }
     }
-    prepare()(&mut budget()).unwrap()
+    let (retry, requests) = measure();
+    assert_eq!(requests, count, "graph allocation count changed on retry");
+    retry
 }
 
 /// Include the final publication allocation, even for a definition with no slots.
