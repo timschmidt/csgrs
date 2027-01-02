@@ -72,8 +72,8 @@ fn simple_basis_owner() {
 }
 
 /// The second root cannot be dropped silently after a successful
-/// first selection. The same third points are selected by the
-/// square-free quadratic and by its product with π(t + 1).
+/// first selection. The unit roots 1/3 and 2/3 of Q = (9t² − 9t + 2)/17
+/// are also the only unit roots of 17π(t + 1)Q.
 #[test]
 fn both_bernstein_owners() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -83,8 +83,16 @@ fn both_bernstein_owners() {
             r!(9 / 17),
         ])
         .unwrap();
+        let row = [2, -7, 0, 9];
+        let [a, b, c] = quadratic.coefficients() else {
+            panic!("expected a quadratic");
+        };
+        assert_eq!(
+            [a.clone(), a + b, b + c, c.clone()].map(|v| v * r!(17)),
+            row.map(Real::from)
+        );
         let cubic = BezierParameterPolynomial::try_new_power_basis(
-            [2, -7, 0, 9].map(|v| Real::from(v) * Real::pi()).to_vec(),
+            row.map(|v| Real::from(v) * Real::pi()).to_vec(),
         )
         .unwrap();
         for source in [&quadratic, &cubic] {

@@ -1,8 +1,15 @@
 //! Exact point location against retained and native boundary loops.
 //!
-//! Exact points use native line/arc loops or retained-fragment ray winding;
-//! algebraic points use certified ray sign hulls over their predicate
-//! evaluator. Both paths classify boundary contacts before parity.
+//! Cartesian queries use native Bézier spans or retained fragments.
+//! A selected algebraic point can use an oriented line test, homogeneous
+//! control signs or fiber predicates in its own chart. Unresolved point
+//! evidence may still admit a winding or an arrangement probe.
+//!
+//! Ordinary membership gives boundary incidence priority over the fill
+//! rule. A side query starts at a certified crossing and counts the open
+//! forward ray, preserving later intersections with the same support.
+//! Only geometric uncertainty permits another proof after a failed test.
+//! A storage refusal or work interruption invalidates the whole attempt.
 
 use super::*;
 use crate::HomogeneousControl2;
@@ -1518,7 +1525,8 @@ pub(super) fn classify_point_against_native_loop_after_bounds_with_fill_rule(
 
 /// Apply each loop’s fill rule (even–odd by default). With role evidence, test
 /// whether the number of enclosing material loops exceeds the number of enclosing
-/// holes. Without roles, toggle parity. Mismatched metadata lengths are topology errors.
+/// holes. Without roles, toggle parity. Mismatched metadata lengths are
+/// topology errors. An empty set is outside once work is admitted.
 pub(super) fn classify_point_against_retained_loops(
     boundary_loops: &[CurveRegionBoundaryLoop2],
     point: &Point2,
@@ -1533,6 +1541,7 @@ pub(super) fn classify_point_against_retained_loops(
             "retained region loop semantics are inconsistent with boundary loops".into(),
         ));
     }
+    decided!(crate::policy::poll_work(), Ok);
     let mut inside = false;
     let mut signed_depth = 0_isize;
     for (index, boundary_loop) in boundary_loops.iter().enumerate() {
@@ -1563,7 +1572,7 @@ pub(super) fn classify_point_against_retained_loops(
         }
     }
     let inside = roles.map_or(inside, |_| signed_depth > 0);
-    Ok(Classification::Decided(if inside {
+    Ok(decided_after_work(if inside {
         RegionPointLocation::Inside
     } else {
         RegionPointLocation::Outside
@@ -1822,7 +1831,10 @@ pub(super) fn classify_point_with_retained_ray(
 /// Count forward crossings in traversal order on the selected fragment domains.
 /// Use certified outer boxes for rejection and retain the generating fragment for
 /// origin replay. A designated source crossing must be accounted for exactly once.
-/// An unresolved collinear span can require another direction.
+/// An unresolved collinear span can require another direction. If the
+/// certified source has a single transverse contact, geometric uncertainty
+/// in comparing the two parameters cannot change its identity. Work and
+/// storage failures still stop the query, even for that singleton.
 pub(super) fn classify_point_with_retained_ray_skipping_origin(
     boundary_loop: &CurveRegionBoundaryLoop2,
     point: &Point2,
@@ -2173,7 +2185,7 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
                                     // origin even when its independently
                                     // isolated parameter cannot be ordered
                                     // against the represented witness.
-                                    if sole_crossing_contact {
+                                    if sole_crossing_contact && !reason.is_resource_failure() {
                                         if origin.fragment_index == Some(fragment_index) {
                                             source_origin_contact_was_skipped = true;
                                         }
@@ -2278,11 +2290,15 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
         };
         let unit = CurveParameterRange2::unit();
         let active_range = range.as_ref().unwrap_or(&unit);
-        let unit_covers_range = matches!(
-            crate::bezier_split::CurveParameterDomain2::new(&unit, None)
-                .contains_finite_range(active_range, policy),
-            Ok(Classification::Decided(true))
-        );
+        // Only a proof of containment admits the unit control hull.
+        // A geometric decline leaves the selected chart authoritative.
+        let unit_covers_range = decided!(
+            crate::policy::optional_coordinate_proof(
+                crate::bezier_split::CurveParameterDomain2::new(&unit, None)
+                    .contains_finite_range(active_range, policy),
+            ),
+            Ok
+        ) == Some(true);
         if unit_covers_range
             && !subcurve_control_hull_may_be_ahead(curve, point, direction_x, direction_y, policy)
         {
@@ -2381,46 +2397,48 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
                                     },
                                 )
                         };
-                        let is_origin =
-                            if let Some(line_parameter) = contact.supporting_line_parameter() {
-                                let strict_order = policy.strict_predicate_pass(|| {
-                                    compare_reals(line_parameter, &Real::zero(), policy)
-                                });
-                                if let Some(order) = strict_order {
-                                    Classification::Decided(order == std::cmp::Ordering::Equal)
-                                } else {
-                                    match policy.strict_predicate_pass(retained_origin_parameter)? {
-                                        decided @ Classification::Decided(_) => decided,
-                                        uncertain @ Classification::Uncertain(_)
-                                            if sole_crossing_contact =>
-                                        {
-                                            uncertain
-                                        }
-                                        Classification::Uncertain(_) => {
-                                            compare_reals(line_parameter, &Real::zero(), policy)
-                                                .map(|order| {
-                                                    Classification::Decided(
-                                                        order == std::cmp::Ordering::Equal,
-                                                    )
-                                                })
-                                                .map_or_else(retained_origin_parameter, Ok)?
-                                        }
-                                    }
-                                }
+                        let is_origin = if let Some(line_parameter) =
+                            contact.supporting_line_parameter()
+                        {
+                            let strict_order = policy.strict_predicate_pass(|| {
+                                compare_reals(line_parameter, &Real::zero(), policy)
+                            });
+                            if let Some(order) = strict_order {
+                                Classification::Decided(order == std::cmp::Ordering::Equal)
                             } else {
-                                // A sole crossing and the certified source
-                                // incidence identify the origin even when its
-                                // reconstructed scalar equality is undecided.
                                 match policy.strict_predicate_pass(retained_origin_parameter)? {
                                     decided @ Classification::Decided(_) => decided,
-                                    uncertain @ Classification::Uncertain(_)
-                                        if sole_crossing_contact =>
+                                    uncertain @ Classification::Uncertain(reason)
+                                        if sole_crossing_contact
+                                            || reason.is_resource_failure() =>
                                     {
                                         uncertain
                                     }
-                                    Classification::Uncertain(_) => retained_origin_parameter()?,
+                                    Classification::Uncertain(_) => {
+                                        compare_reals(line_parameter, &Real::zero(), policy)
+                                            .map(|order| {
+                                                Classification::Decided(
+                                                    order == std::cmp::Ordering::Equal,
+                                                )
+                                            })
+                                            .map_or_else(retained_origin_parameter, Ok)?
+                                    }
                                 }
-                            };
+                            }
+                        } else {
+                            // A sole crossing and the certified source
+                            // incidence identify the origin even when its
+                            // reconstructed scalar equality is undecided.
+                            match policy.strict_predicate_pass(retained_origin_parameter)? {
+                                decided @ Classification::Decided(_) => decided,
+                                uncertain @ Classification::Uncertain(reason)
+                                    if sole_crossing_contact || reason.is_resource_failure() =>
+                                {
+                                    uncertain
+                                }
+                                Classification::Uncertain(_) => retained_origin_parameter()?,
+                            }
+                        };
                         match is_origin {
                             Classification::Decided(true) => {
                                 if source_origin_contact_was_skipped
@@ -2434,7 +2452,9 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
                                 continue;
                             }
                             Classification::Decided(false) => {}
-                            Classification::Uncertain(_) if sole_crossing_contact => {
+                            Classification::Uncertain(reason)
+                                if sole_crossing_contact && !reason.is_resource_failure() =>
+                            {
                                 source_origin_contact_was_skipped = true;
                                 continue;
                             }
@@ -2482,6 +2502,14 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
                             }
                         }
                     };
+                    // A contact outside the trim can be ignored only if
+                    // computing its forward order did not exhaust resources.
+                    let ahead = classification_after_work(ahead);
+                    if let Classification::Uncertain(reason) = ahead
+                        && reason.is_resource_failure()
+                    {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     let retained = retained_curve_region_parameter_contains(
                         contact.parameter(),
                         range.as_ref().unwrap_or(&CurveParameterRange2::unit()),
@@ -2615,12 +2643,15 @@ pub(super) fn retained_loop_query_bounds(
 }
 
 /// Certify pairwise box separation by testing each new loop against earlier loops.
-/// Overlapping boxes decline this shortcut even when the curves themselves are disjoint.
+/// Overlapping boxes decline this shortcut even when the curves themselves
+/// are disjoint. Even an empty set requires permission to publish separation.
 pub(super) fn retained_loops_have_pairwise_disjoint_bounds(
     boundary_loops: &[CurveRegionBoundaryLoop2],
     policy: &CurveContext,
 ) -> Classification<bool> {
-    let mut bounds: Vec<Aabb2> = decided!(crate::storage::workspace(boundary_loops.len()));
+    decided!(crate::policy::poll_work());
+    let mut bounds: Vec<Aabb2> =
+        decided!(classification_after_work(workspace(boundary_loops.len())));
     for boundary_loop in boundary_loops {
         let current = match crate::policy::classification_after_work(retained_loop_query_bounds(
             boundary_loop,
@@ -3161,7 +3192,9 @@ pub(super) fn classify_with_ray_candidates(
 /// Construct the ten preferred nonzero horizontal, vertical and oblique directions in query order.
 /// Reserve the complete list before constructing any line. Both policy
 /// passes share it. Refusal prevents even the first direction from running.
+/// Cancellation during reservation or construction withholds the list.
 pub(super) fn ray_candidates(point: &Point2) -> Classification<Vec<BezierRay2>> {
+    decided!(crate::policy::poll_work());
     let one = Real::one();
     let two = Real::from(2_i8);
     let directions = [
@@ -3176,7 +3209,7 @@ pub(super) fn ray_candidates(point: &Point2) -> Classification<Vec<BezierRay2>> 
         (two, one.clone()),
         (one.clone(), -one),
     ];
-    let mut rays = decided!(crate::storage::workspace(directions.len()));
+    let mut rays = decided!(classification_after_work(workspace(directions.len())));
     for (direction_x, direction_y) in directions {
         rays.push(BezierRay2::from_nonzero_direction(
             point,
@@ -3184,7 +3217,7 @@ pub(super) fn ray_candidates(point: &Point2) -> Classification<Vec<BezierRay2>> 
             direction_y,
         ));
     }
-    Classification::Decided(rays)
+    decided_after_work(rays)
 }
 
 /// Returns a conservative outer box for point-query rejection.

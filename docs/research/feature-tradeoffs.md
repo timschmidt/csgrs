@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained ray comparisons (2 January 2027)
+
+Keep the [resource checks on retained ray queries](rustdoc-audit.part-6.md#retained-rays-and-selected-root-comparisons-2-january-2027).
+The four square queries remained certified. All 16 first and repeat
+dispatch traces matched. Allocation and resize requests on the calling
+thread also matched after the first two calls, including the requested
+byte totals below. The interior query used different counts under the
+two policies on both revisions.
+
+| Warm square query | STRICT requests | STRICT bytes | APPROXIMATE_512 requests | APPROXIMATE_512 bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Interior membership | 68 | 7,332 | 76 | 8,164 |
+| Exterior membership | 21 | 2,184 | 21 | 2,184 |
+| Single loop box separation | 21 | 2,096 | 21 | 2,096 |
+| West edge outward winding | 40 | 3,260 | 40 | 3,260 |
+
+The unoptimized library test executable with probes grew from
+139,397,888 to 139,400,032 bytes. Shipped size, latency and peak
+live storage remain unmeasured. Repeat these comparisons when changing
+ray selection or the handling of selected source parameters.
+
 ### Fragment witnesses and native walks (2 January 2027)
 
 Keep the [fallible cache, crossing and endpoint tables](rustdoc-audit.part-6.md#fragment-classification-and-winding-recovery-2-january-2027).

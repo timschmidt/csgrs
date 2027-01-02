@@ -34916,3 +34916,113 @@ digest `34e2b82a728dfd919a38bb4817cf31846e9df763b1fdaab8369706d79ae17537`).
 - Whole-file SHA-256 `tests/curve_metaball_failures.rs` `5aa62ebaaee3b151957bbf3da7c1668abd547ec1b2dbb3b3996b94a54e90b126`
 - Whole-file SHA-256 `crates/hypersdf/tests/support/uncertainty.rs` `a18607b759e14b5db7efdff4eacfa38cea9e002033e8ba70debcb8242a724954`
 - Whole-file SHA-256 `tests/support/uncertainty.rs` `a18607b759e14b5db7efdff4eacfa38cea9e002033e8ba70debcb8242a724954`
+
+## Retained rays and selected root comparisons (2 January 2027)
+
+Reviewed the ten files below from `2f3b0f1925a14a9e26ed1f5bd9b737979055331b`.
+This includes a new version of the query bounds tests. The owning layers
+are parameter refinement, retained loop classification and their
+consumers (P6, P12–P20, P35–P37). Reviewed the calls through arrangement,
+region membership, path trimming and the native box filters. Whole-file
+credit applies only to the recorded versions.
+
+**Winding.** A side ray counts crossings strictly beyond its origin.
+On the west edge of the counterclockwise square [0,2]² a leftward ray
+from (0,1) has winding zero. On the east edge parameterized by
+`(2, 4t − 2)` for `1/2 ≤ t ≤ 1`, the rightward ray from (1,1)
+crosses upward at 3/4 and contributes one. Both tests use the isolated
+root of `(1 − 8t³)²` on [−1,1] to represent 1/2. The east-edge test
+installs the certified square boxes so that a bounds traversal cannot
+precompute the root comparison.
+
+The original code returned zero after refusal of the west crossing's
+Sturm row and one after refusal of the east trim's unit-domain proof.
+The retry values were mathematically correct, but neither refused
+attempt was allowed to publish them. A unique transverse contact
+can still identify the certified origin after geometric uncertainty.
+Work or storage denial now stops origin matching and the unit-chart
+shortcut. A refused forward comparison also stops before a later trim
+test can discard the contact. The same rule applies to the procedural
+parallel's singleton crossing. The injected refusals exercise the
+quadratic and rational cases directly.
+
+Three more tests caught publication of an exterior decision and
+vacuous separation under denied work, and publication of the ten
+preferred rays after cancellation during reservation. Empty loop
+metadata is still validated. A live retry recovers the empty-set
+identities and the original ray order. The [cost record](feature-tradeoffs.md#retained-ray-comparisons-2-january-2027)
+covers successful witnesses under both policies.
+
+**Root and endpoint evidence.** Checked preview isolation and deflation,
+source multiplicity versus selector multiplicity, owner failures,
+bracket refinement, chart reversal and retry. Two fixture descriptions
+now have explicit checks. The derivative of `t(t − δ)` at zero is
+`−δ`, negative under strict evaluation even when preview displays
+zero. The cubic with power coefficients `π[2, −7, 0, 9]` is
+`17π(t + 1)Q` for `Q = (9t² − 9t + 2)/17`.
+
+At an exterior cubic cut, reversal changes both odd derivatives and
+keeps the acceleration. The local pole and stationary tests distinguish
+a missing affine image from an undecided tangent direction. The lazy
+endpoint record can retain a source before either first-order image
+is available. Its source box and shared owner still use infallible
+allocation. Review fallible construction, work checks on cached reads
+and typed validation at split, restriction and transform callers next.
+The ray checks do not establish those guarantees.
+
+**Consumers.** Native contour and batch tests distinguish failed
+preparation from a decided miss. Trim replay requires admitted topology
+and connected source images even when clipping produces no pieces.
+The box fixtures distinguish the cubic peak 9/4 from its hull height
+3 and the rational peak 18/7 from an escaping cut at height 12/5.
+Analytic interior extrema can still be unsupported. A later certified
+escape can settle an otherwise unresolved path query.
+
+**Validation.** The initial selection passed 51 tests. All five new
+regressions failed on the parent implementation and passed after the
+fix, including on Rust 1.95, WASI and without default features. The
+final focused run passed 149 tests on stable and the same 149 on
+Rust 1.95. WASI passed 148, omitting the 64-bit allocation fixture.
+The minimal build passed 145, omitting four dispatch tests. Separate
+selections passed 271 library tests and 31 endpoint and containment
+tests. These selections can overlap.
+Debug integration passed 12 promotion, 16 Boolean, eight grid and one
+native arrangement case. All 22 doctests passed. The arrangement
+example ran and its private documentation built without warnings.
+
+All 186 release integration cases passed across 15 targets, including
+32 generated Boolean pairs at seed 174620270102. HyperBREP, Hypercircuit
+and HyperDRC passed 48 downstream tests. The session waiver covers
+the full CI matrix. These are local results.
+
+Formatting, scoped Clippy and private documentation builds passed.
+Checked 603 public and 4,224 private library pages, 3,452 local fields
+and the public and private derived methods. The expanded unit target
+had 5,154 pages, 3,475 fields and 4,097 documented test registrations.
+The 46 compiler-generated equality checks without raw page prose have
+separately verified supplementary notes. The containment integration
+target had 16 pages and 12 documented test registrations.
+
+The source scan found 106,051 literal docs among 108,163 declarations.
+Another 2,108 modules used inner docs and four included a README.
+All 1,299 block-local declarations had literal documentation. The
+whole-file audit now covers 2,342 of 3,807 Rust files, including
+452 of 609 in Hypercurve. No new CORE issue surfaced. Continue with
+split endpoint ownership, Boolean pair kernels, regularization and
+the remaining certified successor cases.
+
+Local evidence branch `rustdoc-retained-20270102` at
+`532e271dddb1979fb7439a308facf523daf18c28` retains
+`docs/evidence/2027-01-02-retained` (89 files, 209,894 bytes,
+digest `96fcb3e11bf1e077e5bdfc017912ad966c8fbc51614f6a60161ce1d1a3e92033`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/point_location.rs` `4fbc0ed7200c8f35575a4a0282d9cf72c1f9b46ce638bfe6447f057cb6900531`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/query_bounds.rs` `03990ff82ba7e75d08423865494a57b64fa795dc9cec6f7269cb1f82a15e5f00`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/conversion_tests/endpoints.rs` `67a3818543c52694b8cb1dde9f8fbe14b78dcab897aeae2d25c02ceee4bf40b5`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/conversion_tests/multiplicity.rs` `268772ddb6024cdba4de17ee8b3c5dc8ab7da455bff3ac9aec4506e2daf09c93`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/conversion_tests/root_owners.rs` `a353cae370364ef647fe9368046539c43f87a244065f151758106fd9aa7d7d1e`
+- Whole-file SHA-256 `crates/hypercurve/src/native_region_tests/filter_tests.rs` `bb250346263b4a9278d2215d346ac23c66ee5a20337b911622cc81b3438eae49`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_trim/replay_tests.rs` `99c9c038c41ca6891e8e190308aaa31361b9e1fad7ab14e7d3a93082bc502b1a`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_split_endpoint.rs` `ea85c12a40c4e4190a425fff7adde6624cd607d58a4ac2503a8236ea8afbd237`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_arrangement/endpoint_jet_tests.rs` `7f1e6e38402bfb190a6cc6b078f9fea1e2ad51ed7e92160c9eeabc74f8527b46`
+- Whole-file SHA-256 `crates/hypercurve/tests/curve_box_containment.rs` `e2652b7a8e14494237f1c1093912fc03e3d5ad137982110f99dbdf336b758c54`

@@ -67,12 +67,20 @@ fn removing_one_root_keeps_the_other() {
     });
 }
 
-/// Even when the residual at zero rounds to zero, the simple crossing
+/// Even when the derivative at zero rounds to zero, the simple crossing
 /// of t(t − δ) must have odd parity and negative right-hand sign.
 #[test]
 fn crossing_has_its_own_multiplicity() {
     in_previews(|tiny, policy| {
         let p = BezierParameterPolynomial::try_new_power_basis(vec![r!(0), -tiny, r!(1)]).unwrap();
+        assert_eq!(
+            real_sign(&p.coefficients()[1], policy),
+            Some(RealSign::Zero)
+        );
+        assert_eq!(
+            real_sign(&p.coefficients()[1], &CurveContext::STRICT),
+            Some(RealSign::Negative)
+        );
         for (root, sign) in [
             (r!(0), RealSign::Negative),
             (tiny.clone(), RealSign::Positive),

@@ -471,3 +471,184 @@ fn retained_loop_declines_native_bounds() {
         assert!(decided(bounds()).is_none());
     }
 }
+
+/// A leftward ray from the middle of the square's west edge has no
+/// forward contacts. Its only source crossing at t = 1/2 is also
+/// selected by (1 − 8t³)² on [−1,1]. A refused comparison cannot
+/// authorize omission just because there is only one candidate.
+#[test]
+fn sole_crossing_refusal() {
+    use crate::bezier_offset::{matching_rows, refuse_matching_row};
+    use crate::test_support::{decided, decided_ok, repeated_half_parameter};
+    use hypersolve::work_budget::with_budget;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let square = single_quadratic_loop_region(false);
+        let boundary = &square.boundary_loops()[0];
+        let origin = p(0, 1);
+        let ray = &decided(ray_candidates(&origin))[0];
+        let query = |parameter: &CurveParameter2| {
+            classify_point_with_retained_ray_skipping_origin(
+                boundary,
+                &origin,
+                ray,
+                Some(RetainedRayOriginContact {
+                    fragment_index: Some(3),
+                    parameter: Some(parameter),
+                    crossing_direction: BezierLineCrossingDirection::NegativeToPositive,
+                    tangent_contacts: None,
+                }),
+                &policy,
+            )
+        };
+        let half = CurveParameter2::from(r!(1 / 2));
+        let expected = RetainedRayWinding::Winding(0);
+        assert_eq!(decided_ok(query(&half)), expected);
+        // Skip any allocations with the same layout on this target
+        // before the algebraic comparison's seven-entry Sturm row.
+        let prefix = matching_rows::<&hyperreal::Rational>(7, || {
+            assert_eq!(decided_ok(query(&half)), expected);
+        });
+        let selected =
+            CurveParameter2::from(BezierParameter2::Algebraic(repeated_half_parameter()));
+        let run = || query(&selected);
+        let attempt = with_budget(crate::WorkBudget::ZERO, || {
+            assert_eq!(
+                run(),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            );
+        });
+        assert_eq!(
+            attempt.result.unwrap_err().kind(),
+            crate::WorkKind::RootRefinement
+        );
+        assert_eq!(
+            refuse_matching_row::<&hyperreal::Rational, _>(7, prefix, run),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        assert_eq!(decided_ok(run()), expected);
+    }
+}
+
+/// Even an empty loop set needs a live work scope for a classification.
+#[test]
+fn empty_retained_query_denial() {
+    use crate::test_support::{after_denial, decided_ok};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || classify_point_against_retained_loops(&[], &p(0, 0), &policy, None, None);
+        after_denial(|| {
+            assert_eq!(
+                query(),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            )
+        });
+        assert_eq!(decided_ok(query()), RegionPointLocation::Outside);
+        assert!(matches!(
+            classify_point_against_retained_loops(
+                &[],
+                &p(0, 0),
+                &policy,
+                None,
+                Some(&[FillRule::EvenOdd])
+            ),
+            Err(CurveError::Topology(_))
+        ));
+    }
+}
+
+/// A vacuous separation proof cannot be published after work denial.
+#[test]
+fn empty_disjoint_bounds_denial() {
+    use crate::test_support::after_denial;
+    let query = || retained_loops_have_pairwise_disjoint_bounds(&[], &CurveContext::STRICT);
+    after_denial(|| {
+        assert_eq!(
+            query(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        )
+    });
+    assert_eq!(query(), Classification::Decided(true));
+}
+
+/// Cancellation during allocation of the preferred directions withholds
+/// the entire list. A fresh call retains the original first and last rays.
+#[test]
+fn preferred_ray_cancellation() {
+    let token = crate::CancellationToken::new();
+    let query = || ray_candidates(&p(1, 1));
+    let attempt = crate::evaluate_with_cancellable_budget(
+        CurveContext::STRICT.predicate_policy(),
+        crate::WorkBudget::UNLIMITED,
+        &token,
+        || {
+            assert!(matches!(
+                interrupt_row::<BezierRay2, _>(Some(10), Some(token.clone()), query),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        },
+    );
+    assert_eq!(
+        attempt.result.unwrap_err().kind(),
+        crate::WorkKind::Cancellation
+    );
+    let rays = crate::test_support::decided(query());
+    assert_eq!(rays.len(), 10);
+    assert_eq!(rays[0].line.end(), &p(0, 1));
+    assert_eq!(rays[9].line.end(), &p(2, 0));
+}
+
+/// The east edge of the square is y = 4t − 2 for 1/2 ≤ t ≤ 1.
+/// A denied proof that the trim lies in the unit chart must stop
+/// before a fresh contact search on the restricted chart.
+#[test]
+fn ray_trim_refusal() {
+    use crate::bezier_offset::refuse_comparison_row;
+    use crate::test_support::{decided, decided_ok, repeated_half_parameter};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let square = single_quadratic_loop_region(false);
+        let mut fragments = square.boundary_loops()[0].fragments().to_vec();
+        let source = RationalBezier2::try_new(vec![p(2, -2), p(2, 2)], vec![r!(1), r!(1)]).unwrap();
+        let range = CurveParameterRange2::new_validated(
+            BezierParameter2::Algebraic(repeated_half_parameter()).into(),
+            r!(1).into(),
+        );
+        fragments[1] = BezierSplitFragment2::SelectedFiber(
+            crate::bezier_split::BezierSelectedFiberFragment2::new(
+                BezierSelectedFiberSource2::Rational(source),
+                range,
+                p(2, 0).into(),
+                p(2, 2).into(),
+            ),
+        );
+        let boundary = CurveRegionBoundaryLoop2::try_new_from_certified_connected_chain(
+            fragments, None, &policy,
+        )
+        .unwrap();
+        let origin = p(1, 1);
+        let ray = &decided(ray_candidates(&origin))[5];
+        let query = || {
+            classify_point_with_retained_ray_skipping_origin(&boundary, &origin, ray, None, &policy)
+        };
+        // The east edge still runs from (2,0) to (2,2). Install
+        // the identical certified boxes without warming the trim root.
+        let boxes = decided(square.boundary_loops()[0].fragment_query_bounds(&policy))
+            .unwrap()
+            .clone();
+        boundary
+            .query_bounds
+            .set((policy, CurveOutcome::new(boxes, CurveCertainty::Certified)))
+            .unwrap();
+        assert_eq!(
+            refuse_comparison_row(query),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        );
+        assert_eq!(decided_ok(query()), RetainedRayWinding::Winding(1));
+    }
+}
