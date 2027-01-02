@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Authored ranges (2 January 2027)
+
+Keep [fallible range construction and span projection](rustdoc-audit.part-6.md#authored-ranges-and-span-publication-2-january-2027).
+For the line `(4t, 0)`, retain the middle half in the original chart.
+The first two calls under each policy gave 20 matching dispatch traces
+across the parent, initial repair and final repair. On the third call the
+allocation and resize requests matched at all three revisions. Each
+measurement includes the checks on the completed geometry.
+
+| Warm operation | Requests | Requested bytes |
+| --- | ---: | ---: |
+| Restrict the source | 6 | 1,176 |
+| Reverse the restriction | 4 | 968 |
+| Classify and rebuild the restricted span | 2 | 920 |
+| Classify and rebuild the native span | 2 | 1,080 |
+| Split the restriction at the midpoint | 10 | 2,400 |
+
+With identical probes and the initial ten test cases, the unoptimized
+test executable grew from 139,738,808 to 139,761,416 bytes. The final
+build with two more cases measured 139,841,072 bytes. These are local
+development measurements. Shipped size, peak memory and latency remain
+unmeasured. Repeat the comparison when changing range ownership, cache
+publication or the growth strategy for retained spans.
+
 ### Selected split endpoints (2 January 2027)
 
 Keep [fallible endpoint ownership and typed replay](rustdoc-audit.part-6.md#selected-split-endpoints-and-restrictions-2-january-2027).

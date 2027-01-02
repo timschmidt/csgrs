@@ -35145,3 +35145,130 @@ digest `2bb187a59b6b54209c12db3fb330c5badcb39176c01d18455123d6746ebe354a`).
 - Whole-file SHA-256 `crates/hypercurve/src/split.rs` `28747886a8b3bb2681e4ffa429a536e641d0269b72b9677ebadc4dae8c907066`
 - Whole-file SHA-256 `crates/hypercurve/src/split/admission_tests.rs` `0b50a2bdfa89293e56d24a95cd54b134542d0375b24c7849904ec9a8f7887a60`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_split.rs` `eb4b419f5714e2f209c04c0ca5a1f0a99c8cfc7569c6215f16e21c5128a4957f`
+
+## Authored ranges and span publication (2 January 2027)
+
+Reviewed 15 complete Hypercurve files at
+`2875069c8f6439f63c9d485ded969479186061cd` and the staged changes.
+The review covers P6, P8–P10, P14–P20 and P35–P37. Current whole-file
+records cover 2,363 of 3,809 Rust files, with 1,446 open. They include
+473 of 611 Hypercurve files and all 527 Hypersolve files. The counts
+below describe the checked configurations and fixtures.
+
+### Restriction, lowering and cancellation
+
+All 30 existing subdivision cases passed on the parent. Six new tests
+failed there and a further three failed in the expanded set. The full
+unit restriction already respected work denial. A tenth failure appeared
+on the first repair when cancelling the retained span table reservation.
+
+- A restriction used infallible allocations for its range box and
+  shared curve. Lowering used unchecked vector growth. The targeted
+  refusal hooks missed all three. The new path uses the common fallible
+  box, proof owner and append helpers. Reversal keeps the ascending
+  chart and changes traversal. Refusal preserves the requesting
+  operation. The tests inject allocation failures at particular sites.
+- On `(8t², 16t²)`, evaluating the upper endpoint populated the
+  rational evaluator cache after the lower endpoint's reservation
+  failed. The lower evaluation now has to succeed first. Retrying
+  at the positive roots of `8t² − 1` and `2t² − 1` recovers
+  `(1, 2)` and `(4, 8)`. The repeated attempt uses the original source.
+- A cancelled final projection returned a complete row. The initial
+  repair withheld that row but cancellation at the allocation still
+  allowed a callback. The final mapper checks work after reservation,
+  between native spans and before publication. The retained chord test
+  requires zero callbacks on cancellation and exactly one on retry.
+- Empty cuts could return the input under denied work. Reconstructing
+  a span or asking whether its support collapsed could also succeed.
+  These paths now require live work. Injecting cancellation at the curve
+  owner preserves the outer cancellation reason. A refused second
+  growth of the reversed spline table leaves no cached prefix. Retry
+  visits all eight intervals of `(2t, 0)` from abscissa 15 down to 1.
+- A zero-distance parallel of a closed cubic has coincident endpoints
+  and reaches `(3/4, 3/4)` at the midpoint. Refusal of the four
+  homogeneous controls during circle recognition still allowed a
+  nonconstancy decision. The strict endpoint comparison and both
+  specializations now preserve resource failures. Ordinary declines
+  still permit the next proof. A live retry certifies nonconstancy.
+
+### Source charts and consumers
+
+The subdivision tests compare eight authored families at selected
+degree-nine parameters. They check shared endpoints and root ownership,
+the inward side at a full-multiplicity spline knot, radical knot
+lineage after republication and transformed overlap orientation.
+The exterior Bézier tests keep the selected positive crossing of
+`y = 1/2` on the translated parabola through sixteen successive cuts.
+They admit pole-free restrictions of `1 − 4t + 2t²` and reject
+closed ranges crossing a pole. Further cases exercise the selected
+parabola and chord through four Booleans, a round offset and another
+intersection. The membership probes supplement the chart checks.
+
+The corner solver gives a seam to the surviving incident span. Equal
+points at different parameters can still yield distinct path suffixes.
+Reviewed finite and extension contacts, cyclic reconstruction, reversed
+charts, storage refusal and the 1,024 orderings of five placement pairs.
+The radius-`12/25` circle fixture checks the upper contacts at
+`(±5/13, 12/13)` and the extensions at `(±35/37, −12/37)`. The
+fillet center tests distinguish collapse from a signed radius reversal
+and retain both regular sheets of a parabola parallel.
+
+The analytic parallel view borrows the procedural definition. A
+fidelity receipt distinguishes exact image equality from a pointwise
+distance bound against the immediate operand. Reviewed source parameter
+transport, successive edits, composition of affine bounds, native replay
+and the independent derivative oracles through order 128. The carrier
+macro checks every field for transfer, sharing and unwind safety.
+Its compile-fail examples exercise each omitted or inadmissible field.
+
+### Verification and remaining work
+
+All 32 focused tests passed on Rust 1.100, Rust 1.95 and WASI. The
+minimal build passed 31, omitting the dispatch-only bounds check. The
+broader selection passed 175 cases including the original 30. The
+corner and cut suites passed 9 and 11, the doctests passed 22 and
+Hyperdrc, Hyperbrep and Hypercircuit passed 48 downstream tests.
+The final optimized run passed 289 tests across 17 suites, including
+fresh-process NURBS replay under both policies. The first repair passed
+311 across 18 suites, including 22 standalone contour fragment tests
+that were only run on that revision. Both runs retained the same 13
+ignored open-path cases.
+
+Workspace and coverage tool formatting passed. Hypercurve library and
+test Clippy passed with warnings denied for all features and no default
+features. The private minimal documentation built. Link checks passed on
+603 public, 4,223 private and 5,159 expanded unit pages. Checked 3,452
+library fields, 3,475 expanded fields and 34 rendered passages. All
+4,119 expanded unit tests, 4 derivative tests and 12 fidelity tests had
+documentation. The expanded inventory still needs supplemental notes
+for 46 generated `Eq::assert_fields_are_eq` methods. The archive keeps
+the raw findings. The [cost record](feature-tradeoffs.md#authored-ranges-2-january-2027)
+covers five completed operations under both policies. Full workflow
+verification was waived for this session. No new CORE issue surfaced.
+
+Next, reproduce potential refusal paths in polynomial support boxing
+and cached intersection span projection. Check circular support comparison,
+empty incident domains, fidelity transform inspection and parameter
+transport against their work contracts. These are review leads. Boolean
+pair kernels and regularization remain open.
+
+Local evidence branch `rustdoc-range-20270102` at
+`0f8c07638899a22c2d2e0ae4f3cc257498d5c228` retains
+`docs/evidence/2027-01-02-range` (124 files, 335,823 bytes,
+digest `c3c2038b1ad6eba9ccb6d677b72094c4445e7e7bdb4f5cf3ff7befbe5b5e2d2a`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_subdivision.rs` `40a43dbf822de737ee12f974d1b42561ef22a85e9181d60c601f6a0dca88ccea`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_subdivision/work_tests.rs` `085259c04bea24d2f2a8ccd939230eb84e61e36e3b3dfd69816ca448fabc9269`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_subdivision/tests.rs` `7f752c77ca1c753a4865f651d56dea92d9fcf8f8378541755528510ea537d147`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_parallel.rs` `bf12424ee24d2de607d0842a0389e9a41ab51a89be08c544aaaad94c7b2f0805`
+- Whole-file SHA-256 `crates/hypercurve/src/carrier_traits.rs` `a47cbef27d3eecef28fc665d76f154d4258ca25322e5ab2a56577dc48c759fcd`
+- Whole-file SHA-256 `crates/hypercurve/src/derivative_demand_tests.rs` `b73829cd78a948be8b0d0f25135563da0a50b277e9cfbe4ce33af70ce486ef6d`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_derivative_completeness.rs` `3e6803fdadc55607a1ec86ab1165a0582f53c3aa388e7016cbfb1aa14f640027`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_corner_domain.rs` `9352083e56730751282399388f0105f9cf99a6044204fc755457a5ce3aa5aa33`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_corner_cuts/storage_tests.rs` `dc29036638c2fa22b0fc94b38abf3e7b813a424f17bdf1d53132b705cca0a0c2`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_corner_reconstruction.rs` `ed654128fca1e6a588848de7e80fb628b659ca2283e4302799257754d46471d0`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_corner_reconstruction/tests.rs` `c95e6b903e2f6b7846e15825cd6fe62670eb9d74ed188bc37804bfcb41e8f521`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_fillet_centers/offset_tests.rs` `de97d0ce50337b96050928cd62cb4a5d064ecdf9229278c6ba66003be70ac4d4`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_range.rs` `2a90b455f75cc34db294ccb9f1749cd513c2946a1d2153eba88be16b741b64ae`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_fidelity.rs` `991b750e8628d7a572080771b47912727493f7bdfd0062e80f5257fd021e32b7`
+- Whole-file SHA-256 `crates/hypercurve/tests/parallel_fidelity.rs` `14c6fad244b30ff129229b99c3d1af106a8d0cff120034cc4a4cf7b3aa552792`

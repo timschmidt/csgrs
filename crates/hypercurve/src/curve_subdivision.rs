@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::curve_support::CurveSupport2;
-use crate::policy::{PolicyClassificationCache, resolve_cached_classification};
+use crate::policy::{
+    PolicyClassificationCache, classification_after_work, decided_after_work, optional_predicate,
+    optional_specialization, poll_work, resolve_cached_classification,
+};
 use crate::{BezierSplitFragment2, CurveParameterRange2, UncertaintyReason};
 use std::cmp::Ordering;
 
@@ -45,9 +48,10 @@ pub(crate) struct CurveSourceSpan2 {
 
 impl CurveSourceSpan2 {
     /// Rebuild the curve with native lineage or its retained fragment evidence.
-    /// Attribute a refused curve owner to the consuming operation and span.
+    /// Check work before reconstruction and before returning even a native
+    /// span. Attribute refusal to the consuming operation and span.
     pub(crate) fn curve(&self, operation: CurveOperation2) -> ExactCurveResult<Curve2> {
-        match (&self.fragment, &self.native_lineage) {
+        crate::policy::curve_result_with_work(|| match (&self.fragment, &self.native_lineage) {
             (BezierSplitFragment2::Materialized { curve, .. }, Some(lineage)) => {
                 let data = CurveData2::new(
                     CurveCarrier2::Native(CurveGeometry2::from_bezier(curve.clone())),
@@ -56,21 +60,24 @@ impl CurveSourceSpan2 {
                 crate::storage::share(data).map(|data| Curve2 { data })
             }
             _ => Curve2::from_borrowed_fragment(&self.fragment),
-        }
+        })
         .map_err(|cause| {
             ExactCurveError::invalid(operation, Curve2::retained_family(&self.fragment), cause)
         })
     }
 
-    /// Certifies a collapsed support once for the caller's prepared traversal.
+    /// Classify collapse under strict predicates. Distinct endpoints prove a
+    /// nonconstant parallel. Coincident endpoints still require a support
+    /// proof. Work or storage refusal ends the search at the failed proof.
     pub(crate) fn point_image(
         &self,
         policy: &CurveContext,
     ) -> ExactCurveResult<Option<CurvePoint2>> {
         let strict = policy.strict_counterpart();
         let policy = &strict;
+        let family = Curve2::retained_family(&self.fragment);
+        decided(poll_work(), family)?;
         let support = CurveSupport2::from_fragment(&self.fragment);
-        let family = support.family();
         let result = match &support {
             CurveSupport2::Polynomial(branch) => {
                 // A branch is a graph over a positive-length abscissa interval,
@@ -78,11 +85,7 @@ impl CurveSourceSpan2 {
                 // map certified as an exact similarity (its original quotient
                 // still authoritative) is injective. Other rational maps may
                 // collapse the branch.
-                if decided(
-                    crate::policy::optional_predicate(branch.certify_similarity_view()),
-                    family,
-                )?
-                .is_some()
+                if decided(optional_predicate(branch.certify_similarity_view()), family)?.is_some()
                     || decided(branch.has_injective_affine_view(), family)?
                 {
                     Classification::Decided(None)
@@ -119,46 +122,41 @@ impl CurveSourceSpan2 {
             }
             CurveSupport2::Parallel(parallel) => {
                 let curve = self.curve(CurveOperation2::Subdivision)?;
-                // Endpoint separation is only a nonconstancy certificate;
-                // coincidence never establishes a point image.
-                if policy.strict_predicate_pass(|| curve.start().same_point(&curve.end(), policy))
-                    == Classification::Decided(false)
-                {
+                let same =
+                    policy.strict_predicate_pass(|| curve.start().same_point(&curve.end(), policy));
+                if decided(optional_predicate(same), family)? == Some(false) {
                     return Ok(None);
                 }
                 // Circle collapse has a direct homogeneous certificate and
                 // does not need a reconstructed PH speed polynomial.
-                if let Classification::Decided(Some(component)) = parallel
+                let circle = parallel
                     .exact_circular_parallel_component(policy)
-                    .map_err(|cause| subdivision_error(family, cause))?
-                {
-                    return decided(
-                        BezierSubcurve2::Rational(component)
-                            .point_image(policy)
-                            .map(|point| point.map(CurvePoint2::from)),
-                        family,
-                    );
-                }
-                match parallel
-                    .exact_rational_parallel_component_on_regular_range(
-                        curve.parameter_domain(),
-                        policy,
-                    )
-                    .map_err(|cause| subdivision_error(family, cause))?
-                {
-                    Classification::Decided(Some(component)) => {
-                        BezierSubcurve2::Rational(component.curve().clone())
-                            .point_image(policy)
-                            .map(|point| point.map(CurvePoint2::from))
-                    }
-                    _ => parallel
+                    .map_err(|cause| subdivision_error(family, cause))?;
+                let component =
+                    if let Some(circle) = decided(optional_specialization(circle), family)? {
+                        Some(circle)
+                    } else {
+                        let rational = parallel
+                            .exact_rational_parallel_component_on_regular_range(
+                                curve.parameter_domain(),
+                                policy,
+                            )
+                            .map_err(|cause| subdivision_error(family, cause))?;
+                        decided(optional_specialization(rational), family)?
+                            .map(|component| component.curve().clone())
+                    };
+                match component {
+                    Some(curve) => BezierSubcurve2::Rational(curve)
+                        .point_image(policy)
+                        .map(|point| point.map(CurvePoint2::from)),
+                    None => parallel
                         .nonconstant_image_certificate(policy)
                         .map_err(|cause| subdivision_error(family, cause))?
                         .map(|()| None),
                 }
             }
         };
-        decided(result, family)
+        decided(classification_after_work(result), family)
     }
 
     /// Keep both authored endpoint expressions when publishing a span location.
@@ -180,14 +178,7 @@ fn subdivision_error(family: CurveFamily2, cause: CurveError) -> ExactCurveError
 
 /// Publish a decided value or preserve the reason that subdivision was blocked.
 fn decided<T>(value: Classification<T>, family: CurveFamily2) -> ExactCurveResult<T> {
-    match value {
-        Classification::Decided(value) => Ok(value),
-        Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
-            CurveOperation2::Subdivision,
-            family,
-            reason,
-        )),
-    }
+    ExactCurveError::decided_for(CurveOperation2::Subdivision, family, value)
 }
 
 /// Order parameters by certified refinement and retain failures with their subdivision context.
@@ -223,6 +214,8 @@ impl Curve2 {
     /// traversal follows `self`. All endpoint and containment evidence is
     /// reconstructed under strict predicates. Authored curves retain their
     /// source range. Generated supports reuse their retained restriction authority.
+    /// A failed endpoint evaluation or refused range allocation blocks
+    /// subdivision without changing the source or returning a partial curve.
     ///
     /// On an authored restriction, point queries reuse the stored endpoints.
     /// Derivatives there use the inward side in the ascending chart, even if
@@ -394,12 +387,16 @@ impl Curve2 {
     /// directly into the consumer's table so it need not retain an
     /// intermediate copy of every fragment. Preparation errors identify
     /// this curve. The caller attributes table refusal to its own operation.
+    /// Check the reservation before calling the projector and stop after a
+    /// cancelled projection, including the final span.
     pub(crate) fn map_uncached_source_spans<T>(
         &self,
         policy: &CurveContext,
         operation: CurveOperation2,
         map: impl Fn(CurveSourceSpan2) -> T,
     ) -> ExactCurveResult<Classification<Vec<T>>> {
+        decided!(poll_work(), Ok);
+        let reserve = |len| classification_after_work(crate::storage::workspace(len));
         let single = |fragment| {
             map(CurveSourceSpan2 {
                 fragment,
@@ -408,19 +405,20 @@ impl Curve2 {
             })
         };
         if let Some(branch) = self.polynomial_branch() {
-            let mut result = decided!(crate::storage::workspace(1), Ok);
+            let mut result = decided!(reserve(1), Ok);
             let fragment = decided!(BezierSplitFragment2::polynomial(branch.clone()), Ok);
             result.push(single(fragment));
-            return Ok(Classification::Decided(result));
+            return Ok(decided_after_work(result));
         }
         if let Some(fragment) = self.retained_fragment() {
-            let mut result = decided!(crate::storage::workspace(1), Ok);
+            let mut result = decided!(reserve(1), Ok);
             result.push(single(fragment.clone()));
-            return Ok(Classification::Decided(result));
+            return Ok(decided_after_work(result));
         }
         let spans = self.native_bezier_fragments_for_operation(policy, operation)?;
-        let mut result = decided!(crate::storage::workspace(spans.len()), Ok);
+        let mut result = decided!(reserve(spans.len()), Ok);
         for span in spans.iter() {
+            decided!(poll_work(), Ok);
             result.push(map(CurveSourceSpan2 {
                 fragment: BezierSplitFragment2::Materialized {
                     start: BezierParameter2::Exact(Real::zero()),
@@ -431,13 +429,14 @@ impl Curve2 {
                 native_lineage: Some(span.lineage.clone()),
             }));
         }
-        Ok(Classification::Decided(result))
+        Ok(decided_after_work(result))
     }
 
     /// Splits in this curve's public chart, retaining traversal and selected
     /// parameters. Repeated and endpoint cuts do not create empty pieces.
     /// Reserve each distinct cut before insertion and the full piece table
     /// before subdivision. A refused list never yields a partial split.
+    /// Even an empty cut list needs a live scope to return the input.
     pub(crate) fn split_at_parameters(
         &self,
         parameters: impl IntoIterator<Item = CurveParameter2>,
@@ -445,6 +444,7 @@ impl Curve2 {
     ) -> ExactCurveResult<Vec<(CurveParameterRange2, Self)>> {
         let family = self.family();
         let domain = self.parameter_domain();
+        decided(poll_work(), family)?;
         let mut cuts = Vec::<CurveParameter2>::new();
         'cut: for parameter in parameters {
             let parameter = self.subdivision_parameter(parameter);
@@ -467,9 +467,13 @@ impl Curve2 {
             decided(crate::storage::reserve_for_append(&mut cuts, 1), family)?;
             cuts.insert(index, parameter);
         }
+        decided(poll_work(), family)?;
         if cuts.is_empty() {
             return decided(
-                crate::storage::singleton((domain.clone(), self.clone())),
+                classification_after_work(crate::storage::singleton((
+                    domain.clone(),
+                    self.clone(),
+                ))),
                 family,
             );
         }
@@ -493,7 +497,7 @@ impl Curve2 {
         if self.source_traversal_is_reversed() {
             pieces.reverse();
         }
-        Ok(pieces)
+        decided(decided_after_work(pieces), family)
     }
 
     /// Return the stored traversal flag for a branch, restricted fragment or authored range.
@@ -639,7 +643,8 @@ impl Curve2 {
     /// Restrict an authored chart when it contains the selected interval.
     /// An endpoint strictly beyond the corresponding chart bound yields
     /// `None`, so a caller with an independently admitted exterior range can
-    /// keep that carrier. Ordering and endpoint evaluation failures propagate.
+    /// keep that carrier. Evaluate from the lower bound first. A refusal
+    /// there must not start an upper-bound query on the same source.
     pub(crate) fn authored_subrange(
         &self,
         start: CurveParameter2,
@@ -666,27 +671,27 @@ impl Curve2 {
             source.geometry().is_some(),
             "restrictions share an authored root"
         );
+        let endpoint = |parameter, side| {
+            self.point_at_parameter_with_policy(parameter, side, policy)
+                .map_err(|error| error.with_operation(CurveOperation2::Subdivision))
+        };
         let endpoints = [
-            self.point_at_parameter_with_policy(&start, CurveParameterSide2::Right, policy),
-            self.point_at_parameter_with_policy(&end, CurveParameterSide2::Left, policy),
-        ];
-        let [start_point, end_point] = endpoints;
-        let endpoints = [
-            start_point.map_err(|error| error.with_operation(CurveOperation2::Subdivision))?,
-            end_point.map_err(|error| error.with_operation(CurveOperation2::Subdivision))?,
+            endpoint(&start, CurveParameterSide2::Right)?,
+            endpoint(&end, CurveParameterSide2::Left)?,
         ];
         let validation = PolicyClassificationCache::new();
         if CurveContext::STRICT.accepts_retained_policy(policy.retained_object_policy()) {
             validation.certify(());
         }
-        Ok(Some(Self::from_source_range(CurveSourceRange2 {
+        Self::from_source_range(CurveSourceRange2 {
             source: source.clone(),
             range: CurveParameterRange2::new_validated(start, end),
             endpoints,
             reversed,
             validation,
             spans: PolicyEvaluationCache::new(),
-        })))
+        })
+        .map(Some)
     }
 
     /// Validate the authored range and flip traversal, reusing its ascending interval and endpoints.
@@ -697,14 +702,14 @@ impl Curve2 {
         if CurveContext::STRICT.accepts_retained_policy(policy.retained_object_policy()) {
             validation.certify(());
         }
-        Ok(Self::from_source_range(CurveSourceRange2 {
+        Self::from_source_range(CurveSourceRange2 {
             source: range.source.clone(),
             range: range.range.clone(),
             endpoints: range.endpoints.clone(),
             reversed: !range.reversed,
             validation,
             spans: PolicyEvaluationCache::new(),
-        }))
+        })
     }
 
     /// Apply a similarity to the authored source and rebuild its restriction with the original traversal.
@@ -728,14 +733,17 @@ impl Curve2 {
         }
     }
 
-    /// Install the authored range as the authoritative carrier with fresh outer operation caches.
-    fn from_source_range(range: CurveSourceRange2) -> Self {
-        Self {
-            data: Shared::new(CurveData2::new(
-                CurveCarrier2::SourceRange(Box::new(range)),
-                None,
-            )),
-        }
+    /// Install the complete range with fresh operation caches. Both the
+    /// carrier box and the curve owner must be available before publication.
+    fn from_source_range(range: CurveSourceRange2) -> ExactCurveResult<Self> {
+        let family = range.source.family();
+        let range = decided(crate::storage::boxed(range), family)?;
+        let data = CurveData2::new(CurveCarrier2::SourceRange(range), None);
+        crate::storage::proof_owner(data)
+            .map(|data| Self { data })
+            .map_err(|reason| {
+                ExactCurveError::blocked(CurveOperation2::Subdivision, family, reason)
+            })
     }
 
     /// Borrow the lowered spans of an authored range under a compatible policy.
@@ -870,7 +878,8 @@ impl CurveSourceRange2 {
 
     /// Intersect the ascending restriction with each native span, carrying the original
     /// chart and selected endpoints. Reverse the pieces and their traversal as required.
-    /// An empty span list blocks subdivision.
+    /// Grow the output only for retained spans. A refused append discards the
+    /// prefix and leaves the cache unpopulated. An empty list blocks subdivision.
     fn lower_spans(&self, policy: &CurveContext) -> ExactCurveResult<Vec<CurveSourceSpan2>> {
         self.validate(policy)?;
         let family = self.source.family();
@@ -952,7 +961,7 @@ impl CurveSourceRange2 {
                     .reversed()
                     .map_err(|cause| subdivision_error(family, cause))?;
             }
-            spans.push(span);
+            decided(crate::storage::push(&mut spans, span), family)?;
         }
         if self.reversed {
             spans.reverse();
@@ -964,10 +973,14 @@ impl CurveSourceRange2 {
                 UncertaintyReason::Boundary,
             ));
         }
-        Ok(spans)
+        decided(decided_after_work(spans), family)
     }
 }
 
 #[cfg(test)]
 #[path = "curve_subdivision/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "curve_subdivision/work_tests.rs"]
+mod work_tests;
