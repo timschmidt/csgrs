@@ -1,4 +1,10 @@
-//! Top-level exact curve-pair intersection with retained parameter intervals.
+//! Exact curve intersections in the original parameter charts.
+//!
+//! A prepared pair keeps its dispatch and the certainty used to select it.
+//! Reports distinguish paired visits, point preimages with a continuous
+//! factor, shared arcs with parameter maps and incomplete span pairs.
+//! Splitting requires complete evidence. A refused allocation or exhausted
+//! budget withholds publication so the same inputs can be retried.
 
 #[path = "curve_line_location.rs"]
 mod curve_line_location;
@@ -1145,9 +1151,7 @@ impl CurveIntersectionBatchCache {
                 policy,
             )
         })
-        .map_err(|cause| {
-            ExactCurveError::invalid(CurveOperation2::Intersection, first_curve.family(), cause)
-        })?;
+        .map_err(|cause| native_pair_error(first_curve, second_curve, cause))?;
         check_work()?;
         if let CircleCircleRelation::Uncertain { reason } = relation.value
             && reason.is_resource_failure()
@@ -1226,6 +1230,8 @@ impl CurveIntersectionBatchCache {
     /// Build one row per chart only for isolated support points. Ordinary
     /// geometric uncertainty belongs to the point that needs it. A resource
     /// refusal aborts the table even if bounds could later skip that point.
+    /// Suppress the terminal here. A pair may exclude the point using
+    /// the other chart, or retry just its unresolved inverse locally.
     fn circular_parameter_table(
         &mut self,
         curves: &[RationalBezier2],
@@ -1245,10 +1251,11 @@ impl CurveIntersectionBatchCache {
             | CircleCircleRelation::Disjoint
             | CircleCircleRelation::Uncertain { .. } => return Ok(None),
         };
+        let strict = policy.strict_counterpart();
         let mut table = crate::policy::require_projection(crate::storage::workspace(curves.len()))?;
         for curve in curves {
             let mut visit = |point| {
-                let result = self.circular_point_parameters(curve, point, policy)?;
+                let result = self.circular_point_parameters(curve, point, &strict)?;
                 match result {
                     Classification::Uncertain(reason) if reason.is_resource_failure() => {
                         Err(CurveError::Blocked { reason })
@@ -1426,6 +1433,15 @@ fn attribute_pair_refusal(error: ExactCurveError, families: [CurveFamily2; 2]) -
     }
 }
 
+/// Preserve validation errors on the governing curve. Attribute resource
+/// refusal in the joint predicate to both original operands in call order.
+fn native_pair_error(first: &Curve2, second: &Curve2, cause: CurveError) -> ExactCurveError {
+    attribute_pair_refusal(
+        ExactCurveError::invalid(CurveOperation2::Intersection, first.family(), cause),
+        [first.family(), second.family()],
+    )
+}
+
 /// Attribute a failed count, report owner or evidence reservation to the ordered operands.
 fn span_pair_storage_error(families: [CurveFamily2; 2]) -> ExactCurveError {
     ExactCurveError::blocked_pair(
@@ -1549,16 +1565,30 @@ fn native_span_pair_count(
     )
 }
 
-/// Reserves the complete row-major rational pair table before preparing its first entry.
+/// Reserve the Cartesian table before solving its first pair. Check
+/// work even for a zero factor. Size, storage and cancellation failures
+/// retain the two operand families in their original order.
 fn reserve_rational_pairs(
     counts: [usize; 2],
     families: [CurveFamily2; 2],
 ) -> ExactCurveResult<Vec<PreparedRationalPair>> {
-    let mut pairs = Vec::new();
-    pairs
-        .try_reserve_exact(checked_span_pair_count(counts, families)?)
-        .map_err(|_| span_pair_storage_error(families))?;
-    Ok(pairs)
+    let blocked = |reason| {
+        ExactCurveError::blocked_pair(
+            CurveOperation2::Intersection,
+            families[0],
+            families[1],
+            reason,
+        )
+    };
+    crate::storage::proof_slots(crate::policy::poll_work()).map_err(blocked)?;
+    let count = checked_span_pair_count(counts, families)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    crate::storage::proof_slots(crate::policy::classification_after_work(
+        crate::storage::workspace(count),
+    ))
+    .map_err(blocked)
 }
 
 /// Build the row-major table with retained overlaps and geometric blockers.
@@ -1812,9 +1842,7 @@ fn native_line_intersection(
     first_line
         .intersect_line_with_policy(second_line, policy)
         .map(Some)
-        .map_err(|cause| {
-            ExactCurveError::invalid(CurveOperation2::Intersection, first.family(), cause)
-        })
+        .map_err(|cause| native_pair_error(first, second, cause))
 }
 
 /// Borrow an authored line or the retained line of an exact quadratic degree
@@ -1861,9 +1889,7 @@ fn native_line_arc_intersection(
     }
     line.intersect_arc_with_policy(&arc, policy)
         .map(|relation| Some((order, arc, relation)))
-        .map_err(|cause| {
-            ExactCurveError::invalid(CurveOperation2::Intersection, first.family(), cause)
-        })
+        .map_err(|cause| native_pair_error(first, second, cause))
 }
 
 /// Accept a stored tangent point only at an endpoint of both the matching segment
@@ -2256,8 +2282,10 @@ fn parameter_range_covers_unit(
     )
 }
 
-/// Filter full-circle contacts through both finite sweeps. Preserve coincidence
-/// for span clipping. A missing geometric proof permits rational dispatch.
+/// Filter each full-circle contact through both finite sweeps. A strict
+/// exclusion on either side avoids consuming a terminal on the other.
+/// Preserve coincidence for span clipping. Ordinary uncertainty permits
+/// rational dispatch. Work or storage refusal stops the pair.
 fn native_arc_intersection(
     first: &Curve2,
     second: &Curve2,
@@ -2278,9 +2306,7 @@ fn native_arc_intersection(
         Some(relation) => relation,
         None => first_arc
             .circle_relation_with_policy(&second_arc, policy)
-            .map_err(|cause| {
-                ExactCurveError::invalid(CurveOperation2::Intersection, first.family(), cause)
-            })?,
+            .map_err(|cause| native_pair_error(first, second, cause))?,
     };
     let candidates = match relation {
         CircleCircleRelation::Coincident => {
@@ -2314,21 +2340,18 @@ fn native_arc_intersection(
 
     let mut points = Vec::new();
     for point in candidates.into_iter().flatten() {
-        let a = first_arc.contains_sweep_point_with_policy(&point, policy);
-        let b = second_arc.contains_sweep_point_with_policy(&point, policy);
-        let (a, b) = pair_decision(
-            first,
-            second,
-            crate::policy::optional_predicate(a).zip(crate::policy::optional_predicate(b)),
-        )?;
-        match (a, b) {
-            (Some(true), Some(true)) => append_intersection_entries(
+        let admitted =
+            crate::classify::all_required([&first_arc, &second_arc], policy, |arc, context| {
+                arc.contains_sweep_point_with_policy(&point, context)
+            });
+        match pair_decision(first, second, crate::policy::optional_predicate(admitted))? {
+            Some(true) => append_intersection_entries(
                 [first.family(), second.family()],
                 &mut points,
                 [point],
             )?,
-            (Some(false), _) | (_, Some(false)) => {}
-            _ => return Ok(None),
+            Some(false) => {}
+            None => return Ok(None),
         }
     }
     Ok(Some(NativeArcIntersectionDispatch::Points {
@@ -2370,6 +2393,7 @@ fn materialized_circular_arc(
 
 /// Recover paired rational cuts for every admitted arc intersection, coalescing
 /// continuous seam visits. A point without a new pair blocks the result.
+/// A proved miss needs only the prepared span count and report owner.
 fn build_native_arc_evidence(
     first: &Curve2,
     second: &Curve2,
@@ -2379,6 +2403,14 @@ fn build_native_arc_evidence(
     policy: &CurveContext,
     span_pair_count: usize,
 ) -> ExactCurveResult<CurveIntersectionResult2> {
+    if points.is_empty() {
+        return publish_complete_intersection(
+            [first.family(), second.family()],
+            span_pair_count,
+            Vec::new(),
+            Vec::new(),
+        );
+    }
     let first_fragments =
         first.native_bezier_fragments_for_operation(policy, CurveOperation2::Intersection)?;
     let second_fragments =
@@ -2522,7 +2554,7 @@ fn build_native_coincident_arc_evidence(
             };
             let relation = first_span
                 .intersect_arc_with_policy(&second_span, policy)
-                .map_err(|cause| native_arc_parameter_error(first, cause))?;
+                .map_err(|cause| native_pair_error(first, second, cause))?;
             let mut append_overlap = |segment: &CircularArc2| -> ExactCurveResult<()> {
                 let first_range = native_arc_overlap_range(
                     first,
@@ -2805,6 +2837,7 @@ fn bezier_parameter_range_covers_unit(
 
 /// Find every promoted sweep containing a known point of the arc. The single-span
 /// case needs no further test. Adjacent spans can both own a seam point.
+/// A refused index list or cancellation withholds all visits.
 fn arc_span_indices_for_point(
     curve: &Curve2,
     arc: &CircularArc2,
@@ -2814,7 +2847,11 @@ fn arc_span_indices_for_point(
     let fragments =
         curve.native_bezier_fragments_for_operation(policy, CurveOperation2::Intersection)?;
     if fragments.len() == 1 {
-        return Ok(vec![0]);
+        return ExactCurveError::decided_for(
+            CurveOperation2::Intersection,
+            curve.family(),
+            crate::policy::classification_after_work(crate::storage::singleton(0)),
+        );
     }
     let mut indices = Vec::new();
     for (span_index, fragment) in fragments.iter().enumerate() {
@@ -2832,7 +2869,14 @@ fn arc_span_indices_for_point(
         })?
         .with_retained_circular_conic(arc.retained_circular_conic().cloned());
         match span.contains_sweep_point_with_policy(point, policy) {
-            Classification::Decided(true) => indices.push(span_index),
+            Classification::Decided(true) => ExactCurveError::decided_for(
+                CurveOperation2::Intersection,
+                curve.family(),
+                crate::policy::classification_after_work(crate::storage::push(
+                    &mut indices,
+                    span_index,
+                )),
+            )?,
             Classification::Decided(false) => {}
             Classification::Uncertain(reason) => {
                 return Err(ExactCurveError::blocked(
@@ -2938,6 +2982,12 @@ impl Curve2 {
     /// participating supports in operand order and stops publication.
     /// This includes a refused bounding-box corner on a rational pair,
     /// a nonparallel line crossing or a shared slice of rational contacts.
+    /// A finite sweep or a rational chart can exclude a circle
+    /// contact without deciding the other inverse. A prepared native
+    /// miss retains its span count without constructing inverse charts.
+    /// A refused visit list blocks the entire report, including both
+    /// visits at an internal seam.
+    ///
     /// A refused span table for a polynomial section identifies both
     /// operands. A failure projecting an individual curve names that curve.
     /// Polynomial sections also reserve candidate and partition storage.
@@ -3385,9 +3435,16 @@ impl CurveIntersectionContext {
         self.result_view().map(Cow::into_owned)
     }
 
-    /// Read evidence on the original operands, borrowing a published report when available. A refused work or
-    /// storage request allows the same context to retry, including after whole-unit discovery.
+    /// Check work before consuming the preparation receipt, even under
+    /// temporary strict predicates. Borrow a published report when available.
+    /// A refused work or storage request leaves this context retryable,
+    /// including after whole-unit discovery.
     pub(crate) fn result_view(&self) -> ExactCurveResult<Cow<'_, CurveIntersectionResult2>> {
+        pair_decision(
+            &self.data.first,
+            &self.data.second,
+            crate::policy::poll_work(),
+        )?;
         if !self
             .data
             .policy
@@ -5346,6 +5403,132 @@ mod native_dispatch_tests {
         .unwrap()
     }
 
+    /// A refused point at a crossing belongs to both operands. Retry
+    /// the same segments and the semicircle in both dispatch orders.
+    #[test]
+    fn prepared_regression_line_families() {
+        let line = Curve2::try_from(LineSeg2::try_new(point(-2, 0), point(2, 0)).unwrap()).unwrap();
+        let vertical =
+            Curve2::try_from(LineSeg2::try_new(point(0, -2), point(0, 2)).unwrap()).unwrap();
+        let arc = upper_to_lower_semicircle(Real::zero(), 1);
+        for other in [&vertical, &arc] {
+            for (first, second) in [(&line, other), (other, &line)] {
+                for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                    let query = || first.intersect_curve_with_policy(second, &policy);
+                    let refusal = Point2::refuse_storage(0, query);
+                    assert!(
+                        matches!(&refusal, Err(ExactCurveError::Blocked(b))
+                        if b.reason()  ==  UncertaintyReason::StorageUnavailable
+                        && b.operation()  ==  CurveOperation2::Intersection
+                        && b.family()  ==  Some(first.family())
+                        && b.counterpart_family()  ==  Some(second.family())),
+                        "{refusal:?}"
+                    );
+                    let report = query().unwrap().value;
+                    assert!(report.is_complete());
+                    assert_eq!(report.contacts().len(), 1);
+                }
+            }
+        }
+    }
+
+    /// Tangency at (1,0) is outside the second sweep. An unresolved
+    /// end of the first arc must not consume a terminal for that miss.
+    #[test]
+    fn prepared_regression_sweep_exclusion() {
+        let a = CircularArc2::try_from_center(
+            point(0, -1),
+            Point2::new(
+                Real::one(),
+                crate::test_support::terminally_unresolved_zero(),
+            ),
+            point(0, 0),
+            false,
+        )
+        .unwrap();
+        let b =
+            CircularArc2::try_from_center(point(3, 0), point(2, 1), point(2, 0), false).unwrap();
+        let a = Curve2::try_from(a).unwrap();
+        let b = Curve2::try_from(b).unwrap();
+        for (first, second) in [(&a, &b), (&b, &a)] {
+            let mut batch = CurveIntersectionBatchCache::default();
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                for cache in [None, Some(&mut batch)] {
+                    let result = resolve_certified_operation(&policy, |p| {
+                        native_arc_intersection(first, second, p, cache)
+                    })
+                    .unwrap();
+                    assert!(
+                        matches!(result.value, Some(NativeArcIntersectionDispatch::Points { points, .. }) if points.is_empty())
+                    );
+                    assert_eq!(result.certainty, CurveCertainty::Certified);
+                }
+            }
+        }
+    }
+
+    /// A single native quadrant still needs an owned list of span
+    /// indices. A failed reservation must leave the chart reusable.
+    #[test]
+    fn prepared_regression_single_span_storage() {
+        let arc =
+            CircularArc2::try_from_center(point(1, 0), point(0, 1), point(0, 0), false).unwrap();
+        let curve = Curve2::try_from(arc.clone()).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let locate = || arc_span_indices_for_point(&curve, &arc, arc.start(), &policy);
+            assert_eq!(locate().unwrap(), [0]);
+            crate::test_support::assert_storage_blocker(
+                crate::storage::refuse_workspace_for::<usize, _>(1, locate),
+                CurveOperation2::Intersection,
+            );
+            assert_eq!(locate().unwrap(), [0]);
+        }
+    }
+
+    /// Both promoted quadrants own a shared seam. Refusal to retain
+    /// the first visit cannot yield a partial cut list.
+    #[test]
+    fn prepared_regression_seam_storage() {
+        let arc =
+            CircularArc2::try_from_center(point(1, 0), point(-1, 0), point(0, 0), false).unwrap();
+        let curve = Curve2::try_from(arc.clone()).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let locate = || arc_span_indices_for_point(&curve, &arc, &point(0, 1), &policy);
+            assert_eq!(locate().unwrap(), [0, 1]);
+            crate::test_support::assert_storage_blocker(
+                crate::storage::interrupt_growth::<usize, _>(0, None, locate),
+                CurveOperation2::Intersection,
+            );
+            assert_eq!(locate().unwrap(), [0, 1]);
+        }
+    }
+
+    /// Refusal of a tangent point belongs to the ordered support
+    /// pair, including when the relation is computed for a batch.
+    #[test]
+    fn prepared_regression_contact_families() {
+        let a = upper_to_lower_semicircle(Real::zero(), 1);
+        let b = upper_to_lower_semicircle(Real::from(2), 1);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let mut batch = CurveIntersectionBatchCache::default();
+            for cache in [None, Some(&mut batch)] {
+                let err =
+                    Point2::refuse_storage(0, || native_arc_intersection(&a, &b, &policy, cache));
+                assert!(
+                    matches!(err, Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::StorageUnavailable
+                    && b.operation() == CurveOperation2::Intersection && b.family() == Some(CurveFamily2::CircularArc)
+                    && b.counterpart_family() == Some(CurveFamily2::CircularArc))
+                );
+            }
+            assert!(batch.circular_support_relations.is_empty());
+            assert!(
+                matches!(native_arc_intersection(&a, &b, &policy, Some(&mut batch)).unwrap(),
+                Some(NativeArcIntersectionDispatch::Points { points, .. }) if points.is_empty())
+            );
+            assert_eq!(batch.circular_support_relations.len(), 1);
+        }
+    }
+
     /// The nested pair excludes contact without resolving its symbolic
     /// center difference. Both prepared representations must allow strict
     /// replay of that negative proof, even after a provisional request.
@@ -5413,6 +5596,18 @@ mod native_dispatch_tests {
         assert!(
             matches!(suppressed, Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Unsupported)
         );
+        // Work denial precedes both strict rejection and replay of
+        // the preparation receipt. No terminal is observed on refusal.
+        crate::test_support::after_denial(|| {
+            let read = || prepared.value.result_view();
+            let refused = policy.strict_predicate_pass(read);
+            assert!(matches!(refused, Err(ExactCurveError::Blocked(b))
+                if b.reason() == UncertaintyReason::BudgetExhausted));
+            let refused = resolve_certified_value(&policy, |_| read());
+            assert!(matches!(refused.value, Err(ExactCurveError::Blocked(b))
+                if b.reason() == UncertaintyReason::BudgetExhausted));
+            assert_eq!(refused.certainty, CurveCertainty::Certified);
+        });
         for _ in 0..2 {
             let report = resolve_certified_operation(&policy, |_| prepared.value.result()).unwrap();
             assert!(report.value.is_complete());
@@ -5448,6 +5643,18 @@ mod native_dispatch_tests {
         assert!(
             matches!(policy.strict_predicate_pass(|| prepared.value.try_contacts()), Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Unsupported)
         );
+        // Work denial precedes both strict rejection and replay of
+        // the preparation receipt. No terminal is observed on refusal.
+        crate::test_support::after_denial(|| {
+            let read = || prepared.value.try_contacts();
+            let refused = policy.strict_predicate_pass(read);
+            assert!(matches!(refused, Err(ExactCurveError::Blocked(b))
+                if b.reason() == UncertaintyReason::BudgetExhausted));
+            let refused = resolve_certified_value(&policy, |_| read());
+            assert!(matches!(refused.value, Err(ExactCurveError::Blocked(b))
+                if b.reason() == UncertaintyReason::BudgetExhausted));
+            assert_eq!(refused.certainty, CurveCertainty::Certified);
+        });
         for _ in 0..2 {
             let report =
                 resolve_certified_operation(&policy, |_| prepared.value.try_contacts()).unwrap();
@@ -5604,20 +5811,147 @@ mod native_dispatch_tests {
         }
     }
 
+    /// First unit quadrant translated along the horizontal axis, with
+    /// its circular support and rational parameterization intact.
+    fn translated_quarter(x: i8) -> RationalBezier2 {
+        let arc = CircularArc2::try_from_center(point(x + 1, 0), point(x, 1), point(x, 0), false)
+            .unwrap();
+        let spans = arc.rational_bezier_decomposition().unwrap();
+        RationalBezier2::try_from(spans.spans()[0].curve()).unwrap()
+    }
+
+    /// A pair of disjoint unit circles needs its span count but no
+    /// inverse charts. Save the refusal for the first actual evaluation.
+    #[test]
+    fn prepared_regression_unneeded_evaluator() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let first = upper_to_lower_semicircle(Real::zero(), 1);
+            let second = upper_to_lower_semicircle(Real::from(4), 1);
+            let context = CurveIntersectionContext::try_new(&first, &second, &policy).unwrap();
+            let evaluate =
+                || first.rational_evaluators_for_operation(&policy, CurveOperation2::Evaluation);
+            let refusal = crate::storage::refuse_workspace_for::<RationalBezier2, _>(2, || {
+                let report = context.result().unwrap();
+                assert!(report.is_disjoint());
+                assert!(report.is_complete());
+                assert_eq!(report.span_pair_count(), 4);
+                evaluate()
+            });
+            crate::test_support::assert_storage_blocker(refusal, CurveOperation2::Evaluation);
+            assert_eq!(evaluate().unwrap().len(), 2);
+            let topology = context.topology().unwrap();
+            assert_eq!(topology.first(), std::slice::from_ref(&first));
+            assert_eq!(topology.second(), std::slice::from_ref(&second));
+        }
+    }
+
+    /// A denied preparation must not return even an empty span table.
+    /// A refused allocation retains both families in operand order.
+    #[test]
+    fn prepared_regression_table_refusal() {
+        let families = [CurveFamily2::RationalBezier, CurveFamily2::Nurbs];
+        let reserve = || reserve_rational_pairs([2, 3], families);
+        crate::test_support::after_denial(|| {
+            for counts in [[0, 3], [2, 3]] {
+                assert!(
+                    matches!(reserve_rational_pairs(counts, families), Err(ExactCurveError::Blocked(b))
+                    if b.reason() == UncertaintyReason::BudgetExhausted && b.family() == Some(families[0])
+                    && b.counterpart_family() == Some(families[1]))
+                );
+            }
+        });
+        // The empty product must leave the fault for an explicit request.
+        crate::storage::refuse_workspace_for::<PreparedRationalPair, _>(0, || {
+            assert!(reserve_rational_pairs([0, 3], families).unwrap().is_empty());
+            assert!(matches!(
+                crate::storage::workspace::<PreparedRationalPair>(0),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+        });
+        let failed = crate::storage::refuse_workspace_for::<PreparedRationalPair, _>(6, reserve);
+        assert!(matches!(failed,
+                Err(ExactCurveError::Blocked(b)) if b.family() == Some(families[0])
+                && b.counterpart_family() == Some(families[1])
+                && b.operation() == CurveOperation2::Intersection
+                && b.reason() == UncertaintyReason::StorageUnavailable));
+        let token = crate::CancellationToken::new();
+        let denied = hypersolve::work_budget::with_cancellable_budget(
+            crate::WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let result = crate::storage::interrupt_workspace_for::<PreparedRationalPair, _>(
+                    6,
+                    0,
+                    Some(token.clone()),
+                    reserve,
+                );
+                assert!(matches!(result, Err(ExactCurveError::Blocked(b))
+                    if b.reason() == UncertaintyReason::BudgetExhausted
+                    && b.family() == Some(families[0])
+                    && b.counterpart_family() == Some(families[1])));
+            },
+        );
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            crate::WorkKind::Cancellation
+        );
+        assert!(reserve().unwrap().capacity() >= 6);
+    }
+
+    /// A precomputed tangent point equals the first endpoint through
+    /// angle addition. The other chart's box already excludes it. A
+    /// strict batch row may be inconclusive without using a terminal.
+    #[test]
+    fn prepared_regression_batch_exclusion() {
+        let a = translated_quarter(0);
+        let b = translated_quarter(2);
+        let first = Curve2::try_from(a.clone()).unwrap();
+        let second = Curve2::try_from(b.clone()).unwrap();
+        let relation = CircleCircleRelation::Tangent {
+            point: Point2::new(
+                Real::one(),
+                crate::test_support::terminally_unresolved_zero(),
+            ),
+        };
+        let mut cache = CurveIntersectionBatchCache::default();
+        for policy in [
+            CurveContext::STRICT,
+            CurveContext::APPROXIMATE_512,
+            CurveContext::APPROXIMATE_512,
+            CurveContext::STRICT,
+        ] {
+            for (first, second, a, b) in [(&first, &second, &a, &b), (&second, &first, &b, &a)] {
+                let result = resolve_certified_operation(&policy, |p| {
+                    prepare_rational_pairs(
+                        first,
+                        second,
+                        std::slice::from_ref(a),
+                        std::slice::from_ref(b),
+                        p,
+                        Some(&relation),
+                        Some(&mut cache),
+                    )
+                })
+                .unwrap();
+                let [PreparedRationalPair::Rational(pair)] = result.value.as_slice() else {
+                    panic!("expected a single prepared pair")
+                };
+                assert!(matches!(
+                    pair.try_contacts().unwrap().as_ref(),
+                    RationalBezierIntersectionContacts2::NoIntersection
+                ));
+                assert_eq!(result.certainty, CurveCertainty::Certified);
+            }
+        }
+    }
+
     /// Two unit supports touch at (1,0). Only the second quadrant visits
     /// it. Disjoint chart bounds must not erase a refused inverse from
     /// the earlier table build, even when the solver needs neither row.
     #[test]
     fn circular_batch_refusal_precedes_disjoint_bounds() {
-        let quarter = |x| {
-            let arc =
-                CircularArc2::try_from_center(point(x + 1, 0), point(x, 1), point(x, 0), false)
-                    .unwrap();
-            let spans = arc.rational_bezier_decomposition().unwrap();
-            RationalBezier2::try_from(spans.spans()[0].curve()).unwrap()
-        };
-        let a = quarter(2);
-        let b = quarter(0);
+        let a = translated_quarter(2);
+        let b = translated_quarter(0);
         let first = Curve2::try_from(a.clone()).unwrap();
         let second = Curve2::try_from(b.clone()).unwrap();
         let relation = CircleCircleRelation::Tangent { point: point(1, 0) };

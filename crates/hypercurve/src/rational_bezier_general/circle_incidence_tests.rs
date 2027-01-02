@@ -1029,3 +1029,224 @@ fn retraced_circle_meets_parabola_twice() {
         }
     }
 }
+
+/// Only the first translated quadrant contains the tangent point.
+/// Either chart's certified exclusion settles the pair, unless the
+/// other inverse was refused resources while building its row.
+#[test]
+fn prepared_regression_excluded_inverse() {
+    let a = circle_source(&pt!(0, 0), 1);
+    let b = circle_source(&pt!(2, 0), 1);
+    let empty = [Classification::Decided(Shared::<[BezierParameter2]>::from(
+        Vec::new(),
+    ))];
+    let unknown = [Classification::Uncertain(UncertaintyReason::Ordering)];
+    let tangent = CircleCircleRelation::Tangent { point: pt!(1, 0) };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (first, second, x, y) in [(&a, &b, &unknown, &empty), (&b, &a, &empty, &unknown)] {
+            let result = first
+                .circular_conic_intersection_contacts(
+                    second,
+                    &policy,
+                    Some(&tangent),
+                    Some(x),
+                    Some(y),
+                )
+                .unwrap();
+            assert!(
+                matches!(
+                    result,
+                    Some(Classification::Decided(
+                        RationalBezierIntersectionContacts2::NoIntersection
+                    ))
+                ),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+/// A resource refusal in a prepared inverse must survive an empty
+/// visit list in the opposite chart, independent of operand order.
+#[test]
+fn prepared_regression_refused_inverse() {
+    let a = circle_source(&pt!(0, 0), 1);
+    let b = circle_source(&pt!(2, 0), 1);
+    let empty = [Classification::Decided(Shared::<[BezierParameter2]>::from(
+        Vec::new(),
+    ))];
+    let tangent = CircleCircleRelation::Tangent { point: pt!(1, 0) };
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        let refused = [Classification::Uncertain(reason)];
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (first, second, x, y) in [(&b, &a, &empty, &refused), (&a, &b, &refused, &empty)] {
+                let result = first
+                    .circular_conic_intersection_contacts(
+                        second,
+                        &policy,
+                        Some(&tangent),
+                        Some(x),
+                        Some(y),
+                    )
+                    .unwrap();
+                assert_eq!(result, Some(Classification::Uncertain(reason)));
+            }
+        }
+    }
+}
+
+/// A tangent point at an unresolved ordinate has no visit on the
+/// opposite quadrant. Do not consume a terminal to repeat that miss.
+#[test]
+fn prepared_regression_uncached_inverse() {
+    let a = circle_source(&pt!(0, 0), 1);
+    // Rotate a quarter turn and translate by two. The tangent has
+    // finite parameter -1 outside this chart.
+    let [xx, xy, yx, yy, dx, dy] = [0, 1, -1, 0, 2, 0].map(Real::from);
+    let b = a
+        .transform_similarity(
+            &crate::Similarity2::try_from_real_affine(xx, xy, yx, yy, dx, dy).unwrap(),
+        )
+        .unwrap();
+    let point = Point2::new(
+        Real::one(),
+        crate::test_support::terminally_unresolved_zero(),
+    );
+    assert!(
+        a.retained_circle_point_parameters(&point, &CurveContext::STRICT)
+            .unwrap()
+            .is_uncertain()
+    );
+    assert!(
+        matches!(b.retained_circle_point_parameters(&point, &CurveContext::STRICT).unwrap(),
+                Classification::Decided(v) if v.is_empty())
+    );
+    let tangent = CircleCircleRelation::Tangent { point };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (first, second) in [(&a, &b), (&b, &a)] {
+            let result = crate::evaluate_under(policy.predicate_policy(), || {
+                first
+                    .circular_conic_intersection_contacts(
+                        second,
+                        &policy,
+                        Some(&tangent),
+                        None,
+                        None,
+                    )
+                    .unwrap()
+            });
+            assert!(matches!(
+                result.certified(),
+                Some(Some(Classification::Decided(
+                    RationalBezierIntersectionContacts2::NoIntersection
+                )))
+            ));
+        }
+    }
+}
+
+/// The translated quarter misses (1,0), the point at infinity of
+/// its parameter chart. Strictly disjoint x bounds suffice when a
+/// symbolic zero prevents proving the inverse denominator vanishes.
+#[test]
+fn prepared_regression_omitted_point() {
+    let a = circle_source(&pt!(0, 0), 1);
+    let b = circle_source(&pt!(2, 0), 1);
+    let point = Point2::new(
+        Real::one(),
+        crate::test_support::terminally_unresolved_zero(),
+    );
+    let tangent = CircleCircleRelation::Tangent {
+        point: point.clone(),
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let outcome = crate::evaluate_under(policy.predicate_policy(), || {
+            b.retained_circle_point_parameters(&point, &policy).unwrap()
+        });
+        assert!(matches!(outcome.certified(), Some(Classification::Decided(v)) if v.is_empty()));
+        for (first, second) in [(&a, &b), (&b, &a)] {
+            let result = crate::evaluate_under(policy.predicate_policy(), || {
+                first
+                    .circular_conic_intersection_contacts(
+                        second,
+                        &policy,
+                        Some(&tangent),
+                        None,
+                        None,
+                    )
+                    .unwrap()
+            });
+            assert!(matches!(
+                result.certified(),
+                Some(Some(Classification::Decided(
+                    RationalBezierIntersectionContacts2::NoIntersection
+                )))
+            ));
+        }
+    }
+}
+
+/// At a shared endpoint neither chart excludes the point. Only an
+/// allowed terminal can resolve its ordinate. A provisional retry must
+/// leave the original strict rows and their uncertainty intact.
+#[test]
+fn prepared_regression_required_inverse() {
+    let a = circle_source(&pt!(0, 0), 1);
+    let [xx, xy, yx, yy, dx, dy] = [-1, 0, 0, 1, 2, 0].map(Real::from);
+    let b = a
+        .transform_similarity(
+            &crate::Similarity2::try_from_real_affine(xx, xy, yx, yy, dx, dy).unwrap(),
+        )
+        .unwrap();
+    let tangent = CircleCircleRelation::Tangent {
+        point: Point2::new(
+            Real::one(),
+            crate::test_support::terminally_unresolved_zero(),
+        ),
+    };
+    let unknown = [Classification::Uncertain(UncertaintyReason::Ordering)];
+    for rows in [None, Some(unknown.as_slice())] {
+        for policy in [
+            CurveContext::STRICT,
+            CurveContext::APPROXIMATE_512,
+            CurveContext::STRICT,
+        ] {
+            let result = crate::evaluate_under(policy.predicate_policy(), || {
+                a.circular_conic_intersection_contacts(&b, &policy, Some(&tangent), rows, rows)
+                    .unwrap()
+            });
+            if policy == CurveContext::STRICT {
+                assert!(matches!(
+                    result.certified(),
+                    Some(Some(Classification::Uncertain(_)))
+                ));
+                continue;
+            }
+            assert!(!result.is_certified());
+            let Some(Classification::Decided(RationalBezierIntersectionContacts2::Contacts(found))) =
+                result.into_unverified()
+            else {
+                panic!("expected one provisional contact")
+            };
+            assert_eq!(found.len(), 1);
+            for param in [found[0].first_parameter(), found[0].second_parameter()] {
+                let compare = |p| {
+                    param
+                        .cmp_by_refinement_with_policy(&BezierParameter2::Exact(Real::zero()), p)
+                        .unwrap()
+                };
+                assert!(compare(&CurveContext::STRICT).is_uncertain());
+                let compared =
+                    crate::evaluate_under(policy.predicate_policy(), || compare(&policy));
+                assert!(!compared.is_certified());
+                assert_eq!(
+                    compared.into_unverified(),
+                    Classification::Decided(std::cmp::Ordering::Equal)
+                );
+            }
+        }
+    }
+}

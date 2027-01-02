@@ -36050,3 +36050,84 @@ digest `0675658baf2de382384a4cf0a7ad0fd3b54e65958044877fed206d23d7da488b`).
 - Whole-file SHA-256 `crates/hypercurve/src/classify.rs` `4f7dd45f687f994f5fc4065a4829426042d8bbb07d67a1f419adb8dbbd88e082`
 - Whole-file SHA-256 `crates/hypercurve/src/curve_corner_domain.rs` `dda1f7413c97afe7c19ec581006039c1b1f4a82105f565af4f078f510d209164`
 - Whole-file SHA-256 `crates/hypercurve/src/intersect.rs` `482f625558416d77f02f02ac24fc300efb869373f87c1459b05d21c926fc2992`
+
+## Prepared circle contacts and finite inverses (2 January 2027)
+
+Reviewed Hypercurve's complete `curve_intersection.rs` from
+`59b2dcc2c5f5d75c6c2542b20c0c1d7bb4c39a7f` through the recorded
+revision. Refreshed three previously reviewed rational Bézier files
+against their recorded parent bytes. In `rational_bezier_general.rs`
+reviewed the prepared pair and its replay only. It remains open.
+P4, P6, P8–P10, P14–P20, P30 and P37 apply to preparation, contact
+evidence, consumption and reporting.
+
+Followed native and promoted dispatch, whole-unit self contacts,
+the span product, point preimages, lifted cuts and restriction of
+corresponding ranges. A continuous spline seam can give two local
+visits at one authored parameter. A retraced point at different
+parameters retains distinct visits. A constant span can contribute
+a continuous parameter component. An empty list of isolated contacts
+therefore cannot establish disjointness. Checked how paths retain
+operand indices and how common region carriers consume prepared
+pairs and their blockers. See the
+[caller notes](../MIGRATIONS.md#prepared-circle-intersections-2027-01-02).
+
+The parent failed all 15 cases in the consolidated test patch.
+Thirteen new tests and two extended tests exercise the following.
+
+- A tangent outside either finite sweep needs no provisional endpoint
+  decision on the other. A complete native miss keeps the span count
+  and can split into the original two uncut curves without constructing
+  inverse charts for the report.
+- For the unit quadrant with homogeneous coordinates (1-t², 2t, 1+t²),
+  a quarter turn and translation place the tangent at t = -1.
+  Translation alone puts it at the omitted projective point. A strict
+  bound excludes that point even when its symbolic ordinate blocks
+  inversion. A reflected quadrant instead shares the initial endpoint.
+  Its provisional visit and parameter comparisons retain qualification.
+- Batch rows use strict inverses. A decided negative row can settle an
+  inconclusive partner. A prepared resource refusal still stops replay.
+  Checked both operand orders and repeated reads across policy changes.
+- A denied read precedes consumption or rejection of a provisional
+  preparation receipt. Checked both prepared readers. Refused native
+  joint predicates identify the two original curve families. Single
+  and shared-seam index storage, span counts, table reservation,
+  cancellation and retry have separate probes.
+
+The stable run passed 99 focused unit tests, 88 integration tests
+and 22 doctests. Rust 1.95 and WASI passed 99 each. The minimal build
+passed 98 with the SVG decode fixture gated out. The optimized selection
+passed 74 tests including native circle incidence, overlap orientation,
+generated fillets, selected contacts, SVG replay and region Booleans.
+Downstream checks passed four csgrs storage tests, 78 HyperDRC, 13
+HyperBrep and six UI tests. Filters overlap. Both Clippy configurations
+denied warnings. The eight intersection benchmark rows check execution
+only. No performance comparison, total work bound or universal closure
+claim follows. Full CI was waived. No new CORE defect was reproduced.
+
+Verified 55 rendered passages. All-feature Rustdoc checked 3,455
+library fields, links on 603 public and 4,230 private pages, and
+671 public and 2,321 private derived methods. The test expansion
+checked 5,174 pages, 3,478 fields and 4,182 documented tests. Of 1,720
+derived methods, 46 compiler-generated equality assertions still lack
+prose in the raw test pages. Retained those findings and verified the
+separate generated notes.
+The repository inventory found 106,182 literal comments among 108,297
+declarations, 2,111 inner module docs and four README inclusions.
+All 1,301 block-local declarations and 115 integration digests matched.
+
+Continue with retained and selected subdivision, the rational Bézier
+module and downstream region consumers. Check whether an independent
+endpoint can exclude full unit coverage before a provisional comparison,
+and whether a distinct second visit suffices during contact deduplication.
+These are review questions pending reproduction.
+
+Local evidence branch `rustdoc-prepared-20270102` at
+`af9960b78bb6def28b6c4b7b3b492725bdeccd97` retains
+`docs/evidence/2027-01-02-prepared` (75 files, 235,019 bytes,
+digest `7ec2c1ca88fcd55ac959537e32d1a2f9abe4767d30337067d00305b07952765f`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_intersection.rs` `a42af75496295b4311c628b119089741ebbb2625d3c54099bf7159923cfa0e73`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/circle_incidence.rs` `f4df6841334a2fa64aafc34a28382c12a952da8e6eceda67494b7fac7c9b4794`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs` `fa48a90ccea53755dea1408c503d87c4bef2fcd24ee6fa80b18d264399e28253`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/intersections.rs` `e256ca7be3bf96b4f9ef3542d5ea5aa7c719c21afe986427801c6bb8cdf2583c`

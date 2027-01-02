@@ -59,6 +59,8 @@ impl RationalBezier2 {
     /// Invert a known support point on a proved nonconstant quadratic chart.
     /// Endpoint equality suffices only after that injectivity proof. The
     /// projective inverse excludes parameters outside the local unit interval.
+    /// If it cannot resolve the denominator or parameter, strict bounds
+    /// can still rule out a visit before any permitted terminal.
     fn unique_circle_parameter(
         &self,
         point: &Point2,
@@ -70,7 +72,31 @@ impl RationalBezier2 {
         if point == self.end() {
             return Classification::Decided(Some(Real::one()));
         }
-        quadratic_conic_point_parameter(point, self, policy)
+        let strict = policy.strict_counterpart();
+        let inverse = quadratic_conic_point_parameter(point, self, &strict);
+        if inverse.is_decided() || inverse.is_resource_failure() {
+            return inverse;
+        }
+        decided!(crate::policy::poll_work());
+        if decided!(self.circle_bounds_exclude(point, &strict)) {
+            return Classification::Decided(None);
+        }
+        if policy.permits_approximate_512() {
+            quadratic_conic_point_parameter(point, self, policy)
+        } else {
+            inverse
+        }
+    }
+
+    /// Test only for a proved miss of the finite control bounds.
+    /// Missing bounds or an inconclusive containment test supply no
+    /// exclusion. Resource refusal stops the inverse.
+    fn circle_bounds_exclude(&self, point: &Point2, policy: &CurveContext) -> Classification<bool> {
+        let Some(bounds) = decided!(optional_predicate(self.certified_bounds_classified())) else {
+            return Classification::Decided(false);
+        };
+        optional_predicate(bounds.contains_point_with_policy(point, policy))
+            .map(|inside| inside == Some(false))
     }
 
     /// Recover every unit-chart visit to a point certified on the circular
@@ -96,13 +122,7 @@ impl RationalBezier2 {
                     },
                 );
             }
-            if let Some(bounds) =
-                decided!(optional_predicate(self.certified_bounds_classified()), Ok)
-                && decided!(
-                    optional_predicate(bounds.contains_point_with_policy(point, policy)),
-                    Ok
-                ) == Some(false)
-            {
+            if decided!(self.circle_bounds_exclude(point, policy), Ok) {
                 return Ok(Classification::Decided(Vec::new()));
             }
             Ok(

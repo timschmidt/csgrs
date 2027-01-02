@@ -1609,8 +1609,10 @@ impl RationalBezier2 {
 
     /// Recognize both circles under strict predicates before caching support.
     /// For each tangent or secant point, pair every admitted visit on each
-    /// chart. Borrow cached visits or keep the local inverse alive for the
-    /// product. Reserve every pair for a point before publishing any contacts.
+    /// chart. A strict miss on either side excludes the point even if
+    /// the other inverse is unresolved. Retry only unresolved charts
+    /// when a terminal is allowed. Borrow decided rows from the strict
+    /// table or keep the local inverse alive for the product. Reserve every pair for a point before publishing contacts.
     /// A refused final slice also withholds all pairs. Coincident supports
     /// need an independent correspondence proof.
     pub(super) fn circular_conic_intersection_contacts(
@@ -1677,33 +1679,56 @@ impl RationalBezier2 {
             }
         };
         let mut contacts = Vec::new();
-        for (point_index, point) in points.into_iter().flatten().enumerate() {
-            let first_parameters = match self.circle_visits(
-                point,
+        let strict = policy.strict_counterpart();
+        'points: for (point_index, point) in points.into_iter().flatten().enumerate() {
+            let rows = [
                 first_circle_parameters.and_then(|rows| rows.get(point_index)),
-                policy,
-            )? {
-                Classification::Decided(visits) => visits,
-                Classification::Uncertain(reason) => {
-                    return Ok(Some(Classification::Uncertain(reason)));
-                }
-            };
-            if first_parameters.is_empty() {
-                continue;
-            }
-            let second_parameters = match other.circle_visits(
-                point,
                 second_circle_parameters.and_then(|rows| rows.get(point_index)),
-                policy,
-            )? {
-                Classification::Decided(visits) => visits,
-                Classification::Uncertain(reason) => {
+            ];
+            // A refused row is a failure of preparation, even when
+            // the opposite chart can already exclude the point.
+            for row in rows.into_iter().flatten() {
+                if let Classification::Uncertain(reason) = row
+                    && reason.is_resource_failure()
+                {
+                    return Ok(Some(Classification::Uncertain(*reason)));
+                }
+            }
+            let mut visits = [None, None];
+            let mut context = &strict;
+            loop {
+                let mut unresolved = None;
+                for (index, curve) in [self, other].into_iter().enumerate() {
+                    if visits[index].is_some() {
+                        continue;
+                    }
+                    // A table contains strict attempts. Repeat only
+                    // declined inverses with terminal permission.
+                    let row = if context.permits_approximate_512() {
+                        None
+                    } else {
+                        rows[index]
+                    };
+                    match classification_after_work(curve.circle_visits(point, row, context)?) {
+                        Classification::Decided(values) if values.is_empty() => continue 'points,
+                        Classification::Decided(values) => visits[index] = Some(values),
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Some(Classification::Uncertain(reason)));
+                        }
+                        Classification::Uncertain(reason) => {
+                            unresolved.get_or_insert(reason);
+                        }
+                    }
+                }
+                let Some(reason) = unresolved else { break };
+                if !policy.permits_approximate_512() || context.permits_approximate_512() {
                     return Ok(Some(Classification::Uncertain(reason)));
                 }
-            };
-            if second_parameters.is_empty() {
-                continue;
+                context = policy;
             }
+            let [Some(first_parameters), Some(second_parameters)] = visits else {
+                unreachable!("both nonempty parameter sets were decided")
+            };
             let Some(pairs) = first_parameters.len().checked_mul(second_parameters.len()) else {
                 return Ok(Some(Classification::Uncertain(
                     UncertaintyReason::StorageUnavailable,

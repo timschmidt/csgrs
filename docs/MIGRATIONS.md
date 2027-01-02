@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Prepared circle intersections (2027-01-02)
+
+A finite sweep or rational chart can rule out a supporting circle
+contact even when the other inverse is undecided. Check
+`CurveIntersectionResult2::is_disjoint` for a complete miss. An empty
+contact list alone can also accompany overlaps, continuous point
+preimages or unresolved span pairs.
+
+A resource failure in a joint native predicate identifies both curve
+families in operand order. A failure building one curve's chart can
+still identify just that curve. Retry the original operands in a fresh
+work scope after a refusal. A denied read cannot consume a provisional
+preparation receipt.
 ## Native contact exclusions and overlap evidence (2027-01-02)
 
 A proved miss on either finite segment or arc can now give a certified

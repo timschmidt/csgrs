@@ -1112,8 +1112,9 @@ impl RationalBezierIntersectionContext {
         })
     }
 
-    /// Consume the preparation receipt. Replay any unpaired candidates under the active
-    /// work and predicate scope so a later attempt can recover from refused work.
+    /// Check work before consuming the preparation receipt. Denied reads
+    /// leave the caller's certainty unchanged, even under a strict subpass.
+    /// Replay unpaired candidates under the active work and predicate scope.
     /// Borrow native and cached reports, including both projection lists
     /// on an incomplete replay. A restricted cold pass owns its temporary
     /// evidence and cannot install it for a less restricted reader.
@@ -1122,6 +1123,7 @@ impl RationalBezierIntersectionContext {
     ) -> ExactCurveResult<Cow<'_, RationalBezierIntersectionContacts2>> {
         let op = CurveOperation2::Intersection;
         let family = CurveFamily2::RationalBezier;
+        ExactCurveError::decided_for(op, family, crate::policy::poll_work())?;
         if !self.policy.consume_certainty(self.preparation_certainty) {
             return Err(ExactCurveError::blocked(
                 op,

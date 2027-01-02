@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Use either finite circle chart to prove a miss before an approximate
+  inverse. Skip inverse construction for an empty native arc report.
+- Report refused span tables and seam visits without publishing a
+  partial result. Retain both operands on joint native predicate
+  failures and check work before replaying provisional contacts.
+
 - Exclude a line or arc contact when either bounded operand proves
   a miss. Distinguish nested circles and unequal corner supports
   without requiring a decision on every center coordinate.
