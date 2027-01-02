@@ -57,6 +57,12 @@ Editing a control or moving a loop between roles invalidates the affected
 snapshot. JSON and shared URLs store editor records. Loading them authors
 geometry from the stored coordinates.
 
+A successful Boolean can produce an empty region. It has no loops and
+can participate in the next operation. If the Boolean succeeds but its
+boundary cannot be displayed, the scene reports the display error.
+Cancellation or a resource limit stops the operation without a second
+boundary search for diagnostic details.
+
 The Boolean and offset plots fit curves and intersection markers
 together. If a constant coordinate is too large for the plot to
 pad, the editor centers that axis. Near binary64 range limits it
@@ -109,7 +115,9 @@ JSON authors a new wire even when the text is unchanged.
 
 Explicit spans must meet exactly at their stored endpoints,
 including the seam of a closed wire. A closed bulge chain uses the
-last vertex’s outgoing bulge to return to the first. Share and
+last vertex’s outgoing bulge to return to the first. When converting a
+sampled loop to this form, the editor removes one repeated closing
+sample. An open path can still end at its starting point. Share and
 restore check the same records, including each compound shape’s
 material and hole rings. Each shared list or compound operand has
 a limit of 256 wires and 16,384 handles. Adjacent primitives count
@@ -135,7 +143,10 @@ common overlay grid. Each material wire contributes +1 there and each hole
 contributes −1. Positive total depth selects the region, so an island inside
 a hole survives and overlapping material wires each count. The editor uses
 the hole marker or clockwise display traversal to place a source wire in the
-hole list. Positive offset distance erodes the resulting material.
+hole list. These inferred roles apply only to the preview. A hole can
+be so thin that its two sides round to the same position and the
+sampled area vanishes. Exact compound Booleans use explicit roles.
+Positive offset distance erodes the resulting material.
 Each repeated step buffers the entire preceding polygon set, including holes
 and disconnected components. The plot draws the loops of each generation
 together and stops at the first empty result. Its straight chords and
@@ -143,8 +154,11 @@ intersection markers describe the sampled preview. An unrepresentable overlay
 span or grid scale produces a diagnostic.
 
 When a closed wire has too few distinct samples to form a ring, the single-wire
-scene attempts the native offset on its retained or authored source. Native
-offsets and outlines keep their exact regions for subsequent operations.
+scene attempts the native offset on its retained or authored source. Open
+Outline uses round caps and a half-width of at least 0.001 model units,
+even at zero offset. It rejects nonfinite distances before taking the
+absolute value and applying that minimum. Native offsets and outlines
+keep their exact regions for subsequent operations.
 The editor can display a retained curve as a line or circular arc when the
 kernel proves that it covers the complete oriented segment.
 

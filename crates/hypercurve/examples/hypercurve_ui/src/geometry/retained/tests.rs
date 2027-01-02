@@ -84,7 +84,6 @@ fn preview_and_segmented_display_keep_geometry_beyond_f64_resolution() {
         );
         let intersection = displayed
             .boolean(&container, BooleanMode::Intersection)
-            .unwrap()
             .unwrap();
         assert_eq!(
             intersection
@@ -384,7 +383,10 @@ fn view_fallback_preserves_root_refinement_refusal() {
 /// operation result must reach the offset or stroke consumer as an error.
 #[test]
 fn missing_display_shape_cannot_be_published_as_empty_boundary() {
-    assert!(required_region_display(None).is_err());
+    assert_eq!(
+        required_region_display(None).unwrap_err(),
+        "the exact region has no resolved boundary display"
+    );
     assert!(
         required_region_display(Some(Shape::default()))
             .unwrap()
@@ -661,7 +663,7 @@ fn flattened_loops_keep_their_assigned_roles() {
                 .marked_hole(),
         ],
         holes: vec![Polyline::from_curve_path(&inner, true).unwrap()],
-        retained: None,
+        source: RegionSource::Authored,
     };
     let rebuilt = Shape::from_marked_loops(shape.into_polylines());
     assert_eq!(rebuilt.materials[0].to_curve_path().unwrap(), outer);
@@ -1124,5 +1126,163 @@ fn handle_edits_validate_both_incident_spans_before_commit() {
         draft.set_handle(0, -2., 1.);
         assert_eq!(wire, draft);
         assert_eq!(wire.to_contour().unwrap().segments().len(), 3);
+    }
+}
+
+/// A clockwise hole thinner than one ulp loses its signed area on
+/// screen. Its sampled role cannot authorize a region, even when each
+/// path remains available for a caller supplying explicit roles.
+#[test]
+fn sampled_roles_cannot_become_exact() {
+    let outer = rectangle(Real::zero(), Real::from(-1), Real::from(2), Real::from(2));
+    let width = fraction(1, 1_i64 << 60);
+    let inner = rectangle(Real::one(), Real::zero(), Real::one() + &width, Real::one())
+        .reversed()
+        .unwrap();
+    let outer = Polyline::from_curve_path(&outer, true).unwrap();
+    let inner = Polyline::from_curve_path(&inner, true).unwrap();
+    assert_eq!(inner.signed_area_estimate().unwrap(), 0.0);
+    let preview = Shape::from_display_winding(vec![outer.clone(), inner.clone()]).unwrap();
+    assert_eq!((preview.materials.len(), preview.holes.len()), (2, 0));
+    assert_eq!(
+        preview.materials[1].to_curve_path().unwrap(),
+        inner.to_curve_path().unwrap()
+    );
+    for mut shape in [preview.clone(), preview.segmented_for_display().unwrap()] {
+        assert!(
+            shape
+                .to_curve_region()
+                .unwrap_err()
+                .contains("sampled winding")
+        );
+        shape.materials[0].drag_handle(1, 3., -1.).unwrap();
+        assert!(
+            shape
+                .to_curve_region()
+                .unwrap_err()
+                .contains("sampled winding")
+        );
+        assert!(
+            shape
+                .boolean(&Shape::default(), BooleanMode::Union)
+                .is_err()
+        );
+    }
+    let authored = Shape::from_marked_loops(vec![outer, inner.marked_hole()]);
+    let region = authored.to_curve_region().unwrap();
+    assert_eq!(region.filled_area().unwrap(), Some(Real::from(6) - width));
+}
+
+/// A segmented rectangle has four editable vertices. Closing it a
+/// second time would create a zero edge after a drag or a JSON import.
+#[test]
+fn sampled_loop_has_one_seam_vertex() {
+    let path = rectangle(Real::zero(), Real::zero(), Real::from(4), Real::from(2));
+    let source = Polyline::from_curve_path(&path, true)
+        .unwrap()
+        .marked_hole();
+    let mut sampled = source.to_sampled_polyline(0.04).unwrap();
+    assert_eq!(sampled.to_curve_path().unwrap(), path);
+    assert!(sampled.is_hole);
+    sampled.validate_editor_record(true).unwrap();
+    assert_eq!(sampled.handle_count(), 4);
+    let json = serde_json::to_string(&sampled).unwrap();
+    let wire: Polyline = serde_json::from_str(&json).unwrap();
+    assert_eq!(wire.to_contour().unwrap().segments().len(), 4);
+    sampled.drag_handle(1, 5., 0.).unwrap();
+    let edited = sampled.to_curve_path().unwrap();
+    assert_eq!(edited.curves().len(), 4);
+    assert_eq!(edited.curves()[0].end(), Point2::from_values(5, 0).into());
+    assert_eq!(source.to_curve_path().unwrap(), path);
+
+    let open = Polyline::from_curve_path(&path, false).unwrap();
+    let sampled = open.to_sampled_polyline(0.04).unwrap();
+    assert_eq!(sampled.handle_count(), 5);
+    assert_eq!(sampled.handle(0), sampled.handle(4));
+    sampled.validate_editor_record(false).unwrap();
+}
+
+/// A cancelled Boolean must not start a second intersection search just
+/// to decorate its error. A fresh request still resolves the overlap.
+#[test]
+fn cancelled_boolean_skips_diagnostic_search() {
+    use hypercurve::{
+        CancellationToken, CurveOperation2, ExactCurveError, PredicatePolicy, UncertaintyReason,
+        WorkBudget, WorkKind, evaluate_with_cancellable_budget,
+    };
+    let square = |x: i32| {
+        let path = rectangle(
+            Real::from(x),
+            Real::zero(),
+            Real::from(x + 2),
+            Real::from(2),
+        );
+        CurveRegion2::try_from_boundary_paths(&[path], FillRule::NonZero).unwrap()
+    };
+    let (a, b) = (square(0), square(1));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let token = CancellationToken::new();
+        let mut checked = false;
+        let attempt =
+            evaluate_with_cancellable_budget(policy, WorkBudget::UNLIMITED, &token, || {
+                token.cancel();
+                let error = a.boolean_region(&b, HBooleanOp::Intersection).unwrap_err();
+                assert!(matches!(&error, ExactCurveError::Blocked(blocker)
+                if blocker.operation() == CurveOperation2::Boolean
+                && blocker.reason() == UncertaintyReason::BudgetExhausted));
+                let message =
+                    boolean_diagnostic(&error, || panic!("diagnostic search after cancellation"));
+                assert_eq!(message, error.to_string());
+                checked = true;
+            });
+        assert!(checked);
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = hypercurve::evaluate_under(policy, || {
+            a.boolean_region(&b, HBooleanOp::Intersection).unwrap()
+        })
+        .certified()
+        .unwrap();
+        assert_eq!(retry.filled_area().unwrap(), Some(Real::from(2)));
+    }
+}
+
+/// Cyclic bulge storage omits the final endpoint. A request to close
+/// the wire must not discard an exact endpoint just because it rounds
+/// to the same vertex as the start.
+#[test]
+fn cyclic_segment_projection_checks_the_exact_seam() {
+    let a = Point2::from_values(1, 0);
+    let b = Point2::from_values(2, 0);
+    let c = Point2::new(Real::one() + fraction(1, 1_i64 << 60), Real::zero());
+    let line = |a, b| Segment2::Line(LineSeg2::try_new(a, b).unwrap());
+    let mut edges = [line(a.clone(), b.clone()), line(b.clone(), c)];
+    let open = Polyline::from_segments(&edges, false).unwrap();
+    assert_eq!(open.vertex_data.first(), open.vertex_data.last());
+    assert_eq!(open.to_curve_string().unwrap().segments(), &edges);
+    assert!(Polyline::from_segments(&edges, true).is_err());
+    edges[1] = line(b, a);
+    let closed = Polyline::from_segments(&edges, true).unwrap();
+    assert_eq!(closed.handle_count(), 2);
+    assert_eq!(closed.to_contour().unwrap().segments(), &edges);
+}
+
+/// Disjoint operands produce a reusable empty display. Sampling the
+/// result still permits a union that recovers the original operand.
+#[test]
+fn empty_boolean_display_remains_an_operand() {
+    let square = |x: i32| {
+        let path = rectangle(x.into(), 0.into(), (x + 1).into(), 1.into());
+        Shape::from_materials(vec![Polyline::from_curve_path(&path, true).unwrap()])
+    };
+    let a = square(0);
+    let empty = a.boolean(&square(2), BooleanMode::Intersection).unwrap();
+    for shape in [empty.clone(), empty.segmented_for_display().unwrap()] {
+        assert!(shape.materials.is_empty() && shape.holes.is_empty());
+        assert!(shape.to_curve_region().unwrap().is_empty());
+        let recovered = shape.boolean(&a, BooleanMode::Union).unwrap();
+        assert_eq!(
+            recovered.to_curve_region().unwrap(),
+            a.to_curve_region().unwrap()
+        );
     }
 }

@@ -6,7 +6,7 @@
 
 use super::{
     Classification, Curve2, CurveGeometry2, CurvePath2, CurvePrimitive, CurveRegion2,
-    CurveRegionLoopRole, FillRule, Polyline, Segment2, Shape, Vertex,
+    CurveRegionLoopRole, FillRule, Polyline, RegionSource, Segment2, Shape, Vertex,
 };
 use std::sync::Arc;
 
@@ -100,16 +100,23 @@ impl Polyline {
 impl Shape {
     /// Validate the editor coordinates and reuse the matching region. On a new
     /// or edited shape, admit the paths with their explicit roles and nonzero fill.
+    /// Reject roles inferred from sampled winding even if the paths are exact.
     pub fn to_curve_region(&self) -> Result<CurveRegion2, String> {
         self.validate_finite()?;
-        if let Some(source) = self
-            .retained
-            .as_ref()
-            .and_then(|source| source.source_for(self))
-        {
-            return source
-                .clone()
-                .ok_or_else(|| "the sampled buffer has no reusable exact region".into());
+        match &self.source {
+            RegionSource::DisplayWinding => {
+                return Err(
+                    "sampled winding cannot establish exact material and hole roles".into(),
+                );
+            }
+            RegionSource::Snapshot(snapshot) => {
+                if let Some(source) = snapshot.source_for(self) {
+                    return source
+                        .clone()
+                        .ok_or_else(|| "the sampled buffer has no reusable exact region".into());
+                }
+            }
+            RegionSource::Authored => {}
         }
         let mut paths = Vec::with_capacity(self.materials.len() + self.holes.len());
         let mut roles = Vec::with_capacity(paths.capacity());
@@ -240,7 +247,7 @@ impl Shape {
     /// Bind the current loop lists to the region they were projected from, or
     /// mark a sampled result for which the caller has no exact region.
     pub(crate) fn retain_region(&mut self, source: Option<CurveRegion2>) {
-        self.retained = Some(Arc::new(RetainedRegion::new(source, self)));
+        self.source = RegionSource::Snapshot(Arc::new(RetainedRegion::new(source, self)));
     }
 }
 

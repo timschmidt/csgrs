@@ -866,13 +866,12 @@ fn sample_path(path: &CurvePath2) -> Result<Polyline, String> {
     let projection = path
         .project_to_finite_polyline(&options)
         .map_err(string_error)?;
-    let mut display = Polyline::new();
-    for &[x, y] in projection.points() {
-        display.add(x, y, 0.0);
-    }
-    display.is_closed = projection.is_closed();
-    display.retain_path(Some(path.clone()));
-    Ok(display)
+    let closed = projection.is_closed();
+    Ok(Polyline::from_projected_points(
+        projection.into_points(),
+        closed,
+        Some(path.clone()),
+    ))
 }
 
 /// Construct a nondegenerate exact line segment and return its validation diagnostic on failure.
@@ -1180,6 +1179,18 @@ mod tests {
                 .unwrap(),
             *scene.result_region.as_ref().unwrap()
         );
+    }
+
+    /// Closed projection repeats its first point. A cyclic editor wire
+    /// should supply that closing edge exactly once after reauthoring.
+    #[test]
+    fn sampled_corner_loops_reopen_as_cyclic_wires() {
+        for path in curve_region_paths().unwrap() {
+            let wire = sample_path(&path).unwrap();
+            assert_eq!(wire.to_curve_path().unwrap(), path);
+            wire.validate_editor_record(true).unwrap();
+            assert_ne!(wire.vertex_data.first(), wire.vertex_data.last());
+        }
     }
 
     /// A failed recomputation must remove both outputs from the previous amount.

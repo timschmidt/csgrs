@@ -1001,6 +1001,19 @@ impl Polyline {
         CurvePath2::try_new(curves).map_err(|error| error.to_string())
     }
 
+    /// Prove the seam before omitting an endpoint or accepting a closed record.
+    /// Distinct exact endpoints can project to the same screen coordinates.
+    fn validate_closed_seam(path: &CurvePath2) -> Result<(), String> {
+        if !path
+            .end()
+            .coincides_with(&path.start())
+            .map_err(|error| error.to_string())?
+        {
+            return Err("closed wire has distinct start and end points".into());
+        }
+        Ok(())
+    }
+
     /// Validate the controls that a fresh editor would receive, even
     /// when an in-memory snapshot could answer exact queries. Check
     /// joins, each claimed seam and the whole rational parameter chart.
@@ -1019,13 +1032,8 @@ impl Polyline {
             return Ok(());
         }
         let path = self.primitive_path()?;
-        if self.is_closed
-            && !path
-                .end()
-                .coincides_with(&path.start())
-                .map_err(|error| error.to_string())?
-        {
-            return Err("closed wire has distinct start and end points".into());
+        if self.is_closed {
+            Self::validate_closed_seam(&path)?;
         }
         for (index, curve) in path.curves().iter().enumerate() {
             if let Some(CurveGeometry2::RationalQuadraticBezier(span)) = curve.geometry() {
@@ -1153,10 +1161,14 @@ impl Polyline {
 
     /// Projects native edges to editable bulge vertices and keeps their exact path
     /// for reuse. An empty or disconnected sequence fails path construction.
-    /// An unavailable coordinate or bulge aborts the whole display, including
-    /// a failed terminal vertex on an open path.
+    /// A cyclic wire must have coincident exact endpoints before the terminal
+    /// vertex can be omitted. An unavailable coordinate or bulge aborts
+    /// the whole display, including a failed terminal vertex on an open path.
     pub fn from_segments(segments: &[HSegment], closed: bool) -> Result<Self, String> {
         let path = path_from_segments(segments)?;
+        if closed {
+            Self::validate_closed_seam(&path)?;
+        }
         let mut vertices = Vec::new();
         for segment in segments {
             let mut start =
@@ -1220,19 +1232,37 @@ impl Polyline {
             Some(source) => source.clone(),
             None => Some(self.to_curve_path()?),
         };
+        let mut display = Self::from_projected_points(
+            self.sample_points(max_angle_step)?,
+            self.is_closed,
+            source,
+        );
+        display.is_hole = self.is_hole;
+        Ok(display)
+    }
+
+    /// Bind straight display chords to their unsampled path or a display-only
+    /// marker. A cyclic wire already joins its last vertex to its first.
+    /// Remove one repeated closing sample only on closed wires. An open
+    /// traversal may deliberately end where it started.
+    pub(crate) fn from_projected_points(
+        mut points: Vec<[f64; 2]>,
+        closed: bool,
+        source: Option<CurvePath2>,
+    ) -> Self {
+        if closed && points.len() > 1 && points.first() == points.last() {
+            points.pop();
+        }
         let mut display = Self {
-            curve_data: Vec::new(),
-            vertex_data: self
-                .sample_points(max_angle_step)?
+            vertex_data: points
                 .into_iter()
-                .map(|point| Vertex::new(point[0], point[1], 0.0))
+                .map(|[x, y]| Vertex::new(x, y, 0.0))
                 .collect(),
-            is_closed: self.is_closed,
-            is_hole: self.is_hole,
-            retained: None,
+            is_closed: closed,
+            ..Self::new()
         };
         display.retain_path(source);
-        Ok(display)
+        display
     }
 
     /// Validate and lift each legacy vertex and outgoing bulge in source order.
@@ -1262,6 +1292,22 @@ impl IndexMut<usize> for Polyline {
     }
 }
 
+/// Authority for the material and hole assignments of an in-memory shape.
+#[derive(Clone, Debug, Default)]
+enum RegionSource {
+    /// Use the supplied bins when constructing a fresh region.
+    #[default]
+    Authored,
+    /// Winding of sampled chords chose the bins. Only the individual
+    /// paths can carry exact evidence, even after editing or resampling.
+    DisplayWinding,
+    /// Reuse the saved region or empty buffer marker while both bins match.
+    Snapshot(
+        /// Shared source and the loop records against which reuse is checked.
+        Arc<RetainedRegion>,
+    ),
+}
+
 /// Multi-contour shape with explicit material and hole bins.
 ///
 /// An exact preview retains its source until its editable records or roles change.
@@ -1273,9 +1319,9 @@ pub struct Shape {
     pub materials: Vec<Polyline>,
     /// Loops assigned the hole role when the region is rebuilt.
     pub holes: Vec<Polyline>,
-    /// Snapshot of both role lists with an exact region or a display-only marker.
+    /// Origin of the loop roles. JSON imports author new finite records.
     #[serde(skip)]
-    retained: Option<Arc<RetainedRegion>>,
+    source: RegionSource,
 }
 
 /// Build the translated and uniformly scaled mixed line, arc, quadratic, cubic and rational demo contour.
@@ -1426,7 +1472,7 @@ impl Shape {
         Self {
             materials,
             holes: Vec::new(),
-            retained: None,
+            source: RegionSource::Authored,
         }
     }
 
@@ -1437,12 +1483,14 @@ impl Shape {
         Self {
             materials,
             holes,
-            retained: None,
+            source: RegionSource::Authored,
         }
     }
 
     /// Group loops for the sampled Geo buffer preview. Skip loops with fewer
     /// than two handles and use display winding for loops without a hole marker.
+    /// The inferred roles are display-only. Supply authored roles through
+    /// [`Self::from_marked_loops`] before an exact region operation.
     pub fn from_display_winding(polylines: Vec<Polyline>) -> Result<Self, String> {
         let mut materials = Vec::new();
         let mut holes = Vec::new();
@@ -1459,7 +1507,7 @@ impl Shape {
         Ok(Self {
             materials,
             holes,
-            retained: None,
+            source: RegionSource::DisplayWinding,
         })
     }
 
@@ -1477,61 +1525,19 @@ impl Shape {
         Ok(())
     }
 
-    /// Build exact regions, apply the chosen regularized operation and project its result. On failure, report available blocking loop and fragment indices.
-    pub fn boolean(&self, other: &Self, op: BooleanMode) -> Result<Option<Self>, String> {
+    /// Project the regularized Boolean of the two exact regions. An empty
+    /// region has an empty display. An unresolved display is an error even
+    /// when the Boolean itself succeeded. A geometric blocker may include
+    /// additional loop and fragment indices from a boundary search.
+    pub fn boolean(&self, other: &Self, op: BooleanMode) -> Result<Self, String> {
         self.validate_finite()?;
         other.validate_finite()?;
-        let op = match op {
-            BooleanMode::Union => HBooleanOp::Union,
-            BooleanMode::Intersection => HBooleanOp::Intersection,
-            BooleanMode::Difference => HBooleanOp::Difference,
-            BooleanMode::Xor => HBooleanOp::Xor,
-        };
-
         let first = self.to_curve_region()?;
         let second = other.to_curve_region()?;
-        let result = first.boolean_region(&second, op).map_err(|error| {
-            first
-                .intersect_boundaries(&second)
-                .ok()
-                .and_then(|result| result.blockers().first().cloned())
-                .map_or_else(
-                    || error.to_string(),
-                    |blocker| {
-                        let kind = if let Some(native) = blocker.pair_blocker() {
-                            match native.kind() {
-                                CurveIntersectionPairBlockerKind2::Uncertain(_) => {
-                                    "uncertain predicate"
-                                }
-                                CurveIntersectionPairBlockerKind2::IncompleteReplay => {
-                                    "incomplete contact replay"
-                                }
-                                CurveIntersectionPairBlockerKind2::SharedComponent => {
-                                    "shared algebraic component"
-                                }
-                            }
-                        } else if blocker.uncertainty_reason().is_some() {
-                            "uncertain predicate"
-                        } else if blocker.is_incomplete_replay() {
-                            "incomplete contact replay"
-                        } else if blocker.is_point_image_parameter_component() {
-                            "point-image parameter component"
-                        } else {
-                            "incomplete curve-region evidence"
-                        };
-                        format!(
-                            "{error}; {kind} between {:?} loop {} fragment {} and {:?} loop {} fragment {}",
-                            blocker.first().curve().family(),
-                            blocker.first().loop_index(),
-                            blocker.first().fragment_index(),
-                            blocker.second().curve().family(),
-                            blocker.second().loop_index(),
-                            blocker.second().fragment_index(),
-                        )
-                    },
-                )
-        })?;
-        Self::from_curve_region(&result)
+        let result = first
+            .boolean_region(&second, op.into())
+            .map_err(|error| boolean_diagnostic(&error, || first.intersect_boundaries(&second)))?;
+        required_region_display(Self::from_curve_region(&result)?)
     }
 
     /// Buffer the sampled compound region by the negated UI distance at each step.
@@ -1580,14 +1586,16 @@ impl Shape {
                 .iter()
                 .map(|polyline| polyline.to_sampled_polyline(0.04))
                 .collect::<Result<_, _>>()?,
-            retained: None,
+            source: RegionSource::Authored,
         };
-        if let Some(source) = self
-            .retained
-            .as_ref()
-            .and_then(|source| source.source_for(self))
-        {
-            display.retain_region(source.clone());
+        match &self.source {
+            RegionSource::DisplayWinding => display.source = RegionSource::DisplayWinding,
+            RegionSource::Snapshot(snapshot) => {
+                if let Some(source) = snapshot.source_for(self) {
+                    display.retain_region(source.clone());
+                }
+            }
+            RegionSource::Authored => {}
         }
         Ok(display)
     }
@@ -1606,6 +1614,18 @@ pub enum BooleanMode {
     Xor,
 }
 
+impl From<BooleanMode> for HBooleanOp {
+    /// Keep the selected operation identical in interactive and batched scenes.
+    fn from(mode: BooleanMode) -> Self {
+        match mode {
+            BooleanMode::Union => Self::Union,
+            BooleanMode::Intersection => Self::Intersection,
+            BooleanMode::Difference => Self::Difference,
+            BooleanMode::Xor => Self::Xor,
+        }
+    }
+}
+
 /// Run with the fixed strict demo preview settings and their curve-local display tolerances.
 fn preview<T>(evaluate: impl FnOnce() -> T) -> T {
     // The test article is an interactive rendering boundary, so it uses
@@ -1618,8 +1638,60 @@ fn preview<T>(evaluate: impl FnOnce() -> T) -> T {
         .evaluate(evaluate)
 }
 
-/// Require the offset or stroke projection to resolve, accepting an explicitly empty shape.
-fn required_region_display(display: Option<Shape>) -> Result<Shape, String> {
+/// Inspect the first blocking pair only after a geometric decline.
+/// Preserve the original error if a second search fails and report
+/// that failure alongside it. Never restart work after resource refusal.
+fn boolean_diagnostic(
+    error: &hypercurve::ExactCurveError,
+    inspect: impl FnOnce() -> hypercurve::ExactCurveResult<hypercurve::BoundaryIntersectionResult2>,
+) -> String {
+    if !matches!(error, hypercurve::ExactCurveError::Blocked(blocker)
+        if !blocker.reason().is_resource_failure())
+    {
+        return error.to_string();
+    }
+    let result = match inspect() {
+        Ok(result) => result,
+        Err(cause) => return format!("{error}. Boundary inspection failed with {cause}"),
+    };
+    let Some(blocker) = result.blockers().first() else {
+        return error.to_string();
+    };
+    let kind = if let Some(native) = blocker.pair_blocker() {
+        match native.kind() {
+            CurveIntersectionPairBlockerKind2::Uncertain(reason) => {
+                format!("uncertain predicate ({reason:?})")
+            }
+            CurveIntersectionPairBlockerKind2::IncompleteReplay => {
+                "incomplete contact replay".into()
+            }
+            CurveIntersectionPairBlockerKind2::SharedComponent => {
+                "shared algebraic component".into()
+            }
+        }
+    } else if let Some(reason) = blocker.uncertainty_reason() {
+        format!("uncertain predicate ({reason:?})")
+    } else if blocker.is_incomplete_replay() {
+        "incomplete contact replay".into()
+    } else if blocker.is_point_image_parameter_component() {
+        "point-image parameter component".into()
+    } else {
+        "incomplete curve-region evidence".into()
+    };
+    format!(
+        "{error}. Found {kind} between {:?} loop {} fragment {} and {:?} loop {} fragment {}",
+        blocker.first().curve().family(),
+        blocker.first().loop_index(),
+        blocker.first().fragment_index(),
+        blocker.second().curve().family(),
+        blocker.second().loop_index(),
+        blocker.second().fragment_index(),
+    )
+}
+
+/// Require a resolved boundary display after an exact operation.
+/// An explicitly empty shape represents successful empty geometry.
+pub(crate) fn required_region_display(display: Option<Shape>) -> Result<Shape, String> {
     display.ok_or_else(|| "the exact region has no resolved boundary display".to_owned())
 }
 
@@ -1628,7 +1700,7 @@ pub fn boolean_polylines(
     first: &Polyline,
     second: &Polyline,
     op: BooleanMode,
-) -> Result<Option<Shape>, String> {
+) -> Result<Shape, String> {
     Shape::from_materials(vec![first.clone()])
         .boolean(&Shape::from_materials(vec![second.clone()]), op)
 }
@@ -1940,7 +2012,7 @@ fn shape_from_geo(polygons: &MultiPolygon<f64>) -> Result<Shape, String> {
     let mut shape = Shape {
         materials,
         holes,
-        retained: None,
+        source: RegionSource::Authored,
     };
     if shape.materials.is_empty() && shape.holes.is_empty() {
         // An empty projection has no loop on which to retain its display-only status.
@@ -2100,7 +2172,7 @@ fn real_checked(value: f64, label: &str) -> Result<HReal, String> {
 }
 
 /// Reject nonfinite primitive values with the supplied field label.
-fn validate_finite(value: f64, label: &str) -> Result<(), String> {
+pub(crate) fn validate_finite(value: f64, label: &str) -> Result<(), String> {
     if value.is_finite() {
         Ok(())
     } else {

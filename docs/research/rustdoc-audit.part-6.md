@@ -37137,3 +37137,89 @@ digest `872a5fbab8c1cd82b0ddff7ebbeffcb080a932b3a7ec899ef24dd6578e8aa89a`).
 - Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained/tests.rs` `06b661ced33f2e3646a1a86b4dc2d6f5804837b990c00c02e7e728fc511bd949`
 - Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/torture_scene.rs` `4a991f85bf38856a79d532831022683cec262a0babe1d53b23c8e45ad064bd8d`
 - Whole-file SHA-256 `crates/hypercurve/src/finite_projection.rs` `d92d42081ed7e3d28c92e0c857ecf0f3ce22010e619bfa25e3da36f361d13a6c`
+
+## Sampled roles and cyclic editor seams (2 January 2027)
+
+Parent `5355397aeeb07bf45b343ef8fc6022ab9f49fa94`. Reviewed the complete
+UI geometry adapter and scene controller, including their tests. Rechecked
+the edits in retained geometry, its tests, the corner scenes and the
+pairwise workload. All 12 Rust files under the UI have current manual
+records. Hypercurve has 560 of 612 and the repository has 2,450 of 3,810.
+
+### Editor inputs and operation results
+
+- Applied P4, P6, P8–P10, P14–P20 and P30 to control lifting, bulges,
+  primitive sampling, path snapshots, material and hole assignments,
+  offset generations, contour markers, Boolean displays and scene restore.
+  Traced table edits, role changes, segmentation, JSON reauthoring and
+  retry. Independently decoded the 15,483-byte JSON share fixture and
+  checked its weights, amounts, segmentation switches and workload.
+- The parent admitted winding inferred from display chords as an exact
+  role assignment. A clockwise unit-height hole spanning x = 1 to
+  1 + 2⁻⁶⁰ projects to a single x value. Its sampled signed area is
+  zero. The preview puts it with the material loops. The adapter now
+  rejects this assignment for exact reuse, including after segmentation
+  and handle edits. The original paths with authored roles give exact
+  area 6 − 2⁻⁶⁰. The Geo preview still uses its sampled winding rule.
+- The parent fed the closing sample of a rectangle and the corner
+  fixtures into a cyclic vertex list. Reauthoring added a zero edge.
+  The two consumers now omit one repeated terminal point on closed
+  lists. Checked the four-edge JSON round trip, a subsequent drag, an
+  open traversal returning to its start and all five mixed corner
+  paths. Projecting a closed native edge list also checks its exact
+  seam before omitting the end. A gap of 2⁻⁶⁰ survives open replay and
+  fails closed admission even when both endpoint displays coincide.
+- A NaN supplied directly to the outline calculation became the
+  minimum half-width. The scene now shares the restore validator.
+  Checked both infinities, NaN and a zero-distance retry with a point
+  on the side at the exact binary64 value of 0.001.
+- Isolated the original boundary diagnostic and reproduced a search
+  after cancellation. Both policies now preserve the budget blocker
+  and outer cancellation without another search. A fresh intersection
+  gives area 2. Only non-resource geometric blockers invite a second
+  query. Scene callers report an unresolved boundary display separately
+  from an operation error. A disjoint intersection remains empty through
+  segmentation and its union recovers the original operand. All four
+  operations on a seeded stress pair preserve the exact result in both
+  display forms.
+
+### Evidence and limits
+
+- For P35–P37, retained the six failing cases, intermediate build
+  errors and corrected witnesses. The complete native UI suite passed
+  twice with 134 tests including seven additions. Matched both expanded
+  test lists against both runs by name. Kept 512 cases per
+  property. The ten focused tests passed on Rust 1.100 and 1.95.
+  Checked formatting, release locks, native and browser all-target
+  Clippy, and the release WebAssembly build. The ordinary build was
+  22,444,601 bytes. With the same explicit compiler flags, the two
+  uncompressed demo builds measured 22,442,407 and 22,444,654 bytes
+  respectively, an increase of 2,247 bytes. No timing claim.
+- Private docs with warnings denied had no broken links on 179 native
+  pages under each stable compiler and 211 browser pages on 1.100.
+  Nightly test builds covered 251 native and 258 browser pages, 200
+  and 201 local fields and 134 documented tests apiece. In each build
+  two of 108 derived methods lacked raw prose. Verified separate notes
+  for the generated equality checks on RoundTrip and TortureSceneState.
+  Rechecked 75 rendered passages across five builds.
+- Of 108,396 parsed declarations, 106,281 had literal documentation.
+  The remainder resolved to 2,111 inner module docs and four README
+  includes. All 1,305 block-local declarations had prose. Browser
+  checks used compilation and documentation only. Full CI was waived.
+  No new CORE defect was reproduced.
+- The cyclic fix concerns one identical closing sample. It does not
+  settle differing finite representatives of an exact seam or the
+  outstanding squared-length decision in exact-scalar flattening.
+  Continue with Hypercurve's offset approximation and its consumers.
+
+Local evidence branch `rustdoc-scene-reuse-20270102` at
+`925f9e4597fa94031f137750f970f28ef3f0489f` retains
+`docs/evidence/2027-01-02-scene-reuse` (102 files, 246,241 bytes,
+digest `e3f4070b91e923505e7bf9574066b4ed189bfea2e107c0ddd9cb2b81b2969eee`).
+
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/corner_scenes.rs` `e709673b667783fcd74b3a38566b35ade4d97eee6548035dd67b59ed2f1767c6`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/geometry.rs` `e9becf561f22ea8c5c6bf1207a9f9018ec0c893d9ed73b4608dd69384e0ec408`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained.rs` `4e403e8fb653103e461d91e577ad79b76d82071ded7272ddbf51404fdac627eb`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained/tests.rs` `58ec6f8e73c8829d6c4139da944d867435dce0cd1776e9d4010fada90ba2a9f0`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/scenes.rs` `98cbc7b0bcff533f8b49941a315798d25367dfd63568a7f8cb979bee3568a04d`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/torture_scene.rs` `2527019eba824963fac142a1ae6f3287bd084a8850bb874e066045473fced532`

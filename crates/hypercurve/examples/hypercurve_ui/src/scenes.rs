@@ -14,7 +14,7 @@ use crate::editor::PolylineEditor;
 use crate::geometry::{
     BooleanMode, Polyline, Shape, boolean_polylines, contour_intersections, contour_slices,
     curve_boolean_clip_contour, curve_boolean_lower_clip_contour, curve_showcase_contour,
-    curve_showcase_polylines,
+    curve_showcase_polylines, validate_finite,
 };
 use crate::plotting::show_editor;
 use crate::theme::Theme;
@@ -255,10 +255,10 @@ impl DemoScenesState {
                     .map_err(|error| format!("{label} polyline {index}: {error}"))?;
             }
         }
-        validate_finite_state(self.pline_offset.offset, "polyline offset distance")?;
-        validate_finite_state(self.multi_offset.offset, "multi-polyline offset distance")?;
-        validate_finite_state(self.fillet_radius, "fillet radius")?;
-        validate_finite_state(self.chamfer_setback, "chamfer setback")
+        validate_finite(self.pline_offset.offset, "polyline offset distance")?;
+        validate_finite(self.multi_offset.offset, "multi-polyline offset distance")?;
+        validate_finite(self.fillet_radius, "fillet radius")?;
+        validate_finite(self.chamfer_setback, "chamfer setback")
     }
 }
 
@@ -417,7 +417,7 @@ impl PlineBooleanScene {
                         ui.small(if self.segmented {
                             "Displaying a sampled line projection."
                         } else {
-                            "Displaying native line, arc, and Bézier curves."
+                            "Displaying projected curve controls."
                         });
                     }
                     if ui.button("Edit Polylines").clicked() {
@@ -499,7 +499,7 @@ impl PlineBooleanScene {
                     mode => {
                         if let Some(op) = mode.boolean_mode() {
                             match boolean_polylines(&self.polylines[0], &self.polylines[1], op) {
-                                Ok(Some(shape)) => {
+                                Ok(shape) => {
                                     let display = if self.segmented {
                                         shape.segmented_for_display()
                                     } else {
@@ -515,10 +515,6 @@ impl PlineBooleanScene {
                                         ),
                                         Err(error) => self.last_error = Some(error),
                                     }
-                                }
-                                Ok(None) => {
-                                    self.last_error =
-                                        Some("hypercurve reported unresolved topology".into());
                                 }
                                 Err(error) => self.last_error = Some(error),
                             }
@@ -717,7 +713,8 @@ impl PlineOffsetScene {
     }
 
     /// Build output for the first wire under the selected mode. Repeated display offsets stop on
-    /// an empty generation and propagate a failed step.
+    /// an empty generation and propagate a failed step. Open outlines reject nonfinite
+    /// distances before flooring the magnitude at 0.001 model units.
     fn build_offset_state(&self) -> Result<OffsetPreview, String> {
         let source = &self.polylines[0];
         let regions = match self.mode {
@@ -728,6 +725,7 @@ impl PlineOffsetScene {
                     .map(OffsetPreview::Edges);
             }
             OffsetMode::Outline => {
+                validate_finite(self.offset, "outline distance")?;
                 vec![source.outline(self.offset.abs().max(0.001), OffsetCap::Round)?]
             }
             OffsetMode::Offset => source.display_offsets(self.offset, self.max_offset_count)?,
@@ -822,7 +820,7 @@ impl MultiPlineBooleanScene {
                         ui.small(if self.segmented {
                             "Displaying a sampled line projection."
                         } else {
-                            "Displaying native line, arc, and Bézier curves."
+                            "Displaying projected curve controls."
                         });
                     }
                     for error in self.drag.error.iter().chain(&self.last_error) {
@@ -850,7 +848,7 @@ impl MultiPlineBooleanScene {
                 self.last_error = None;
                 if let Some(op) = self.op {
                     match self.first.boolean(&self.second, op) {
-                        Ok(Some(result)) => {
+                        Ok(result) => {
                             let display = if self.segmented {
                                 result.segmented_for_display()
                             } else {
@@ -866,10 +864,6 @@ impl MultiPlineBooleanScene {
                                 ),
                                 Err(error) => self.last_error = Some(error),
                             }
-                        }
-                        Ok(None) => {
-                            self.last_error =
-                                Some("hypercurve reported unresolved topology".into());
                         }
                         Err(error) => self.last_error = Some(error),
                     }
@@ -1095,16 +1089,6 @@ fn validate_shared_size<'a>(
     Ok(())
 }
 
-/// Reject a nonfinite stored scalar before clamping it to the slider range.
-#[cfg(any(target_arch = "wasm32", test))]
-fn validate_finite_state(value: f64, label: &str) -> Result<(), String> {
-    if value.is_finite() {
-        Ok(())
-    } else {
-        Err(format!("{label} must be finite"))
-    }
-}
-
 /// Display all set operations and contour views in selection order.
 fn mode_combo(ui: &mut egui::Ui, id: &str, mode: &mut BooleanSceneMode) {
     egui::ComboBox::from_id_salt(id)
@@ -1280,9 +1264,8 @@ mod tests {
             let result = scene
                 .first
                 .boolean(&scene.second, op)
-                .unwrap()
-                .unwrap_or_else(|| {
-                    panic!("default multi-polyline boolean was unresolved for {op:?}")
+                .unwrap_or_else(|error| {
+                    panic!("default multi-polyline {op:?} failed with {error}")
                 });
             assert_native_boolean_curves(&result, op);
         }
@@ -1301,8 +1284,7 @@ mod tests {
             BooleanMode::Xor,
         ] {
             let result = boolean_polylines(&scene.polylines[0], &scene.polylines[1], op)
-                .unwrap()
-                .unwrap_or_else(|| panic!("default polyline boolean was unresolved for {op:?}"));
+                .unwrap_or_else(|error| panic!("default polyline {op:?} failed with {error}"));
             assert_native_boolean_curves(&result, op);
             assert_no_zero_length_lines(&result, op);
             assert_visible_extent(&result, op);
@@ -1315,7 +1297,6 @@ mod tests {
         }
 
         let union = boolean_polylines(&scene.polylines[0], &scene.polylines[1], BooleanMode::Union)
-            .unwrap()
             .expect("default union should resolve");
         assert!(
             has_higher_order_curve(&union),
@@ -1348,11 +1329,10 @@ mod tests {
             BooleanMode::Xor,
         ] {
             match boolean_polylines(&polylines[0], &polylines[1], op) {
-                Ok(Some(result)) => {
+                Ok(result) => {
                     assert_native_boolean_curves(&result, op);
                     assert_no_zero_length_lines(&result, op);
                 }
-                Ok(None) => failures.push(format!("{op:?}: unresolved topology")),
                 Err(error) => failures.push(format!("{op:?}: {error}")),
             }
         }
@@ -1368,6 +1348,36 @@ mod tests {
         assert!(
             matches!(scene.build_offset_state().unwrap(), OffsetPreview::Regions(shapes) if shapes.iter().any(|shape| !shape.materials.is_empty())),
             "default polyline offset scene should produce at least one visible offset"
+        );
+    }
+
+    /// A NaN must not turn into the minimum stroke width. Check the
+    /// scene calculation directly, independently of URL validation.
+    #[test]
+    fn outline_rejects_nonfinite_width_before_applying_the_floor() {
+        let mut wire = Polyline::new();
+        wire.add(0., 0., 0.);
+        wire.add(2., 0., 0.);
+        let mut scene = PlineOffsetScene {
+            polylines: vec![wire],
+            mode: OffsetMode::Outline,
+            ..Default::default()
+        };
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            scene.offset = invalid;
+            assert!(
+                matches!(scene.build_offset_state(), Err(message) if message.contains("finite"))
+            );
+        }
+        scene.offset = 0.;
+        let OffsetPreview::Regions(regions) = scene.build_offset_state().unwrap() else {
+            panic!("outline requires a filled display")
+        };
+        let region = regions[0].to_curve_region().unwrap();
+        let side = hypercurve::Point2::new(1.into(), hypercurve::Real::try_from(0.001).unwrap());
+        assert_eq!(
+            region.classify_point(&side.into()).unwrap(),
+            hypercurve::RegionPointLocation::Boundary
         );
     }
 
@@ -1634,7 +1644,6 @@ mod tests {
         let result = scene
             .first
             .boolean(&scene.second, BooleanMode::Union)
-            .unwrap()
             .unwrap();
         assert_eq!(
             result.to_curve_region().unwrap(),

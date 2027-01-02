@@ -4,10 +4,12 @@ use std::f64::consts::TAU;
 
 use egui::{CentralPanel, ScrollArea, SidePanel, Slider};
 use egui_plot::{Plot, PlotBounds};
-use hypercurve::{BooleanOp, Curve2, CurvePath2, CurveRegion2, LineSeg2, Point2, Real};
+use hypercurve::{Curve2, CurvePath2, CurveRegion2, LineSeg2, Point2, Real};
 use serde::{Deserialize, Serialize};
 
-use crate::geometry::{BooleanMode, CurvePrimitive, Polyline, Shape, Vertex};
+use crate::geometry::{
+    BooleanMode, CurvePrimitive, Polyline, Shape, Vertex, required_region_display,
+};
 use crate::plotting::Layers;
 use crate::theme::Theme;
 
@@ -210,7 +212,7 @@ impl TortureScene {
                         ui.small(if self.segmented {
                             "Displaying sampled line projections."
                         } else {
-                            "Displaying buffered native curve results."
+                            "Displaying projected curve controls."
                         });
                     }
                     ui.small("Pairwise operation: layer A[i] op layer B[i].");
@@ -340,7 +342,7 @@ impl TortureScene {
         let end = (self.evaluated_pairs + BOOLEAN_BATCH_SIZE).min(self.pairs.len());
         for (offset, pair) in self.pairs[self.evaluated_pairs..end].iter().enumerate() {
             match boolean_pair(pair, operation) {
-                Ok(Some((region, shape, segmented))) => {
+                Ok((region, shape, segmented)) => {
                     self.result_regions.push(region);
                     self.result_display.materials.extend(shape.materials);
                     self.result_display.holes.extend(shape.holes);
@@ -349,7 +351,6 @@ impl TortureScene {
                         .extend(segmented.materials);
                     self.segmented_result_display.holes.extend(segmented.holes);
                 }
-                Ok(None) => self.blocked_pairs += 1,
                 Err(error) => {
                     self.blocked_pairs += 1;
                     if self.last_error.is_none() {
@@ -518,24 +519,14 @@ fn extend_bounds(min: &mut [f64; 2], max: &mut [f64; 2], polyline: &Polyline) {
 fn boolean_pair(
     pair: &TorturePair,
     operation: BooleanMode,
-) -> Result<Option<(CurveRegion2, Shape, Shape)>, String> {
+) -> Result<(CurveRegion2, Shape, Shape), String> {
     let region = pair
         .first
-        .boolean_region(
-            &pair.second,
-            match operation {
-                BooleanMode::Union => BooleanOp::Union,
-                BooleanMode::Intersection => BooleanOp::Intersection,
-                BooleanMode::Difference => BooleanOp::Difference,
-                BooleanMode::Xor => BooleanOp::Xor,
-            },
-        )
+        .boolean_region(&pair.second, operation.into())
         .map_err(|error| error.to_string())?;
-    let Some(display) = Shape::from_curve_region(&region)? else {
-        return Ok(None);
-    };
+    let display = required_region_display(Shape::from_curve_region(&region)?)?;
     let segmented = display.segmented_for_display()?;
-    Ok(Some((region, display, segmented)))
+    Ok((region, display, segmented))
 }
 
 /// Select source display or one of the four operations on corresponding layer pairs.
@@ -663,12 +654,10 @@ mod tests {
             BooleanMode::Difference,
             BooleanMode::Xor,
         ] {
-            assert!(
-                boolean_pair(&generated.pairs[0], operation)
-                    .unwrap()
-                    .is_some(),
-                "{operation:?} should resolve"
-            );
+            let (region, display, segmented) = boolean_pair(&generated.pairs[0], operation)
+                .unwrap_or_else(|error| panic!("{operation:?} failed with {error}"));
+            assert_eq!(display.to_curve_region().unwrap(), region);
+            assert_eq!(segmented.to_curve_region().unwrap(), region);
         }
     }
 
