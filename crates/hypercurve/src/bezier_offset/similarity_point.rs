@@ -202,6 +202,7 @@ impl BezierSimilarityPoint2 {
     }
 
     /// Map all four corners of the source enclosure and take their axis-aligned hull.
+    /// A refused image corner stops the query before any box can be returned.
     fn conservative_bounds_refined_impl(
         &self,
         refinement_steps: usize,
@@ -225,13 +226,16 @@ impl BezierSimilarityPoint2 {
                 return Classification::Uncertain(reason);
             }
         };
+        let corner = |x, y| {
+            let [x, y] = self.data.transform.transform_point_coordinates(x, y);
+            Aabb2::bound_point(x, y)
+        };
         let corners = [
-            Point2::new(source.min().x().clone(), source.min().y().clone()),
-            Point2::new(source.min().x().clone(), source.max().y().clone()),
-            Point2::new(source.max().x().clone(), source.min().y().clone()),
-            Point2::new(source.max().x().clone(), source.max().y().clone()),
-        ]
-        .map(|point| self.data.transform.transform_point(&point));
+            decided!(corner(source.min_x(), source.min_y())),
+            decided!(corner(source.min_x(), source.max_y())),
+            decided!(corner(source.max_x(), source.min_y())),
+            decided!(corner(source.max_x(), source.max_y())),
+        ];
         Aabb2::from_points(corners.iter())
     }
 
@@ -456,6 +460,11 @@ mod tests {
         assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
         let retry = make().unwrap();
         assert_eq!(retry.source().coordinates(), Some(&pt!(2, 3)));
-        assert_eq!(retry.data.transform.transform_point(&pt!(2, 3)), pt!(4, 1));
+        assert_eq!(
+            pt!(2, 3)
+                .transform_similarity(&retry.data.transform)
+                .unwrap(),
+            pt!(4, 1)
+        );
     }
 }

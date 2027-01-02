@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Use `point.transform_similarity(&map)?` for exact point images.
+  The single fallible method replaces `Similarity2::transform_point`.
+  Propagate refused storage through arc and control images, selected
+  circle contacts and convex translation obstacles.
+
 - Return the full signed difference of Hershey glyph bearings as
   `i64`. Stop text layout on denied work, including blank text.
 - Stop native circle cut export on denied work and preserve resource

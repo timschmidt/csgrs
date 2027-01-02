@@ -5319,43 +5319,54 @@ impl BezierAlgebraicChordParallelPoint2 {
 }
 
 impl BezierAlgebraicCuspChordDerivedPoint2 {
+    /// Share one immutable affine image. Preserve its original selection
+    /// and discard the unpublished owner if work stops during allocation.
+    pub(in crate::bezier_offset) fn try_new(
+        data: BezierAlgebraicCuspChordDerivedPointData2,
+    ) -> CurveResult<Self> {
+        Ok(Self {
+            data: crate::storage::proof_owner(data).map_err(crate::storage::proof_error)?,
+        })
+    }
+
     /// Keep the mapped cut and optional point as the source of `C + a(P-C)`.
     /// A zero scale collapses the radial displacement to the center.
+    /// Refused storage or interrupted work prevents publication.
     pub(in crate::bezier_offset) fn from_mapped_source(
         parameter: Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
         point: Option<CurvePoint2>,
         radial_scale: Real,
-    ) -> Self {
+    ) -> CurveResult<Self> {
         Self::from_mapped_source_with_rotation(parameter, point, radial_scale, Real::zero())
     }
 
     /// Retain `C + a(P-C) + b J(P-C)` with zero initial translation. The
     /// mapped parameter still selects the branch when a point is supplied.
+    /// Refused storage or interrupted work prevents publication.
     pub(in crate::bezier_offset) fn from_mapped_source_with_rotation(
         parameter: Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
         point: Option<CurvePoint2>,
         radial_scale: Real,
         perpendicular_scale: Real,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicCuspChordDerivedPointData2 {
-                source: BezierAlgebraicCuspDerivedPointSource2::Mapped { parameter, point },
-                radial_scale,
-                perpendicular_scale,
-                translation_x: Real::zero(),
-                translation_y: Real::zero(),
-            }),
-        }
+    ) -> CurveResult<Self> {
+        Self::try_new(BezierAlgebraicCuspChordDerivedPointData2 {
+            source: BezierAlgebraicCuspDerivedPointSource2::Mapped { parameter, point },
+            radial_scale,
+            perpendicular_scale,
+            translation_x: Real::zero(),
+            translation_y: Real::zero(),
+        })
     }
 
     /// Attach an already constructed source point to the radial and
     /// quarter-turn coefficients for later exact projection.
+    /// Refused storage or interrupted work prevents publication.
     pub(in crate::bezier_offset) fn rotated_from_mapped_source(
         parameter: Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
         point: CurvePoint2,
         radial_scale: Real,
         perpendicular_scale: Real,
-    ) -> Self {
+    ) -> CurveResult<Self> {
         Self::from_mapped_source_with_rotation(
             parameter,
             Some(point),
@@ -5366,20 +5377,19 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
 
     /// Accumulate a world-space displacement without changing the local
     /// radial basis, point evidence or selected chart.
+    /// Refused storage or interrupted work prevents publication.
     pub(in crate::bezier_offset) fn translated(
         &self,
         translation_x: &Real,
         translation_y: &Real,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicCuspChordDerivedPointData2 {
-                source: self.data.source.clone(),
-                radial_scale: self.data.radial_scale.clone(),
-                perpendicular_scale: self.data.perpendicular_scale.clone(),
-                translation_x: &self.data.translation_x + translation_x,
-                translation_y: &self.data.translation_y + translation_y,
-            }),
-        }
+    ) -> CurveResult<Self> {
+        Self::try_new(BezierAlgebraicCuspChordDerivedPointData2 {
+            source: self.data.source.clone(),
+            radial_scale: self.data.radial_scale.clone(),
+            perpendicular_scale: self.data.perpendicular_scale.clone(),
+            translation_x: &self.data.translation_x + translation_x,
+            translation_y: &self.data.translation_y + translation_y,
+        })
     }
 
     /// Returns the retained source point when this affine derivation is the
@@ -5678,7 +5688,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             && !matches!(
                 source,
                 CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(point))
-                    if Arc::ptr_eq(&point.data, &self.data)
+                    if point.shares_storage(self)
             )
         {
             // Q = C + a(P-C) + b J(P-C) + T has no dependence on C
@@ -6016,7 +6026,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
     /// Test whether the two images share the same construction record.
     /// Separate records may still represent equal points.
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
     }
 
     /// Returns exact standalone coordinate representations for a derived

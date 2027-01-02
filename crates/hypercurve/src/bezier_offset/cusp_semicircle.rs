@@ -895,7 +895,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                         frame.center_parameter.retained_point_evidence().cloned(),
                         radial_scale,
                         perpendicular_scale,
-                    ),
+                    )?,
                 )));
             }
             if let Some(frame) = self.data.frame.chord_normal() {
@@ -6601,12 +6601,13 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberContact2 {
         })
     }
 
-    /// Reuse the compact point owned by either selected-fiber variant.
-    /// Construction must supply that evidence for every retained contact.
-    pub(crate) fn point_evidence(&self) -> CurvePoint2 {
-        self.data
-            .retained_or_selected_point_evidence()
-            .expect("a selected-fiber contact owns compact point evidence")
+    /// Retain the selected map as the exact point at unit radial scale.
+    /// A refused affine owner or interrupted work leaves the contact reusable.
+    pub(crate) fn point_evidence(&self) -> CurveResult<CurvePoint2> {
+        Ok(self
+            .data
+            .retained_or_selected_point_evidence()?
+            .expect("a selected-fiber contact owns compact point evidence"))
     }
 
     #[cfg(test)]
@@ -7020,7 +7021,7 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
         Ok(Classification::Decided(
             self.map
                 .contact(parameter.clone(), location, RealSign::Zero)
-                .point_evidence(),
+                .point_evidence()?,
         ))
     }
 

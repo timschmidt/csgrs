@@ -36684,3 +36684,153 @@ digest `e32020e2fa4cdf34e1126fb11390fd77c3806486268b3f760dd5bd27526cd8c7`).
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_pr59_shape_regressions.rs` `bfeb80d538ab9ee002103c67f2d2658cc6c88e89f3b39524ff66010bb5ddd23a`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_svg.rs` `1695523d2865ee1a81eb60ba6ead2bc72e397c469ee289d49d222f27ea014b8c`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_triangulation.rs` `bb3131581bc385461dab7ee5c443b0eb715df9e8fc3c9313ed120fc459fd4fa4`
+
+## Affine point ownership and translation obstacles (2 January 2027)
+
+Started at `36f608f1602edce50de9a61b028c0d98ea921a89`. Read Hypercurve's
+`src/transform.rs`, `src/translation_obstacle.rs`, `tests/svg_point_replay.rs`
+and `benches/bezier_tangent_order.rs` line by line. Refreshed changed
+sections of 24 prior reviews, including the two HyperBREP replay callers.
+The other 14 changed Rust files received only local review. See the
+`partial` rows in `versions.log`. Current versions match 547 of 612 files
+in Hypercurve and 2,437 of 3,810 repository-wide. Another 1,373 need review.
+
+### Exact images and refusal
+
+Applied P4, P6, P8–P10, P12–P20, P30 and P35–P39 to exact similarities,
+retained contacts, placement constraints and their consumers. Three new
+tests independently missed the intended reservation before the fixes.
+The checks below exercise the original inputs again after refusal.
+
+- An affine image of a selected chord or circle point stores
+  `C + a(P − C) + bJ(P − C) + T` with the source selection. Four paths
+  allocated the shared record infallibly. Use one checked proof owner,
+  poll around allocation and keep sharing for identity shortcuts. Propagate
+  refused evidence through mapped cuts, intersections, corner edits and
+  fillet centers. Only absent evidence permits reconstruction. Reserve
+  before appending a direct Boolean contact and block on refusal.
+- Under both policies translate the upper unit contact at (0,1) twice by
+  (3,−2). Refuse each owner and recover (3,−1) and (6,−3). Check signed
+  radial scale −2, cancellation at allocation, shared source identity and
+  retry at (0,−2). Repeat storage and work denial at a selected quarter
+  overlap endpoint. The radial constant-axis shortcut follows admission
+  of both selections. Found no separate qualification failure there.
+- Follow the [point migration](../MIGRATIONS.md#transforming-exact-points-2027-01-02).
+  The single point operation now reports storage and work errors. Rational
+  rows keep the signed product sum. Symbolic rows keep their expression
+  order. Bounds and line parameter comparisons can consume the rows
+  directly. A reflection sends the positive unit quarter to a clockwise
+  arc from (3,6) to (5,4) about (3,4). Refuse the center, endpoints and
+  retained conic image where applicable. Also check the direct image of
+  (1,2) at (−1,6), four cubic controls and three rational controls with
+  weights 1,2,1 under a scaled quarter turn.
+- Exact admission uses strict signs for orthogonality, equal squared
+  lengths and nonzero determinant. A proved contradiction settles a
+  geometric unknown. Work denial blocks publication. The binary adapter
+  compares exact binary rationals, requires absolute determinant above
+  tolerance and allows equality for both Gram errors. It projects by
+  binary midpoints and certifies the result. Checked 625 integer matrices
+  at each of three tolerances, including projected orientation. Composition
+  applies the first map then the next, multiplies scales and combines
+  reversal parity. Inversion divides the transpose by squared scale.
+
+### Convex placement
+
+Validate the fixed polygon first. Preserve original segment-start indices
+through winding normalization, seam-spanning collinear runs and reflection
+of the moving polygon. Start each cycle at its least (y,x). Successive
+strict turns below a half-turn keep live edge heads less than π apart.
+A zero cross advances both. Emit the input pair before advancing.
+
+For the triangles with legs (4,3) and (2,1), enumerating all nine
+differences independently gives the six directed supporting edges,
+source pairs and area 17. At x = 2 the ordinates 1, 3/2 and 2 give
+overlap, contact and separation. Refuse each of three reflected vertices
+and six differences after the twelve line-box corners. Each refusal
+stops construction before a completed obstacle can reach Hyperpack's
+cache. Retry on the same contours. Keep geometric blockers separate from
+construction errors and retain the caller's policy receipt.
+
+### Replay and tangent ordering
+
+- Checked selected fifth and seventh roots, a fresh-process fillet and
+  subsequent split, extended support intersections, correlated polynomial
+  fibers, projective division and its inverse. The HCP4 fixtures exercise
+  forward, self and unused invalid references, original denominator guards,
+  depth and retry. Prefix sizes at 4, 8 and 16 test graph sharing.
+- For a 3–4–5 chord, distinguish the tangent from its left normal and
+  canonicalize an explicit origin. With seventh-root parameter β the
+  oblique map sends (β + 23/6, 3/2) to (3β + 15/2, 4β + 113/6) and
+  the direction to (−7,24). The midpoint survives splitting and another
+  export. A vertical displacement of 2⁻⁸⁰ misses the line. Check the
+  strict, provisional and strict sequence separately from display output.
+- The tangent lens uses x = t and y = k t², a vertical closure and the
+  upper graph reversed. At x = 1/2 the probe (a + b)/8 lies strictly
+  between a/4 and b/4 for (1,2) and (15,16). Each timed loop rebuilds
+  the region and asserts membership 200 times. The checksum counts pieces.
+
+### Verification and remaining scope
+
+- The initial 130 replay cases passed. The earlier 236-case release,
+  Rust 1.95 and Node WASI selections matched by name. Minimal features
+  ran 231. Native ran 238 including the point and arc cases. The final
+  focused reruns passed 68 each on native, Rust 1.95 and WASI and 65
+  minimal. Final release passed the union of 277 names. Six additional
+  composition cases passed. Counts overlap across stages and profiles.
+- Seven optimized integrations passed 69 tests. The native replay and
+  similarity integrations passed 82 plus 22 doctests. Also passed 20
+  polynomial curve cases, both updated HyperBREP targets (8 and 5),
+  90 csgrs storage cases, 78 selected HyperDRC cases, six Hyperpack
+  cases, six UI cases and a separate caller under both policies.
+  All three selected benches completed. No comparison of throughput,
+  total work, peak memory or binary size is claimed.
+- Formatting, affected Clippy, private docs, the release lockfile test
+  and link checks passed. Verified 53 rendered passages. Public and
+  private builds checked 671 and 2,321 derived methods. The expanded
+  unit build documented 4,233 of 4,233 tests. Its 46 generated
+  `Eq::assert_fields_are_eq` methods lack inline prose. Verified the
+  separate generated notes. Checked the three benchmark builds and
+  seven integration builds, including both HyperBREP callers.
+- The raw inventory found 106,247 of 108,362 declarations documented
+  literally. Confirmed the remaining 2,111 inner module docs and four
+  README includes, plus 1,305 of 1,305 block-local declarations. These
+  automated checks do not measure semantic completeness. Full CI was
+  waived for this session. No new CORE defect was reproduced.
+- Continue with the endpoint comparisons in `retain_unique_overlap_parameter`
+  and `contains_other_parameter`. Check whether geometric uncertainty
+  can hide a proved exclusion at the opposite bound. No failing witness
+  has been established for those paths.
+
+Local evidence branch `rustdoc-affine-20270102` at
+`1041f817b1644212d1af37161a60ad745c5926bb` retains
+`docs/evidence/2027-01-02-affine` (123 files, 363,453 bytes,
+digest `4125c88994994967de7f183f8695ee2b42952135b3d9c89c082a6c3789edd94b`).
+
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/parallel_pcurve_archive.rs` `1e1206d0d8c6315c59ebba94a4cba8f20f43f289cea63779069810e1b9b19e42`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/polynomial_replay.rs` `059f2b0134d04ffecd5fe5998132d68d703a003bb974516da9a0f38115226f10`
+- Whole-file SHA-256 `crates/hypercurve/benches/api_surface.rs` `53e9f334320f10a063ce50ee12cb69534926767bf48ea18c93be326f2ed6ef6d`
+- Whole-file SHA-256 `crates/hypercurve/benches/bezier_tangent_order.rs` `78ca3359ddf46b2190f667a3d368c92b5bb1727658a9e1b56cd252d7f40fa240`
+- Whole-file SHA-256 `crates/hypercurve/benches/dispatch_trace.rs` `2b4d9a87ddb7ae5356a31d0690c5cc463cefea42a1cb676202ca5ef185d798e1`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier.rs` `73ddd3ecb1c266377fa1947ae51425752727433226b1be1e727e83f0e6959621`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/endpoint_transform.rs` `2d6118462cb369bdaeb956aa48728a66669c11a3a71bdfc760a11d17e3b543d1`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/support.rs` `9c23e76ee4257208b8d9a896780db27ee98571f64c3e85bda1a270c26292b590`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/carrier_replay.rs` `401dbc963009514dcadc1e440b52569af0140845fd8b8a878c8b8727deb5ebd3`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_contact_replay.rs` `154bb6669b64cc9f2cd3d8c4cdc35cf4ce74dcfef0456979a86a8e61310647ad`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/circle_residual.rs` `9fc365e0d015c2e0d3e1710a101b373cb0b9af6633bcf1776b94f8335c0b0547`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/cusp_contact.rs` `7d28bb6ae6f443e3943a4b11b29ed7431e56ebc4ebb4b37b991bc3f1f8e40041`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/identity_replay.rs` `8c246c300dc3a0cd7f1a6c8553ee1c84d963b28e00aa97caab33307d1a2bf1fc`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/normal_replay.rs` `fab68b09702118441ba598e68e5bcdea5625f6d0b08601a97e6659eb099e93f6`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/centers.rs` `7a6e95603b39fc8d66da6e5717a3dd9a2e4eb184a8eadd781b75f3345cc7c840`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/points.rs` `1195a5f81588c9c4aeedb9c25d50437537fc845c0c2170478156a6d78133cb55`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/rational_form.rs` `40cefad077c6a00c79d5bc770770bbbad38629352c68472970f763a8165b30af`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/similarity_point.rs` `f294ce8473b15ab402b694a6769cc10ff33b3cf654d0e519ef67b68d27a9ef45`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support_intersection.rs` `cb6d1d32753229b9d8626fc458b0b770e98f6033829cfded4c1485d510386a93`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve.rs` `5bb14ea487adefa0ce057aec07209cf5aa296bdf67833df0b862457485947976`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_spline.rs` `7966d90467f918bb32cdbf3ec944cf5a59e8a23d7a2677c46f5746fae1d4db61`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier.rs` `84e1fa8260426147c448e5c4049f70081025bd89885a991d6b82e76c13589e6c`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs` `4b2f5570cebfb219ccd2936ada1163fc217911b599d719e1654a6bc384771c24`
+- Whole-file SHA-256 `crates/hypercurve/src/transform.rs` `38d35df4400fb37e7a74fe24819314d42a1ee2e0896e2ae4c6d3e64fe503ed8a`
+- Whole-file SHA-256 `crates/hypercurve/src/translation_obstacle.rs` `b8e61464f62b2f883c7403143223a3af024a431a29176354506ed967aa14af8b`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_algebraic_pairs.rs` `7d245829911ccaf72763b0939505128a1541b0f232c779b3f4b803de72b22ca9`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/polynomial_curves.rs` `612e9d6d1df60508f84c0e959a8bf56c0baeb5e49a4b574e153ba4c8da3742d7`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_point_replay.rs` `c66329408426e78945042530b3f9f1facf8b467418dd1291fd6d9bc776adb312`

@@ -574,16 +574,19 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
                 let [mapped_contact] = mapped_contacts.as_slice() else {
                     panic!("similarity must preserve the transported tangent incidence");
                 };
-                assert_eq!(mapped_contact.point, transform.transform_point(&point));
+                assert_eq!(
+                    mapped_contact.point,
+                    point.transform_similarity(&transform).unwrap()
+                );
                 assert_eq!(mapped_contact.parameter, Real::zero());
                 assert_eq!(
                     decided(transformed.parallel_tangent_direction_witness(
-                        &transform.transform_point(&point).into(),
+                        &point.transform_similarity(&transform).unwrap().into(),
                         &query.transform_similarity(&transform).unwrap(),
                         &BezierParameter2::Exact(Real::zero()),
                         policy,
                     )),
-                    Some(transform.transform_point(&point))
+                    Some(point.transform_similarity(&transform).unwrap())
                 );
             }
         }
@@ -7915,7 +7918,7 @@ fn selected_parallel_normal_circle_and_line_fillet_retains_recursive_contact() {
             }
             crate::bezier_offset::BezierAlgebraicCuspSemicircleRationalIntersections2::SelectedFiber { contacts, overlaps: unexpected_overlaps } if unexpected_overlaps.is_empty() => contacts
                 .iter()
-                .map(|contact| (contact.cusp_parameter(), contact.point_evidence()))
+                .map(|contact| (contact.cusp_parameter(), contact.point_evidence().unwrap()))
                 .collect::<Vec<_>>(),
             other => panic!("the transverse source line must have isolated contacts: {other:?}"),
         };

@@ -2473,12 +2473,11 @@ impl PolynomialCurveBranch2 {
         let mut corners = decided(storage::workspace(4))?;
         for x in [bounds.min().x(), bounds.max().x()] {
             for y in [bounds.min().y(), bounds.max().y()] {
-                let point = Point2::new(x.clone(), y.clone());
-                corners.push(
-                    self.transform
-                        .as_ref()
-                        .map_or_else(|| point.clone(), |map| map.transform_point(&point)),
-                );
+                let [x, y] = match &self.transform {
+                    Some(map) => map.transform_point_coordinates(x, y),
+                    None => [x.clone(), y.clone()],
+                };
+                corners.push(decided(Aabb2::bound_point(x, y))?);
             }
         }
         decided(Aabb2::from_points(&corners))

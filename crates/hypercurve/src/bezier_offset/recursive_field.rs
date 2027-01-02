@@ -811,20 +811,21 @@ impl BezierRecursiveLineParameterIdentity2 {
         {
             return false;
         }
-        let same_point = |first: &Point2, second: &Point2| {
-            compare_reals(first.x(), second.x(), &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Equal)
-                && compare_reals(first.y(), second.y(), &CurveContext::STRICT)
+        let same_coordinates = |x: &Real, y: &Real, second: &Point2| {
+            compare_reals(x, second.x(), &CurveContext::STRICT) == Some(std::cmp::Ordering::Equal)
+                && compare_reals(y, second.y(), &CurveContext::STRICT)
                     == Some(std::cmp::Ordering::Equal)
         };
         let same_line = |first: &LineSeg2, second: &LineSeg2| {
-            same_point(first.start(), second.start()) && same_point(first.end(), second.end())
+            same_coordinates(first.start().x(), first.start().y(), second.start())
+                && same_coordinates(first.end().x(), first.end().y(), second.end())
         };
         let transformed_line = |source: &LineSeg2, transform: &Similarity2, target: &LineSeg2| {
-            same_point(
-                &source.start().transform_similarity(transform),
-                target.start(),
-            ) && same_point(&source.end().transform_similarity(transform), target.end())
+            let matches = |p: &Point2, q: &Point2| {
+                let [x, y] = transform.transform_point_coordinates(p.x(), p.y());
+                same_coordinates(&x, &y, q)
+            };
+            matches(source.start(), target.start()) && matches(source.end(), target.end())
         };
         match (&self.transform, &other.transform) {
             (None, None) => same_line(&self.line, &other.line),

@@ -130,7 +130,9 @@ fn chord_cross_refusal_and_retry() {
 /// local and ordinary enclosures have to include that image.
 #[test]
 fn scaled_bounds_replay_branch_policy() {
-    let q = qualified_vertical_contact().radial_scaled(Real::from(2));
+    let q = qualified_vertical_contact()
+        .radial_scaled(Real::from(2))
+        .unwrap();
     let policy = CurveContext::APPROXIMATE_512;
     for depth in [0, 8] {
         for local in [false, true] {
@@ -151,7 +153,7 @@ fn scaled_bounds_replay_branch_policy() {
 #[test]
 fn scaled_incidence_replays_branch_policy() {
     let point = qualified_vertical_contact();
-    let q = point.radial_scaled(Real::from(2));
+    let q = point.radial_scaled(Real::from(2)).unwrap();
     let circle = &point.map_contact().0.data.semicircle;
     assert_eq!(
         qualified_replay(
@@ -166,7 +168,7 @@ fn scaled_incidence_replays_branch_policy() {
 #[test]
 fn scaled_axis_replays_branch_policy() {
     let point = qualified_vertical_contact();
-    let q = point.radial_scaled(Real::from(2));
+    let q = point.radial_scaled(Real::from(2)).unwrap();
     let (map, contact) = point.map_contact();
     for (direction, branch, sign) in [
         (
@@ -196,7 +198,9 @@ fn scaled_axis_replays_branch_policy() {
 /// both reuse the retained contact. A further unit shift separates them.
 #[test]
 fn same_transform_replays_branch_policy() {
-    let q = qualified_vertical_contact().radial_scaled(Real::from(2));
+    let q = qualified_vertical_contact()
+        .radial_scaled(Real::from(2))
+        .unwrap();
     for (scale, y, equal) in [(2, 0, true), (1, 1, true), (1, 2, false)] {
         assert_eq!(
             qualified_replay(|| Ok(q.same_source_transform(
@@ -216,8 +220,12 @@ fn same_transform_replays_branch_policy() {
 /// the qualified input in either operand position.
 #[test]
 fn same_image_replays_branch_policy() {
-    let q = qualified_vertical_contact().radial_scaled(Real::from(2));
-    let p = cusp_contact::vertical_contact(2, &CurveContext::STRICT).radial_scaled(Real::from(2));
+    let q = qualified_vertical_contact()
+        .radial_scaled(Real::from(2))
+        .unwrap();
+    let p = cusp_contact::vertical_contact(2, &CurveContext::STRICT)
+        .radial_scaled(Real::from(2))
+        .unwrap();
     for (first, second) in [(&q, &q), (&p, &q), (&q, &p)] {
         assert!(qualified_replay(|| Ok(
             first.same_point(second, &CurveContext::APPROXIMATE_512)
@@ -230,7 +238,9 @@ fn same_image_replays_branch_policy() {
 #[test]
 fn shared_endpoint_replays_branch_policy() {
     let policy = CurveContext::APPROXIMATE_512;
-    let q = qualified_vertical_contact().radial_scaled(Real::from(2));
+    let q = qualified_vertical_contact()
+        .radial_scaled(Real::from(2))
+        .unwrap();
     let chord = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();
         BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
@@ -253,8 +263,8 @@ fn shared_endpoint_replays_branch_policy() {
 #[test]
 fn radial_difference_replays_branch_policy() {
     let point = qualified_vertical_contact();
-    let p = point.radial_scaled(Real::one());
-    let q = point.radial_scaled(Real::from(2));
+    let p = point.radial_scaled(Real::one()).unwrap();
+    let q = point.radial_scaled(Real::from(2)).unwrap();
     let policy = CurveContext::APPROXIMATE_512;
     for (first, second, expected) in [
         (&p, &q, RealSign::Positive),
@@ -270,7 +280,9 @@ fn radial_difference_replays_branch_policy() {
 /// complementary angle and common-radius shortcuts rely on that frame.
 #[test]
 fn collapsed_radius_replays_branch_policy() {
-    let q = qualified_vertical_contact().radial_scaled(Real::zero());
+    let q = qualified_vertical_contact()
+        .radial_scaled(Real::zero())
+        .unwrap();
     let policy = CurveContext::APPROXIMATE_512;
     for axis in [Axis2::X, Axis2::Y] {
         check_optional_contact(
@@ -315,7 +327,9 @@ pub(super) fn check_optional_contact<T: std::fmt::Debug + PartialEq>(
 /// turn into an ordinary failure to separate the value at every depth.
 #[test]
 fn refined_order_preserves_denial() {
-    let q = cusp_contact::vertical_contact(2, &CurveContext::STRICT).radial_scaled(Real::from(2));
+    let q = cusp_contact::vertical_contact(2, &CurveContext::STRICT)
+        .radial_scaled(Real::from(2))
+        .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let query =
             || q.refined_linear_order_to_real(&Real::zero(), &Real::one(), &Real::one(), &policy);
@@ -333,7 +347,9 @@ fn refined_order_preserves_denial() {
 /// branch even when a single axis proves separation.
 #[test]
 fn derived_exact_equality_replays_branch_policy() {
-    let q = qualified_vertical_contact().radial_scaled(Real::from(2));
+    let q = qualified_vertical_contact()
+        .radial_scaled(Real::from(2))
+        .unwrap();
     for (point, equal) in [(pt!(0, 2), true), (pt!(1, 2), false), (pt!(0, 3), false)] {
         let other = CurvePoint2::from(point);
         assert_eq!(
@@ -348,7 +364,7 @@ fn derived_exact_equality_replays_branch_policy() {
 #[test]
 fn incompatible_derived_query_keeps_policy_error() {
     let p = qualified_vertical_contact();
-    let q = p.radial_scaled(Real::from(2));
+    let q = p.radial_scaled(Real::from(2)).unwrap();
     let strict = &CurveContext::STRICT;
     let (map, contact) = p.map_contact();
     for answer in [
@@ -625,5 +641,114 @@ fn circle_cut_oblique_coordinate_storage() {
             assert_eq!(&decided_ok(query()), original);
         }
         crate::test_support::assert_same_point(&contact.point, &pt!(0, 1).into(), &policy);
+    }
+}
+
+/// Translate (0,1) twice through the endpoint adapter. Both the first
+/// displacement and its accumulation need a new affine owner. Neither
+/// refusal may consume the source selection or publish a shifted point.
+#[test]
+fn affine_owner_translation_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let contact = cusp_contact::vertical_contact(2, &policy);
+        let mut point = CurvePoint2::from(contact);
+        for expected in [pt!(3, -1), pt!(6, -3)] {
+            let query = || {
+                BezierAlgebraicChord2::translated_endpoint(
+                    &point,
+                    &Real::from(3),
+                    &Real::from(-2),
+                    &policy,
+                )
+            };
+            assert!(matches!(
+                crate::storage::interrupt_owner::<BezierAlgebraicCuspChordDerivedPointData2, _>(
+                    0, None, query,
+                ),
+                Err(CurveError::StorageUnavailable)
+            ));
+            point = decided_ok(query());
+            crate::test_support::assert_same_point(&point, &expected.into(), &policy);
+        }
+    }
+}
+
+/// A signed scale of −2 carries the upper unit cut to (0,−2).
+/// Cancelling at owner creation must discard the image, even after
+/// allocation succeeded, and leave the original branch available.
+#[test]
+fn affine_owner_radial_retry() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let point = cusp_contact::vertical_contact(2, &policy);
+        let query = || point.radial_scaled(Real::from(-2));
+        assert!(matches!(
+            crate::storage::interrupt_owner::<BezierAlgebraicCuspChordDerivedPointData2, _>(
+                0, None, query,
+            ),
+            Err(CurveError::StorageUnavailable)
+        ));
+        let token = CancellationToken::new();
+        let attempt = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            let result = crate::storage::interrupt_owner::<
+                BezierAlgebraicCuspChordDerivedPointData2,
+                _,
+            >(0, Some(token.clone()), query);
+            assert!(matches!(
+                result,
+                Err(CurveError::Blocked {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ));
+        });
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let image = query().unwrap();
+        let BezierAlgebraicCuspDerivedPointSource2::Chord(source) = &image.data.source else {
+            panic!("a scaled contact must keep its chord")
+        };
+        assert!(source.shares_storage(&point));
+        crate::test_support::assert_same_point(&image.into(), &pt!(0, -2).into(), &policy);
+    }
+}
+
+/// A rational quarter-circle overlap uses a selected parameter even at
+/// its terminal point. An unavailable point owner cannot mean that the
+/// contact lacks evidence. Retry keeps the same joint selection.
+#[test]
+fn affine_owner_selected_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (_, quarter, overlap) = selected_fiber_rational_quarter_overlap(&policy);
+        let contact = overlap.map.contact(
+            overlap.other_end.clone(),
+            BezierAlgebraicCuspSemicircleContactLocation2::Interior,
+            RealSign::Zero,
+        );
+        let query = || contact.point_evidence();
+        assert!(matches!(
+            crate::storage::interrupt_owner::<BezierAlgebraicCuspChordDerivedPointData2, _>(
+                0, None, query,
+            ),
+            Err(CurveError::StorageUnavailable)
+        ));
+        after_denial(|| {
+            assert!(matches!(
+                query(),
+                Err(CurveError::Blocked {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ))
+        });
+        let point = query().unwrap();
+        let CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(image)) = &point else {
+            panic!("a selected contact must retain its map")
+        };
+        let BezierAlgebraicCuspDerivedPointSource2::Mapped { parameter, .. } = &image.data.source
+        else {
+            panic!("a selected contact must keep its parameter")
+        };
+        assert!(Arc::ptr_eq(parameter, &contact.data));
+        crate::test_support::assert_same_point(&point, &quarter.end().clone().into(), &policy);
     }
 }

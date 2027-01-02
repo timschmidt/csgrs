@@ -599,7 +599,7 @@ fn derived_circle_point_form(
     let Some(source) = point.data.source.retained_point() else {
         return Ok(Classification::Decided(None));
     };
-    if matches!(&source.0, CurvePointData2::AlgebraicCuspChordDerived(other) if Arc::ptr_eq(&point.data, &other.data))
+    if matches!(&source.0, CurvePointData2::AlgebraicCuspChordDerived(other) if point.shares_storage(other))
     {
         return Ok(Classification::Decided(None));
     }

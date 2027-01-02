@@ -1566,17 +1566,11 @@ impl Curve2 {
                     .transform_similarity_with_retained_provenance(transform)
                     .map_err(|cause| self.transform_error(cause))?,
             ),
-            Some(CurveGeometry2::CubicBezier(curve)) => {
-                let points = curve
-                    .control_points()
-                    .map(|point| transform.transform_point(point));
-                CurveGeometry2::CubicBezier(CubicBezier2::new(
-                    points[0].clone(),
-                    points[1].clone(),
-                    points[2].clone(),
-                    points[3].clone(),
-                ))
-            }
+            Some(CurveGeometry2::CubicBezier(curve)) => CurveGeometry2::CubicBezier(
+                curve
+                    .transform_similarity(transform)
+                    .map_err(|cause| self.transform_error(cause))?,
+            ),
             Some(CurveGeometry2::RationalQuadraticBezier(curve)) => {
                 CurveGeometry2::RationalQuadraticBezier(
                     curve
@@ -8794,12 +8788,12 @@ mod tests {
                 Classification::Decided(_)
             ));
             assert!(matches!(
-                contact.point_evidence(),
+                contact.point_evidence().unwrap(),
                 CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
             ));
             let Classification::Decided(bounds) =
                 crate::bezier_offset::algebraic_chord_endpoint_bounds_refined(
-                    &contact.point_evidence(),
+                    &contact.point_evidence().unwrap(),
                     8,
                     &policy,
                 )

@@ -519,7 +519,7 @@ fn shared_algebraic_polynomial_pairs_feed_region_booleans() {
                 (q(1, 4), q(-3, 4), RegionPointLocation::Outside),
                 (q(3, 4), q(-13, 16), RegionPointLocation::Outside),
             ] {
-                let point = Point2::new(x, y).transform_similarity(&map);
+                let point = Point2::new(x, y).transform_similarity(&map).unwrap();
                 assert_eq!(selected.classify_point(&point.into()).unwrap(), expected);
             }
             let paths = selected.boundary_paths().unwrap();

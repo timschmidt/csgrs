@@ -208,7 +208,9 @@ impl TranslationObstacleEvidence2 {
 /// [`TranslationObstacleEvidence2::blocker`] even on `Ok`. A geometric
 /// blocker means no obstacle was built and says nothing about feasibility.
 /// Invalid junctions, failed segment construction and resource refusals
-/// return [`ExactCurveError`]. A denied attempt can be retried in a fresh scope.
+/// return [`ExactCurveError`]. A refused reflected vertex or boundary
+/// difference blocks construction with [`UncertaintyReason::StorageUnavailable`].
+/// A denied attempt can be retried in a fresh scope.
 ///
 /// The default policy is strict. Keep the receipt of [`crate::evaluate_under`]
 /// when requesting provisional decisions. The merge takes linear work and
@@ -290,7 +292,8 @@ fn translation_obstacle_convex_with_policy(
     let moving_count = moving_vertices.len();
     let mut reflected = moving_vertices;
     for vertex in &mut reflected {
-        vertex.point = Point2::new(-vertex.point.x(), -vertex.point.y());
+        vertex.point =
+            Point2::try_new(-vertex.point.x(), -vertex.point.y()).map_err(construction_error)?;
     }
     let mut vertex_sources = obstacle_buffer(fixed_count + moving_count)?;
     if merge_convex_minkowski(fixed_vertices, reflected, policy, &mut vertex_sources).is_err() {
@@ -304,7 +307,7 @@ fn translation_obstacle_convex_with_policy(
         let a = fixed.segments()[pair.fixed].start();
         let b = moving.segments()[pair.moving].start();
         let (x, y) = a.delta_from(b);
-        Point2::new(x, y)
+        Point2::try_new(x, y)
     }))?;
     Ok(TranslationObstacleEvidence2 {
         source_fixed_segment_count,
@@ -535,16 +538,19 @@ fn polygon_edges(vertices: &[Vertex]) -> impl Iterator<Item = (usize, (Real, Rea
 }
 
 /// Materialize each vertex once and close onto the first point by shared
-/// handle. Require valid nonzero lines and check the contour junctions.
+/// handle. Stop on a failed point before constructing its incoming line.
+/// Require valid nonzero lines and check the contour junctions.
 fn contour_from_points(
-    mut points: impl ExactSizeIterator<Item = Point2>,
+    mut points: impl ExactSizeIterator<Item = crate::CurveResult<Point2>>,
 ) -> ExactCurveResult<Contour2> {
     let mut segments = obstacle_buffer(points.len())?;
     let first = points
         .next()
-        .ok_or_else(|| construction_error(CurveError::InsufficientVertices))?;
+        .ok_or_else(|| construction_error(CurveError::InsufficientVertices))?
+        .map_err(construction_error)?;
     let mut previous = first.clone();
-    for next in points.chain(std::iter::once(first)) {
+    for next in points.chain(std::iter::once(Ok(first))) {
+        let next = next.map_err(construction_error)?;
         let line = LineSeg2::try_new(previous, next.clone()).map_err(construction_error)?;
         segments.push(Segment2::Line(line));
         previous = next;
@@ -559,7 +565,7 @@ mod tests {
 
     /// Close a checked polygon through the integer fixture vertices.
     fn contour(points: &[(i32, i32)]) -> Contour2 {
-        contour_from_points(points.iter().map(|&(x, y)| pt!(x, y))).unwrap()
+        contour_from_points(points.iter().map(|&(x, y)| Ok(pt!(x, y)))).unwrap()
     }
 
     /// The configuration square spans both the fixed width and the moving width.
@@ -822,7 +828,8 @@ mod tests {
                 pt!(2, 1),
                 pt!(0, 1),
             ]
-            .into_iter(),
+            .into_iter()
+            .map(Ok),
         )
         .unwrap();
         let moving = contour(&[(0, 0), (1, 0), (1, 1), (0, 1)]);
@@ -853,5 +860,41 @@ mod tests {
             matches!(obstacle_buffer::<TranslationObstacleVertexSource2>(usize::MAX),
             Err(ExactCurveError::Blocked(b)) if b.operation()==CurveOperation2::Construction && b.reason()==UncertaintyReason::StorageUnavailable)
         );
+    }
+
+    /// Six source line boxes need twelve corner owners. After validation
+    /// refuse each of the three reflected vertices and six differences.
+    /// Retry must recover the complete directed hexagon and provenance.
+    #[test]
+    fn obstacle_vertex_storage_retry() {
+        let fixed = contour(&[(0, 0), (4, 0), (0, 3)]);
+        let moving = contour(&[(0, 0), (2, 0), (0, 1)]);
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let build = || {
+                crate::evaluate_under(policy, || translation_obstacle_convex(&fixed, &moving))
+                    .certified()
+                    .unwrap()
+            };
+            for skip in 12..21 {
+                assert!(matches!(
+                    Point2::refuse_storage(skip, build),
+                    Err(ExactCurveError::Blocked(b)) if b.operation() == CurveOperation2::Construction
+                        && b.reason() == UncertaintyReason::StorageUnavailable
+                ));
+            }
+            let obstacle = build().unwrap().into_obstacle().unwrap();
+            assert_eq!(
+                obstacle.boundary(),
+                &contour(&[(0, -1), (4, -1), (4, 0), (0, 3), (-2, 3), (-2, 0)])
+            );
+            assert_eq!(
+                obstacle.vertex_sources(),
+                [(0, 2), (1, 2), (1, 0), (2, 0), (2, 1), (0, 1)]
+                    .map(|(fixed, moving)| TranslationObstacleVertexSource2 { fixed, moving })
+            );
+        }
     }
 }

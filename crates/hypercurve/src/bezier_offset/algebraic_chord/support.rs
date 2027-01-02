@@ -229,10 +229,7 @@ impl BezierAlgebraicChord2 {
             ))?
             && let Some(source_line) = source.support_line(policy)?
         {
-            let image = |point| {
-                let [x, y] = start.data.transform.transform_point_coordinates(point);
-                Point2::try_new(x, y)
-            };
+            let image = |point: &Point2| point.transform_similarity(&start.data.transform);
             if let Ok(line) =
                 LineSeg2::try_new(image(source_line.start())?, image(source_line.end())?)
             {

@@ -71,7 +71,8 @@ impl BezierAlgebraicChord2 {
     /// Keep algebraic numerators over the original denominator, transport joint
     /// and procedural sources, or retain a similarity for a deferred evaluation.
     /// A refused coordinate pair, coefficient row or unresolved selection
-    /// stops transport. Deferred points keep their own construction policies.
+    /// stops transport. Circle contacts also require a fresh affine owner.
+    /// Deferred points keep their own construction policies.
     pub(crate) fn translated_endpoint(
         endpoint: &CurvePoint2,
         delta_x: &Real,
@@ -122,10 +123,10 @@ impl BezierAlgebraicChord2 {
                     .translated(delta_x, delta_y, policy)?
                     .map(CurvePoint2::from)),
                 CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) => Ok(
-                    Classification::Decided(CurvePoint2::from(point.translated(delta_x, delta_y))),
+                    Classification::Decided(CurvePoint2::from(point.translated(delta_x, delta_y)?)),
                 ),
                 CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(point)) => Ok(
-                    Classification::Decided(CurvePoint2::from(point.translated(delta_x, delta_y))),
+                    Classification::Decided(CurvePoint2::from(point.translated(delta_x, delta_y)?)),
                 ),
                 CurvePoint2(CurvePointData2::AlgebraicChordParallel(point)) => {
                     Ok(Classification::Decided(CurvePoint2::from(

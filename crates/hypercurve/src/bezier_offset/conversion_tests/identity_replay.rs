@@ -88,6 +88,7 @@ fn selected_identity() -> CurvePoint2 {
         None,
         Real::one(),
     )
+    .unwrap()
     .into()
 }
 
@@ -155,7 +156,8 @@ fn selected_recovery() {
         carrier_replay::qualified_root(),
         None,
         Real::one(),
-    );
+    )
+    .unwrap();
     let permit = CurveContext::APPROXIMATE_512;
     chord_contact_replay::check_optional_contact(
         || {

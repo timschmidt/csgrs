@@ -3220,7 +3220,9 @@ pub(super) fn fillet_offset_centers(
                                 CurveParameter2::from_selected_fiber(
                                     contact.other_parameter().clone(),
                                 ),
-                                contact.point_evidence(),
+                                contact.point_evidence().map_err(|cause| {
+                                    ExactCurveError::invalid(CurveOperation2::Fillet, analytic_family, cause)
+                                })?,
                                 contact.location(),
                                 contact.tangent_cross_sign(),
                                 dot,

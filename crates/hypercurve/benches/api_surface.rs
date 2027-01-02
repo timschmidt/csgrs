@@ -88,7 +88,7 @@ fn main() -> CurveResult<()> {
     let transform = Similarity2::try_from_real_affine(r(0), r(-1), r(1), r(0), r(5), r(7))?;
     let point = p(3, 4);
     measure("exact_similarity_transform", 100_000, || {
-        let transformed = transform.transform_point(black_box(&point));
+        let transformed = black_box(&point).transform_similarity(&transform).unwrap();
         transformed.x().to_f64_lossy().is_some() as usize
             + transformed.y().to_f64_lossy().is_some() as usize
     });

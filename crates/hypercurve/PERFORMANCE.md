@@ -6401,7 +6401,8 @@ products plus a translation. The former implementation normalized both
 products and their first sum before adding the translation.
 
 When the point and the three coefficients for a coordinate are all exact
-rational, `Similarity2::transform_point` now reduces the complete affine
+rational, the similarity kernel used by `Point2::transform_similarity`
+reduces the complete affine
 coordinate as one fixed signed product sum, representing the translation as
 `offset * 1`. If any participating value is symbolic, it retains the former
 two-products-and-two-additions expression verbatim. A focused exact regression

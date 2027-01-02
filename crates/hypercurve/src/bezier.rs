@@ -442,7 +442,7 @@ impl QuadraticBezier2 {
         &self,
         transform: &Similarity2,
     ) -> CurveResult<Self> {
-        let image = |point: &Point2| Point2::try_from(transform.transform_point_coordinates(point));
+        let image = |point: &Point2| point.transform_similarity(transform);
         let points = [
             image(&self.start)?,
             image(&self.control)?,

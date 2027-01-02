@@ -191,7 +191,9 @@ pub fn complete_branches_compose_and_replay() {
     for (index, curve) in restored.pcurves().enumerate() {
         let point = curve.geometry().curve().point_at(&q(1, 2).into()).unwrap();
         let y = if index < 4 { q(1, 4) } else { q(3, 4) };
-        let expected = similarity.transform_point(&hypercurve::Point2::new(q(1, 2), y));
+        let expected = hypercurve::Point2::new(q(1, 2), y)
+            .transform_similarity(&similarity)
+            .unwrap();
         assert!(point.coincides_with(&expected.into()).unwrap());
     }
     let shear = Matrix4::from_row_major([

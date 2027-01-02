@@ -102,7 +102,7 @@ fn main() {
 
     trace("exact_similarity_transform", || {
         let transform = Similarity2::try_from_real_affine(r(0), r(-1), r(1), r(0), r(5), r(7))?;
-        Ok::<_, CurveError>(transform.transform_point(&p(3, 4)))
+        p(3, 4).transform_similarity(&transform)
     });
 
     trace("finite_ring_import", || {

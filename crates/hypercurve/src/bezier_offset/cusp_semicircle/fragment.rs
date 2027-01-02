@@ -451,7 +451,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                         point,
                         Real::one(),
                         perpendicular_scale,
-                    ),
+                    )?,
                 ))))
             }
             BezierAlgebraicCuspSemicircleParameter2::Exact(parameter) => {
@@ -503,7 +503,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                             frame.center_parameter.retained_point_evidence().cloned(),
                             radial_scale,
                             perpendicular_scale,
-                        ),
+                        )?,
                     ))));
                 }
                 if let Some(frame) = self.data.semicircle.data.frame.chord_normal() {
@@ -3285,7 +3285,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 data.clone(),
                 Some(CurvePoint2::from(point_image.clone())),
                 Real::one(),
-            ),
+            )?,
         ))))
     }
 
@@ -3544,7 +3544,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                         source_point,
                         radial_scale,
                         perpendicular_scale,
-                    ),
+                    )?,
                 );
                 let parameter = BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
                     BezierAlgebraicCuspSemicircleMappedParameterData2::Chamfer {

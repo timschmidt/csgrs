@@ -293,7 +293,8 @@ fn rotated() -> Arc<Map> {
         point,
         r!(4 / 5),
         r!(-3 / 5),
-    );
+    )
+    .unwrap();
     Arc::new(Map::Chamfer {
         semicircle,
         source,

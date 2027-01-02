@@ -109,7 +109,9 @@ fn derived_field_replays_cut() {
         Real::from(2),
         Real::one(),
     )
-    .translated(&Real::from(3), &Real::from(-1));
+    .unwrap()
+    .translated(&Real::from(3), &Real::from(-1))
+    .unwrap();
     chord_contact_replay::check_optional_contact(
         || {
             Ok(derived
@@ -190,7 +192,8 @@ fn normal_images(
         data,
         Some(point.into()),
         Real::from(2),
-    );
+    )
+    .unwrap();
     let parallel = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         if !qualified_cut {
             CurveContext::APPROXIMATE_512.observe_approximate_512();
@@ -276,7 +279,8 @@ fn certified_conversion_refuses_denied_work() {
         data,
         Some(point.into()),
         Real::from(2),
-    );
+    )
+    .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         after_denial(|| {
             assert!(matches!(
@@ -303,7 +307,8 @@ fn independent_reverse_keeps_signed_distance() {
         data,
         Some(point.into()),
         Real::from(2),
-    );
+    )
+    .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let backward = decided_ok(BezierAlgebraicChord2::try_new(
             chord.end().clone(),
@@ -338,7 +343,8 @@ fn independent_reverse_keeps_coordinate_order() {
         data,
         Some(point.into()),
         Real::from(2),
-    );
+    )
+    .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let backward = decided_ok(BezierAlgebraicChord2::try_new(
             chord.end().clone(),
@@ -377,7 +383,8 @@ fn identity_replays_cut() {
         data,
         Some(point.clone().into()),
         Real::one(),
-    );
+    )
+    .unwrap();
     chord_contact_replay::check_optional_contact(
         || derived.identity_source_point(&CurveContext::APPROXIMATE_512),
         CurvePoint2::from(point),
@@ -421,7 +428,9 @@ fn derived_projection_replays_cut() {
         Real::from(2),
         Real::one(),
     )
-    .translated(&Real::from(3), &Real::from(-1));
+    .unwrap()
+    .translated(&Real::from(3), &Real::from(-1))
+    .unwrap();
     let image = CurvePoint2::from(derived);
     let reference = pt!(7, 0).into();
     assert_eq!(
@@ -441,11 +450,14 @@ fn derived_projection_replays_cut() {
 #[test]
 fn affine_level_storage() {
     let (data, _, point) = normal_cut(false);
-    let source = CurvePoint2::from(BezierAlgebraicCuspChordDerivedPoint2::from_mapped_source(
-        data,
-        Some(point.into()),
-        Real::from(2),
-    ));
+    let source = CurvePoint2::from(
+        BezierAlgebraicCuspChordDerivedPoint2::from_mapped_source(
+            data,
+            Some(point.into()),
+            Real::from(2),
+        )
+        .unwrap(),
+    );
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for (a, b, c, order) in [(1, 0, 1, Less), (0, 1, 2, Greater)] {
             let compare = || {
@@ -498,7 +510,9 @@ fn derived_circle_center_storage() {
             Some(point.into()),
             r!(2),
         )
-        .translated(&r!(3), &r!(-1));
+        .unwrap()
+        .translated(&r!(3), &r!(-1))
+        .unwrap();
         let line = RationalBezier2::try_new(vec![pt!(8, 0), pt!(10, 0)], vec![r!(1); 2]).unwrap();
         let other = BezierAnalyticParallelPoint2::new(
             line.parallel_left(r!(0)).unwrap(),
@@ -533,7 +547,9 @@ fn derived_box_storage() {
             Some(point.into()),
             r!(2),
         )
-        .translated(&r!(3), &r!(-1));
+        .unwrap()
+        .translated(&r!(3), &r!(-1))
+        .unwrap();
         for local in [false, true] {
             let query = || derived.affine_bounds_refined_impl(0, &policy, local);
             for skip in 0..5 {

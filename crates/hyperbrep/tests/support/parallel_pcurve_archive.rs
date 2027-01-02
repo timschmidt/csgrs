@@ -373,7 +373,7 @@ pub fn replayed_parallel_pcurves_reenter_planar_modeling() {
             ] {
                 let point = Point2::new(2.into(), y);
                 let point = if transformed {
-                    reflection.transform_point(&point)
+                    point.transform_similarity(&reflection).unwrap()
                 } else {
                     point
                 };

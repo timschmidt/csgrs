@@ -890,7 +890,13 @@ impl Pair<'_> {
                 circle,
                 contact.cusp_parameter(),
                 CurveParameter2::from_selected_fiber(contact.other_parameter().clone()),
-                Some(contact.point_evidence()),
+                Some(contact.point_evidence().map_err(|cause| {
+                    ExactCurveError::invalid(
+                        CurveOperation2::Intersection,
+                        CurveFamily2::CircularArc,
+                        cause,
+                    )
+                })?),
                 Some(contact.tangent_cross_sign()),
                 circle_first,
                 result,

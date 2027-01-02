@@ -94,37 +94,35 @@ impl BezierAlgebraicCuspChordPoint2 {
 
     /// Retain the original point and an additive vector. Translation changes
     /// neither the source branch nor the two coefficients of its radial basis.
+    /// Refused storage or interrupted work prevents publication.
     pub(in crate::bezier_offset) fn translated(
         &self,
         translation_x: &Real,
         translation_y: &Real,
-    ) -> BezierAlgebraicCuspChordDerivedPoint2 {
-        BezierAlgebraicCuspChordDerivedPoint2 {
-            data: Arc::new(BezierAlgebraicCuspChordDerivedPointData2 {
-                source: BezierAlgebraicCuspDerivedPointSource2::Chord(self.clone()),
-                radial_scale: Real::one(),
-                perpendicular_scale: Real::zero(),
-                translation_x: translation_x.clone(),
-                translation_y: translation_y.clone(),
-            }),
-        }
+    ) -> CurveResult<BezierAlgebraicCuspChordDerivedPoint2> {
+        BezierAlgebraicCuspChordDerivedPoint2::try_new(BezierAlgebraicCuspChordDerivedPointData2 {
+            source: BezierAlgebraicCuspDerivedPointSource2::Chord(self.clone()),
+            radial_scale: Real::one(),
+            perpendicular_scale: Real::zero(),
+            translation_x: translation_x.clone(),
+            translation_y: translation_y.clone(),
+        })
     }
 
     /// Store `C + k(P-C)` for the original contact `P` and center `C`. Zero
     /// selects the center and a negative scale reverses the radius.
+    /// Refused storage or interrupted work prevents publication.
     pub(in crate::bezier_offset) fn radial_scaled(
         &self,
         radial_scale: Real,
-    ) -> BezierAlgebraicCuspChordDerivedPoint2 {
-        BezierAlgebraicCuspChordDerivedPoint2 {
-            data: Arc::new(BezierAlgebraicCuspChordDerivedPointData2 {
-                source: BezierAlgebraicCuspDerivedPointSource2::Chord(self.clone()),
-                radial_scale,
-                perpendicular_scale: Real::zero(),
-                translation_x: Real::zero(),
-                translation_y: Real::zero(),
-            }),
-        }
+    ) -> CurveResult<BezierAlgebraicCuspChordDerivedPoint2> {
+        BezierAlgebraicCuspChordDerivedPoint2::try_new(BezierAlgebraicCuspChordDerivedPointData2 {
+            source: BezierAlgebraicCuspDerivedPointSource2::Chord(self.clone()),
+            radial_scale,
+            perpendicular_scale: Real::zero(),
+            translation_x: Real::zero(),
+            translation_y: Real::zero(),
+        })
     }
 
     /// Enclose the selected branch at the requested refinement depth. Policy

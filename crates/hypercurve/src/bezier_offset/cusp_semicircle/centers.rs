@@ -30,7 +30,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     frame.center_parameter.clone(),
                     frame.center_parameter.retained_point_evidence().cloned(),
                     Real::one(),
-                ))
+                )?)
             }
             ChordNormal(frame) => frame.center.clone(),
             ParallelNormal(frame) => {

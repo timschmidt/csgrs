@@ -123,7 +123,10 @@ fn similarity_preserves_retained_circle_and_selected_chart() {
                 let circle = image
                     .retained_circular_conic()
                     .expect("similarity retains the circle definition");
-                assert_eq!(circle.center, transform.transform_point(&center));
+                assert_eq!(
+                    circle.center,
+                    center.transform_similarity(&transform).unwrap()
+                );
                 assert_eq!(
                     is_zero(
                         &(&circle.radius_squared - Real::from(25)),
@@ -132,7 +135,9 @@ fn similarity_preserves_retained_circle_and_selected_chart() {
                     Some(true)
                 );
                 for t in [q(1, 4), q(1, 2), q(3, 4)] {
-                    let expected = transform.transform_point(&oracle_point(&center, &t));
+                    let expected = oracle_point(&center, &t)
+                        .transform_similarity(&transform)
+                        .unwrap();
                     let local = if reversed {
                         (q(3, 4) - &t) * Real::from(2)
                     } else {
@@ -275,7 +280,7 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
             );
             assert_eq!(
                 image
-                    .contains_point(&transform.transform_point(&point))
+                    .contains_point(&point.transform_similarity(&transform).unwrap())
                     .unwrap(),
                 contains_contact
             );
@@ -409,7 +414,10 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
                         )
                     }
                 };
-                assert_eq!(contact_point, &transform.transform_point(&point));
+                assert_eq!(
+                    contact_point,
+                    &point.transform_similarity(&transform).unwrap()
+                );
                 let radial = contact_point.delta_from(&circle.center);
                 assert_eq!(
                     is_zero(

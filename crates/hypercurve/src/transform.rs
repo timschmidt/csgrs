@@ -299,21 +299,12 @@ impl Similarity2 {
         }
     }
 
-    /// Evaluate both affine rows. Rational coordinates and row entries use a
-    /// fused signed product sum. Other rows preserve their symbolic arithmetic.
-    ///
-    /// This convenience operation allocates the output point infallibly.
-    pub fn transform_point(&self, point: &Point2) -> Point2 {
-        let [x, y] = self.transform_point_coordinates(point);
-        Point2::new(x, y)
-    }
-
     /// Evaluate the two Cartesian rows before choosing storage for their
-    /// image. Callers building a fallible net can reserve each point with
-    /// [`Point2::try_from`] without changing the affine arithmetic.
-    pub(crate) fn transform_point_coordinates(&self, point: &Point2) -> [Real; 2] {
-        let point_is_exact =
-            point.x().exact_rational_ref().is_some() && point.y().exact_rational_ref().is_some();
+    /// image. A rational point and rational row use one signed product
+    /// sum. Symbolic rows preserve the original arithmetic. Bounds and
+    /// line-parameter comparisons can use the results without a point owner.
+    pub(crate) fn transform_point_coordinates(&self, x: &Real, y: &Real) -> [Real; 2] {
+        let point_is_exact = x.exact_rational_ref().is_some() && y.exact_rational_ref().is_some();
         let one = Real::one();
         let transform_coordinate = |first: &Real, second: &Real, offset: &Real| {
             if point_is_exact
@@ -323,10 +314,10 @@ impl Similarity2 {
             {
                 return Real::exact_rational_signed_product_sum_known_exact(
                     [true; 3],
-                    [[first, point.x()], [second, point.y()], [offset, &one]],
+                    [[first, x], [second, y], [offset, &one]],
                 );
             }
-            (first * point.x()) + (second * point.y()) + offset.clone()
+            (first * x) + (second * y) + offset.clone()
         };
         [
             transform_coordinate(&self.a, &self.b, &self.xoff),
@@ -336,9 +327,30 @@ impl Similarity2 {
 }
 
 impl Point2 {
-    /// Applies a certified planar similarity transform.
-    pub fn transform_similarity(&self, transform: &Similarity2) -> Self {
-        transform.transform_point(self)
+    /// Apply both affine rows of a certified similarity to this point.
+    /// Rational rows on rational input use a fused signed product sum.
+    /// Other rows preserve the symbolic coordinates.
+    ///
+    /// A refused point owner returns [`CurveError::StorageUnavailable`].
+    /// If the shared work scope stops, return [`CurveError::Blocked`]
+    /// without publishing either coordinate.
+    pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
+        crate::policy::curve_result_with_work(|| {
+            Self::try_from(transform.transform_point_coordinates(self.x(), self.y()))
+        })
+    }
+}
+
+impl crate::CubicBezier2 {
+    /// Transport the four ordered controls for a curve or its parallel
+    /// source. Stop at the first failed point and discard the prefix.
+    pub(crate) fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
+        Ok(Self::new(
+            self.start().transform_similarity(transform)?,
+            self.control1().transform_similarity(transform)?,
+            self.control2().transform_similarity(transform)?,
+            self.end().transform_similarity(transform)?,
+        ))
     }
 }
 
@@ -356,7 +368,7 @@ impl LineSeg2 {
     /// Map the segment and its retained support by the same similarity.
     /// Refusing any point or support owner returns [`CurveError::StorageUnavailable`].
     pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
-        self.map_points(|point| Point2::try_from(transform.transform_point_coordinates(point)))
+        self.map_points(|point| point.transform_similarity(transform))
     }
 }
 
@@ -365,12 +377,13 @@ impl CircularArc2 {
     ///
     /// Similarities preserve circular arcs. Reflections reverse orientation, so
     /// the clockwise state and any signed bulge reverse together. Retained
-    /// conic data follows the same transform.
+    /// conic data follows the same transform. Refused storage for an
+    /// endpoint, center or retained contact stops the entire image.
     pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         self.transform_between(
             transform,
-            transform.transform_point(self.start()),
-            transform.transform_point(self.end()),
+            self.start().transform_similarity(transform)?,
+            self.end().transform_similarity(transform)?,
         )
     }
 
@@ -407,7 +420,7 @@ impl CircularArc2 {
         Self::try_from_center_with_bulge(
             start,
             end,
-            transform.transform_point(self.center()),
+            self.center().transform_similarity(transform)?,
             clockwise,
             bulge,
         )
@@ -422,7 +435,7 @@ impl CurveString2 {
     pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         let source_start = self.start().ok_or(CurveError::EmptyCurveString)?;
         crate::curve_string::validate_segment_connections(self.segments())?;
-        let image = |point: &Point2| Point2::try_from(transform.transform_point_coordinates(point));
+        let image = |point: &Point2| point.transform_similarity(transform);
         let transformed_start = image(source_start)?;
         let mut transformed_segment_start = transformed_start.clone();
         let mut segments =
@@ -585,7 +598,9 @@ mod tests {
         )
         .unwrap();
 
-        let transformed = transform.transform_point(&Point2::new(Real::one(), Real::zero()));
+        let transformed = Point2::new(Real::one(), Real::zero())
+            .transform_similarity(&transform)
+            .unwrap();
 
         assert_eq!(transformed.x(), &(base + Real::one()));
     }
@@ -666,7 +681,9 @@ mod tests {
         assert!(map.reverses_orientation());
         assert_eq!(map.scale(), &Real::from(2));
         assert_eq!(
-            map.transform_point(&Point2::from_values(1, 2)),
+            Point2::from_values(1, 2)
+                .transform_similarity(&map)
+                .unwrap(),
             Point2::from_values(7, 6)
         );
     }
@@ -789,7 +806,7 @@ mod tests {
         )
         .unwrap();
         let exact_point = Point2::from_values(5, -7);
-        let transformed = exact.transform_point(&exact_point);
+        let transformed = exact_point.transform_similarity(&exact).unwrap();
         assert_eq!(
             transformed.x(),
             &(&exact.a * exact_point.x() + &exact.b * exact_point.y() + exact.xoff.clone())
@@ -801,7 +818,7 @@ mod tests {
 
         let symbolic_point =
             Point2::new(Real::from(2).sqrt().unwrap(), Real::from(3).sqrt().unwrap());
-        let transformed = exact.transform_point(&symbolic_point);
+        let transformed = symbolic_point.transform_similarity(&exact).unwrap();
         assert_eq!(
             transformed.x(),
             &(&exact.a * symbolic_point.x() + &exact.b * symbolic_point.y() + exact.xoff.clone())
@@ -854,7 +871,9 @@ mod tests {
             assert_eq!(transform.scale(), &Real::try_from(m).unwrap());
             assert_eq!(transform.reverses_orientation(), last.is_sign_negative());
             assert_eq!(
-                transform.transform_point(&Point2::from_values(0, 1)),
+                Point2::from_values(0, 1)
+                    .transform_similarity(&transform)
+                    .unwrap(),
                 Point2::new(Real::zero(), Real::try_from(last).unwrap())
             );
         }
@@ -926,10 +945,114 @@ mod tests {
         let point = Point2::from_values(17, -19);
 
         assert_eq!(
-            combined.transform_point(&point),
-            second.transform_point(&first.transform_point(&point))
+            point.transform_similarity(&combined).unwrap(),
+            point
+                .transform_similarity(&first)
+                .unwrap()
+                .transform_similarity(&second)
+                .unwrap()
         );
         assert_eq!(combined.scale(), &(&Real::from(2_i8) * Real::from(3_i8)));
         assert!(combined.reverses_orientation());
+    }
+
+    /// Swap and double the axes, then translate by (3,4). The positive
+    /// quarter turn becomes clockwise and its squared radius becomes four.
+    /// Both ends and either representation of the center need new storage.
+    #[test]
+    fn similarity_arc_storage_retry() {
+        use crate::{CircularArc2, CurveError, rational_bezier::RationalQuadraticCircle2};
+        let p = Point2::from_values;
+        let reflect = Similarity2::try_from_real_affine(
+            0.into(),
+            2.into(),
+            2.into(),
+            0.into(),
+            3.into(),
+            4.into(),
+        )
+        .unwrap();
+        let source = || CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap();
+        let support = RationalQuadraticCircle2::without_contacts(p(0, 0), Real::one()).unwrap();
+        for arc in [
+            source(),
+            source().with_retained_circular_conic(Some(support)),
+        ] {
+            let query = || arc.transform_similarity(&reflect);
+            for skip in 0..3 {
+                assert_eq!(
+                    Point2::refuse_storage(skip, query),
+                    Err(CurveError::StorageUnavailable)
+                );
+            }
+            let image = query().unwrap();
+            assert_eq!(image.start(), &p(3, 6));
+            assert_eq!(image.end(), &p(5, 4));
+            assert_eq!(image.center(), &p(3, 4));
+            assert_eq!(image.radius_squared(), Real::from(4));
+            assert!(image.is_clockwise());
+            assert_eq!(
+                image.retained_circular_conic().is_some(),
+                arc.retained_circular_conic().is_some()
+            );
+        }
+    }
+
+    /// Under (x,y) ↦ (3−2y,4+2x), the same control must retain
+    /// its image whether transformed alone or in either control net.
+    /// Refusal at any position discards the earlier transformed points.
+    #[test]
+    fn similarity_control_storage_retry() {
+        use crate::{CubicBezier2, CurveError, RationalQuadraticBezier2, UncertaintyReason};
+        let p = Point2::from_values;
+        let map = Similarity2::try_from_real_affine(
+            0.into(),
+            (-2).into(),
+            2.into(),
+            0.into(),
+            3.into(),
+            4.into(),
+        )
+        .unwrap();
+        let point = p(1, 2);
+        let image = || point.transform_similarity(&map);
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                image(),
+                Err(CurveError::Blocked {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            )
+        });
+        assert_eq!(
+            Point2::refuse_storage(0, image),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(image().unwrap(), p(-1, 6));
+        let cubic = CubicBezier2::new(p(0, 0), point.clone(), p(2, 2), p(4, 0));
+        let net = || cubic.transform_similarity(&map);
+        for skip in 0..4 {
+            assert_eq!(
+                Point2::refuse_storage(skip, net),
+                Err(CurveError::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            net().unwrap(),
+            CubicBezier2::new(p(3, 4), p(-1, 6), p(-1, 8), p(3, 12))
+        );
+        let conic = |a, b, c| {
+            RationalQuadraticBezier2::try_new(a, b, c, Real::one(), Real::from(2), Real::one())
+                .unwrap()
+        };
+        let source = conic(p(0, 0), point, p(4, 0));
+        let rational = || source.transform_similarity_with_retained_provenance(&map);
+        for skip in 0..3 {
+            assert_eq!(
+                Point2::refuse_storage(skip, rational),
+                Err(CurveError::StorageUnavailable)
+            );
+        }
+        assert_eq!(rational().unwrap(), conic(p(3, 4), p(-1, 6), p(3, 12)));
     }
 }

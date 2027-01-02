@@ -557,7 +557,7 @@ impl PolynomialSplineCurve2 {
             storage::collect_exact(
                 self.control_points()
                     .iter()
-                    .map(|point| Point2::try_from(transform.transform_point_coordinates(point))),
+                    .map(|point| point.transform_similarity(transform)),
             ),
             operation,
         )?;

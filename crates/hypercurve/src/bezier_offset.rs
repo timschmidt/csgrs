@@ -432,17 +432,7 @@ impl BezierParallelSource2 {
             Self::Quadratic(source) => {
                 Self::Quadratic(source.transform_similarity_with_retained_provenance(transform)?)
             }
-            Self::Cubic(source) => {
-                let points = source
-                    .control_points()
-                    .map(|point| transform.transform_point(point));
-                Self::Cubic(CubicBezier2::new(
-                    points[0].clone(),
-                    points[1].clone(),
-                    points[2].clone(),
-                    points[3].clone(),
-                ))
-            }
+            Self::Cubic(source) => Self::Cubic(source.transform_similarity(transform)?),
             Self::Rational(source) => Self::Rational(source.transform_similarity(transform)?),
         };
         Ok(transformed)
@@ -4426,7 +4416,7 @@ pub(crate) struct BezierAlgebraicCuspChordPoint2 {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspChordDerivedPoint2 {
     /// Shared source, radial coefficients and final translation.
-    data: Arc<BezierAlgebraicCuspChordDerivedPointData2>,
+    data: triomphe::Arc<BezierAlgebraicCuspChordDerivedPointData2>,
 }
 
 /// Image `C + a(P-C) + b J(P-C) + T` with J a counterclockwise quarter turn.

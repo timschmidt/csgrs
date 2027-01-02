@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Transforming exact points (2027-01-02)
+
+Replace `map.transform_point(&point)` with
+`point.transform_similarity(&map)?`. The point method now returns
+`CurveResult<Point2>`. Handle `CurveError::StorageUnavailable` for a
+refused point allocation and `CurveError::Blocked` when work stops.
+Retry from the original point and certified similarity. The affine
+rows, scale and orientation keep their exact meaning.
+
+A failed contact image also stops an intersection, fillet or Boolean.
+A translation obstacle can fail during reflection or construction of
+its boundary. Check the outer `ExactCurveResult` before interpreting
+any geometric blocker or using the result as a placement constraint.
+
 ## Hershey bearing arithmetic (2027-01-02)
 
 `Glyph::advance()` now returns `i64`. Keep the signed value through

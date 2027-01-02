@@ -206,12 +206,12 @@ impl RationalQuadraticCircleTangentContact2 {
         Ok(match self {
             Self::Line { line, point } => Self::Line {
                 line: line.transform_similarity(transform)?,
-                point: transform.transform_point(point),
+                point: point.transform_similarity(transform)?,
             },
             Self::Parallel(contact) => Self::Parallel(RationalQuadraticParallelCircleContact2 {
                 parallel: contact.parallel.transform_similarity(transform)?,
                 parameter: contact.parameter.clone(),
-                point: transform.transform_point(&contact.point),
+                point: contact.point.transform_similarity(transform)?,
                 eliminant_root_multiplicity: contact.eliminant_root_multiplicity,
             }),
             Self::Concentric { source, scale } => Self::Concentric {
@@ -408,7 +408,7 @@ impl RationalQuadraticCircle2 {
             None
         };
         Ok(Self {
-            center: transform.transform_point(&self.center),
+            center: self.center.transform_similarity(transform)?,
             radius_squared: &self.radius_squared * transform.scale() * transform.scale(),
             tangent_contacts,
         })
@@ -446,9 +446,9 @@ impl RationalQuadraticBezier2 {
             })
             .transpose()?;
         Self::try_new_with_common_weight_sign_and_implicit_conic(
-            transform.transform_point(&self.start),
-            transform.transform_point(&self.control),
-            transform.transform_point(&self.end),
+            self.start.transform_similarity(transform)?,
+            self.control.transform_similarity(transform)?,
+            self.end.transform_similarity(transform)?,
             self.start_weight.clone(),
             self.control_weight.clone(),
             self.end_weight.clone(),

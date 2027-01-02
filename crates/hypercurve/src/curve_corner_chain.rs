@@ -1464,7 +1464,9 @@ impl<'a> CurveCornerChain2<'a> {
                             ),
                             contact.location(),
                             contact.tangent_cross_sign(),
-                            contact.point_evidence(),
+                            contact.point_evidence().map_err(|cause| {
+                                ExactCurveError::invalid(CurveOperation2::Fillet, CurveFamily2::CircularArc, cause)
+                            })?,
                             contact.cusp_parameter(),
                         )?;
                     }

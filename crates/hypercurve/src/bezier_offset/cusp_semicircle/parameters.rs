@@ -2898,30 +2898,31 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
     /// Publishes point evidence for every mapped parameter that already owns
     /// a compact point carrier. Selected-fiber contacts, including their
     /// coincident-overlap transports, use the same one-word derived-point
-    /// representation exposed by their public contact handle; no ordinary
-    /// parameter or Cartesian coordinate is constructed.
+    /// representation as their contact handle without projecting coordinates.
+    /// An absent carrier permits another proof. Failure to allocate a
+    /// selected image or interruption of that work ends the query.
     pub(in crate::bezier_offset) fn retained_or_selected_point_evidence(
         self: &Arc<Self>,
-    ) -> Option<CurvePoint2> {
+    ) -> CurveResult<Option<CurvePoint2>> {
         if let Some(point) = self.retained_point_evidence() {
-            return Some(point.clone());
+            return Ok(Some(point.clone()));
         }
-        match self.as_ref() {
+        Ok(match self.as_ref() {
             Self::SelectedFiberRational { .. } | Self::SelectedFiberParallel { .. } => Some(
                 CurvePoint2::from(BezierAlgebraicCuspChordDerivedPoint2::from_mapped_source(
                     self.clone(),
                     None,
                     Real::one(),
-                )),
+                )?),
             ),
             Self::PairOverlapMap { source, .. } => {
                 let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
-                    return None;
+                    return Ok(None);
                 };
-                source.retained_or_selected_point_evidence()
+                source.retained_or_selected_point_evidence()?
             }
             _ => None,
-        }
+        })
     }
 
     /// Borrow a rational target root only when the isolated incidence
@@ -4161,7 +4162,9 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
             return Ok(Classification::Decided(None));
         };
         Ok(Classification::Decided(
-            point.map(|point| transform.transform_point(&point)),
+            point
+                .map(|point| point.transform_similarity(&transform))
+                .transpose()?,
         ))
     }
 
@@ -4639,7 +4642,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
     ) -> CurveResult<Classification<Option<(BezierAlgebraicChord2, CurvePoint2)>>> {
         let cut = BezierAlgebraicCuspSemicircleParameter2::Mapped(self.clone());
         decided!(cut.consume_policy(policy)?, Ok);
-        let point = if let Some(point) = self.retained_or_selected_point_evidence() {
+        let point = if let Some(point) = self.retained_or_selected_point_evidence()? {
             point
         } else if let Some(data) = self.coincident_chord_parameter() {
             CurvePoint2::from(BezierAlgebraicCuspChordPoint2 { data })
@@ -4677,8 +4680,8 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                     point,
                 ))));
             }
-            let start = CurvePoint2::from(derived.translated(&Real::zero(), &Real::from(-1_i8)));
-            let end = CurvePoint2::from(derived.translated(&Real::zero(), &Real::one()));
+            let start = CurvePoint2::from(derived.translated(&Real::zero(), &Real::from(-1_i8))?);
+            let end = CurvePoint2::from(derived.translated(&Real::zero(), &Real::one())?);
             return Ok(Classification::Decided(Some((
                 BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
                     start,
@@ -5931,7 +5934,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
             return Ok(semicircle.point_evidence_at(parameter, policy)?.map(Some));
         }
         if let Self::Mapped(data) = self
-            && let Some(point) = data.retained_or_selected_point_evidence()
+            && let Some(point) = data.retained_or_selected_point_evidence()?
         {
             // The parameter owns this exact point identity, including a
             // certified chord endpoint. Reuse it across every selected-frame
@@ -5982,7 +5985,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                         data: chord_parameter,
                     })),
                     Real::one(),
-                ),
+                )?,
             ))));
         }
         if let Self::Mapped(data) = self
@@ -6051,7 +6054,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                     data.clone(),
                     None,
                     Real::one(),
-                ),
+                )?,
             ))));
         }
         Ok(Classification::Decided(None))
@@ -6176,7 +6179,8 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
             BezierAlgebraicCuspSemicircleMappedParameterData2::Chord { .. }
         ) {
             return Ok(Classification::Decided(Some(CurvePoint2::from(
-                BezierAlgebraicCuspChordPoint2 { data: data.clone() }.radial_scaled(radial_scale),
+                BezierAlgebraicCuspChordPoint2 { data: data.clone() }
+                    .radial_scaled(radial_scale)?,
             ))));
         }
         if let Some(chord_parameter) = data.coincident_chord_parameter() {
@@ -6187,7 +6191,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                         data: chord_parameter,
                     })),
                     radial_scale,
-                ),
+                )?,
             ))));
         }
         if matches!(
@@ -6200,7 +6204,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                     data.clone(),
                     None,
                     radial_scale,
-                ),
+                )?,
             ))));
         }
         let point = match self.coincident_point_evidence(source, policy)? {
@@ -6215,7 +6219,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                 data.clone(),
                 Some(point),
                 radial_scale,
-            ),
+            )?,
         ))))
     }
 

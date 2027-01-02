@@ -281,7 +281,7 @@ fn scaled_contact_filter() {
     let policy = CurveContext::APPROXIMATE_512;
     let contact = chord_contact_replay::qualified_vertical_contact();
     let circle = contact.map_contact().0.data.semicircle.clone();
-    let point = CurvePoint2::from(contact.radial_scaled(Real::from(2)));
+    let point = CurvePoint2::from(contact.radial_scaled(Real::from(2)).unwrap());
     assert_eq!(
         qualified_replay(|| circle.strict_point_incidence_sign(&point, &policy)),
         RealSign::Positive

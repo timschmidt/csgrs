@@ -910,7 +910,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                         parameter,
                         None,
                         parent_radial_scale,
-                    ));
+                    )?);
                 Some(match relation.source_similarity.as_ref() {
                     Some(similarity) => {
                         CurvePoint2::from(BezierSimilarityPoint2::from_retained_policy(

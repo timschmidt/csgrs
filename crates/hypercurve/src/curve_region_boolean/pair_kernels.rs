@@ -3332,6 +3332,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
     /// Transport semicircle contacts and overlaps from the selected solution fiber. Each
     /// contact keeps its correlated point and both parameters in arrangement operand order.
     /// Reserve each output list before converting its correlated witnesses.
+    /// If a point owner cannot be published, discard the prefix and block this pair.
     fn selected_fiber_cusp_result(
         &self,
         pair: &RegionCarrierPair,
@@ -3339,30 +3340,31 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         overlaps: Vec<BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2>,
         cusp_is_first: bool,
     ) -> ExactCurveResult<RegionPairResult> {
-        let contacts = self.pair_values(
-            pair,
-            contacts.into_iter().map(|contact| {
-                let cusp_parameter = CurveParameter2::from_algebraic_cusp(contact.cusp_parameter());
-                let other_parameter =
-                    CurveParameter2::from_selected_fiber(contact.other_parameter().clone());
-                let tangent_cross_sign =
-                    orient_tangent_cross_sign(contact.tangent_cross_sign(), cusp_is_first);
-                let (first_parameter, second_parameter) = if cusp_is_first {
-                    (cusp_parameter, other_parameter)
-                } else {
-                    (other_parameter, cusp_parameter)
-                };
-                RegionPairContactEvidence::direct(
-                    first_parameter,
-                    second_parameter,
-                    Some(contact.point_evidence()),
-                    tangent_cross_sign != RealSign::Zero,
-                    Some(tangent_cross_sign),
-                )
-            }),
-        )?;
+        let mut retained = self.pair_workspace(pair, contacts.len())?;
+        for contact in contacts {
+            let cusp_parameter = CurveParameter2::from_algebraic_cusp(contact.cusp_parameter());
+            let other_parameter =
+                CurveParameter2::from_selected_fiber(contact.other_parameter().clone());
+            let tangent_cross_sign =
+                orient_tangent_cross_sign(contact.tangent_cross_sign(), cusp_is_first);
+            let (first_parameter, second_parameter) = if cusp_is_first {
+                (cusp_parameter, other_parameter)
+            } else {
+                (other_parameter, cusp_parameter)
+            };
+            let point = contact.point_evidence().map_err(|cause| {
+                self.blocked_pair(pair, crate::policy::projection_reason(cause))
+            })?;
+            retained.push(RegionPairContactEvidence::direct(
+                first_parameter,
+                second_parameter,
+                Some(point),
+                tangent_cross_sign != RealSign::Zero,
+                Some(tangent_cross_sign),
+            ));
+        }
         Ok(RegionPairResult {
-            contacts,
+            contacts: retained,
             overlaps: self.pair_values(
                 pair,
                 overlaps.into_iter().map(|source| {

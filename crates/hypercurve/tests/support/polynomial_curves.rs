@@ -214,7 +214,9 @@ pub fn similarity_and_point_replay_keep_source_chart() {
             .shares_source(image.polynomial_branch().unwrap())
     );
     let selected = image.point_at(&q(1, 2).into()).unwrap();
-    let expected = transform.transform_point(&Point2::new(q(1, 2), q(1, 4)));
+    let expected = Point2::new(q(1, 2), q(1, 4))
+        .transform_similarity(&transform)
+        .unwrap();
     assert!(selected.coincides_with(&expected.into()).unwrap());
     assert!(
         selected

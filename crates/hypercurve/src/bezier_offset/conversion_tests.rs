@@ -5734,12 +5734,13 @@ fn translated_selected_contact_import_omits_the_unused_center() {
                 BezierAlgebraicCuspSemicircleContactLocation2::Interior,
                 RealSign::Zero,
             )
-            .point_evidence();
+            .point_evidence()
+            .unwrap();
         let CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(point)) = point else {
             panic!("the selected contact must retain its mapped source");
         };
         for (tx, ty) in [(Real::zero(), Real::zero()), (Real::pi(), Real::from(-2))] {
-            let translated = point.translated(&tx, &ty);
+            let translated = point.translated(&tx, &ty).unwrap();
             let imported = policy
                 .bounded_exact_predicate_pass(|| translated.recursive_projective_point(&policy))
                 .unwrap();
@@ -6670,15 +6671,16 @@ fn assert_retained_chord_affine_bounds_oracle(
         (2, 3, 4, 5),
         (-2, 1, 0, -4),
     ] {
-        let point = BezierAlgebraicCuspChordDerivedPoint2 {
-            data: Arc::new(BezierAlgebraicCuspChordDerivedPointData2 {
+        let point = BezierAlgebraicCuspChordDerivedPoint2::try_new(
+            BezierAlgebraicCuspChordDerivedPointData2 {
                 source: BezierAlgebraicCuspDerivedPointSource2::Chord(source.clone()),
                 radial_scale: Real::from(radial),
                 perpendicular_scale: Real::from(perpendicular),
                 translation_x: Real::from(tx),
                 translation_y: Real::from(ty),
-            }),
-        };
+            },
+        )
+        .unwrap();
         // The unchanged interval evaluator encloses both coordinates.
         // Round its endpoints outward to rational dyadics, then bracket
         // 2*x-3*y with an extra unit of strict separation. This oracle
@@ -6829,15 +6831,16 @@ fn retained_chord_derived_queries_match_exact_affine_oracles_and_requested_polic
     // P=(1,0), C=(0,0): C+r(P-C)+s*J(P-C)+T=(r+tx,s+ty).
     for (radial, perpendicular, tx, ty) in [(1_i8, 0_i8, 2_i8, 3_i8), (2, 3, 4, 5), (-2, 1, 0, -4)]
     {
-        let point = BezierAlgebraicCuspChordDerivedPoint2 {
-            data: Arc::new(BezierAlgebraicCuspChordDerivedPointData2 {
+        let point = BezierAlgebraicCuspChordDerivedPoint2::try_new(
+            BezierAlgebraicCuspChordDerivedPointData2 {
                 source: BezierAlgebraicCuspDerivedPointSource2::Chord(source.clone()),
                 radial_scale: Real::from(radial),
                 perpendicular_scale: Real::from(perpendicular),
                 translation_x: Real::from(tx),
                 translation_y: Real::from(ty),
-            }),
-        };
+            },
+        )
+        .unwrap();
         let expected = [Real::from(radial + tx), Real::from(perpendicular + ty)];
         // Distinct transforms can denote the same point. The extra unit
         // radial and quarter-turn contributions cancel in the translation.
@@ -6924,7 +6927,7 @@ fn recursive_chord_unrotated_derived_linear_and_equality_queries_are_complete() 
                     .is_ok(),
             );
             assert_retained_chord_affine_bounds_oracle(source, &policy);
-            let point = source.translated(&Real::zero(), &Real::from(2_i8));
+            let point = source.translated(&Real::zero(), &Real::from(2_i8)).unwrap();
             for steps in [0, 2, 16, 64] {
                 let Classification::Decided(bounds) =
                     point.conservative_bounds_refined(steps, &policy)
@@ -13450,7 +13453,9 @@ fn algebraic_cusp_semicircle_intersects_independent_field_oblique_chords_exactly
             ] {
                 let derived = point
                     .radial_scaled(scale)
-                    .translated(&translation_x, &translation_y);
+                    .unwrap()
+                    .translated(&translation_x, &translation_y)
+                    .unwrap();
                 assert_eq!(
                     derived
                         .concentric_circle_incidence_sign(&semicircle, &policy)
@@ -14795,6 +14800,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
             assert!(matches!(
                 mapped_cut_point
                     .translated(&Real::from(2_i8), &Real::from(-3_i8))
+                    .unwrap()
                     .conservative_bounds_refined(16, &policy),
                 Classification::Decided(_)
             ));
@@ -17785,7 +17791,7 @@ fn selected_fiber_transverse_mapped_cut_inverts_by_point() {
             panic!("the finite cutter must meet the selected quarter once");
         };
         assert_ne!(contact.tangent_cross_sign(), RealSign::Zero);
-        let point = contact.point_evidence();
+        let point = contact.point_evidence().unwrap();
         let CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(derived)) = &point else {
             panic!("the selected contact must publish a compact derived point");
         };
@@ -21271,8 +21277,9 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
             let transformed = mapped_endpoint_fragment
                 .transform_similarity(&transform)
                 .unwrap();
-            let expected_source =
-                transform.transform_point(&Point2::new(Real::zero(), Real::one()));
+            let expected_source = Point2::new(Real::zero(), Real::one())
+                .transform_similarity(&transform)
+                .unwrap();
             assert_eq!(
                 crate::test_support::decided_ok(transformed.endpoint_point_image(true, &policy))
                     .expect("similarity transport must retain the mapped endpoint")
@@ -21293,7 +21300,9 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
             };
             assert_endpoint(
                 &offset,
-                transform.transform_point(&Point2::new(Real::zero(), half.clone())),
+                Point2::new(Real::zero(), half.clone())
+                    .transform_similarity(&transform)
+                    .unwrap(),
             );
         }
         let rational_wide_arc = RationalBezier2::try_from(
@@ -28680,9 +28689,9 @@ fn recursive_projective_kernel_imports_similarity_of_algebraic_endpoints() {
     )
     .unwrap();
     let target = QuadraticBezier2::new(
-        transform.transform_point(target.start()),
-        transform.transform_point(target.control()),
-        transform.transform_point(target.end()),
+        target.start().transform_similarity(&transform).unwrap(),
+        target.control().transform_similarity(&transform).unwrap(),
+        target.end().transform_similarity(&transform).unwrap(),
     );
     let target = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(target))
         .expect("the similarity image has an exact rational carrier");
@@ -29464,7 +29473,8 @@ fn recursive_incidence_accepts_cusp_contact_and_derived_points() {
                 BezierAlgebraicCuspSemicircleContactLocation2::Interior,
                 RealSign::Zero,
             )
-            .point_evidence();
+            .point_evidence()
+            .unwrap();
         assert!(matches!(
             derived,
             CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
@@ -33664,7 +33674,8 @@ fn pair_radial_circle_intersects_an_ordinary_selected_circle_exactly() {
                     CurvePoint2::from(point),
                     Real::zero(),
                     Real::one(),
-                );
+                )
+                .unwrap();
                 let represented = rotated.represented_coordinates(&policy).unwrap();
                 let Classification::Decided(Some([rotated_x, rotated_y])) = represented else {
                     panic!("the perpendicular pair image must materialize: {represented:?}");
@@ -35162,9 +35173,9 @@ fn recursive_projective_oblique_chord_handles_even_contact_multiplicity() {
             Point2::new(midpoint_x + Real::one(), Real::zero()),
         );
         let target = QuadraticBezier2::new(
-            transform.transform_point(original.start()),
-            transform.transform_point(original.control()),
-            transform.transform_point(original.end()),
+            original.start().transform_similarity(&transform).unwrap(),
+            original.control().transform_similarity(&transform).unwrap(),
+            original.end().transform_similarity(&transform).unwrap(),
         );
         let target = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(target))
             .expect("the transformed polynomial fixture has an exact rational carrier");
@@ -35205,9 +35216,12 @@ fn recursive_projective_oblique_chord_handles_even_contact_multiplicity() {
         )
         .unwrap();
         let collinear = QuadraticBezier2::new(
-            transform.transform_point(collinear.start()),
-            transform.transform_point(collinear.control()),
-            transform.transform_point(collinear.end()),
+            collinear.start().transform_similarity(&transform).unwrap(),
+            collinear
+                .control()
+                .transform_similarity(&transform)
+                .unwrap(),
+            collinear.end().transform_similarity(&transform).unwrap(),
         );
         let collinear = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(collinear))
             .expect("the transformed line has an exact rational carrier");
@@ -37902,7 +37916,9 @@ fn pair_radial_circle_intersects_independent_field_chord_exactly() {
             if expected_tangent_sign == RealSign::Positive && policy == CurveContext::STRICT {
                 let derived = point
                     .radial_scaled(Real::one())
-                    .translated(&Real::from(10_i8), &Real::from(-7_i8));
+                    .unwrap()
+                    .translated(&Real::from(10_i8), &Real::from(-7_i8))
+                    .unwrap();
                 assert_eq!(
                     derived
                         .concentric_circle_incidence_sign(&circle, &policy)
@@ -52580,7 +52596,7 @@ fn selected_parallel_normal_circle_retains_general_rational_contacts_in_one_fibe
             Classification::Decided(std::cmp::Ordering::Equal),
         );
         let Classification::Decided(bounds) =
-            algebraic_chord_endpoint_bounds_refined(&contact.point_evidence(), 8, &policy)
+            algebraic_chord_endpoint_bounds_refined(&contact.point_evidence().unwrap(), 8, &policy)
         else {
             panic!("the selected-fiber rational point must refine exactly");
         };
@@ -52710,7 +52726,7 @@ fn selected_center_line_contact_stays_in_recursive_quadratic_solver() {
         let CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) = &contact.point else {
             unreachable!("the recursive contact was matched above")
         };
-        let point = CurvePoint2::from(point.translated(&Real::zero(), &Real::one()));
+        let point = CurvePoint2::from(point.translated(&Real::zero(), &Real::one()).unwrap());
 
         let parameters = chord.collinear_source_parameters_at_chord_endpoint(
             &source,
@@ -56157,9 +56173,11 @@ fn selected_parallel_normal_circle_intersects_genuinely_analytic_parallel_in_one
                     .unwrap(),
                 Classification::Decided(std::cmp::Ordering::Equal),
             );
-            let Classification::Decided(bounds) =
-                algebraic_chord_endpoint_bounds_refined(&contact.point_evidence(), 8, &policy)
-            else {
+            let Classification::Decided(bounds) = algebraic_chord_endpoint_bounds_refined(
+                &contact.point_evidence().unwrap(),
+                8,
+                &policy,
+            ) else {
                 panic!("the retained analytic point must refine without a compositum");
             };
             assert_eq!(
@@ -56780,7 +56798,10 @@ fn exact_parallel_similarity_transports_points_derivatives_and_structure() {
         else {
             panic!("transformed parallel point became uncertain");
         };
-        assert_eq!(transformed_point, transform.transform_point(&source_point));
+        assert_eq!(
+            transformed_point,
+            source_point.transform_similarity(&transform).unwrap()
+        );
 
         let Classification::Decided(source_derivative) = parallel
             .derivative_at_with_policy(&parameter, &policy)
@@ -56845,7 +56866,10 @@ fn exact_parallel_reflection_negates_scaled_left_distance() {
         else {
             panic!("reflected line parallel point became uncertain");
         };
-        assert_eq!(transformed_point, reflection.transform_point(&point));
+        assert_eq!(
+            transformed_point,
+            point.transform_similarity(&reflection).unwrap()
+        );
     }
 }
 

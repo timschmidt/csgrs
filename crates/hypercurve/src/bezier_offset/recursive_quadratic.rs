@@ -848,7 +848,7 @@ pub(super) fn recursive_projective_point_source(
             let source = match source {
                 BezierRecursiveProjectivePointSource2::Exact(source) => {
                     BezierRecursiveProjectivePointSource2::Exact(
-                        point.data.transform.transform_point(&source),
+                        source.transform_similarity(&point.data.transform)?,
                     )
                 }
                 source @ (BezierRecursiveProjectivePointSource2::Algebraic(_)

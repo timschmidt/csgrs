@@ -243,7 +243,7 @@ fn public_identity_replays_contact_qualification() {
     .into_unverified();
     for p in [
         CurvePoint2::from(point.clone()),
-        CurvePoint2::from(point.radial_scaled(r!(2))),
+        CurvePoint2::from(point.radial_scaled(r!(2)).unwrap()),
     ] {
         let coincides = evaluate_under(PredicatePolicy::APPROXIMATE_512, || p.coincides_with(&p));
         assert_eq!(
