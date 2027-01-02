@@ -5346,13 +5346,63 @@ mod native_dispatch_tests {
         .unwrap()
     }
 
-    /// Two concentric semicircles of distinct radii have no contacts. Preparing this pair
-    /// consumes the terminal center comparison before the empty result is materialized.
+    /// The nested pair excludes contact without resolving its symbolic
+    /// center difference. Both prepared representations must allow strict
+    /// replay of that negative proof, even after a provisional request.
     #[test]
-    fn prepared_disjoint_circles_keep_the_certainty_of_preparation() {
+    fn circle_regression_prepared_nested() {
         let first = upper_to_lower_semicircle(Real::zero(), 1);
         let second =
             upper_to_lower_semicircle(crate::test_support::terminally_unresolved_zero(), 2);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let pair = resolve_certified_operation(&policy, |p| {
+                CurveIntersectionContext::try_new(&first, &second, p)
+            })
+            .unwrap();
+            assert_eq!(pair.certainty, CurveCertainty::Certified);
+            let spans = |curve: &Curve2| {
+                curve
+                    .rational_evaluators_for_operation(&policy, CurveOperation2::Intersection)
+                    .unwrap()[0]
+                    .clone()
+            };
+            let a = spans(&first);
+            let b = spans(&second);
+            let rational = resolve_certified_operation(&policy, |p| {
+                RationalBezierIntersectionContext::try_new(&a, &b, p)
+            })
+            .unwrap();
+            assert_eq!(rational.certainty, CurveCertainty::Certified);
+            policy.strict_predicate_pass(||{
+                let view=pair.value.result_view().unwrap();
+                assert!(view.is_complete() && view.contacts().is_empty());
+                assert!(matches!(rational.value.try_contacts().unwrap().as_ref(),
+                    crate::rational_bezier_general::RationalBezierIntersectionContacts2::NoIntersection));
+            });
+            for _ in 0..2 {
+                let report = resolve_certified_operation(&policy, |_| pair.value.result()).unwrap();
+                assert!(report.value.is_complete());
+                assert!(report.value.contacts().is_empty());
+                assert_eq!(report.certainty, CurveCertainty::Certified);
+                let contacts =
+                    resolve_certified_operation(&policy, |_| rational.value.try_contacts())
+                        .unwrap();
+                assert!(matches!(contacts.value.as_ref(),
+                    crate::rational_bezier_general::RationalBezierIntersectionContacts2::NoIntersection));
+                assert_eq!(contacts.certainty, CurveCertainty::Certified);
+            }
+        }
+    }
+
+    /// The unit circles touch at (1,0), outside the first left semicircle.
+    /// Preparing the empty pair consumes a terminal tangency decision.
+    #[test]
+    fn prepared_disjoint_circles_keep_the_certainty_of_preparation() {
+        let first = upper_to_lower_semicircle(Real::zero(), 1);
+        let second = upper_to_lower_semicircle(
+            Real::from(2) + crate::test_support::terminally_unresolved_zero(),
+            1,
+        );
         let policy = CurveContext::APPROXIMATE_512;
         let prepared = resolve_certified_operation(&policy, |p| {
             CurveIntersectionContext::try_new(&first, &second, p)
@@ -5371,14 +5421,17 @@ mod native_dispatch_tests {
         }
     }
 
-    /// A rational span pair prepared from concentric semicircles must carry the
-    /// terminal center comparison into every later read of its native empty report.
+    /// The upper left quadrants have touching boxes at x = -1. Their
+    /// supporting circles touch internally at (1,0), outside both spans.
+    /// Every read must carry the terminal tangency decision.
     #[test]
     fn rational_contact_replay_preserves_prepared_circle_certainty() {
         let policy = CurveContext::APPROXIMATE_512;
         let first = upper_to_lower_semicircle(Real::zero(), 1);
-        let second =
-            upper_to_lower_semicircle(crate::test_support::terminally_unresolved_zero(), 2);
+        let second = upper_to_lower_semicircle(
+            Real::from(-1) + crate::test_support::terminally_unresolved_zero(),
+            2,
+        );
         let spans = |curve: &Curve2| {
             curve
                 .rational_evaluators_for_operation(&policy, CurveOperation2::Intersection)

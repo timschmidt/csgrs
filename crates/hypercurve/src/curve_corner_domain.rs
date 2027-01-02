@@ -136,7 +136,8 @@ impl AuthoredCircularDomain2 {
 }
 
 /// Compare centers and squared radii independently of sweep and direction.
-/// Stop on the first difference. An undecidable component blocks the test.
+/// A differing coordinate or radius rules out equality even if an earlier
+/// comparison was undecided. Attribute any remaining blocker to this edit.
 fn same_circular_support(
     first: &CircularArc2,
     second: &CircularArc2,
@@ -144,24 +145,21 @@ fn same_circular_support(
     family: CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<bool> {
-    for (first, second) in [
+    let pairs = [
         (first.center().x(), second.center().x()),
         (first.center().y(), second.center().y()),
         (first.radius_squared_ref(), second.radius_squared_ref()),
-    ] {
-        match crate::classify::compare_reals(first, second, policy) {
-            Some(std::cmp::Ordering::Equal) => {}
-            Some(_) => return Ok(false),
-            None => {
-                return Err(ExactCurveError::blocked(
-                    operation,
-                    family,
-                    crate::UncertaintyReason::Ordering,
-                ));
-            }
-        }
-    }
-    Ok(true)
+    ];
+    decided(
+        crate::classify::all_required(pairs, policy, |(a, b), context| {
+            crate::classify::compare_reals(a, b, context).map_or(
+                Classification::Uncertain(crate::UncertaintyReason::Ordering),
+                |order| Classification::Decided(order == std::cmp::Ordering::Equal),
+            )
+        }),
+        operation,
+        family,
+    )
 }
 
 impl Curve2 {
@@ -814,5 +812,98 @@ impl CurvePath2 {
         Ok(Some(
             solutions.finish(CurveCornerNoSolution2::OutsideTrimDomain),
         ))
+    }
+}
+
+/// Check that a different chart cannot claim a contact on the incident circle.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{after_denial, terminally_unresolved_zero};
+
+    /// Vertical diameter with exactly the supplied abscissa at both ends.
+    fn semicircle(x: Real, y: i32, radius: i32) -> CircularArc2 {
+        let point = |height: i32| Point2::new(x.clone(), Real::from(height));
+        CircularArc2::try_from_center(point(y - radius), point(y + radius), point(y), false)
+            .unwrap()
+    }
+
+    /// A known difference of ordinate or radius settles support identity
+    /// without requiring an approximate decision about the abscissa.
+    #[test]
+    fn circle_regression_distinct_supports() {
+        let first = semicircle(Real::zero(), 0, 1);
+        for (y, radius) in [(3, 1), (0, 2)] {
+            let second = semicircle(terminally_unresolved_zero(), y, radius);
+            for (a, b) in [(&first, &second), (&second, &first)] {
+                for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                    let outcome = crate::evaluate_under(policy.predicate_policy(), || {
+                        same_circular_support(
+                            a,
+                            b,
+                            CurveOperation2::Chamfer,
+                            CurveFamily2::CircularArc,
+                            &policy,
+                        )
+                    });
+                    assert!(matches!(outcome.certified(), Some(Ok(false))));
+                }
+            }
+        }
+    }
+
+    /// A denied work scope cannot admit identity or exclusion on rational centers.
+    #[test]
+    fn circle_regression_support_denial() {
+        let first = semicircle(Real::zero(), 0, 1);
+        let other = semicircle(Real::one(), 0, 1);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (arc, expected) in [(&first, true), (&other, false)] {
+                let check = || {
+                    same_circular_support(
+                        &first,
+                        arc,
+                        CurveOperation2::Fillet,
+                        CurveFamily2::CircularArc,
+                        &policy,
+                    )
+                };
+                after_denial(|| {
+                    assert!(
+                        matches!(check(), Err(ExactCurveError::Blocked(b)) if b.operation()==CurveOperation2::Fillet && b.reason()==crate::UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(check().unwrap(), expected);
+            }
+        }
+    }
+
+    /// Equal remaining components cannot settle a missing abscissa
+    /// comparison. A provisional equality never upgrades a strict retry.
+    #[test]
+    fn circle_regression_unresolved_support() {
+        let first = semicircle(Real::zero(), 0, 1);
+        let other = semicircle(terminally_unresolved_zero(), 0, 1);
+        let check = |policy| {
+            same_circular_support(
+                &first,
+                &other,
+                CurveOperation2::Fillet,
+                CurveFamily2::CircularArc,
+                &policy,
+            )
+        };
+        let strict = || {
+            assert!(
+                matches!(check(CurveContext::STRICT),Err(ExactCurveError::Blocked(b))
+            if b.reason()==crate::UncertaintyReason::Ordering && b.operation()==CurveOperation2::Fillet)
+            )
+        };
+        strict();
+        let policy = CurveContext::APPROXIMATE_512;
+        let result = crate::evaluate_under(policy.predicate_policy(), || check(policy).unwrap());
+        assert!(!result.is_certified());
+        assert!(result.into_unverified());
+        strict();
     }
 }

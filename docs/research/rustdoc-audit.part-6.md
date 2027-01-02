@@ -35946,3 +35946,107 @@ digest `cef3c461307011189842f7f06c0a25751ff232f21b5a360cede6ff03f37a64d0`).
 
 - Whole-file SHA-256 `crates/hypercurve/src/curve_corner_cuts.rs` `7729f090ec936cdd2e33025163259551305b583fe8bca1383268a427355cf71e`
 - Whole-file SHA-256 `crates/hypercurve/src/curve_parameter_component.rs` `dbf98bf2128c5167f0127706aac5c53d31fa87a67f1a7eee2cf667eecf1fe541`
+
+## Native intersections and overlap evidence (2 January 2027)
+
+Read Hypercurve's complete `intersect.rs` and refreshed `classify.rs`
+and `curve_corner_domain.rs`. Followed support decisions through
+the prepared native and rational intersection contexts, corner cuts,
+fillet centers and signed line offsets. The changes to the prepared
+context tests in `curve_intersection.rs` carry no whole-file credit.
+Hypercurve now has 506 of 612 matching versions. The repository has
+2,396 of 3,810, leaving 1,414 open. P4, P6, P8–P10, P14, P16–P17,
+P19–P20, P30 and P37 govern this checkpoint.
+
+Thirteen regressions failed on `be37de9aa`. The symbolic abscissa
+in the support comparison is exactly zero by angle addition. An
+unresolved equality there masked a difference of ordinate or radius.
+The shared conjunction now checks the remaining independent conditions
+and retries only unresolved ones when the policy permits. A resource
+refusal stops the pass immediately. Tested both operand orders, strict
+replay after terminal use, refused work and the order of retries.
+
+For squared center distance d and squared radii A and B, a common
+point requires `4 d A - (A - B + d)^2 >= 0`. The expression is four
+times a squared cross product. A strict negative sign rules out the
+nested unit and radius-two circles even when concentricity remains
+unproved. This test runs only after the center decision declines.
+It cannot authorize division. The equal-radius control still needs a
+terminal under the provisional policy.
+
+Two prepared-context tests expected terminal consumption on that
+nested pair. Kept the original input and checked certified preparation,
+strict replay and repeated empty reports for both representations.
+Kept the provisional replay and strict rejection assertions on tangent
+supports with the contact outside the retained sweep. Externally tangent
+unit circles exercised the native path. Their upper left rational spans
+had separated boxes. The rational fixture therefore uses radii one and
+two with centers at zero and minus one on the horizontal axis. The boxes
+touch at x = -1 and the tangent point (1,0) lies outside both spans.
+
+A nonparallel line contact at an unresolved endpoint can lie outside
+the other segment. A tangent candidate can likewise be excluded by one
+sweep. Both orders now report certified misses for the fixtures under
+either policy. A positive line overlap with proved direction inherits
+the first operand's support and offset frame. Checked another left
+offset after clipping in both traversals. A common quadrant on proper
+arcs retains the first conic certificate. See the
+[caller notes](../MIGRATIONS.md#native-contact-exclusions-and-overlap-evidence-2027-01-02).
+
+The oriented range intersection now checks work on entry and before
+publication. Contact points, candidate growth and boxed overlap
+records use fallible storage. Checked refusal and retry on two secant
+points, preview interpolation, a shared line owner, an overlap with
+an isolated endpoint and two intervals across full-turn seams.
+Cancellation during candidate growth identifies the intersection
+and the enclosing cancellation. These probes cover specific storage
+and work boundaries. They establish no total resource bound.
+
+Read the UI's complete `geometry/retained.rs`. Followed path and
+region snapshots through finite projection, sampling and editing.
+The in-memory snapshot distinguishes a matching exact source, a
+matching display-only marker and an edited record. The path snapshot
+ignores the hole flag. The region snapshot compares the two ordered
+loop lists. Serialization omits both snapshots. General path operations
+remain necessary when a direct native line or arc is unavailable.
+Checked the distinction between a missing proof and a resource refusal
+in the display fallback and the signed area and winding paths for
+determining traversal.
+
+Stable passed 80 focused unit tests, 91 integration tests, 37 consumer
+tests and 22 doctests. Filters overlap. Rust 1.95 and WASI each passed
+80 focused cases. The minimal build passed 79 with the dispatch trace
+disabled. Both Clippy runs denied warnings. Downstream passed four
+csgrs storage tests, 78 HyperDRC, 13 HyperBrep and six UI tests.
+The UI's 37 retained-geometry tests and private documentation checks
+also passed. Optimized runs passed 94 tests covering contour events,
+randomized fragments, fresh-process SVG replay, selected circles,
+rational line contacts, native edits and regularized Booleans.
+The editing and intersection benchmarks completed 69 rows without
+a comparative performance claim. The owner waived the full workflow
+matrix. No new CORE defect surfaced.
+
+Nightly checked links on 603 public, 4,229 private and 5,172 expanded
+pages. Library checks covered 3,455 fields, 671 public and 2,321 private
+derived methods and 48 rendered passages. Expansion checked 3,478
+fields and 4,169 documented tests. Of 1,720 expanded derived methods,
+46 compiler equality assertions still lack prose in the raw pages.
+Verified the separate generated notes and retained the raw findings.
+The inventory found 106,166 literal comments among 108,281 declarations,
+2,111 inner module docs and four README inclusions. All 1,301 block-local
+declarations and 115 integration digests checked out.
+
+Continue with prepared intersection dispatch and the retained and
+selected subdivision paths. Review independent sweep exclusions in
+the higher-level candidate filters, source fidelity, corner selection,
+Boolean consumers and the full parallel component solver separately.
+
+Local evidence branch `rustdoc-circles-20270102` at
+`423aeed5de660460225677c5f1abddb0e08c473e` retains
+`docs/evidence/2027-01-02-circles` (87 files, 323,919 bytes,
+digest `0675658baf2de382384a4cf0a7ad0fd3b54e65958044877fed206d23d7da488b`).
+
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained.rs` `7e59ae460e197fc3bda72997a037e2cc088c8a6f8f8628ae264a9c49500fef9b`
+- Whole-file SHA-256 `crates/hypercurve/src/classify.rs` `4f7dd45f687f994f5fc4065a4829426042d8bbb07d67a1f419adb8dbbd88e082`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_corner_domain.rs` `dda1f7413c97afe7c19ec581006039c1b1f4a82105f565af4f078f510d209164`
+- Whole-file SHA-256 `crates/hypercurve/src/intersect.rs` `482f625558416d77f02f02ac24fc300efb869373f87c1459b05d21c926fc2992`

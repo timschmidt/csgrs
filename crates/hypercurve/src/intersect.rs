@@ -1,9 +1,11 @@
-//! Intersection result types and early segment topology.
+//! Native intersections of directed line segments and circular arcs.
 //!
-//! The primitive line-line, line-circle, and circle-circle formulas are the
-//! standard parametric constructions. This module
-//! keeps their algebraic branch points explicit so sign/order uncertainty can
-//! propagate instead of being hidden behind a global epsilon.
+//! Support relations solve unrestricted incidence. Finite intersections
+//! also test segment parameters and angular sweeps. A miss on either
+//! operand excludes that candidate. A surviving overlap carries paired
+//! ranges so the caller can split both operands without guessing traversal.
+//! Undecided geometry remains in the relation. Denied work and refused
+//! storage block publication of the result.
 
 use std::cmp::Ordering;
 
@@ -73,71 +75,73 @@ pub(crate) struct OrientedParamRangeOverlap {
 }
 
 /// Intersect two oriented scalar ranges in their common source chart and map the
-/// result back to both unit charts. Disjoint or singleton intersections have no
+/// result back to both unit charts while work permits. Disjoint or singleton intersections have no
 /// positive-length overlap. Indeterminate order or inverse mapping remains uncertain.
 pub(crate) fn oriented_param_range_overlap(
     first: &ParamRange,
     second: &ParamRange,
     policy: &CurveContext,
 ) -> Classification<Option<OrientedParamRangeOverlap>> {
-    let first_direction = match compare_reals(first.start(), first.end(), policy) {
-        Some(Ordering::Equal) => return Classification::Decided(None),
-        Some(direction) => direction,
-        None => return Classification::Uncertain(UncertaintyReason::Ordering),
-    };
-    let second_direction = match compare_reals(second.start(), second.end(), policy) {
-        Some(Ordering::Equal) => return Classification::Decided(None),
-        Some(direction) => direction,
-        None => return Classification::Uncertain(UncertaintyReason::Ordering),
-    };
-    let (first_low, first_high) = if first_direction == Ordering::Less {
-        (first.start(), first.end())
-    } else {
-        (first.end(), first.start())
-    };
-    let (second_low, second_high) = if second_direction == Ordering::Less {
-        (second.start(), second.end())
-    } else {
-        (second.end(), second.start())
-    };
-    let overlap_low = match compare_reals(first_low, second_low, policy) {
-        Some(Ordering::Less) => second_low,
-        Some(_) => first_low,
-        None => return Classification::Uncertain(UncertaintyReason::Ordering),
-    };
-    let overlap_high = match compare_reals(first_high, second_high, policy) {
-        Some(Ordering::Greater) => second_high,
-        Some(_) => first_high,
-        None => return Classification::Uncertain(UncertaintyReason::Ordering),
-    };
-    match compare_reals(overlap_low, overlap_high, policy) {
-        Some(Ordering::Less) => {}
-        Some(Ordering::Equal | Ordering::Greater) => return Classification::Decided(None),
-        None => return Classification::Uncertain(UncertaintyReason::Ordering),
-    }
+    crate::policy::classify_with_work(|| {
+        let first_direction = match compare_reals(first.start(), first.end(), policy) {
+            Some(Ordering::Equal) => return Classification::Decided(None),
+            Some(direction) => direction,
+            None => return Classification::Uncertain(UncertaintyReason::Ordering),
+        };
+        let second_direction = match compare_reals(second.start(), second.end(), policy) {
+            Some(Ordering::Equal) => return Classification::Decided(None),
+            Some(direction) => direction,
+            None => return Classification::Uncertain(UncertaintyReason::Ordering),
+        };
+        let (first_low, first_high) = if first_direction == Ordering::Less {
+            (first.start(), first.end())
+        } else {
+            (first.end(), first.start())
+        };
+        let (second_low, second_high) = if second_direction == Ordering::Less {
+            (second.start(), second.end())
+        } else {
+            (second.end(), second.start())
+        };
+        let overlap_low = match compare_reals(first_low, second_low, policy) {
+            Some(Ordering::Less) => second_low,
+            Some(_) => first_low,
+            None => return Classification::Uncertain(UncertaintyReason::Ordering),
+        };
+        let overlap_high = match compare_reals(first_high, second_high, policy) {
+            Some(Ordering::Greater) => second_high,
+            Some(_) => first_high,
+            None => return Classification::Uncertain(UncertaintyReason::Ordering),
+        };
+        match compare_reals(overlap_low, overlap_high, policy) {
+            Some(Ordering::Less) => {}
+            Some(Ordering::Equal | Ordering::Greater) => return Classification::Decided(None),
+            None => return Classification::Uncertain(UncertaintyReason::Ordering),
+        }
 
-    let (source_start, source_end) = if first_direction == Ordering::Less {
-        (overlap_low, overlap_high)
-    } else {
-        (overlap_high, overlap_low)
-    };
-    let Some(first_start) = local_parameter_in_range(first, source_start) else {
-        return Classification::Uncertain(UncertaintyReason::Boundary);
-    };
-    let Some(first_end) = local_parameter_in_range(first, source_end) else {
-        return Classification::Uncertain(UncertaintyReason::Boundary);
-    };
-    let Some(second_start) = local_parameter_in_range(second, source_start) else {
-        return Classification::Uncertain(UncertaintyReason::Boundary);
-    };
-    let Some(second_end) = local_parameter_in_range(second, source_end) else {
-        return Classification::Uncertain(UncertaintyReason::Boundary);
-    };
-    Classification::Decided(Some(OrientedParamRangeOverlap {
-        first: ParamRange::new(first_start, first_end),
-        second: ParamRange::new(second_start, second_end),
-        same_orientation: first_direction == second_direction,
-    }))
+        let (source_start, source_end) = if first_direction == Ordering::Less {
+            (overlap_low, overlap_high)
+        } else {
+            (overlap_high, overlap_low)
+        };
+        let Some(first_start) = local_parameter_in_range(first, source_start) else {
+            return Classification::Uncertain(UncertaintyReason::Boundary);
+        };
+        let Some(first_end) = local_parameter_in_range(first, source_end) else {
+            return Classification::Uncertain(UncertaintyReason::Boundary);
+        };
+        let Some(second_start) = local_parameter_in_range(second, source_start) else {
+            return Classification::Uncertain(UncertaintyReason::Boundary);
+        };
+        let Some(second_end) = local_parameter_in_range(second, source_end) else {
+            return Classification::Uncertain(UncertaintyReason::Boundary);
+        };
+        Classification::Decided(Some(OrientedParamRangeOverlap {
+            first: ParamRange::new(first_start, first_end),
+            second: ParamRange::new(second_start, second_end),
+            same_orientation: first_direction == second_direction,
+        }))
+    })
 }
 
 /// Invert a nonconstant affine chart. Division failure leaves the local parameter unavailable.
@@ -200,14 +204,10 @@ impl LineLineIntersection {
 
 /// Relation between an oriented supporting line and a full circle.
 ///
-/// The line is represented by a finite [`LineSeg2`], but this relation is
-/// intentionally about the infinite supporting line. The returned parameters
-/// are affine coordinates on that segment's support, so downstream segment and
-/// arc filters can reuse the same roots without recomputing the quadratic. This
-/// is the line-circle primitive described in standard geometric constructions, exposed as a separate
-/// exact predicate boundary in the exactness model's sense: derive the algebraic relation once,
-/// then let higher-level objects decide which roots lie on their finite
-/// topology.
+/// The affine coordinates use the supplied [segment](LineSeg2) as a
+/// chart on its entire line. Roots can lie outside the unit interval.
+/// [Finite intersection](LineSeg2::intersect_arc) also filters them by
+/// the arc's directed sweep.
 #[derive(Clone, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum LineCircleRelation {
@@ -306,13 +306,10 @@ impl LineArcIntersection {
 
 /// Relation between two full circles supporting circular arcs.
 ///
-/// This is deliberately a circle predicate, not an arc predicate: coincident,
-/// disjoint, tangent, and secant outcomes are classified before either arc's
-/// angular sweep is considered. Arc-arc intersection then filters the returned
-/// point witnesses through finite sweep predicates. The radical-axis
-/// construction is the standard circle-circle primitive in standard geometric constructions;
-/// exposing it separately follows the exactness model's recommendation to keep exact algebraic
-/// predicates at explicit object boundaries.
+/// This relation ignores endpoints and traversal. For distinct centers,
+/// the radical axis supplies candidate points. For coincident supports,
+/// [finite intersection](CircularArc2::intersect_arc) still has to compare
+/// angular domains to distinguish shared intervals from isolated contacts.
 #[derive(Clone, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum CircleCircleRelation {
@@ -327,9 +324,9 @@ pub enum CircleCircleRelation {
     },
     /// The two full circles cross at two points.
     Secant {
-        /// First point in deterministic radical-axis construction order.
+        /// Point left of the line from the first center to the second.
         first_point: Point2,
-        /// Second point in deterministic radical-axis construction order.
+        /// Point right of the line from the first center to the second.
         second_point: Point2,
     },
     /// The active policy could not decide the relation.
@@ -553,10 +550,13 @@ impl LineSeg2 {
     /// separate because polygon clipping degeneracies need those distinctions
     /// later in the boolean pipeline.
     ///
-    /// A positive overlap follows this segment. The other parameter range
-    /// may descend. Denied work or cancellation blocks even an early box rejection.
-    /// A nonparallel crossing can reuse a known endpoint. Refusal to
-    /// store a newly constructed crossing point returns a storage blocker.
+    /// Either finite domain can exclude a nonparallel hit. A positive
+    /// overlap follows this segment. With a proved direction it keeps
+    /// this line's support and signed offset history outside display
+    /// preview. The other parameter range may descend.
+    ///
+    /// Denied work blocks even a box rejection. Refused point or support
+    /// storage blocks the intersection and leaves the inputs reusable.
     pub fn intersect_line(&self, other: &Self) -> crate::ExactCurveResult<LineLineIntersection> {
         self.intersect_line_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -1364,7 +1364,9 @@ impl CircularArc2 {
     /// witnesses lie to the left and right, respectively, of the directed
     /// line from this center to the other.
     ///
-    /// Work denial or cancellation blocks the query even for coincident circles.
+    /// A negative discriminant can exclude contact even when center
+    /// equality remains unresolved. Work denial or cancellation blocks
+    /// even coincident circles. Refusing either secant point blocks the pair.
     pub fn circle_relation(&self, other: &Self) -> crate::ExactCurveResult<CircleCircleRelation> {
         self.circle_relation_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -1401,8 +1403,10 @@ impl CircularArc2 {
     /// continuous paired ranges. Two disconnected shared intervals on proper
     /// arcs also yield [`ArcArcIntersection::TwoOverlaps`].
     ///
-    /// An unresolved sweep can make the relation uncertain. Denied work
-    /// or cancellation blocks publication of isolated and shared contacts alike.
+    /// Either sweep can exclude a contact before a permitted terminal
+    /// resolves the other. Remaining uncertainty can block a geometric
+    /// decision. Denied work or refused storage for a point, candidate
+    /// or overlap blocks the entire result, including isolated contacts.
     pub fn intersect_arc(&self, other: &Self) -> crate::ExactCurveResult<ArcArcIntersection> {
         self.intersect_arc_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -1429,21 +1433,72 @@ impl CircularArc2 {
                 &center_delta.1,
             );
 
-            match is_zero(&center_distance_squared, policy) {
-                Some(true) => intersect_concentric_arcs(self, other, policy),
-                Some(false) => intersect_distinct_circle_arcs(
+            match circle_construction(
+                &center_distance_squared,
+                self.radius_squared_ref(),
+                other.radius_squared_ref(),
+                policy,
+            )? {
+                CircleConstruction::Disjoint => Ok(ArcArcIntersection::None),
+                CircleConstruction::Concentric => intersect_concentric_arcs(self, other, policy),
+                CircleConstruction::DistinctCenters => intersect_distinct_circle_arcs(
                     self,
                     other,
                     center_delta,
                     center_distance_squared,
                     policy,
                 ),
-                None => Ok(ArcArcIntersection::Uncertain {
+                CircleConstruction::Uncertain => Ok(ArcArcIntersection::Uncertain {
                     reason: UncertaintyReason::RealSign,
                 }),
             }
         })
     }
+}
+
+/// Which circle construction is safe before considering the finite sweeps.
+enum CircleConstruction {
+    /// Compare radii and, when equal, intersect the two angular domains.
+    Concentric,
+    /// The radical-axis projection may divide by squared center distance.
+    DistinctCenters,
+    /// No common point exists, regardless of concentricity.
+    Disjoint,
+    /// Neither a safe projection nor exclusion was established.
+    Uncertain,
+}
+
+/// Prefer a direct center decision. If that fails, a common point with
+/// displacement `v` from the first center would satisfy
+/// `4 cross(delta, v)^2 = 4 d r1² - (r1² - r2² + d)^2`, where `delta`
+/// joins the centers and `d` is its squared length. A negative right side
+/// excludes contact even at zero separation. Other signs do not authorize
+/// division. Only then can a permitted terminal decide concentricity.
+fn circle_construction(
+    d: &Real,
+    first_radius_squared: &Real,
+    second_radius_squared: &Real,
+    policy: &CurveContext,
+) -> CurveResult<CircleConstruction> {
+    let strict = policy.strict_counterpart();
+    let mut concentric = is_zero(d, &strict);
+    if concentric.is_none() {
+        crate::policy::check_curve_work()?;
+        let projection = first_radius_squared - second_radius_squared + d;
+        let discriminant = Real::from(4) * d * first_radius_squared - &projection * &projection;
+        if crate::classify::real_sign(&discriminant, &strict) == Some(RealSign::Negative) {
+            return Ok(CircleConstruction::Disjoint);
+        }
+        crate::policy::check_curve_work()?;
+        if policy.permits_approximate_512() {
+            concentric = is_zero(d, policy);
+        }
+    }
+    Ok(match concentric {
+        Some(true) => CircleConstruction::Concentric,
+        Some(false) => CircleConstruction::DistinctCenters,
+        None => CircleConstruction::Uncertain,
+    })
 }
 
 /// Classify full circles from their centers and squared radii without requiring arc
@@ -1464,8 +1519,14 @@ pub(crate) fn circle_relation_from_supports(
             &center_delta.0,
             &center_delta.1,
         );
-        match is_zero(&center_distance_squared, policy) {
-            Some(true) => {
+        match circle_construction(
+            &center_distance_squared,
+            first_radius_squared,
+            second_radius_squared,
+            policy,
+        )? {
+            CircleConstruction::Disjoint => Ok(CircleCircleRelation::Disjoint),
+            CircleConstruction::Concentric => {
                 let radius_delta = first_radius_squared - second_radius_squared;
                 match is_zero(&radius_delta, policy) {
                     Some(true) => Ok(CircleCircleRelation::Coincident),
@@ -1475,7 +1536,7 @@ pub(crate) fn circle_relation_from_supports(
                     }),
                 }
             }
-            Some(false) => circle_relation_for_distinct_supports(
+            CircleConstruction::DistinctCenters => circle_relation_for_distinct_supports(
                 first_center,
                 first_radius_squared,
                 second_radius_squared,
@@ -1483,7 +1544,7 @@ pub(crate) fn circle_relation_from_supports(
                 center_distance_squared,
                 policy,
             ),
-            None => Ok(CircleCircleRelation::Uncertain {
+            CircleConstruction::Uncertain => Ok(CircleCircleRelation::Uncertain {
                 reason: UncertaintyReason::RealSign,
             }),
         }
@@ -1513,8 +1574,9 @@ fn intersect_non_parallel(
     // is too complicated to order later in the pipeline.
     let exact_rational_endpoints = proper_crossing_certified
         || (line_endpoints_are_exact_rational(a) && line_endpoints_are_exact_rational(b));
+    let strict = policy.strict_counterpart();
     if !exact_rational_endpoints
-        && let Some(intersection) = non_parallel_endpoint_intersection(a, b, policy)?
+        && let Some(intersection) = non_parallel_endpoint_intersection(a, b, &strict, policy)?
     {
         return Ok(intersection);
     }
@@ -1524,6 +1586,13 @@ fn intersect_non_parallel(
     } else {
         let denominator = cross(rx, ry, sx, sy);
         if !proper_crossing_certified && is_zero(&denominator, policy) != Some(false) {
+            crate::policy::check_curve_work()?;
+            if !exact_rational_endpoints
+                && policy.permits_approximate_512()
+                && let Some(hit) = non_parallel_endpoint_intersection(a, b, policy, policy)?
+            {
+                return Ok(hit);
+            }
             return Ok(LineLineIntersection::Uncertain {
                 reason: UncertaintyReason::RealSign,
             });
@@ -1574,37 +1643,45 @@ fn intersect_non_parallel(
         (&t_numerator * &reciprocal, &u_numerator * reciprocal, None)
     };
 
-    let t_in_range = match t_exact_location {
-        Some(ExactUnitIntervalLocation::Interior | ExactUnitIntervalLocation::Endpoint) => true,
-        Some(ExactUnitIntervalLocation::Outside) => {
-            unreachable!("exact miss returned before quotient construction")
+    // A single strict miss excludes the common point. Even the endpoint
+    // fallback must wait for both domains before consuming a terminal.
+    if t_exact_location.is_none() || u_exact_location.is_none() {
+        let in_range =
+            |value: &Real, known: Option<ExactUnitIntervalLocation>, context: &CurveContext| {
+                if known.is_some() {
+                    // Outside was already rejected before division.
+                    Some(true)
+                } else {
+                    in_closed_unit_interval(value, context)
+                }
+            };
+        let mut first = in_range(&t, t_exact_location, &strict);
+        if first == Some(false) {
+            return Ok(LineLineIntersection::None);
         }
-        None => match in_closed_unit_interval(&t, policy) {
-            Some(in_range) => in_range,
-            None => {
-                return Ok(LineLineIntersection::Uncertain {
-                    reason: UncertaintyReason::Ordering,
-                });
-            }
-        },
-    };
-    let u_in_range = match u_exact_location {
-        Some(ExactUnitIntervalLocation::Interior | ExactUnitIntervalLocation::Endpoint) => true,
-        Some(ExactUnitIntervalLocation::Outside) => {
-            unreachable!("exact miss returned before quotient construction")
+        crate::policy::check_curve_work()?;
+        let mut second = in_range(&u, u_exact_location, &strict);
+        if second == Some(false) {
+            return Ok(LineLineIntersection::None);
         }
-        None => match in_closed_unit_interval(&u, policy) {
-            Some(in_range) => in_range,
-            None => {
-                return Ok(LineLineIntersection::Uncertain {
-                    reason: UncertaintyReason::Ordering,
-                });
+        if (first.is_none() || second.is_none()) && policy.permits_approximate_512() {
+            crate::policy::check_curve_work()?;
+            if !exact_rational_endpoints
+                && let Some(hit) = non_parallel_endpoint_intersection(a, b, policy, policy)?
+            {
+                return Ok(hit);
             }
-        },
-    };
-
-    if !(t_in_range && u_in_range) {
-        return Ok(LineLineIntersection::None);
+            first = first.or_else(|| in_closed_unit_interval(&t, policy));
+            second = second.or_else(|| in_closed_unit_interval(&u, policy));
+        }
+        if first == Some(false) || second == Some(false) {
+            return Ok(LineLineIntersection::None);
+        }
+        if first.is_none() || second.is_none() {
+            return Ok(LineLineIntersection::Uncertain {
+                reason: UncertaintyReason::Ordering,
+            });
+        }
     }
 
     let t_endpoint = match t_exact_location {
@@ -1724,11 +1801,13 @@ fn line_point_at_unit_endpoint(
 }
 
 /// Search shared vertices first, then test each endpoint against the opposite segment.
-/// Nonparallel supports guarantee uniqueness. A miss here still leaves the interior
-/// solve.
+/// Nonparallel supports guarantee uniqueness. Check incidence under the
+/// current pass and recover a proved hit's parameter under the caller's
+/// policy. A miss here still leaves the interior solve.
 fn non_parallel_endpoint_intersection(
     a: &LineSeg2,
     b: &LineSeg2,
+    incidence: &CurveContext,
     policy: &CurveContext,
 ) -> CurveResult<Option<LineLineIntersection>> {
     for (a_point, a_param) in [(a.start(), Real::zero()), (a.end(), Real::one())] {
@@ -1744,7 +1823,7 @@ fn non_parallel_endpoint_intersection(
         }
     }
     for (point, a_param) in [(a.start(), Real::zero()), (a.end(), Real::one())] {
-        if b.contains_point_with_policy(point, policy) == Classification::Decided(true) {
+        if b.contains_point_with_policy(point, incidence) == Classification::Decided(true) {
             return Ok(Some(LineLineIntersection::Point {
                 point: point.clone(),
                 a_param,
@@ -1754,7 +1833,7 @@ fn non_parallel_endpoint_intersection(
         }
     }
     for (point, b_param) in [(b.start(), Real::zero()), (b.end(), Real::one())] {
-        if a.contains_point_with_policy(point, policy) == Classification::Decided(true) {
+        if a.contains_point_with_policy(point, incidence) == Classification::Decided(true) {
             return Ok(Some(LineLineIntersection::Point {
                 point: point.clone(),
                 a_param: parameter_on_line(a, point, policy)?,
@@ -1826,7 +1905,8 @@ fn intersect_parallel(
 
 /// Clip the second segment to the first unit interval. Distinguish a gap, a shared
 /// endpoint and positive extent. Preserve the second parameter direction even when
-/// reversed.
+/// reversed. A proved ascending trim inherits the first support and its
+/// oriented displacement. Preview creates a fresh chord.
 fn intersect_collinear(
     a: &LineSeg2,
     b: &LineSeg2,
@@ -1865,7 +1945,17 @@ fn intersect_collinear(
             let end_point = a.point_at(overlap_end.clone())?;
             let b_start = parameter_on_line(b, &start_point, policy)?;
             let b_end = parameter_on_line(b, &end_point, policy)?;
-            let segment = LineSeg2::try_new(start_point, end_point)?;
+            // Only a proved positive direction can carry the signed
+            // displacement. Both points come from the first line itself.
+            let segment = if !policy.is_edge_preview()
+                && (!policy.permits_approximate_512()
+                    || compare_reals(&overlap_start, &overlap_end, &policy.strict_counterpart())
+                        == Some(Ordering::Less))
+            {
+                a.fragment_between_with_certified_direction(start_point, end_point, false)?
+            } else {
+                LineSeg2::try_new(start_point, end_point)?
+            };
             Ok(LineLineIntersection::Overlap {
                 segment,
                 a_range: ParamRange::new(overlap_start, overlap_end),
@@ -2036,7 +2126,7 @@ fn intersect_same_circle_arcs(
     if let Some(index) = a_seam {
         let mut last = candidates[index].clone();
         last.a_param = Real::one();
-        candidates.push(last);
+        crate::storage::require_slots(crate::storage::push(&mut candidates, last))?;
     }
     if let Some(reason) = sort_same_circle_candidates(&mut candidates, policy) {
         return Ok(ArcArcIntersection::Uncertain { reason });
@@ -2191,12 +2281,9 @@ fn insert_same_circle_candidate(
     point: &Point2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<usize>>> {
-    match a.contains_sweep_point_with_policy(point, policy) {
-        Classification::Decided(true) => {}
-        Classification::Decided(false) => return Ok(Classification::Decided(None)),
-        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-    }
-    match b.contains_sweep_point_with_policy(point, policy) {
+    match crate::classify::all_required([a, b], policy, |arc, context| {
+        arc.contains_sweep_point_with_policy(point, context)
+    }) {
         Classification::Decided(true) => {}
         Classification::Decided(false) => return Ok(Classification::Decided(None)),
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
@@ -2218,11 +2305,14 @@ fn insert_same_circle_candidate(
         Classification::Decided(param) => param,
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
     };
-    candidates.push(SameCircleArcCandidate {
-        point: point.clone(),
-        a_param,
-        b_param,
-    });
+    crate::storage::require_slots(crate::storage::push(
+        candidates,
+        SameCircleArcCandidate {
+            point: point.clone(),
+            a_param,
+            b_param,
+        },
+    ))?;
     Ok(Classification::Decided(Some(candidates.len() - 1)))
 }
 
@@ -2312,7 +2402,8 @@ fn same_circle_overlap_intervals(
                 end.point.clone(),
                 a.center().clone(),
                 a.is_clockwise(),
-            )?;
+            )?
+            .with_retained_circular_conic(a.retained_circular_conic().cloned());
             let representative = match segment.representative_point_with_policy(policy)? {
                 Classification::Decided(point) => point,
                 Classification::Uncertain(reason) => {
@@ -2347,35 +2438,35 @@ fn same_circle_overlap_intervals(
         if let Some((_, first)) = first_overlap {
             // Two connected circular sweeps have at most two overlap intervals,
             // including a split where either operand's unit chart wraps.
-            return Ok(Some(ArcArcIntersection::TwoOverlaps(Box::new([
-                first, part,
-            ]))));
+            let parts = crate::storage::require_slots(crate::storage::boxed([first, part]))?;
+            return Ok(Some(ArcArcIntersection::TwoOverlaps(parts)));
         }
         first_overlap = Some((index, part));
     }
-    Ok(first_overlap.map(|(index, part)| {
-        if !a_seam && !b_seam && candidates.len() == 3 {
-            // The interval joins adjacent entries. The remaining entry is the
-            // isolated common endpoint, before or after it in first-arc order.
-            let isolated = if index == 0 {
-                &candidates[2]
-            } else {
-                &candidates[0]
-            };
-            ArcArcIntersection::OverlapAndPoint {
-                overlap: Box::new(part),
-                point: isolated.endpoint_hit(),
-            }
-        } else if !a_seam && !b_seam && candidates.len() > 3 {
-            ArcArcIntersection::Uncertain {
-                reason: UncertaintyReason::Unsupported,
-            }
+    let Some((index, part)) = first_overlap else {
+        return Ok(None);
+    };
+    Ok(Some(if !a_seam && !b_seam && candidates.len() == 3 {
+        // The interval joins adjacent entries. The remaining entry is the
+        // isolated common endpoint, before or after it in first-arc order.
+        let isolated = if index == 0 {
+            &candidates[2]
         } else {
-            ArcArcIntersection::Overlap {
-                segment: part.segment,
-                a_range: part.a_range,
-                b_range: part.b_range,
-            }
+            &candidates[0]
+        };
+        ArcArcIntersection::OverlapAndPoint {
+            overlap: crate::storage::require_slots(crate::storage::boxed(part))?,
+            point: isolated.endpoint_hit(),
+        }
+    } else if !a_seam && !b_seam && candidates.len() > 3 {
+        ArcArcIntersection::Uncertain {
+            reason: UncertaintyReason::Unsupported,
+        }
+    } else {
+        ArcArcIntersection::Overlap {
+            segment: part.segment,
+            a_range: part.a_range,
+            b_range: part.b_range,
         }
     }))
 }
@@ -2434,29 +2525,26 @@ fn circle_relation_for_distinct_supports(
     center_distance_squared: Real,
     policy: &CurveContext,
 ) -> CurveResult<CircleCircleRelation> {
-    // Radical-axis circle intersection: project from `a.center` toward
-    // `b.center`, then step perpendicular by the solved height. This is the
-    // standard closed-form circle-circle construction
-    // primitive-intersection catalogue; exact sign classification of
-    // `height_squared` decides disjoint/tangent/two-point topology.
+    // Project onto the line of centers. Keep the foot as coordinates
+    // until the sign tells us which contact points need storage.
     let along_numerator = (first_radius_squared - second_radius_squared) + &center_distance_squared;
     let along_denominator = Real::from(2_i8) * &center_distance_squared;
     let along = (along_numerator / &along_denominator)?;
-    let base = Point2::new(
-        first_center.x() + (&center_delta.0 * &along),
-        first_center.y() + (&center_delta.1 * &along),
-    );
+    let base_x = first_center.x() + (&center_delta.0 * &along);
+    let base_y = first_center.y() + (&center_delta.1 * &along);
     let height_squared = first_radius_squared - ((&along * &along) * &center_distance_squared);
 
     match crate::classify::real_sign(&height_squared, policy) {
         Some(RealSign::Negative) => Ok(CircleCircleRelation::Disjoint),
-        Some(RealSign::Zero) => Ok(CircleCircleRelation::Tangent { point: base }),
+        Some(RealSign::Zero) => Ok(CircleCircleRelation::Tangent {
+            point: Point2::try_new(base_x, base_y)?,
+        }),
         Some(RealSign::Positive) => {
             let offset_scale = (height_squared / &center_distance_squared)?.sqrt()?;
             let offset_x = &center_delta.1 * &offset_scale;
             let offset_y = &center_delta.0 * &offset_scale;
-            let first = Point2::new(base.x() - &offset_x, base.y() + &offset_y);
-            let second = Point2::new(base.x() + offset_x, base.y() - offset_y);
+            let first = Point2::try_new(&base_x - &offset_x, &base_y + &offset_y)?;
+            let second = Point2::try_new(base_x + offset_x, base_y - offset_y)?;
             Ok(CircleCircleRelation::Secant {
                 first_point: first,
                 second_point: second,
@@ -2507,7 +2595,7 @@ fn intersect_distinct_circle_arcs_edge_preview(
     }
 
     if height_squared.abs() <= squared_tolerance {
-        let base = Point2::new(Real::try_from(base_x)?, Real::try_from(base_y)?);
+        let base = Point2::try_new(Real::try_from(base_x)?, Real::try_from(base_y)?)?;
         return Ok(Some(
             match arc_arc_hit_candidate(a, b, base, IntersectionKind::Tangent, policy)? {
                 ArcArcCandidate::Hit(hit) => ArcArcIntersection::Point(hit),
@@ -2520,14 +2608,14 @@ fn intersect_distinct_circle_arcs_edge_preview(
     let offset_scale = (height_squared / center_distance_squared).sqrt();
     let offset_x = dy * offset_scale;
     let offset_y = dx * offset_scale;
-    let first = Point2::new(
+    let first = Point2::try_new(
         Real::try_from(base_x - offset_x)?,
         Real::try_from(base_y + offset_y)?,
-    );
-    let second = Point2::new(
+    )?;
+    let second = Point2::try_new(
         Real::try_from(base_x + offset_x)?,
         Real::try_from(base_y - offset_y)?,
-    );
+    )?;
 
     arc_arc_two_candidates(a, b, first, second, policy).map(Some)
 }
@@ -2607,12 +2695,9 @@ fn arc_arc_hit_candidate(
     base_kind: IntersectionKind,
     policy: &CurveContext,
 ) -> CurveResult<ArcArcCandidate> {
-    match a.contains_sweep_point_with_policy(&point, policy) {
-        Classification::Decided(false) => return Ok(ArcArcCandidate::Miss),
-        Classification::Decided(true) => {}
-        Classification::Uncertain(reason) => return Ok(ArcArcCandidate::Uncertain(reason)),
-    }
-    match b.contains_sweep_point_with_policy(&point, policy) {
+    match crate::classify::all_required([a, b], policy, |arc, context| {
+        arc.contains_sweep_point_with_policy(&point, context)
+    }) {
         Classification::Decided(false) => return Ok(ArcArcCandidate::Miss),
         Classification::Decided(true) => {}
         Classification::Uncertain(reason) => return Ok(ArcArcCandidate::Uncertain(reason)),
@@ -2755,7 +2840,7 @@ fn line_point_at_for_policy(
         let x = start_x.mul_add(1.0 - t, end_x * t);
         let y = start_y.mul_add(1.0 - t, end_y * t);
         if x.is_finite() && y.is_finite() {
-            return Ok(Point2::new(Real::try_from(x)?, Real::try_from(y)?));
+            return Point2::try_new(Real::try_from(x)?, Real::try_from(y)?);
         }
     }
 
@@ -3260,6 +3345,372 @@ mod tests {
                 first.intersect_line_with_certified_exact_dyadic_proper_crossing(&second, &policy),
                 first.intersect_line_with_policy(&second, &policy),
             );
+        }
+    }
+
+    /// Squared center distance is unresolved at zero. Concentric circles
+    /// of radii one and two are nevertheless provably disjoint.
+    #[test]
+    fn circle_regression_nested_supports() {
+        use crate::test_support::{point as p, terminally_unresolved_zero};
+        let small = CircularArc2::try_from_center(p(0, -1), p(0, 1), p(0, 0), false).unwrap();
+        let x = terminally_unresolved_zero();
+        let point = |y: i32| Point2::new(x.clone(), Real::from(y));
+        let large = CircularArc2::try_from_center(point(-2), point(2), point(0), false).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (a, b) in [(&small, &large), (&large, &small)] {
+                let outcome = crate::evaluate_under(policy.predicate_policy(), || {
+                    (a.circle_relation(b).unwrap(), a.intersect_arc(b).unwrap())
+                });
+                assert!(matches!(
+                    outcome.certified(),
+                    Some((CircleCircleRelation::Disjoint, ArcArcIntersection::None))
+                ));
+            }
+        }
+    }
+
+    /// A refused overlap record blocks the entire intersection with its
+    /// operation and family intact.
+    fn assert_storage_refusal(result: crate::ExactCurveResult<ArcArcIntersection>) {
+        assert!(matches!(&result, Err(crate::ExactCurveError::Blocked(b))
+            if b.family() == Some(crate::CurveFamily2::CircularArc)));
+        crate::test_support::assert_storage_blocker(result, crate::CurveOperation2::Intersection);
+    }
+
+    /// A common endpoint cannot escape alone when storing the shared
+    /// quarter-circle fails. Retrying must recover both pieces.
+    #[test]
+    fn circle_regression_overlap_and_point() {
+        use crate::test_support::point as p;
+        let major = CircularArc2::try_from_center(p(1, 0), p(0, -1), p(0, 0), false).unwrap();
+        let lower = CircularArc2::try_from_center(p(-1, 0), p(1, 0), p(0, 0), false).unwrap();
+        let run = || major.intersect_arc(&lower);
+        assert_storage_refusal(crate::storage::refuse_box_for::<ArcArcOverlap, _>(run));
+        let ArcArcIntersection::OverlapAndPoint { overlap, point } = run().unwrap() else {
+            panic!("lost a common component")
+        };
+        assert_eq!(point.point, p(1, 0));
+        assert_eq!(overlap.segment.start(), &p(-1, 0));
+        assert_eq!(overlap.segment.end(), &p(0, -1));
+    }
+
+    /// Distinct full-turn seams require two continuous chart pairs. A
+    /// failed reservation must leave both circles reusable.
+    #[test]
+    fn circle_regression_two_overlaps() {
+        use crate::test_support::point as p;
+        let first = CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap();
+        let second = CircularArc2::try_from_center(p(-1, 0), p(-1, 0), p(0, 0), true).unwrap();
+        let run = || first.intersect_arc(&second);
+        assert_storage_refusal(crate::storage::refuse_box_for::<[ArcArcOverlap; 2], _>(run));
+        let ArcArcIntersection::TwoOverlaps(parts) = run().unwrap() else {
+            panic!("lost an interval")
+        };
+        for part in parts.iter() {
+            for (arc, range) in [(&first, &part.a_range), (&second, &part.b_range)] {
+                assert_eq!(
+                    arc.point_at_sweep_fraction(range.start()).unwrap(),
+                    *part.segment.start()
+                );
+                assert_eq!(
+                    arc.point_at_sweep_fraction(range.end()).unwrap(),
+                    *part.segment.end()
+                );
+            }
+        }
+    }
+
+    /// Denying the first shared endpoint must never look like disjointness.
+    #[test]
+    fn circle_regression_candidate_storage() {
+        use crate::test_support::point as p;
+        let arc = CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap();
+        let run = || arc.intersect_arc(&arc);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let token = crate::CancellationToken::new();
+            let attempt = crate::evaluate_with_cancellable_budget(
+                policy.predicate_policy(),
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result = crate::storage::interrupt_growth::<SameCircleArcCandidate, _>(
+                        0,
+                        Some(token.clone()),
+                        run,
+                    );
+                    let Err(crate::ExactCurveError::Blocked(blocker)) = result else {
+                        panic!("cancelled contact escaped")
+                    };
+                    assert_eq!(blocker.operation(), crate::CurveOperation2::Intersection);
+                    assert_eq!(blocker.family(), Some(crate::CurveFamily2::CircularArc));
+                    assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
+                },
+            );
+            assert_eq!(
+                attempt.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            let retry = crate::evaluate_under(policy.predicate_policy(), || {
+                assert_storage_refusal(
+                    crate::storage::interrupt_growth::<SameCircleArcCandidate, _>(0, None, run),
+                );
+                run().unwrap()
+            });
+            assert!(
+                matches!(retry.certified(),Some(ArcArcIntersection::Overlap{segment,..}) if segment==arc)
+            );
+        }
+    }
+
+    /// The supporting circles touch at (1,0). An unresolved endpoint
+    /// on one arc cannot invalidate the other's strict sweep exclusion.
+    #[test]
+    fn circle_regression_opposite_sweep_exclusion() {
+        use crate::test_support::{point as p, terminally_unresolved_zero};
+        let first = CircularArc2::try_from_center(
+            p(0, -1),
+            Point2::new(Real::one(), terminally_unresolved_zero()),
+            p(0, 0),
+            false,
+        )
+        .unwrap();
+        let second = CircularArc2::try_from_center(p(3, 0), p(2, 1), p(2, 0), false).unwrap();
+        assert!(matches!(
+            first.contains_sweep_point_with_policy(&p(1, 0), &CurveContext::STRICT),
+            Classification::Uncertain(_)
+        ));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (a, b) in [(&first, &second), (&second, &first)] {
+                let outcome = crate::evaluate_under(policy.predicate_policy(), || {
+                    a.intersect_arc(b).unwrap()
+                });
+                assert_eq!(outcome.certified(), Some(ArcArcIntersection::None));
+            }
+        }
+    }
+
+    /// Inverting two rational chart ranges must respect an enclosing
+    /// refusal, even when the positive overlap is the entire range.
+    #[test]
+    fn circle_regression_oriented_range_denial() {
+        let first = ParamRange::new(Real::zero(), Real::one());
+        let second = ParamRange::new(Real::one(), Real::zero());
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let clip = || oriented_param_range_overlap(&first, &second, &policy);
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    clip(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                )
+            });
+            let pair = crate::test_support::decided(clip()).unwrap();
+            assert_eq!(pair.first, first);
+            assert_eq!(pair.second, second);
+            assert!(!pair.same_orientation);
+        }
+    }
+
+    /// An overlap of a signed offset must retain the source, even
+    /// when the second segment traverses the common interval backwards.
+    #[test]
+    fn circle_regression_line_overlap_history() {
+        use crate::test_support::point as p;
+        let base = LineSeg2::try_new(p(0, 0), p(6, 0)).unwrap();
+        let shifted = base.offset_left(Real::one()).unwrap();
+        let other = LineSeg2::try_new(p(4, 1), p(-2, 1)).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for reversed in [false, true] {
+                let first = if reversed {
+                    shifted.reversed()
+                } else {
+                    shifted.clone()
+                };
+                let LineLineIntersection::Overlap { segment, .. } =
+                    first.intersect_line_with_policy(&other, &policy).unwrap()
+                else {
+                    panic!("expected a common interval")
+                };
+                let (start, end, y) = if reversed { (4, 0, -1) } else { (0, 4, 3) };
+                assert_eq!(segment.start(), &p(start, 1));
+                assert_eq!(segment.end(), &p(end, 1));
+                assert!(segment.shares_support_line(&first));
+                let repeated = segment.offset_left(Real::from(2)).unwrap();
+                let expected = base.offset_left(Real::from(y)).unwrap();
+                assert_eq!(repeated.start(), &p(start, y));
+                assert_eq!(repeated.end(), &p(end, y));
+                assert_eq!(
+                    repeated.retained_offset_relation(&expected, &policy),
+                    Some(RetainedLineRelation2::Coincident)
+                );
+            }
+        }
+    }
+
+    /// The support intersection is the first line's unresolved start.
+    /// It lies strictly before the second segment despite overlapping boxes.
+    #[test]
+    fn circle_regression_opposite_line_exclusion() {
+        use crate::test_support::{point as p, terminally_unresolved_zero};
+        let first = LineSeg2::try_new(p(0, 0), p(1, 2)).unwrap();
+        let x = Real::from(2).sqrt().unwrap();
+        let u = terminally_unresolved_zero();
+        let point = |x: Real| Point2::new(x.clone(), (&x / Real::from(2)).unwrap() + &u);
+        let second = LineSeg2::try_new(point((&x / Real::from(2)).unwrap()), point(x)).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (a, b) in [(&first, &second), (&second, &first)] {
+                let outcome = crate::evaluate_under(policy.predicate_policy(), || {
+                    a.intersect_line(b).unwrap()
+                });
+                assert_eq!(outcome.certified(), Some(LineLineIntersection::None));
+            }
+        }
+    }
+
+    /// A secant must publish both radical-axis witnesses or report
+    /// the refusal, including when the second allocation alone fails.
+    #[test]
+    fn circle_regression_secant_storage() {
+        use crate::test_support::point as p;
+        let first = CircularArc2::try_from_center(p(5, 0), p(5, 0), p(0, 0), false).unwrap();
+        let second = CircularArc2::try_from_center(p(11, 0), p(11, 0), p(6, 0), false).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let outcome = crate::evaluate_under(policy.predicate_policy(), || {
+                let run = || first.circle_relation(&second);
+                for skip in 0..2 {
+                    crate::test_support::assert_storage_blocker(
+                        Point2::refuse_storage(skip, run),
+                        crate::CurveOperation2::Intersection,
+                    );
+                }
+                run().unwrap()
+            });
+            assert_eq!(
+                outcome.certified(),
+                Some(CircleCircleRelation::Secant {
+                    first_point: p(3, 4),
+                    second_point: p(3, -4)
+                })
+            );
+        }
+    }
+
+    /// The preview also has to own both secant points and the
+    /// interpolated line hit. Neither failure permits partial output.
+    #[test]
+    fn circle_regression_preview_storage() {
+        use crate::test_support::point as p;
+        let first = CircularArc2::try_from_center(p(5, 0), p(5, 0), p(0, 0), false).unwrap();
+        let second = CircularArc2::try_from_center(p(11, 0), p(11, 0), p(6, 0), false).unwrap();
+        let line = LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap();
+        crate::CurvePreviewOptions::try_strict(1e-7, 1e-7)
+            .unwrap()
+            .evaluate(|| {
+                let run = || first.intersect_arc(&second);
+                for skip in 0..2 {
+                    assert_storage_refusal(Point2::refuse_storage(skip, run));
+                }
+                assert!(matches!(
+                    run().unwrap(),
+                    ArcArcIntersection::TwoPoints { .. }
+                ));
+                let mid = || {
+                    line_point_at_for_policy(
+                        &line,
+                        &crate::test_support::ratio(1, 2),
+                        &crate::policy::principal_context(),
+                    )
+                };
+                assert!(matches!(
+                    Point2::refuse_storage(0, mid),
+                    Err(CurveError::StorageUnavailable)
+                ));
+                assert_eq!(mid().unwrap(), p(1, 0));
+            });
+    }
+
+    /// A still-possible common support needs a decision even after
+    /// the disjointness check. A permitted terminal must remain visible.
+    #[test]
+    fn circle_regression_possible_coincidence() {
+        use crate::test_support::{point as p, terminally_unresolved_zero};
+        let first = CircularArc2::try_from_center(p(0, -1), p(0, 1), p(0, 0), false).unwrap();
+        let x = terminally_unresolved_zero();
+        let point = |y: i32| Point2::new(x.clone(), Real::from(y));
+        let other = CircularArc2::try_from_center(point(-1), point(1), point(0), false).unwrap();
+        let run = || first.circle_relation(&other).unwrap();
+        assert!(matches!(
+            run(),
+            CircleCircleRelation::Uncertain {
+                reason: UncertaintyReason::RealSign
+            }
+        ));
+        let outcome = crate::evaluate_under(CurveContext::APPROXIMATE_512.predicate_policy(), run);
+        assert!(!outcome.is_certified());
+        assert_eq!(outcome.into_unverified(), CircleCircleRelation::Coincident);
+        assert!(matches!(
+            run(),
+            CircleCircleRelation::Uncertain {
+                reason: UncertaintyReason::RealSign
+            }
+        ));
+    }
+
+    /// Clipping a proper arc to the common quadrant preserves its
+    /// certified conic even across a reversal of the other traversal.
+    #[test]
+    fn circle_regression_conic_history() {
+        use crate::test_support::point as p;
+        let circle = triomphe::Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
+            center: p(0, 0),
+            radius_squared: Real::one(),
+            tangent_contacts: None,
+        });
+        let a = CircularArc2::try_from_center(p(1, 0), p(-1, 0), p(0, 0), false)
+            .unwrap()
+            .with_retained_circular_conic(Some(circle.clone()));
+        let b = CircularArc2::try_from_center(p(0, 1), p(0, -1), p(0, 0), false).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for other in [&b, &b.reversed().unwrap()] {
+                let ArcArcIntersection::Overlap { segment, .. } =
+                    a.intersect_arc_with_policy(other, &policy).unwrap()
+                else {
+                    panic!("expected the common quadrant")
+                };
+                assert_eq!(segment.start(), &p(0, 1));
+                assert_eq!(segment.end(), &p(-1, 0));
+                assert!(triomphe::Arc::ptr_eq(
+                    segment.retained_circular_conic().expect("lost support"),
+                    &circle
+                ));
+            }
+        }
+    }
+
+    /// The first restriction needs a shared line owner. A refused
+    /// allocation leaves its lazy slot free for a successful retry.
+    #[test]
+    fn circle_regression_line_support_storage() {
+        use crate::test_support::point as p;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let a = LineSeg2::try_new(p(0, 0), p(6, 0)).unwrap();
+            let b = LineSeg2::try_new(p(4, 0), p(-1, 0)).unwrap();
+            let retry = crate::evaluate_under(policy.predicate_policy(), || {
+                let run = || a.intersect_line(&b);
+                crate::test_support::assert_storage_blocker(
+                    crate::storage::interrupt_owner::<crate::segment::LineSupport2, _>(
+                        0, None, run,
+                    ),
+                    crate::CurveOperation2::Intersection,
+                );
+                run().unwrap()
+            });
+            let Some(LineLineIntersection::Overlap { segment, .. }) = retry.certified() else {
+                panic!("expected shared interval")
+            };
+            assert_eq!(segment.start(), &p(0, 0));
+            assert_eq!(segment.end(), &p(4, 0));
+            assert!(segment.shares_support_line(&a));
         }
     }
 }

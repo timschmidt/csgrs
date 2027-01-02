@@ -16,6 +16,47 @@ pub use hypersolve::classification::Classification;
 /// Classifies geometric uncertainty and identifies work or storage refusals that stop replay.
 pub use hypersolve::classification::UncertaintyReason;
 
+/// Require every independent condition in a small fixed set. A negative
+/// witness settles the conjunction even after a predicate declined. Stop
+/// immediately on resource failure. Only unresolved conditions may consume
+/// a permitted terminal, in their original order, after all strict checks.
+/// The caller's display preview, if active, still applies in both passes.
+pub(crate) fn all_required<T: Copy, const N: usize>(
+    conditions: [T; N],
+    policy: &CurveContext,
+    test: impl Fn(T, &CurveContext) -> Classification<bool>,
+) -> Classification<bool> {
+    decided!(crate::policy::poll_work());
+    let mut pending = [true; N];
+    let strict = policy.strict_counterpart();
+    let mut context = &strict;
+    loop {
+        let mut unresolved = None;
+        for (condition, pending) in conditions.into_iter().zip(&mut pending) {
+            if !*pending {
+                continue;
+            }
+            match crate::policy::classification_after_work(test(condition, context)) {
+                Classification::Decided(true) => *pending = false,
+                Classification::Decided(false) => return Classification::Decided(false),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Classification::Uncertain(reason);
+                }
+                Classification::Uncertain(reason) => {
+                    unresolved.get_or_insert(reason);
+                }
+            }
+        }
+        let Some(reason) = unresolved else {
+            return Classification::Decided(true);
+        };
+        if !policy.permits_approximate_512() || context.permits_approximate_512() {
+            return Classification::Uncertain(reason);
+        }
+        context = policy;
+    }
+}
+
 /// Side selected from the sign of the oriented area determinant.
 /// The consuming context records whether the sign was provisional.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -334,4 +375,45 @@ pub(crate) fn at_unit_interval_endpoint(value: &Real, policy: &CurveContext) -> 
             ClosedUnitIntervalLocation::Start | ClosedUnitIntervalLocation::End
         )
     })
+}
+
+/// Check evaluation order and resource precedence independently of the
+/// geometry used by the finite sweep and circle identity predicates.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Skip proved conditions on retry. Neither a subsequent exclusion
+    /// nor terminal permission can hide a refused allocation.
+    #[test]
+    fn circle_regression_independent_conditions() {
+        use std::cell::RefCell;
+        let policy = CurveContext::APPROXIMATE_512;
+        let calls = RefCell::new(Vec::new());
+        let result = all_required([0, 1, 2], &policy, |index, context| {
+            let terminal = context.permits_approximate_512();
+            calls.borrow_mut().push((index, terminal));
+            if index == 1 && !terminal {
+                Classification::Uncertain(UncertaintyReason::Ordering)
+            } else {
+                Classification::Decided(true)
+            }
+        });
+        assert_eq!(result, Classification::Decided(true));
+        assert_eq!(
+            calls.into_inner(),
+            [(0, false), (1, false), (2, false), (1, true)]
+        );
+        for policy in [CurveContext::STRICT, policy] {
+            let result = all_required([0, 1, 2], &policy, |index, _| match index {
+                0 => Classification::Uncertain(UncertaintyReason::Ordering),
+                1 => Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                _ => panic!("evaluation continued beyond storage refusal"),
+            });
+            assert_eq!(
+                result,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+    }
 }

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Native contact exclusions and overlap evidence (2027-01-02)
+
+A proved miss on either finite segment or arc can now give a certified
+empty intersection even if the other endpoint test is unresolved.
+Nested circles can also be provably disjoint while center equality
+remains unknown. Use the returned relation and certainty when deciding
+whether to retry.
+
+An exact overlap follows the first operand. Keep the returned segment
+when applying another signed offset or reusing a circular support.
+Rebuilding it from endpoints loses construction evidence. A refusal to
+store a contact, shared line support or paired overlap blocks the whole
+intersection. Retry both operands together.
+
 ## Circular seam chamfers and native restrictions (2027-01-02)
 
 For a path consisting of one full circle, pass the two chord setbacks

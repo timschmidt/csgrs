@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Exclude a line or arc contact when either bounded operand proves
+  a miss. Distinguish nested circles and unequal corner supports
+  without requiring a decision on every center coordinate.
+- Preserve the first operand's signed line offset or retained circular
+  conic on exact overlaps. Report refused contact and overlap storage
+  before publishing any part of the intersection.
+
 - Preserve the incoming visit at a full circle's seam when a zero
   setback meets a positive chamfer. Reject a proved invalid native
   restriction even if another bound remains undecided.
