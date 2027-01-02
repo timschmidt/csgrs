@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Reject proved descending Bézier restrictions even when a cut has
+  unresolved unit membership. Allow either bound of an ordered range
+  to exclude a parameter.
+- Withhold projected roots on work or storage refusal, including
+  constant projections and joins of finite and incident ray results.
+
 - Report exterior and descending unit cuts on general rational Bézier
   curves as invalid input. Keep unresolved comparisons retryable.
 - Check both parameter visits before merging contacts. One interior cut

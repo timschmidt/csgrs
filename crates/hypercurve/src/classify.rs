@@ -35,11 +35,12 @@ pub(crate) fn all_required<T: Copy, const N: usize>(
 /// Check independent conditions in order, retaining only unresolved
 /// predicates for a permitted terminal pass. A single strict exclusion
 /// suffices. Stop on a typed error or resource refusal even after an
-/// earlier geometric comparison declined.
+/// earlier geometric comparison declined. A callback can retain the
+/// evidence of a successful comparison for use after the whole check.
 pub(crate) fn all_required_results<T: Copy, E, const N: usize>(
     conditions: [T; N],
     policy: &CurveContext,
-    test: impl Fn(T, &CurveContext) -> Result<Classification<bool>, E>,
+    mut test: impl FnMut(T, &CurveContext) -> Result<Classification<bool>, E>,
 ) -> Result<Classification<bool>, E> {
     decided!(crate::policy::poll_work(), Ok);
     let mut pending = [true; N];

@@ -377,6 +377,11 @@ fn dense_projection_refused_candidate_rows() {
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
         ));
     }
+    // A refused row of source selections must prevent face evaluation.
+    assert!(matches!(
+        crate::storage::refuse_workspace_for::<BezierParameter2, _>(sources.len(), incidence),
+        Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+    ));
     // The source equation must also survive preparation of the face signs.
     assert!(matches!(
         crate::storage::with_refused_workspace(3, 0, incidence),
@@ -791,4 +796,229 @@ fn dense_projection_enclosure_refusal() {
     };
     assert_eq!(certificate.sources.len(), sources.len());
     assert_eq!(certificate.candidate.interval, sources[0].interval);
+}
+
+/// On a reversed unit span the lower endpoint is still zero. Drop it
+/// without allocating another parameter row or changing isolation order.
+#[test]
+fn bounds_regression_span_ownership() {
+    let range = CurveParameterRange2::try_new(Real::one().into(), Real::zero().into()).unwrap();
+    let domain = CurveParameterDomain2::new(&range, None).with_finite_inclusion([false, true]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut input = Some(vec![
+            BezierParameter2::Exact(Real::zero()),
+            BezierParameter2::Exact(fraction(1, 2)),
+            BezierParameter2::Exact(Real::one()),
+        ]);
+        let address = input.as_ref().unwrap().as_ptr();
+        let projection = crate::test_support::decided_ok(selected_axis_parameters_in_domain(
+            domain,
+            &policy,
+            |_| {
+                Ok(Classification::Decided(
+                    BezierAlgebraicFiberProjection2::Parameters(input.take().unwrap()),
+                ))
+            },
+        ));
+        let BezierAlgebraicFiberProjection2::Parameters(roots) = projection else {
+            panic!("expected finite visits")
+        };
+        assert_eq!(
+            roots,
+            [
+                BezierParameter2::Exact(fraction(1, 2)),
+                BezierParameter2::Exact(Real::one())
+            ]
+        );
+        assert_eq!(roots.as_ptr(), address);
+    }
+}
+
+/// The finite chart supplies zero. The increasing extension supplies two.
+/// A refused or cancelled append cannot return the finite prefix.
+#[test]
+fn bounds_regression_ray_growth() {
+    use crate::storage::interrupt_growth;
+    let range = CurveParameterRange2::unit();
+    let anchor = Real::one();
+    let ray = crate::bezier_parameter::BezierParameterRay2 {
+        anchor: &anchor,
+        direction: BezierParameterRayDirection2::Increasing,
+        barrier: None,
+    };
+    let domain = CurveParameterDomain2::new(&range, Some(ray));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            selected_axis_parameters_in_domain(domain, &policy, |chart| {
+                let root = match chart {
+                    SelectedThirdAxisDomain2::Finite(_) => Real::zero(),
+                    SelectedThirdAxisDomain2::IncidentRay { .. } => Real::from(2),
+                    _ => panic!("unexpected chart"),
+                };
+                Ok(Classification::Decided(
+                    BezierAlgebraicFiberProjection2::Parameters(vec![BezierParameter2::Exact(
+                        root,
+                    )]),
+                ))
+            })
+        };
+        assert!(matches!(
+            interrupt_growth::<BezierParameter2, _>(0, None, query),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let token = crate::CancellationToken::new();
+        let denied =
+            hypersolve::work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                assert!(matches!(
+                    interrupt_growth::<BezierParameter2, _>(0, Some(token.clone()), query),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let BezierAlgebraicFiberProjection2::Parameters(roots) =
+            crate::test_support::decided_ok(query())
+        else {
+            panic!("missing projection")
+        };
+        assert_eq!(
+            roots,
+            [
+                BezierParameter2::Exact(Real::zero()),
+                BezierParameter2::Exact(Real::from(2))
+            ]
+        );
+    }
+}
+
+/// A refused work scope must not run the enumerator. Cancellation
+/// inside it must withhold a component as well as an empty list.
+#[test]
+fn bounds_regression_axis_denial() {
+    let range = CurveParameterRange2::unit();
+    let domain = CurveParameterDomain2::new(&range, None);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        crate::test_support::after_denial(|| {
+            let result = selected_axis_parameters_in_domain(domain, &policy, |_| {
+                panic!("enumerated after denial")
+            });
+            assert!(matches!(
+                result,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+        });
+        for answer in [
+            BezierAlgebraicFiberProjection2::IdenticallyZero,
+            BezierAlgebraicFiberProjection2::Parameters(Vec::new()),
+        ] {
+            let token = crate::CancellationToken::new();
+            let denied = hypersolve::work_budget::with_cancellable_budget(
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result = selected_axis_parameters_in_domain(domain, &policy, |_| {
+                        token.cancel();
+                        Ok(Classification::Decided(answer.clone()))
+                    });
+                    assert!(matches!(
+                        result,
+                        Ok(Classification::Uncertain(
+                            UncertaintyReason::BudgetExhausted
+                        ))
+                    ));
+                },
+            );
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::Cancellation);
+        }
+    }
+}
+
+/// Empty and identically zero fibers have different downstream meanings.
+/// Even a cached classification must first check the work scope.
+#[test]
+fn bounds_regression_constant_fiber() {
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for equation in [
+            BezierSelectedDenseLastAxisUnivariate2::Empty,
+            BezierSelectedDenseLastAxisUnivariate2::IdenticallyZero,
+        ] {
+            let query = || {
+                isolate_selected_dense_last_axis_univariate(
+                    &equation,
+                    SelectedThirdAxisDomain2::Finite(&range),
+                    &policy,
+                )
+            };
+            crate::test_support::after_denial(|| {
+                assert!(matches!(
+                    query(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ))
+            });
+            match (&equation, crate::test_support::decided_ok(query())) {
+                (
+                    BezierSelectedDenseLastAxisUnivariate2::Empty,
+                    BezierAlgebraicFiberProjection2::Parameters(row),
+                ) => assert!(row.is_empty()),
+                (
+                    BezierSelectedDenseLastAxisUnivariate2::IdenticallyZero,
+                    BezierAlgebraicFiberProjection2::IdenticallyZero,
+                ) => {}
+                _ => panic!("wrong constant fiber"),
+            }
+        }
+    }
+}
+
+/// Removing no columns still reports a denied operation, as does
+/// processing a nonempty list. Neither case may touch the inputs.
+#[test]
+fn bounds_regression_output_axes() {
+    let mut rows = [target_row(&[1, 0])];
+    for len in 0..=1 {
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                remove_independent_output_axes(&mut rows[..len], 0),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(rows[0].dimensions(), &[2]);
+    }
+    assert_eq!(
+        remove_independent_output_axes(&mut rows, 0),
+        Classification::Decided(Some(()))
+    );
+    assert_eq!(rows[0].coefficients(), &[Real::one()]);
+}
+
+/// A nonrational coefficient rules out the rational shortcut only in
+/// a live scope. Denial cannot invite a second isolation algorithm.
+#[test]
+fn bounds_regression_nonrational() {
+    let p = BezierParameterPolynomial::try_new_power_basis(vec![
+        Real::from(2).sqrt().unwrap(),
+        Real::one(),
+    ])
+    .unwrap();
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || square_free_rational_unit_subrange_roots(&p, &range, &policy).unwrap();
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                query(),
+                Some(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            );
+        });
+        assert_eq!(query(), None);
+    }
 }

@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Descending restrictions and projected roots (2027-01-02)
+
+For polynomial and rational Bézier restrictions, handle
+`InvalidBezierRange` when the start is provably greater than the end,
+even if one cut cannot be located relative to a unit endpoint. A proved
+exterior cut still takes priority and gives `InvalidBezierParameter`.
+Retry an undecided comparison only when it is needed to settle the range.
+
+If projected root selection reports a work or storage refusal, retry the
+whole selection with sufficient resources. A completed finite chart alone
+cannot stand in for the requested finite and incident ray results.
+
 ## Unit restrictions and overlap endpoints (2027-01-02)
 
 When calling `RationalBezier2::subcurve_between_exact`, handle

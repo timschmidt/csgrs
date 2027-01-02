@@ -3354,7 +3354,8 @@ impl RationalBezier2 {
     /// Restrict to a nondecreasing represented unit range. A repeated cut
     /// requires a finite point and returns a constant net of the same degree.
     /// A proved exterior cut returns [`CurveError::InvalidBezierParameter`].
-    /// Descending unit cuts return [`CurveError::InvalidBezierRange`].
+    /// A proved descent returns [`CurveError::InvalidBezierRange`] even when
+    /// a cut's membership is unresolved. A proved exterior cut takes priority.
     /// A required undecided comparison blocks subdivision. Work and storage
     /// refusals prevent returning even a cached full-domain result.
     pub fn subcurve_between_exact(

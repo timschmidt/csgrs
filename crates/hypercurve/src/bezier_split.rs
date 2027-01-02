@@ -865,7 +865,9 @@ impl<'a> CurveParameterDomain2<'a> {
     }
 }
 
-/// Test the lower bound first, then the upper if needed, preserving undecided comparisons.
+/// Test both bounds in increasing order. Either strict exclusion suffices,
+/// including equality at an open endpoint. The caller has established the
+/// order and disabled terminal comparisons. Keep its fiber replay authority.
 fn parameter_is_in_ordered_range(
     parameter: &CurveParameter2,
     lower: &CurveParameter2,
@@ -873,16 +875,18 @@ fn parameter_is_in_ordered_range(
     inclusion: [bool; 2],
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    match parameter.cmp_by_refinement(lower, policy)? {
-        Classification::Decided(order) if order.is_lt() || (order.is_eq() && !inclusion[0]) => {
-            return Ok(Classification::Decided(false));
-        }
-        Classification::Decided(_) => {}
-        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-    }
-    Ok(parameter
-        .cmp_by_refinement(upper, policy)?
-        .map(|order| order.is_lt() || (order.is_eq() && inclusion[1])))
+    crate::classify::all_required_results(
+        [
+            (lower, Ordering::Greater, inclusion[0]),
+            (upper, Ordering::Less, inclusion[1]),
+        ],
+        &policy.strict_counterpart(),
+        |(bound, inside, included), _| {
+            Ok(parameter
+                .cmp_by_refinement(bound, policy)?
+                .map(|order| order == inside || (order.is_eq() && included)))
+        },
+    )
 }
 
 impl CurveParameterRange2 {
@@ -2188,7 +2192,8 @@ impl QuadraticBezier2 {
     /// Restrict to nondecreasing cuts in the closed unit interval.
     /// Equal cuts give a constant curve. Proved exterior or descending cuts
     /// are invalid. Either exterior cut suffices even if membership at the
-    /// other cut is unresolved. A required undecided comparison blocks subdivision.
+    /// other cut is unresolved. A proved descent also suffices if unit
+    /// membership is unknown. A required undecided comparison blocks subdivision.
     pub fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -2211,8 +2216,8 @@ impl QuadraticBezier2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<QuadraticBezier2> {
-        require_projection(unit_cuts(start, end, policy)?)?;
-        self.subcurve_between_affine_exact(start, end, policy)
+        let order = require_projection(unit_range_order(start, end, policy)?)?;
+        self.subcurve_between_ordered(start, end, order, policy)
     }
 
     /// Restrict the quadratic at ordered affine cuts by subdivision. Equal
@@ -2224,7 +2229,20 @@ impl QuadraticBezier2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<QuadraticBezier2> {
-        if require_projection(ordered_range(start, end, policy)?)?.is_eq() {
+        let order = require_projection(ordered_range(start, end, policy)?)?;
+        self.subcurve_between_ordered(start, end, order, policy)
+    }
+
+    /// Apply the nondecreasing order established by the caller's unit
+    /// or affine check. A repeated cut gives the constant point image.
+    fn subcurve_between_ordered(
+        &self,
+        start: &Real,
+        end: &Real,
+        order: Ordering,
+        policy: &CurveContext,
+    ) -> CurveResult<Self> {
+        if order.is_eq() {
             let point = self.point_at(start.clone())?;
             return Ok(QuadraticBezier2::new(point.clone(), point.clone(), point));
         }
@@ -2323,7 +2341,8 @@ impl CubicBezier2 {
     /// Restrict to nondecreasing cuts in the closed unit interval.
     /// Equal cuts give a constant curve. Proved exterior or descending cuts
     /// are invalid. Either exterior cut suffices even if membership at the
-    /// other cut is unresolved. A required undecided comparison blocks subdivision.
+    /// other cut is unresolved. A proved descent also suffices if unit
+    /// membership is unknown. A required undecided comparison blocks subdivision.
     pub fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -2346,8 +2365,8 @@ impl CubicBezier2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<CubicBezier2> {
-        require_projection(unit_cuts(start, end, policy)?)?;
-        self.subcurve_between_affine_exact(start, end, policy)
+        let order = require_projection(unit_range_order(start, end, policy)?)?;
+        self.subcurve_between_ordered(start, end, order, policy)
     }
 
     /// Restrict the cubic at ordered affine cuts, including extensions.
@@ -2359,7 +2378,20 @@ impl CubicBezier2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<CubicBezier2> {
-        if require_projection(ordered_range(start, end, policy)?)?.is_eq() {
+        let order = require_projection(ordered_range(start, end, policy)?)?;
+        self.subcurve_between_ordered(start, end, order, policy)
+    }
+
+    /// Apply the nondecreasing order established by the caller's unit
+    /// or affine check. A repeated cut gives the constant point image.
+    fn subcurve_between_ordered(
+        &self,
+        start: &Real,
+        end: &Real,
+        order: Ordering,
+        policy: &CurveContext,
+    ) -> CurveResult<Self> {
+        if order.is_eq() {
             let point = self.point_at(start.clone())?;
             return Ok(CubicBezier2::new(
                 point.clone(),
@@ -2444,8 +2476,9 @@ impl RationalQuadraticBezier2 {
 
     /// Materializes the exact conic subcurve over `[start, end]` as general
     /// curve geometry. Strict predicates require nondecreasing unit cuts.
-    /// A proved exterior cut or descending range is invalid. A repeated cut
-    /// needs a finite image. An unresolved comparison blocks the restriction.
+    /// A proved exterior cut or descending range is invalid, even if
+    /// membership of one cut is unresolved. A repeated cut needs a finite
+    /// image. A required undecided comparison blocks the restriction.
     ///
     /// A finite conic may have a zero interior homogeneous weight after a cut.
     /// Such a result retains its homogeneous quadratic instead of requiring an
@@ -2934,32 +2967,53 @@ fn compare_boundary_parameters(
     }
 }
 
-/// Validate a represented closed unit restriction and return its order.
-/// Either exterior cut invalidates the input before a terminal comparison
-/// on the other. A descending interval is invalid. An undecided membership
-/// or order remains a blocker. Repeated cuts are allowed.
+/// Check the two unit memberships and the nondecreasing order in one
+/// strict pass. Report a proved exterior cut first. A descent invalidates
+/// the range even if membership remains uncertain. Only unresolved checks
+/// may use a permitted terminal. Keep the order for the split itself.
 pub(crate) fn unit_range_order(
     start: &Real,
     end: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Ordering>> {
-    decided!(unit_cuts(start, end, policy)?, Ok);
-    ordered_range(start, end, policy)
-}
-
-/// Check membership before using a unit chart. Polynomial restrictions
-/// check order in the shared affine splitter after this admission.
-fn unit_cuts(start: &Real, end: &Real, policy: &CurveContext) -> CurveResult<Classification<()>> {
-    let admitted = crate::classify::all_required([start, end], policy, |cut, context| {
-        in_closed_unit_interval(cut, context).map_or(
-            Classification::Uncertain(UncertaintyReason::Ordering),
-            Classification::Decided,
-        )
-    });
-    if !decided!(admitted, Ok) {
+    /// Independent predicates required to restrict the unit chart.
+    #[derive(Clone, Copy)]
+    enum Check<'a> {
+        /// The indicated cut lies in the closed unit interval.
+        Membership(
+            /// Original represented cut, without rounding or projection.
+            &'a Real,
+        ),
+        /// The end is at or after the start.
+        Order,
+    }
+    let mut order = None;
+    let valid = crate::classify::all_required_results(
+        [
+            Check::Membership(start),
+            Check::Membership(end),
+            Check::Order,
+        ],
+        policy,
+        |check, context| match check {
+            Check::Membership(cut) => {
+                Ok::<_, CurveError>(in_closed_unit_interval(cut, context).map_or(
+                    Classification::Uncertain(UncertaintyReason::Ordering),
+                    Classification::Decided,
+                ))
+            }
+            Check::Order => Ok(ordered_range(start, end, context)?.map(|proved| {
+                order = Some(proved);
+                true
+            })),
+        },
+    )?;
+    if !decided!(valid, Ok) {
         return Err(CurveError::InvalidBezierParameter);
     }
-    Ok(Classification::Decided(()))
+    Ok(Classification::Decided(
+        order.expect("a valid unit range includes its order"),
+    ))
 }
 
 /// Accept nondecreasing affine cuts, including equality. Reject descent

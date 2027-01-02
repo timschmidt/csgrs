@@ -1,4 +1,5 @@
-//! Regression and kernel tests for bezier_offset internals.
+//! Check offset contacts on finite charts, one-sided cusp limits, directed overlap
+//! transport, parameter order and empty ray results.
 
 use super::*;
 
@@ -183,8 +184,8 @@ mod chord_overlap_transport_tests {
         }
     }
 
-    /// Carry a selected fiber through four rounds of clipping without replacing its original
-    /// authority.
+    /// Carry the selected fiber through repeated clipping. Each result must retain the
+    /// original source parameter for the next restriction.
     #[test]
     fn chord_overlap_inverse_reuses_unprojected_selected_parameter_identity() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1112,8 +1113,8 @@ mod regular_parallel_contact_tests {
             }
         }
     }
-    /// Replay a crossing of nonrational parallels whose two derivative scales have different
-    /// sign histories.
+    /// Replay the crossing of two parabola offsets in their original charts. Check the
+    /// tangent signs at the selected parameters.
     #[test]
     fn general_regular_pair_replays_unequal_contact_scale_changes() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1141,8 +1142,9 @@ mod regular_parallel_contact_tests {
             let center: CurvePoint2 = Point2::new(q(-3, 16), q(57, 64)).into();
             // The first scale is 1/25 at the contact, but negative at the
             // range midpoint. The second scale is 49/25 at the contact
-            // and positive everywhere. Neither carrier has a rational
-            // parallel image; the general pair replay must keep this crossing.
+            // and positive throughout the regular interior. Both normals
+            // use sqrt(1 + 4u⁴) for u > 0. A rational reparameterization
+            // of the offset would change these source parameters.
             for parallel in [&first, &second] {
                 let point = decided(
                     parallel

@@ -8660,9 +8660,12 @@ fn bezier_parameter_root_representation(
     }
 }
 
-/// Applies one exact final-axis enumerator to the authored finite span and,
-/// when requested, its regular incident ray.  Circle/parallel coefficient
-/// authorities differ, but domain clipping and ordering are identical.
+/// Enumerate the finite span before its optional incident ray. Apply
+/// finite endpoint ownership in increasing parameter order, including
+/// on reversed spans. Retain the original order within each list and
+/// append only ray visits outside the owned finite interval. A component
+/// or degenerate projection supersedes the list. Work or storage refusal
+/// withholds both lists, even if one chart has already completed.
 fn selected_axis_parameters_in_domain(
     domain: CurveParameterDomain2<'_>,
     policy: &CurveContext,
@@ -8671,53 +8674,46 @@ fn selected_axis_parameters_in_domain(
     )
         -> CurveResult<Classification<BezierAlgebraicFiberProjection2>>,
 ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
-    let mut parameters =
-        match parameters_in_domain(SelectedThirdAxisDomain2::Finite(domain.finite))? {
-            Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(parameters)) => {
-                parameters
-            }
-            Classification::Decided(projection) => return Ok(Classification::Decided(projection)),
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        };
+    use BezierAlgebraicFiberProjection2::Parameters;
+    let mut enumerate =
+        |chart| crate::policy::classify_result_with_work(|| parameters_in_domain(chart));
+    let finite = decided!(
+        enumerate(SelectedThirdAxisDomain2::Finite(domain.finite))?,
+        Ok
+    );
+    let Parameters(mut parameters) = finite else {
+        return Ok(Classification::Decided(finite));
+    };
+    let owned =
+        |cut: &BezierParameter2| domain.contains_finite_parameter(&cut.clone().into(), policy);
     if domain.inclusion != [true; 2] {
-        let mut owned = Vec::with_capacity(parameters.len());
-        for parameter in parameters {
-            match domain.contains_finite_parameter(&parameter.clone().into(), policy)? {
-                Classification::Decided(true) => owned.push(parameter),
-                Classification::Decided(false) => {}
-                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-            }
-        }
-        parameters = owned;
+        parameters = decided!(retain_projected_parameters(parameters, owned)?, Ok);
     }
     if let Some(extension) = domain.extension {
-        match parameters_in_domain(SelectedThirdAxisDomain2::IncidentRay {
-            anchor: extension.anchor,
-            direction: extension.direction,
-            barrier: extension.barrier,
-        })? {
-            Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(exterior)) => {
-                parameters.reserve(exterior.len());
-                for parameter in exterior {
-                    // The finite cell owns shared roots, including its closed
-                    // endpoints. Keep the original range authorities for this
-                    // decision; outward root-isolation bounds are only a schedule.
-                    match domain.contains_finite_parameter(&parameter.clone().into(), policy)? {
-                        Classification::Decided(true) => {}
-                        Classification::Decided(false) => parameters.push(parameter),
-                        Classification::Uncertain(reason) => {
-                            return Ok(Classification::Uncertain(reason));
-                        }
-                    }
-                }
-            }
-            Classification::Decided(projection) => return Ok(Classification::Decided(projection)),
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        }
+        let ray = decided!(
+            enumerate(SelectedThirdAxisDomain2::IncidentRay {
+                anchor: extension.anchor,
+                direction: extension.direction,
+                barrier: extension.barrier,
+            })?,
+            Ok
+        );
+        let Parameters(exterior) = ray else {
+            return Ok(Classification::Decided(ray));
+        };
+        let exterior = decided!(
+            retain_projected_parameters(exterior, |cut| { Ok(owned(cut)?.map(|inside| !inside)) })?,
+            Ok
+        );
+        decided!(
+            crate::policy::classification_after_work(crate::storage::append(
+                &mut parameters,
+                exterior
+            )),
+            Ok
+        );
     }
-    Ok(Classification::Decided(
-        BezierAlgebraicFiberProjection2::Parameters(parameters),
-    ))
+    Ok(crate::policy::decided_after_work(Parameters(parameters)))
 }
 
 impl BezierDirectPairRadialParallelFastPath2 {

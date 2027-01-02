@@ -36220,3 +36220,101 @@ digest `12a053ea632e5f914881526ecb92a1b42eda1a1f52859ebfd275f8828f912e6a`).
 - Whole-file SHA-256 `crates/hypercurve/src/curve_intersection/parameter_work_tests.rs` `6ab0e5e3ae28078cfa2f579ebdb82f8089f70496ad863cf75ee02a6b3575af75`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_bezier_algebraic_parameter.rs` `9673b2d3e79ba6f853038fabf0874e5642e305bca67d13c53f35acbeea43942c`
 - Whole-file SHA-256 `crates/hypercurve/tests/selected_coefficient_roots.rs` `c31478f450475a211a78202c52b5c33b6d9a073c792751611c3f720f1902eebd`
+
+## Descending restrictions and projected roots (2 January 2027)
+
+Against `d7ac6f2d791426a2d9f7d3ba1fef2eed63866010`, Hypercurve owns
+parameter admission, subdivision and projection under P4, P6, P8–P10,
+P14–P20, P30 and P35–P39. Reviewed selected dense projection, its
+budget tests and the offset regression suite. Refreshed three prior
+reviews. Only sections of the [offset module](../../crates/hypercurve/src/bezier_offset.rs)
+and [general rational curves](../../crates/hypercurve/src/rational_bezier_general.rs)
+were checked, including parent lines 8663–8720, 9436–9464 and
+3350–3458 respectively.
+
+- Test membership of both cuts and their order before using any permitted
+  terminal comparison. A proved exterior cut takes priority. A descent
+  from one half to symbolic zero or from symbolic one to one half gives
+  a certified invalid range even with one unsettled membership. Tested
+  polynomial quadratics and cubics, conics and general rational curves
+  under both policies. Reuse the order for subdivision. See the
+  [caller guidance](../MIGRATIONS.md#descending-restrictions-and-projected-roots-2027-01-02).
+- Within an already ordered interval the query at the upper cut
+  `2^-8192` is excluded if that cut is open. With a lower cut given by
+  the sine addition identity, closing the upper cut leaves a required
+  comparison unresolved. This checks clipping given the order. It
+  does not establish that the endpoint sorter can prove it. Retain
+  the caller's fiber permissions during strict comparisons.
+- Isolate finite visits first. Compact in increasing parameter order
+  on the reversed test span, excluding zero and retaining one half
+  and one in the original buffer. Test refused and cancelled growth
+  at the incident ray join and recover both visits on retry. Check
+  work around each enumeration, including empty lists and components.
+  A cached empty fiber and a whole fiber remain distinct after retry.
+  Denied axis removal leaves the input untouched on entry. A later
+  refusal can invalidate a partly modified temporary batch.
+- A nonrational coefficient declines the rational shortcut only with
+  live work. Check storage for the candidate's selected source row.
+  The old reservation was fallible but escaped the refusal probe.
+  For an arbitrary component, a crossing elsewhere in a candidate box
+  cannot certify zero at the selected root. Traced the separate sign
+  replay, the use of disjoint boxes and the guided quadratic root count.
+- Corrected the clipping and parabola fixture descriptions. At
+  `u² = 3/8`, the two offsets meet at `(-3/16, 57/64)` with tangent
+  factors `1/25` and `49/25`. A separate fraction calculation verified
+  both coordinates, both factors and the negative first factor at
+  `u = 1/2`. Rational reparameterization changes the original charts.
+
+All nine regression cases failed on the parent and passed in four
+configurations. Eight are new tests and one extends the candidate row
+refusal test. The reversed span case caught a buffer replacement. Two
+storage probes missed their intended reservations on the parent. These
+are separate findings from the incorrect clipping and denial outcomes.
+
+Stable and Rust 1.95 each passed 227 selected unit tests. WASI passed
+226, excluding a 64-bit storage fixture. The build without default
+features passed 224, excluding three dispatch checks. Stable also passed
+75 integration tests, four additional consumers and 22 doctests.
+Downstream runs passed four csgrs storage tests, 78 Hyperdrc tests,
+13 Hyperbrep tests and six UI checks.
+
+The optimized run passed all 40 offset regressions, 78 curve, path,
+region and interchange cases and eight selected coefficient tests.
+The serial offset run was stopped after 37 tests to rerun all 40 on
+four threads. Only the complete run counts. The independent fixture
+check recovered both degree-six control rows from the original cubic
+composed with `(t + t²)/2`. All 24 benchmark rows ran. This establishes
+neither a speed comparison nor a total resource bound or general closure.
+Formatting, targeted Clippy with warnings denied, private docs and the
+release lockfile check passed. Full CI was waived. No new CORE defect
+was reproduced.
+
+Checked 86 rendered passages, 3,455 library fields, links on 603 public
+and 4,231 private pages, and 671 public and 2,321 private derived methods.
+The unit expansion checked 5,176 pages, 3,478 fields and 4,205 documented
+tests. The raw test pages omit prose for 46 of 1,720 derived methods,
+all compiler-generated equality assertions. Preserved those findings
+and verified separate generated notes. Two integration suites and one
+benchmark added 78 checked pages and 39 documented tests. The source
+inventory found 106,213 literal comments among 108,328 declarations,
+2,111 inner module docs and four README inclusions. All 1,305 block-local
+declarations and 115 integration digests matched.
+
+Continue through the selected fiber admission callbacks, including
+work checks when no input needs a policy charge. Check the endpoint
+sorter before clipping, degenerate incident charts and consumers of
+positive-degree fibers left unresolved after conjugate elimination.
+The larger offset and general rational modules still need complete
+review.
+
+Local evidence branch `rustdoc-bounds-20270102` at
+`5b79e67b191c7042bc2108c5de162e5bfb555e53` retains
+`docs/evidence/2027-01-02-bounds` (87 files, 269,988 bytes,
+digest `db3ec26719fc44b8c95f1fd6cbea16f4352faec000d4b117a8abf01d0229d564`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/regression_tests.rs` `40c34494e40189cd8b6825356fc6c5ce51fddaea2e0080d683e2d2a4a2ef2bfc`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/selected_dense.rs` `d083bebf47eb418d8550ba2a10b3d5fa0fee685eb61781d7d41762f5a0ba639f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/selected_dense/budget_tests.rs` `75f9a6145552cfe8b03100fe1c4b9f686812adfde548de7d9fa365be25c81ee2`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_split.rs` `9cecf5e2c96a02294df3fef812bf5733f64a5ca045cf48b4a709fd07028f55bb`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_split/work_tests.rs` `914ca6dc7928188774ed042ee0d593197ccb6bc0dbf418ced00b463eb97394c4`
+- Whole-file SHA-256 `crates/hypercurve/src/classify.rs` `410b2c29c0cb9820026d6eea3f04420a75b19439f66620307cf9f54cfb04a49f`

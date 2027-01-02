@@ -536,3 +536,37 @@ fn visit_required_unit_comparison() {
         }
     }
 }
+
+/// A descent from the midpoint to symbolic zero invalidates the interval
+/// even if membership of the lower cut cannot be certified. Check the
+/// upper unit seam independently and keep exterior errors more specific.
+#[test]
+fn bounds_regression_descending_cuts() {
+    let zero = terminally_unresolved_zero();
+    let mid = r!(1 / 2);
+    invalid_restriction(&mid, &zero, CurveError::InvalidBezierRange);
+    invalid_restriction(&(r!(1) + &zero), &mid, CurveError::InvalidBezierRange);
+    invalid_restriction(&mid, &r!(-1), CurveError::InvalidBezierParameter);
+}
+
+/// The ordered clipper receives the lower and upper endpoints separately.
+/// The angle-addition identity is zero, so the positive dyadic cut is
+/// above it. Excluding that upper endpoint needs no proof of the identity.
+#[test]
+fn bounds_regression_open_upper() {
+    let lower = CurveParameter2::from(terminally_unresolved_zero());
+    let upper = CurveParameter2::from(r!(2).powi_i64(-8192).unwrap());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let clip = |included| {
+            policy.strict_predicate_pass(|| {
+                parameter_is_in_ordered_range(&upper, &lower, &upper, [true, included], &policy)
+            })
+        };
+        assert!(matches!(
+            clip(true),
+            Ok(Classification::Uncertain(UndecidedOrder))
+        ));
+        assert_eq!(clip(false), Ok(Classification::Decided(false)));
+        after_denial(|| assert_eq!(clip(false), Ok(Classification::Uncertain(BudgetExhausted))));
+    }
+}

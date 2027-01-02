@@ -32,14 +32,19 @@ pub(super) fn remove_independent_output_axes<'a>(
     polynomials: impl IntoIterator<Item = &'a mut DenseTensorPolynomial>,
     axis: usize,
 ) -> Classification<Option<()>> {
-    for polynomial in polynomials {
-        let removed = polynomial
-            .remove_independent_axis(axis, hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION);
-        if decided!(crate::policy::optional_predicate(removed)) != Some(true) {
-            return Classification::Decided(None);
+    crate::policy::classify_with_work(|| {
+        for polynomial in polynomials {
+            decided!(crate::policy::poll_work());
+            let removed = polynomial.remove_independent_axis(
+                axis,
+                hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION,
+            );
+            if decided!(crate::policy::optional_predicate(removed)) != Some(true) {
+                return Classification::Decided(None);
+            }
         }
-    }
-    Classification::Decided(Some(()))
+        Classification::Decided(Some(()))
+    })
 }
 
 /// Reduce each selected source modulo its defining polynomial. Drop an
@@ -201,10 +206,7 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
         return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
     };
     let strict = &CurveContext::STRICT;
-    let mut source_parameters = Vec::new();
-    if source_parameters.try_reserve_exact(sources.len()).is_err() {
-        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
-    }
+    let mut source_parameters = decided!(crate::storage::workspace(sources.len()));
     for source in sources {
         let Some(parameter) = decided!(optional_coordinate_proof(
             BezierParameter2::from_algebraic_root_representation_unbounded(source, strict)
@@ -490,7 +492,8 @@ pub(super) fn selected_dense_last_axis_univariate(
 /// Enumerate candidates in a finite range, on an incident ray or
 /// on the affine line. Square-free unit charts can use subdivision.
 /// For a bounded ray, exclude the barrier and all roots beyond it.
-/// Preserve a whole fiber as a distinct outcome.
+/// Preserve a whole fiber as a distinct outcome. A denied scope also
+/// blocks reuse of a constant or identically zero projection.
 pub(super) fn isolate_selected_dense_last_axis_univariate(
     univariate: &BezierSelectedDenseLastAxisUnivariate2,
     domain: SelectedThirdAxisDomain2<'_>,
@@ -501,7 +504,7 @@ pub(super) fn isolate_selected_dense_last_axis_univariate(
         square_free,
     } = univariate
     else {
-        return Ok(Classification::Decided(match univariate {
+        return Ok(crate::policy::decided_after_work(match univariate {
             BezierSelectedDenseLastAxisUnivariate2::IdenticallyZero => {
                 BezierAlgebraicFiberProjection2::IdenticallyZero
             }
@@ -556,6 +559,9 @@ fn square_free_rational_unit_subrange_roots(
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Option<Classification<Vec<BezierParameter2>>>> {
+    if let Classification::Uncertain(reason) = crate::policy::poll_work() {
+        return Ok(Some(Classification::Uncertain(reason)));
+    }
     if polynomial
         .coefficients()
         .iter()
