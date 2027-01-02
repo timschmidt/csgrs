@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Reuse small signed integers when an upper-triangular equation
+  subtracts one from an integer right-hand side. This applies to
+  dense, batched and sparse Bareiss back substitution.
+
 - Reuse small signed integers when converting integer polynomial rows
   to exact real coefficients. Values outside the machine word retain
   their original arbitrary-precision magnitude and sign.

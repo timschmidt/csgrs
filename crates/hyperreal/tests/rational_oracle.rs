@@ -313,3 +313,50 @@ fn negative_shifts_truncate_the_magnitude_before_restoring_sign() {
         }
     }
 }
+
+/// A fraction-free pivot step can return a small signed quotient
+/// through either division or a fused cross difference. Check both
+/// divisor signs and the unit shortcut against a published result.
+#[test]
+fn elimination_quotients_reuse_signed_integer_storage() {
+    for n in -64..=64 {
+        let expected = Rational::new(n);
+        for d in [-3, -1, 1, 3] {
+            let divisor = Rational::new(d);
+            let dividend = Rational::new(n * d);
+            let results = [
+                dividend.checked_exact_integer_quotient(&divisor),
+                Rational::new(n * d + 2).checked_exact_integer_cross_difference_quotient(
+                    &Rational::one(),
+                    &Rational::new(2),
+                    &Rational::one(),
+                    &divisor,
+                ),
+            ];
+            for value in results {
+                let value = value.unwrap();
+                assert_eq!(value, expected);
+                assert_eq!(value.storage_identity(), expected.storage_identity());
+            }
+        }
+    }
+}
+
+/// Back substitution in the unit and weighted quadratic systems
+/// uses signed units, halves and three halves as pivots. Their
+/// reciprocals are already representable in the same fixed pools.
+#[test]
+fn signed_small_pivots_share_their_reciprocals() {
+    for sign in [1_i64, -1] {
+        for (n, d) in [(1, 1), (1, 2), (3, 2), (2, 3)] {
+            let pivot = Rational::new(sign * n) / Rational::new(d);
+            let expected = Rational::new(sign * d) / Rational::new(n);
+            let inverse = pivot.clone().inverse().unwrap();
+            assert_eq!(inverse, expected);
+            assert_eq!(inverse.storage_identity(), expected.storage_identity());
+            let back = inverse.inverse().unwrap();
+            assert_eq!(back, pivot);
+            assert_eq!(back.storage_identity(), pivot.storage_identity());
+        }
+    }
+}

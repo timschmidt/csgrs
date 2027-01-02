@@ -2,6 +2,10 @@
 
 ## [0.14.0] - Unreleased
 
+Exact integer quotients from fraction-free elimination can share
+signed integer storage. Permanent rational pivots can reuse small
+pooled reciprocals, including signed units and fractions.
+
 `Real::integer` now shares the signed small-integer pool with
 primitive constructors. Larger integers retain their full magnitude
 and sign, including quotients used in Euclidean remainders.

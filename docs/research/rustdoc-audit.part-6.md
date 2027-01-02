@@ -32413,3 +32413,140 @@ digest `88f385551119560b4b051d095c3c5dda6a0f36d786216d2b7f96b50c72f55ec9`).
 - Whole-file SHA-256 `crates/hypercurve/src/bspline.rs` `8e4055b192b1f2c9b06641919ea484d9598bbbd26235158e59485ee936404ac6`
 - Whole-file SHA-256 `crates/hypercurve/src/point.rs` `b9ff9c59bbc7c6758befcf09961ca9b197ffea9c6338386d611e9196bbc4af63`
 - Whole-file SHA-256 `crates/hyperreal/tests/public_numeric_semantics.rs` `c99d47a09914b357ff375eae29169083533876aea5b4493a5666bcbb48d8480e`
+
+## NURBS interpolation storage (1 January 2027)
+
+Reviewed the complete Hypercurve interpolation module, its public
+integration tests, the NURBS API tests and the three benchmark files
+listed below. Rechecked the changed sections of five previously
+reviewed Hyperreal and Hypersolve files against their parent versions.
+The audit now matches 2,138 of 3,792 tracked Rust files by digest.
+The other 1,654 still need review or a refresh.
+
+### Contract and regression witnesses
+
+For P4, P6, P14, P15, P19 and P20, follow fixed positive control
+weights through the weighted basis matrix, both affine coordinate
+columns and the returned nonperiodic curve. Uniform fits share a
+system by point count and degree. The right-hand sides depend on the
+data. The cache holds at most eight systems in insertion order. Each
+system can require quadratic space. Neither the entry limit nor a
+solver work budget bounds total storage.
+
+On `3a1ea8df97d5cf1b6b74c698f26591471c8897e5`, the two private
+interpolation tests and nine integration tests passed. Two new tests
+missed their intended reservations. Refusing real allocator requests
+also exposed aborts. Reserve the matrix, its rows, sums, coordinate
+columns and the three degree-sized scratch arrays through the checked
+workspace path. Each scratch array holds degree plus one entries and
+is reused across rows. A single fallible shared owner retains the
+uniform system. Exercise cancellation and denial before publication,
+retry with a cold key and fail a copy on a hit. Both coordinates use
+one batched Bareiss solve with precision exponent −128 and residual
+replay. Reuse the consumed vector for fallibly constructed points.
+
+At the midpoint of a clamped quadratic, basis values 1/4, 1/2, 1/4
+with weights 1, 3, 1 give denominator 2. End controls (0,0) and
+(4,0) and sample (2,3) therefore require middle control (2,4).
+Check the affine net, weights, midpoint under reversal, double
+reversal and 89 exact rational multiplications under both policies.
+The API tests now also check source preservation after insertion
+failure, cubic fragment domains and reuse, and qualification after
+two cache hits. The integration review includes symbolic affine
+data, interpolation with prescribed knots and the right-hand value
+at a full knot. The benchmark review distinguishes certified fits,
+dispatch observations and checksum loops from independent evaluation.
+
+The first repair still aborted at reciprocal construction and
+subtraction of one. A signed integer quotient test failed before
+sharing primitive results. Two further regressions exposed pivot
+reciprocals and back substitution. The reciprocal case also failed
+on WASI before the fix. Check signed unit and nonunit divisors, swaps
+of small reduced fractions and the triangular system with rows
+(1,1), (0,1) and right-hand sides (4,1), (−2,1). Its solutions are
+(3,1), (−3,1). Check dense, batched and sparse substitution and the
+dense residual receipts. Integer retention applies locally to an
+integer right-hand side minus one. An enclosing reuse-only scope
+still takes precedence. Wide results keep their magnitude and sign.
+
+### Allocation refusals
+
+Run a fresh release process for each request index on Linux. Prepare
+the inputs before counting. The second fit follows one successful
+fit and verification. The six cases are a uniform line, uniform and
+averaged quadratics, fixed weights, chord length and centripetal
+parameterization. Each row gives results **per policy**. The counts
+matched under `STRICT` and `APPROXIMATE_512`.
+
+| Revision and call | Requests refused individually | Aborts | Typed storage failures | Certified fits |
+| --- | ---: | ---: | ---: | ---: |
+| Parent first | 352 | 191 | 125 | 36 |
+| Parent repeated | 263 | 133 | 125 | 5 |
+| Intermediate first | 274 | 12 | 225 | 37 |
+| Intermediate repeated | 205 | 1 | 200 | 4 |
+| Final first | 248 | 0 | 225 | 23 |
+| Final repeated | 204 | 0 | 200 | 4 |
+
+Across both policies all 904 final attempts survived, with 850
+`StorageUnavailable` blockers attributed to NURBS interpolation and
+54 certified fits. Every retry succeeded. Verify the control net,
+knots, weights, endpoints, midpoint, reversal and double reversal.
+Warm traces had zero approximation events and 26, 62 or 89 exact
+rational multiplications for the line, uniform quadratic or each
+other case respectively. The archived comparison checks the changed
+rational reuse, inverse, difference, product and unit-shift paths and
+requires all other counts to match.
+
+The [tradeoff measurements](feature-tradeoffs.md#nurbs-interpolation-storage-1-january-2027)
+include timing and development executable size. Peak growth is
+relative to the prepared inputs. Live bytes at return include the
+effect of releasing moved inputs. These small systems do not
+establish a general allocation guarantee. Unpooled reciprocals,
+private large rationals, cold restricted scopes and symbolic
+arithmetic can still require unchecked storage.
+
+### Checks
+
+- Stable private docs and focused Clippy passed for all three crates
+  with all features and without defaults. The affected benchmarks
+  passed Clippy and ran with all features. The spline benchmark
+  included a separate de Boor comparison for a 256-control cubic.
+  Formatting and release lockfile checks passed.
+- Nightly public and private documentation checks passed in both
+  configurations. Expanded test documentation covered 4,054/3,929
+  Hypercurve, 1,336/1,200 Hyperreal and 789/775 Hypersolve library
+  tests, plus both numeric and both spline integration targets.
+  Source inventory found 105,848 literal declarations among 107,947,
+  with 2,095 inner docs and four README inclusions. All 1,296 local
+  declarations and 115 integration digests passed their checks.
+  These counts are separate from semantic review.
+- Native all-feature and no-default selections passed 129/128 spline
+  library tests, both nine-test suites, 18/17 public numeric tests,
+  16 rational oracles, 141/134 scalar tests and 85/84 solver tests.
+  The existing two-billion-bit case remained ignored. Repeated the
+  46 NURBS API tests in each mode after strengthening assertions.
+  Downstream selections passed 20 Hyperbrep, 16 and 18 Hypercircuit
+  and two csgrs storage tests.
+- WASI passed 126 spline library tests, both nine-test suites, 45
+  solver tests and the 46-test API rerun. A temporary offline
+  manifest ran the same 17 public numeric tests and 16 rational
+  oracles without the native GMP development dependency. This does
+  not validate that dependency on WASI. Full CI was waived for this
+  session. This work did not exercise CORE.
+
+Local evidence branch `rustdoc-interpolation-20270101` at
+`b4a64f1969aee912d55519fb2008d9cb11dfef30` retains
+`docs/evidence/2027-01-01-interpolation` (562 files, 2,118,162 bytes,
+digest `3ccfe7320f9442f8e340ed57452d9d087867188dfec585135376bcc92c49bae6`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/nurbs/api_tests.rs` `2a44b9ad49d41ad2d58f1926f5e1595b6d349df6a09b444f168457d645ebb217`
+- Whole-file SHA-256 `crates/hypercurve/src/nurbs_interpolation.rs` `e68d04182eec5d7117e7a8deef72011b79e71c1ca24212d953334e33de272f3a`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_nurbs_interpolation.rs` `79ff6a42b548385d014f73ec587acfe2cd5a3b5ffd88a7e90239621a7021cfd1`
+- Whole-file SHA-256 `crates/hypercurve/benches/bspline.rs` `30a8db2f2dee6e1996221f80cb61fe4d15fb47dea40a3f393059b67b8286e2b4`
+- Whole-file SHA-256 `crates/hypercurve/benches/dispatch_trace.rs` `61d0a5de4520ac48125b12874a1162644ce54bfc8c4aa461f340d165cee6f4ef`
+- Whole-file SHA-256 `crates/hypercurve/benches/api_surface.rs` `d8d2a056f8c7baa66da7903765d884209dcb329ed1bc248de83b658b60b4a588`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/construction.rs` `738290dcbed3d0f149d0541b8b71e537bf5d159cb84ac40b9a67ea971b816f22`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/ops.rs` `6d95eaed1504d54098293ab5ce068135321beb6bacb63c02c84d1f5de077e92a`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/representation.rs` `43703da0c8f5a631043c7d0c873aec4b3d1d812a7c4209a350dda685a81b3f86`
+- Whole-file SHA-256 `crates/hyperreal/tests/rational_oracle.rs` `827fda3485289cc18e58d4426a2f1a1d03713bbe4a500932fc03f2b50eef7d33`
+- Whole-file SHA-256 `crates/hypersolve/src/bareiss.rs` `66231d1156ae80177e7a5dd88616d02fd4928144bf0de43f7697ba81ba538adb`

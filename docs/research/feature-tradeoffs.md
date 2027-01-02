@@ -14,6 +14,39 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### NURBS interpolation storage (1 January 2027)
+
+Keep the [checked collocation buffers and shared integer results](rustdoc-audit.part-6.md#nurbs-interpolation-storage-1-january-2027).
+Per policy, the six first fits went from 352 requests and 47,912
+bytes to 248 and 34,536. Repeated fits went from 263 requests and
+35,096 bytes to 204 and 28,224. Refusing each request independently
+no longer aborted any fixture. A uniform quadratic saved 1,088
+peak bytes on the first fit and 312 on the second. For the fixed
+weights `[1,3,1]` those savings were 1,400 and 384 bytes. No
+measured peak or live byte count at return increased. The release
+probe grew by 6,720 bytes. This is a development executable.
+
+Each cell gives median nanoseconds per completed warm fit in 144
+groups of 24 prepared calls. Twelve ABBA rounds ran on CPU 17
+alongside other checks. Preparation and replay of the returned
+curve are outside the timer. The fit includes the solver's residual
+checks, control materialization and destruction of the result.
+Every timed call required certification under the selected policy.
+
+| Input | Strict before | Strict after | Approximate permitted before | Approximate permitted after |
+| --- | ---: | ---: | ---: | ---: |
+| Uniform line | 11,133 | 10,068 | 6,109 | 5,826 |
+| Uniform quadratic | 11,942.5 | 11,011.5 | 11,837 | 11,050 |
+| Averaged quadratic | 18,790.5 | 16,335 | 18,771 | 16,304.5 |
+| Fixed weights | 18,818.5 | 16,019 | 19,064 | 16,072 |
+| Chord length | 20,992.5 | 18,717.5 | 20,419.5 | 18,703 |
+| Centripetal | 20,952 | 19,298.5 | 20,786.5 | 18,863.5 |
+
+All twelve medians fell in this run. The line timings varied
+substantially between policy runs despite exact completion.
+Recheck on an idle machine and include larger systems and
+unpooled pivot values before generalizing these results.
+
 ### Translated spline charts (1 January 2027)
 
 Keep the [integer and derivative fixes](rustdoc-audit.part-6.md#translated-spline-charts-1-january-2027).

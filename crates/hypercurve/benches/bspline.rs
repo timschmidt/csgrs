@@ -155,6 +155,10 @@ fn bench_large_nurbs() {
 
 /// Run the fixed cold and warm workloads followed by the configurable cubic, or
 /// run only the latter when the large-fixture selector is present.
+/// The uniform cubic loop solves from prepared point vectors. The
+/// centripetal loop includes cloning and permits the approximate terminal
+/// but requires a certified fit on each iteration. Both checksum control
+/// counts. The final clone loop only reads an already fitted carrier.
 fn main() {
     if std::env::var_os("HYPERCURVE_BENCH_NURBS_ONLY").is_some() {
         bench_large_nurbs();

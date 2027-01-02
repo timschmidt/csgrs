@@ -418,6 +418,10 @@ fn nurbs_exact_edits_isolate_terminal_policy_and_replay_retained_proofs() {
     let span_replay = curve
         .degree_elevation(3, &CurveContext::APPROXIMATE_512)
         .expect("the retained span elevation must replay");
+    assert_eq!(
+        span_replay.certainty,
+        crate::CurveCertainty::Approximate512Consumed
+    );
     assert!(std::ptr::eq(
         spans.value.spans().as_ptr(),
         span_replay.value.spans().as_ptr()
@@ -443,6 +447,10 @@ fn nurbs_exact_edits_isolate_terminal_policy_and_replay_retained_proofs() {
     let elevated_replay = curve
         .elevated_to_degree_with_policy(3, &CurveContext::APPROXIMATE_512)
         .expect("the retained elevated carrier must replay");
+    assert_eq!(
+        elevated_replay.certainty,
+        crate::CurveCertainty::Approximate512Consumed
+    );
     assert!(std::ptr::eq(
         elevated.value.homogeneous_controls(),
         elevated_replay.value.homogeneous_controls()
@@ -868,6 +876,12 @@ fn nurbs_batch_knot_refinement_retains_contextual_failure_without_mutating_sourc
         first
     );
     assert_eq!(curve.homogeneous_controls().len(), source_control_count);
+    assert_eq!(
+        curve.homogeneous_controls(),
+        [(0, 0, 1), (4, 8, 2), (16, 16, 4), (6, 0, 1)]
+            .map(|(x, y, w)| crate::HomogeneousControl2::new(r(x), r(y), r(w)))
+    );
+    assert_eq!(curve.knots(), [0, 0, 0, 1, 2, 2, 2].map(r));
 }
 
 /// Recover the original knots, weights and homogeneous controls, then check reuse of the
@@ -1584,6 +1598,21 @@ fn unequal_weight_cubic_nurbs_promotes_once_with_provenance() {
         .unwrap()
         .into_value();
     assert_eq!(spans.len(), 2);
+    let source = Curve2::try_from(curve).unwrap();
+    let fragments = support::certified(
+        source
+            .native_bezier_fragments_with_policy(&CurveContext::STRICT)
+            .unwrap(),
+    );
+    assert_eq!(fragments.len(), 2);
+    for (index, (start, end)) in [(0, 1), (1, 2)].into_iter().enumerate() {
+        assert_eq!(fragments[index].curve(), spans[index]);
+        assert_eq!(fragments[index].parameter_range(), (&r(start), &r(end)));
+    }
+    assert!(std::ptr::eq(
+        fragments,
+        source.native_bezier_fragments().unwrap()
+    ));
 }
 
 /// Evaluate the higher-degree rational span and check both children meet at (2,2) after splitting

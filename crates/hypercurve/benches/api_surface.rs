@@ -61,10 +61,11 @@ fn measure(name: &str, iterations: u32, mut workload: impl FnMut() -> usize) {
     run();
 }
 
-/// Check that reversing the ring negates area and preserves the vertex mean.
-/// The similarity checksum observes finite
-/// coordinate availability, interpolation counts controls, and triangulation counts
-/// output triangles. Unexpected failures in the fixed fixtures stop the benchmark.
+/// Include area reversal and vertex-mean invariance in the measurement
+/// checksum. The similarity checksum counts finite coordinates. Uniform
+/// interpolation counts controls and triangulation counts triangles.
+/// An operation error stops the run. The checksum alone cannot establish
+/// control coordinates, ring orientation or triangulation coverage.
 fn main() -> CurveResult<()> {
     let finite_ring = [[0.0, 0.0], [8.0, 0.0], [8.0, 6.0], [0.0, 6.0], [0.0, 0.0]];
     let mut reversed = finite_ring;

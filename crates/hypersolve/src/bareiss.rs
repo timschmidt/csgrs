@@ -818,9 +818,11 @@ pub fn solve_dense_linear_system_bareiss(
         let trailing_sum = ((row + 1)..n).fold(Real::zero(), |sum, column| {
             sum + work[row][column].clone() * solution[column].clone()
         });
-        solution[row] =
-            quotient_after_nonzero(rhs_work[row].clone() - trailing_sum, &work[row][row])
-                .map_err(|_| BareissError::UnsupportedSolutionDivision { column: row })?;
+        solution[row] = quotient_after_nonzero(
+            back_substitution_numerator(&rhs_work[row], trailing_sum),
+            &work[row][row],
+        )
+        .map_err(|_| BareissError::UnsupportedSolutionDivision { column: row })?;
     }
     let numerators = collect_row(
         solution
@@ -990,9 +992,11 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
             let trailing_sum = ((row + 1)..n).fold(Real::zero(), |sum, column| {
                 sum + work[row][column].clone() * solution[column].clone()
             });
-            solution[row] =
-                quotient_after_nonzero(rhs[row].clone() - trailing_sum, &work[row][row])
-                    .map_err(|_| BareissError::UnsupportedSolutionDivision { column: row })?;
+            solution[row] = quotient_after_nonzero(
+                back_substitution_numerator(&rhs[row], trailing_sum),
+                &work[row][row],
+            )
+            .map_err(|_| BareissError::UnsupportedSolutionDivision { column: row })?;
         }
         solutions.push(solution);
     }
@@ -1600,6 +1604,22 @@ fn select_sparse_pivot_row(
     }
 }
 
+/// Subtract the known contribution from an upper-triangular equation.
+/// For integer right-hand sides minus one, use the signed pool for
+/// this temporary numerator. An outer reuse-only scope still wins.
+/// Other differences keep the caller's arithmetic retention policy.
+fn back_substitution_numerator(rhs: &Real, trailing_sum: Real) -> Real {
+    if trailing_sum
+        .exact_rational_ref()
+        .is_some_and(|q| q.is_one())
+        && rhs.is_integer()
+    {
+        hyperreal::TransientArithmetic::InternIntegers.run(|| rhs - trailing_sum)
+    } else {
+        rhs - trailing_sum
+    }
+}
+
 /// Visit upper rows in reverse order, subtract the known trailing contributions and divide by the admitted diagonal.
 fn sparse_back_substitution(
     rows: &[Vec<(usize, Real)>],
@@ -1618,7 +1638,7 @@ fn sparse_back_substitution(
             .fold(Real::zero(), |sum, (column, coefficient)| {
                 sum + coefficient.clone() * solution[*column].clone()
             });
-        let numerator = rhs[row].clone() - trailing_sum;
+        let numerator = back_substitution_numerator(&rhs[row], trailing_sum);
         solution[row] = match numerator.clone() / pivot.clone() {
             Ok(quotient) => quotient,
             Err(_) => sparse_quotient_after_division_failure(numerator, pivot)
@@ -2853,5 +2873,39 @@ mod tests {
                 determinant_integer_polynomial_matrix(entries.clone(), 3).unwrap()
             });
         assert_eq!(fresh.result.unwrap(), Some(expected));
+    }
+
+    /// The upper row has trailing contribution one. Its remaining
+    /// numerator is the signed integer three, shared by all three
+    /// substitution paths. A separate RHS checks the negative case.
+    #[test]
+    fn back_substitution_reuses_integer_unit_difference() {
+        let matrix = [vec![real(1), real(1)], vec![real(0), real(1)]];
+        let sparse = [vec![(0, real(1)), (1, real(1))], vec![(1, real(1))]];
+        let columns = [vec![real(4), real(1)], vec![real(-2), real(1)]];
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let expected = [vec![real(3), real(1)], vec![real(-3), real(1)]];
+            let batch = solve_dense_linear_system_bareiss_multi_rhs(&matrix, &columns, -64, policy)
+                .unwrap();
+            assert_eq!(batch.certainty, PredicateCertainty::Exact);
+            assert_eq!(batch.solutions, expected);
+            assert!(batch.residual_replays.iter().all(|replay| replay.accepted));
+            for (index, rhs) in columns.iter().enumerate() {
+                let one = solve_dense_linear_system_bareiss(&matrix, rhs, -64, policy).unwrap();
+                assert_eq!(one.certainty, PredicateCertainty::Exact);
+                assert!(one.residual_replay.accepted);
+                let patterned = sparse_back_substitution(&sparse, rhs).unwrap();
+                for row in [&batch.solutions[index], &one.solution, &patterned] {
+                    assert_eq!(row, &expected[index]);
+                    assert_eq!(
+                        row[0].exact_rational_ref().unwrap().storage_identity(),
+                        expected[index][0]
+                            .exact_rational_ref()
+                            .unwrap()
+                            .storage_identity()
+                    );
+                }
+            }
+        }
     }
 }

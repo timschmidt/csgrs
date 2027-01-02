@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,132 Rust files match explicit versions and 1,660
+At this checkpoint 2,138 Rust files match explicit versions and 1,654
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67025,6 +67025,9 @@ locations and the extracted endpoints of unclamped splines.
 The [translated spline review](rustdoc-audit.part-6.md#translated-spline-charts-1-january-2027)
 covers periodic seams, integer rounding, derivative cancellation
 and storage during reversal and evaluation.
+The [NURBS interpolation review](rustdoc-audit.part-6.md#nurbs-interpolation-storage-1-january-2027)
+covers collocation, cache publication, integer pivots and recovery
+after storage refusal.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
@@ -67897,6 +67900,9 @@ Keep the translated spline charts in `2027-01-01-knots` as
 callers. Exercise exterior knot translations, nonunit origins,
 unpooled division results and terminal periodic reduction, including
 side selection, interruption and exact retry.
+Extend the six fits in `2027-01-01-interpolation` to unpooled
+pivots, large private rational coordinates and cold reuse-only
+solves. Check residuals, control storage, reversal and retry.
 In `bezier_offset/represented.rs`, test resource failures during
 tensor dot and cross construction, isolator clipping and diameter
 cache copies. Check the remaining chord and cusp grid operations

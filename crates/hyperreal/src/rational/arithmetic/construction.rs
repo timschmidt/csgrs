@@ -411,6 +411,18 @@ impl Rational {
         ))
     }
 
+    /// Store a signed integer result from elimination or a Real constructor.
+    /// The magnitude is unsigned, with Plus or Minus required when nonzero.
+    /// Use the primitive path for word-sized magnitudes so the signed pool
+    /// and its ambient publication restrictions apply. Move wider limbs
+    /// directly into the exact denominator-one payload.
+    pub(crate) fn from_integer_result(sign: Sign, magnitude: BigUint) -> Self {
+        match magnitude.to_u128() {
+            Some(word) => Self::from_primitive_integer(sign, word),
+            None => Self::from_integer_magnitude(sign, magnitude),
+        }
+    }
+
     /// Construct an integer from a sign and owned unsigned magnitude.
     ///
     /// Magnitude one uses the shared signed unit or zero for NoSign. Other values
@@ -831,8 +843,9 @@ impl Rational {
     ///
     /// Marked input canonicalizes first. A retained reciprocal is consulted before
     /// the numerator-zero test and trusted to satisfy the cache relation.
-    /// A permanent nonunit integer can reuse a signed unit fraction without
-    /// installing a strong forward link or a weak reverse link. Otherwise
+    /// A permanent signed unit is its own reciprocal. For other permanent
+    /// values, swapping the reduced magnitudes can select a pooled integer
+    /// or fraction. These cases install no forward or reverse link. Otherwise
     /// a sole strong owner moves its denominator/numerator into a fresh reciprocal
     /// payload, discarding old caches; shared ownership clones the limbs and tries
     /// a strong forward/weak reverse cache pair. Weak references alone do not force
@@ -861,12 +874,18 @@ impl Rational {
         if self.numerator == BigUint::ZERO {
             return Err(Problem::DivideByZero);
         }
-        if self.0.is_permanent() && self.denominator.is_one()
-            && let Some(n @ 2..) = self.numerator.to_u64()
-            && let Some(value) = Self::small_reduced_fraction(self.sign, 1, n.into())
+        if self.0.is_permanent()
+            && let (Some(n), Some(d)) = (self.numerator.to_u128(), self.denominator.to_u128())
         {
-            crate::trace_dispatch!("rational", "inverse", "pooled-reciprocal");
-            return Ok(value);
+            let reciprocal = match (n, d) {
+                (1, 1) => Some(self.clone()),
+                (1, _) => Self::small_integer(self.sign, d),
+                _ => Self::small_reduced_fraction(self.sign, d, n),
+            };
+            if let Some(value) = reciprocal {
+                crate::trace_dispatch!("rational", "inverse", "pooled-reciprocal");
+                return Ok(value);
+            }
         }
         match Payload::try_unwrap(self.0) {
             Ok(data) => Ok(Self::from_parts_raw(

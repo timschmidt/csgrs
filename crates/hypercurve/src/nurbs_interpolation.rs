@@ -7,9 +7,11 @@
 
 use hypersolve::{BareissError, PredicateCertainty, solve_dense_linear_system_bareiss_multi_rhs};
 use std::cmp::Ordering;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
+use triomphe::Arc;
 
 use crate::policy::resolve_certified_operation;
+use crate::storage;
 use crate::{
     CurveContext, CurveError, CurveFamily2, CurveOperation2, CurveOutcome, ExactCurveError,
     ExactCurveResult, NurbsCurve2, Point2, Real, UncertaintyReason,
@@ -34,20 +36,21 @@ enum DistanceParameterization {
     Centripetal,
 }
 
-/// Immutable collocation data for one degree and number of uniformly spaced parameters.
+/// A single shared owner keeps all four vectors alive. Only the degree
+/// and number of uniformly spaced samples determine their contents.
 struct InterpolationSystem {
     /// Spline degree used for the averaged knots and basis recurrence.
     degree: usize,
     /// Number of data points, basis functions and equations.
     point_count: usize,
     /// Unit weights of the uniform polynomial fit.
-    control_weights: Arc<[Real]>,
+    control_weights: Vec<Real>,
     /// Clamped knot vector averaged from the uniform parameters on [0, 1].
-    knots: Arc<[Real]>,
+    knots: Vec<Real>,
     /// Weighted basis evaluations, indexed first by sample then by control.
-    coefficient_matrix: Arc<[Vec<Real>]>,
+    coefficient_matrix: Vec<Vec<Real>>,
     /// Nonzero row sums multiplying the corresponding affine data coordinates.
-    denominators: Arc<[Real]>,
+    denominators: Vec<Real>,
 }
 
 impl NurbsCurve2 {
@@ -61,6 +64,10 @@ impl NurbsCurve2 {
     ///
     /// All interpolation constructors assemble or reuse a dense square matrix
     /// with one row per sample. Its entries alone require quadratic storage.
+    /// Refused matrix, control or cache storage blocks the fit with
+    /// [`UncertaintyReason::StorageUnavailable`]. A new attempt can reuse a
+    /// completed uniform system. Scalar operations can require additional
+    /// storage outside those checks.
     /// An active solver work denial or cancellation returns an interpolation
     /// blocker with reason [`UncertaintyReason::BudgetExhausted`].
     pub fn interpolate_global(
@@ -90,7 +97,7 @@ impl NurbsCurve2 {
                 degree,
                 data_points,
                 parameters,
-                vec![Real::one(); knots.len() - degree - 1],
+                unit_weights(knots.len() - degree - 1)?,
                 knots,
                 attempt,
             )
@@ -126,8 +133,10 @@ impl NurbsCurve2 {
             interpolate_with_precomputed_system(
                 degree,
                 data_points,
-                system.control_weights.iter().cloned().collect(),
-                system.knots.iter().cloned().collect(),
+                storage::proof_slots(storage::copy(&system.control_weights))
+                    .map_err(blocked_interpolation)?,
+                storage::proof_slots(storage::copy(&system.knots))
+                    .map_err(blocked_interpolation)?,
                 &system.coefficient_matrix,
                 &system.denominators,
                 attempt,
@@ -265,6 +274,20 @@ fn check_interpolation_work() -> ExactCurveResult<()> {
     )
 }
 
+/// Admit a complete interpolation buffer before writing the first entry.
+/// Check for work denial between rows of a large collocation matrix.
+fn interpolation_workspace<T>(count: usize) -> ExactCurveResult<Vec<T>> {
+    check_interpolation_work()?;
+    storage::proof_slots(storage::workspace(count)).map_err(blocked_interpolation)
+}
+
+/// Give each control weight one for a polynomial fit on the NURBS carrier.
+fn unit_weights(count: usize) -> ExactCurveResult<Vec<Real>> {
+    let mut weights = interpolation_workspace(count)?;
+    weights.resize(count, Real::one());
+    Ok(weights)
+}
+
 /// Observe the whole fit under its caller’s policy. A denied solve cannot publish a
 /// curve or be reported as an ordinary geometric or pivot failure.
 fn resolve_interpolation(
@@ -323,19 +346,22 @@ fn build_interpolation_coefficient_matrix(
     knots: &[Real],
     policy: &CurveContext,
 ) -> ExactCurveResult<Vec<Vec<Real>>> {
-    parameters
-        .iter()
-        .map(|parameter| {
-            weighted_basis_row(
-                degree,
-                point_count,
-                knots,
-                control_weights,
-                parameter,
-                policy,
-            )
-        })
-        .collect()
+    let mut rows = interpolation_workspace(point_count)?;
+    let mut workspace = BasisWorkspace {
+        basis: interpolation_workspace(degree + 1)?,
+        left: interpolation_workspace(degree + 1)?,
+        right: interpolation_workspace(degree + 1)?,
+    };
+    for parameter in parameters {
+        rows.push(workspace.weighted_basis_row(
+            degree,
+            knots,
+            control_weights,
+            parameter,
+            policy,
+        )?);
+    }
+    Ok(rows)
 }
 
 /// Sum each homogeneous weight row and require a nonzero denominator at the sample.
@@ -343,18 +369,19 @@ fn interpolation_denominators(
     coefficient_matrix: &[Vec<Real>],
     policy: &CurveContext,
 ) -> ExactCurveResult<Vec<Real>> {
-    coefficient_matrix
-        .iter()
-        .map(|row| {
-            let denominator = row.iter().fold(Real::zero(), |sum, value| sum + value);
-            certify_interpolation_denominator(&denominator, policy)?;
-            Ok(denominator)
-        })
-        .collect()
+    let mut denominators = interpolation_workspace(coefficient_matrix.len())?;
+    for row in coefficient_matrix {
+        let denominator = row.iter().fold(Real::zero(), |sum, value| sum + value);
+        certify_interpolation_denominator(&denominator, policy)?;
+        denominators.push(denominator);
+    }
+    Ok(denominators)
 }
 
 /// Scale the two right-hand sides by the row denominators. Use the replayed affine
 /// solutions as the control net and apply ordinary NURBS admission to the result.
+/// Reuse the consumed sample vector. A refusal at any point drops both the
+/// completed prefix and the remaining samples before a curve can escape.
 fn interpolate_with_precomputed_system(
     degree: usize,
     data_points: Vec<Point2>,
@@ -366,8 +393,8 @@ fn interpolate_with_precomputed_system(
 ) -> ExactCurveResult<NurbsCurve2> {
     debug_assert_eq!(data_points.len(), coefficient_matrix.len());
     debug_assert_eq!(data_points.len(), denominators.len());
-    let mut rhs_x = Vec::with_capacity(data_points.len());
-    let mut rhs_y = Vec::with_capacity(data_points.len());
+    let mut rhs_x = interpolation_workspace(data_points.len())?;
+    let mut rhs_y = interpolation_workspace(data_points.len())?;
     for (point, denominator) in data_points.iter().zip(denominators) {
         rhs_x.push(point.x() * denominator);
         rhs_y.push(point.y() * denominator);
@@ -375,12 +402,17 @@ fn interpolate_with_precomputed_system(
     check_interpolation_work()?;
     let [x_solution, y_solution] =
         solve_interpolation_coordinates_bareiss(coefficient_matrix, &[rhs_x, rhs_y], policy)?;
-    let control_points = x_solution
-        .iter()
-        .cloned()
-        .zip(y_solution.iter().cloned())
-        .map(|(x, y)| Point2::new(x, y))
-        .collect::<Vec<_>>();
+    let mut control_points = data_points;
+    debug_assert_eq!(control_points.len(), x_solution.len());
+    debug_assert_eq!(control_points.len(), y_solution.len());
+    for (point, (x, y)) in control_points
+        .iter_mut()
+        .zip(x_solution.into_iter().zip(y_solution))
+    {
+        *point = Point2::try_new(x, y).map_err(|cause| {
+            ExactCurveError::invalid(CurveOperation2::Interpolation, CurveFamily2::Nurbs, cause)
+        })?;
+    }
     let curve = NurbsCurve2::try_new_raw(degree, control_points, control_weights, knots, policy)
         .map_err(remap_interpolation_error)?;
     Ok(curve)
@@ -407,7 +439,7 @@ fn uniform_interpolation_system(
 
     let parameters = uniform_interpolation_parameters(point_count)?;
     let knots = averaged_interpolation_knots(degree, data_points, &parameters, policy)?;
-    let control_weights = vec![Real::one(); knots.len() - degree - 1];
+    let control_weights = unit_weights(knots.len() - degree - 1)?;
     validate_interpolation_inputs(
         degree,
         data_points,
@@ -425,14 +457,15 @@ fn uniform_interpolation_system(
         policy,
     )?;
     let denominators = interpolation_denominators(&coefficient_matrix, policy)?;
-    let system = Arc::new(InterpolationSystem {
+    let system = storage::proof_owner(InterpolationSystem {
         degree,
         point_count,
-        control_weights: control_weights.into(),
-        knots: knots.into(),
-        coefficient_matrix: coefficient_matrix.into(),
-        denominators: denominators.into(),
-    });
+        control_weights,
+        knots,
+        coefficient_matrix,
+        denominators,
+    })
+    .map_err(blocked_interpolation)?;
 
     let mut systems = systems
         .lock()
@@ -446,6 +479,10 @@ fn uniform_interpolation_system(
     }
     if systems.len() == MAX_RETAINED_UNIFORM_INTERPOLATION_SYSTEMS {
         let _ = systems.remove(0);
+    } else {
+        storage::proof_slots(storage::reserve_for_append(&mut systems, 1))
+            .map_err(blocked_interpolation)?;
+        check_interpolation_work()?;
     }
     systems.push(Arc::clone(&system));
     Ok(system)
@@ -501,7 +538,7 @@ fn interpolate_distance_parameterized(
         degree,
         data_points,
         parameters,
-        vec![Real::one(); knots.len() - degree - 1],
+        unit_weights(knots.len() - degree - 1)?,
         knots,
         policy,
     )
@@ -517,7 +554,7 @@ fn distance_interpolation_parameters(
     if data_points.len() < 2 {
         return Err(invalid_interpolation());
     }
-    let mut increments = Vec::with_capacity(data_points.len() - 1);
+    let mut increments = interpolation_workspace(data_points.len() - 1)?;
     for pair in data_points.windows(2) {
         let chord = pair[0].distance_squared(&pair[1]).sqrt().map_err(|cause| {
             ExactCurveError::invalid(
@@ -545,7 +582,7 @@ fn distance_interpolation_parameters(
     let total = increments
         .iter()
         .fold(Real::zero(), |sum, increment| sum + increment);
-    let mut parameters = Vec::with_capacity(data_points.len());
+    let mut parameters = interpolation_workspace(data_points.len())?;
     parameters.push(Real::zero());
     let mut cumulative = Real::zero();
     for increment in increments.iter().take(increments.len() - 1) {
@@ -590,7 +627,7 @@ fn averaged_interpolation_knots(
         return Err(invalid_interpolation());
     }
     validate_parameters(parameters, policy)?;
-    let mut knots = Vec::with_capacity(data_points.len() + degree + 1);
+    let mut knots = interpolation_workspace(data_points.len() + degree + 1)?;
     knots.extend(std::iter::repeat_n(parameters[0].clone(), degree + 1));
     let divisor = interpolation_usize_real(degree)?;
     for first in 1..data_points.len() - degree {
@@ -618,17 +655,19 @@ fn uniform_interpolation_parameters(point_count: usize) -> ExactCurveResult<Vec<
         return Err(invalid_interpolation());
     }
     let denominator = interpolation_usize_real(point_count - 1)?;
-    (0..point_count)
-        .map(|index| {
+    let mut parameters = interpolation_workspace(point_count)?;
+    for index in 0..point_count {
+        parameters.push(
             (interpolation_usize_real(index)? / denominator.clone()).map_err(|_| {
                 ExactCurveError::invalid(
                     CurveOperation2::Interpolation,
                     CurveFamily2::Nurbs,
                     CurveError::UnsupportedNurbsInterpolationDivision { index },
                 )
-            })
-        })
-        .collect()
+            })?,
+        );
+    }
+    Ok(parameters)
 }
 
 /// Embed a count exactly through the scalar’s unsigned 64-bit conversion.
@@ -690,46 +729,65 @@ fn validate_parameters(parameters: &[Real], policy: &CurveContext) -> ExactCurve
     Ok(())
 }
 
-/// Evaluate the degree + 1 active basis functions by the triangular B-spline
-/// recurrence, multiply by the corresponding weights and pad other columns with zero.
-fn weighted_basis_row(
-    degree: usize,
-    control_count: usize,
-    knots: &[Real],
-    control_weights: &[Real],
-    parameter: &Real,
-    policy: &CurveContext,
-) -> ExactCurveResult<Vec<Real>> {
-    let span = interpolation_span(degree, control_count, knots, parameter, policy)?;
-    let mut basis = vec![Real::one()];
-    let mut left = vec![Real::zero(); degree + 1];
-    let mut right = vec![Real::zero(); degree + 1];
-    for order in 1..=degree {
-        left[order] = parameter - &knots[span + 1 - order];
-        right[order] = &knots[span + order] - parameter;
-        basis.push(Real::zero());
-        let mut saved = Real::zero();
-        for index in 0..order {
-            let denominator = &right[index + 1] + &left[order - index];
-            let term = (basis[index].clone() / denominator).map_err(|_| {
-                ExactCurveError::invalid(
-                    CurveOperation2::Interpolation,
-                    CurveFamily2::Nurbs,
-                    CurveError::UnsupportedNurbsInterpolationDivision { index: order },
-                )
-            })?;
-            basis[index] = &saved + &right[index + 1] * &term;
-            saved = &left[order - index] * term;
+/// Reusable rows for the triangular basis recurrence. Each has space
+/// for degree + 1 entries, including index zero for the distance tables.
+struct BasisWorkspace {
+    /// Values at the previous order, overwritten from left to right.
+    basis: Vec<Real>,
+    /// Parameter minus successive knots to the left of the selected span.
+    left: Vec<Real>,
+    /// Successive knots to the right of the selected span minus the parameter.
+    right: Vec<Real>,
+}
+
+impl BasisWorkspace {
+    /// Evaluate the degree + 1 active basis functions by the triangular B-spline
+    /// recurrence, multiply by the corresponding weights and pad other columns with zero.
+    fn weighted_basis_row(
+        &mut self,
+        degree: usize,
+        knots: &[Real],
+        control_weights: &[Real],
+        parameter: &Real,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<Vec<Real>> {
+        let control_count = control_weights.len();
+        let span = interpolation_span(degree, control_count, knots, parameter, policy)?;
+        let Self { basis, left, right } = self;
+        basis.clear();
+        left.clear();
+        right.clear();
+        basis.push(Real::one());
+        left.push(Real::zero());
+        right.push(Real::zero());
+        for order in 1..=degree {
+            left.push(parameter - &knots[span + 1 - order]);
+            right.push(&knots[span + order] - parameter);
+            basis.push(Real::zero());
+            let mut saved = Real::zero();
+            for index in 0..order {
+                let denominator = &right[index + 1] + &left[order - index];
+                let term = (basis[index].clone() / denominator).map_err(|_| {
+                    ExactCurveError::invalid(
+                        CurveOperation2::Interpolation,
+                        CurveFamily2::Nurbs,
+                        CurveError::UnsupportedNurbsInterpolationDivision { index: order },
+                    )
+                })?;
+                basis[index] = &saved + &right[index + 1] * &term;
+                saved = &left[order - index] * term;
+            }
+            basis[order] = saved;
         }
-        basis[order] = saved;
+        let mut row = interpolation_workspace(control_count)?;
+        row.resize(control_count, Real::zero());
+        let first_control = span - degree;
+        for (local_index, value) in basis.drain(..).enumerate() {
+            let control_index = first_control + local_index;
+            row[control_index] = value * &control_weights[control_index];
+        }
+        Ok(row)
     }
-    let mut row = vec![Real::zero(); control_count];
-    let first_control = span - degree;
-    for (local_index, value) in basis.into_iter().enumerate() {
-        let control_index = first_control + local_index;
-        row[control_index] = value * &control_weights[control_index];
-    }
-    Ok(row)
 }
 
 /// Find the left-closed, right-open span containing the parameter. Assign the active
@@ -818,15 +876,12 @@ fn blocked_interpolation(reason: UncertaintyReason) -> ExactCurveError {
     ExactCurveError::blocked(CurveOperation2::Interpolation, CurveFamily2::Nurbs, reason)
 }
 
-/// Uniform collocation reuse and exact replay against independent data.
+/// Collocation storage, cancellation, uniform reuse and replay against independent data.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Make an integer affine sample.
-    fn point(x: i32, y: i32) -> Point2 {
-        Point2::new(x.into(), y.into())
-    }
+    use crate::test_support::{certified, check_rational_dispatch, point, ratio, scalar as r};
 
     /// Cancellation arriving after the fit starts must outrank its computed curve.
     #[test]
@@ -881,6 +936,142 @@ mod tests {
                 .unwrap()
                 .into_value();
             assert_eq!(actual, expected);
+        }
+    }
+
+    /// Start with fixed weights 1,3,1 and an authored midpoint (2,3).
+    /// Its homogeneous weight is 2, so the middle control must be
+    /// (2,4). Deny each matrix row, the row sums, both right-hand
+    /// sides and every solved point. A retry must recover the net.
+    #[test]
+    fn fixed_system_storage_and_replay() {
+        use crate::storage::{interrupt_workspace_for, refuse_workspace_for};
+
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let fit = || {
+                NurbsCurve2::interpolate_with_parameters_and_knots_with_policy(
+                    2,
+                    vec![point(0, 0), point(2, 3), point(4, 0)],
+                    vec![r(0), ratio(1, 2), r(1)],
+                    vec![r(1), r(3), r(1)],
+                    [0, 0, 0, 1, 1, 1].map(r).to_vec(),
+                    &policy,
+                )
+            };
+            let failure = blocked_interpolation(UncertaintyReason::StorageUnavailable);
+            assert_eq!(
+                refuse_workspace_for::<Vec<Real>, _>(3, fit).unwrap_err(),
+                failure
+            );
+            // Three scratch vectors, three rows, denominators, x and y.
+            for skip in 0..9 {
+                assert_eq!(
+                    interrupt_workspace_for::<Real, _>(3, skip, None, fit).unwrap_err(),
+                    failure
+                );
+            }
+            for skip in 0..3 {
+                assert_eq!(Point2::refuse_storage(skip, fit).unwrap_err(), failure);
+            }
+            let curve = certified(check_rational_dispatch((0, 89), fit).unwrap());
+            assert_eq!(
+                curve.affine_control_points().unwrap().unwrap(),
+                [point(0, 0), point(2, 4), point(4, 0)]
+            );
+            assert!(curve.weights().eq(&[r(1), r(3), r(1)]));
+            let reversed = curve.reversed().unwrap();
+            assert_eq!(reversed.point_at(&ratio(1, 2)).unwrap(), point(2, 3));
+            assert_eq!(reversed.reversed().unwrap(), curve);
+        }
+    }
+
+    /// An owner refused or cancelled after assembling all uniform
+    /// rows must leave the key cold. A subsequent cache hit can still
+    /// fail to copy weights or knots without losing the retained fit.
+    #[test]
+    fn uniform_system_publication_and_retry() {
+        use crate::storage::{interrupt_owner, refuse_workspace_for};
+        use hypersolve::work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+        };
+        for (n, policy) in [
+            (3, CurveContext::STRICT),
+            (4, CurveContext::APPROXIMATE_512),
+        ] {
+            let points = (0..n).map(|x| point(x, 2 * x)).collect::<Vec<_>>();
+            let fit = || NurbsCurve2::interpolate_uniform_with_policy(1, points.clone(), &policy);
+            let failure = blocked_interpolation(UncertaintyReason::StorageUnavailable);
+            let token = CancellationToken::new();
+            let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                let result = interrupt_owner::<InterpolationSystem, _>(0, Some(token.clone()), fit);
+                assert_eq!(
+                    result.unwrap_err(),
+                    blocked_interpolation(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+            assert_eq!(
+                interrupt_owner::<InterpolationSystem, _>(0, None, fit).unwrap_err(),
+                failure
+            );
+            assert_eq!(
+                refuse_workspace_for::<Vec<Real>, _>(points.len(), fit).unwrap_err(),
+                failure
+            );
+            let curve = certified(fit().unwrap());
+            assert_eq!(curve.affine_control_points().unwrap().unwrap(), points);
+            for len in [points.len(), points.len() + 2] {
+                assert_eq!(
+                    refuse_workspace_for::<Real, _>(len, fit).unwrap_err(),
+                    failure
+                );
+                assert_eq!(certified(fit().unwrap()), curve);
+            }
+        }
+    }
+
+    /// A line with two equal unit chords fits at 0, 1/2 and 1 under
+    /// either distance convention. A failed increment, parameter,
+    /// averaged knot or weight row must allow the same exact fit.
+    #[test]
+    fn parameter_and_knot_storage() {
+        use crate::storage::{interrupt_workspace_for, refuse_workspace_for};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let points = vec![point(0, 0), point(1, 0), point(2, 0)];
+            let failure = blocked_interpolation(UncertaintyReason::StorageUnavailable);
+            for fit in [
+                NurbsCurve2::interpolate_chord_length_with_policy,
+                NurbsCurve2::interpolate_centripetal_with_policy,
+            ] {
+                let run = || fit(2, points.clone(), &policy);
+                for (len, skip) in [(2, 0), (3, 0), (6, 0), (3, 1)] {
+                    assert_eq!(
+                        interrupt_workspace_for::<Real, _>(len, skip, None, run).unwrap_err(),
+                        failure
+                    );
+                }
+                let curve = certified(check_rational_dispatch((0, 89), run).unwrap());
+                assert_eq!(curve.affine_control_points().unwrap().unwrap(), points);
+            }
+            let global = || {
+                NurbsCurve2::interpolate_global_with_policy(
+                    2,
+                    points.clone(),
+                    vec![r(0), ratio(1, 2), r(1)],
+                    &policy,
+                )
+            };
+            for len in [6, 3] {
+                assert_eq!(
+                    refuse_workspace_for::<Real, _>(len, global).unwrap_err(),
+                    failure
+                );
+            }
+            let curve = certified(check_rational_dispatch((0, 89), global).unwrap());
+            assert_eq!(
+                curve.point_at(&ratio(1, 4)).unwrap(),
+                Point2::new(ratio(1, 2), r(0))
+            );
         }
     }
 }

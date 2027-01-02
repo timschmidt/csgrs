@@ -34,7 +34,8 @@ impl Rational {
     /// annihilate an invalid operand. Successful zero is `Some(0)`.
     ///
     /// Signed magnitude products avoid intermediate rationals; exact division
-    /// supports fraction-free elimination. Normalization, products and division
+    /// supports fraction-free elimination. Small signed quotients can share
+    /// the primitive integer pool. Normalization, products and division
     /// can allocate without a total work/memory budget; `None` is not exhaustion.
     pub fn checked_exact_integer_cross_difference_quotient(
         &self,
@@ -100,7 +101,7 @@ impl Rational {
                 "integer-cross-difference",
                 "unit-divisor"
             );
-            return Some(Self::from_integer_magnitude(
+            return Some(Self::from_integer_result(
                 sign * divisor.sign,
                 numerator,
             ));
@@ -116,7 +117,7 @@ impl Rational {
             "integer-cross-difference",
             "exact-divisible"
         );
-        Some(Self::from_integer_magnitude(sign, quotient))
+        Some(Self::from_integer_result(sign, quotient))
     }
 
     /// Evaluate `self - subtractand * scale` on exact integer magnitudes.
@@ -174,7 +175,8 @@ impl Rational {
     /// Canonicalize dividend then divisor. Fractional operands, a zero divisor
     /// or nonzero remainder return `None`; zero dividend succeeds only after
     /// those operand checks. This shortcut avoids an intermediate rational in
-    /// fraction-free elimination. Success is exact, but normalization and division
+    /// fraction-free elimination. Small signed quotients can share the primitive
+    /// integer pool. Success is exact, but normalization and division
     /// have no total resource bound or typed exhaustion outcome.
     pub fn checked_exact_integer_quotient(&self, divisor: &Self) -> Option<Self> {
         let dividend = self.canonicalized_ref();
@@ -199,7 +201,7 @@ impl Rational {
             Minus
         };
         crate::trace_dispatch!("rational", "integer-quotient", "exact-divisible");
-        Some(Self::from_integer_magnitude(sign, quotient))
+        Some(Self::from_integer_result(sign, quotient))
     }
 
     /// Return the exact mean `(left + right) / 2` without an intermediate sum rational.

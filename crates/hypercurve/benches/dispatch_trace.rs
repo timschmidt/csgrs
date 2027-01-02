@@ -52,6 +52,8 @@ fn star(vertex_count: usize, center: (f64, f64), radii: (f64, f64), rotation: f6
 /// Reset the counters, execute one fallible callback with recording enabled, and print
 /// the correlation, rational temporary counts and per-operation totals. Require a
 /// successful callback and at least one dispatch event or rational temporary.
+/// The callback chooses which evidence to inspect. An event count measures
+/// the observed path and does not prove a geometric result.
 fn trace<T, E: std::fmt::Display>(name: &str, workload: impl FnOnce() -> Result<T, E>) {
     hyperreal::dispatch_trace::reset();
     let result = hyperreal::dispatch_trace::with_recording(workload)

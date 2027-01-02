@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Report refused collocation buffers, uniform cache storage and
+  solved control points as NURBS interpolation blockers. Reuse the
+  basis workspace across rows and the input vector for solved points.
+
 - Reuse small integer differences when evaluating translated
   polynomial splines and NURBS, reversing polynomial knots and
   wrapping periodic parameters. A cancellation during NURBS

@@ -420,11 +420,8 @@ impl Real {
     /// a reuse-only scope can still require private rational storage.
     pub fn integer(integer: BigInt) -> Real {
         crate::trace_dispatch!("real", "constructor", "bigint");
-        let rational = match integer.magnitude().to_u128() {
-            Some(magnitude) => Rational::from_primitive_integer(integer.sign(), magnitude),
-            None => Rational::from_bigint(integer),
-        };
-        Self::exact_rational_unchecked(rational)
+        let (sign, magnitude) = integer.into_parts();
+        Self::exact_rational_unchecked(Rational::from_integer_result(sign, magnitude))
     }
 
     /// Returns the exact sum of owned Real values.
