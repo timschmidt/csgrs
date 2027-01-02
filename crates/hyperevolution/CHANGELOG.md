@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Build `GpRealExpr` from `input`, `constant` and arithmetic operators.
+  Inspect `GpNode` and `GpBinaryOp` through `nodes()`. The flat tree
+  avoids recursive descent during validation, evaluation and cleanup.
+
 - Set `FitnessReport::surrogate_stage` on screened estimates. The stage and
   the promotion check now travel with fitness through archive and search
   operations. Use `report.fitness.is_promotable()` on an oracle result.

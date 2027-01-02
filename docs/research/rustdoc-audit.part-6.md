@@ -33385,3 +33385,107 @@ digest `875bfccd5c4d27dec35ef2f2890058461fc85a00812e7ba4537107a6a68ee24d`).
 - Whole-file SHA-256 `crates/hyperevolution/tests/dispatch_trace.rs` `afe8ceb6795a4626242c00e562a0b93c82b63e2e433c7d5917cca51acb7e47a7`
 - Whole-file SHA-256 `crates/hyperevolution/tests/fitness.rs` `73b2e281622d541adee48e7729c370a4f8e25b9b544111730a67574deb3db2d9`
 - Whole-file SHA-256 `crates/hyperevolution/tests/readme.rs` `4ccb5c6b6ea7181a7603321264fe7184a7b10c966613ccce85fa7b21a877b4a8`
+
+## Iterative GP expressions (1 January 2027)
+
+The [Hyperevolution expression layer](../../crates/hyperevolution/src/gp.rs)
+owns finite trees over exact real constants and indexed inputs. This
+review follows P4–P6, P10, P18–P19, P30 and P35–P37 through construction,
+inspection, validation, batch evaluation and release. It supersedes the
+[earlier recursion finding](#expression-and-driver-limits).
+
+### Reproduction and regression
+
+At `b1ca91c7d`, separate optimized processes built 32,768 negations on a
+256 KiB thread stack. Validation with a depth limit of one overflowed
+before returning a diagnostic. Checking a constant denominator, dense
+and sparse evaluation, cloning, formatting and destruction also aborted
+with status 134. The old probe skipped destruction outside the drop case
+to isolate each failure. Depth, count and equality passed for this input.
+All ten probes now pass including cleanup.
+
+The [permanent tests](../../crates/hyperevolution/tests/gp.rs) cover
+both directions of subtraction as well as negation on native and WASI
+stacks. They check exact results, the full pair of size issues, a deep
+constant zero divisor and a batch containing both failures and successes.
+Mixed extensions compare to bounded integer arithmetic. Other fixtures
+pin relative operand offsets, a divisor next to an unbound sibling, issue
+order, the first missing input and recovery after a partial evaluation.
+
+### Representation and arithmetic
+
+- Leaf constructors own their constants or slot indices. Operators consume
+  whole trees without arithmetic. The root sits beside a deque of descendants
+  and the cached depth. A binary join inserts the smaller sequence at the
+  appropriate end of the larger one. A relative distance of one plus the
+  left size still locates the right operand after either move. The public
+  iterator borrows the prefix sequence. The [migration](../MIGRATIONS.md#hyperevolution-expression-trees-2027-01-01)
+  replaces recursive construction and matching throughout the callers.
+- Validation reports depth and node violations first. It then scans the
+  entire tree in prefix order and checks each denominator in isolation.
+  Missing bindings or failed folds give no proof of zero. Only a structural
+  zero produces that diagnostic. Evaluation still performs checked division
+  and returns the first error in left-to-right order.
+- The evaluator defers operators and stores completed left operands
+  separately. It returns when the requested subtree finishes and clears
+  both stacks before another run. Batch entries reuse capacity without
+  sharing bindings or computed values. The release traces matched byte
+  for byte for the [nested divisor fixture](../../crates/hyperevolution/tests/dispatch_trace.rs).
+  Validation recorded 13 dispatch events, evaluation 17 and a missing
+  first input zero. The inner sum still runs twice during validation.
+
+### Resource limits
+
+The [lifetime measurements](feature-tradeoffs.md#iterative-gp-expressions-1-january-2027)
+include construction and drop. At 4,096 operators the inline root reduced
+the earlier flat prototype's peaks from 139,264 to 73,728 bytes for
+negation, 270,736 to 139,664 for left-deep subtraction and 466,944 to
+335,872 for right-deep subtraction. The last case still used 139,264
+more peak heap bytes than recursive storage. At 32,768 operators the
+final peaks were 589,824, 1,114,512 and 2,686,976 bytes respectively.
+
+For evaluation alone the 128-addition atlas fixture retained 104 bytes
+in both builds. Peak heap rose from 208 to 656 bytes. The Linux stack
+probe went from 61,440 bytes to no pages above calibration. Calls can
+share the calibration page. These results cover tree handling on the
+measured inputs. They give no bound on scalar work, allocator failure
+or total work. Independent nested divisor folds can still require
+quadratic visits.
+
+### Verification
+
+- Stable passed 53 tests without defaults and 57 with all features.
+  Rust 1.95 passed 57 and WASI passed 48. An independent path consumer
+  ran the basic example and checked construction, inspection and division
+  with and without tracing. Checked package contents, formatting, native
+  all-target and wasm32 library Clippy, 11 adversarial driver tests and
+  three fixed fuzz replays. No sanitizer or coverage-guided run.
+- Both fitness benchmarks and the two 12-operation quick resource atlases
+  completed. The final atlas measured 504 series points, 78 sampled
+  points and 128 grid cells. Eleven timed completions reached the ceiling
+  without resource data, 18 points were skipped and one predicted.
+- Verified 58 re-exports and operator docs in four Rustdoc views. Each
+  private inventory contained 385 direct records and 147 derived members
+  checked on 47 pages. Checked 109 local fields, links across 84 pages,
+  55 expanded test registrations and private docs for the supporting
+  targets. The hidden view still lacks raw prose for 20 compiler-generated
+  `Eq::assert_fields_are_eq` entries. Verified their supplementary notes
+  separately against paired HTML and JSON.
+- The repository scan found literal docs on 105,946 of 108,045 declarations
+  including all 1,299 block-local declarations. Resolved 2,095 inner
+  module docs and four README inclusions. All 115 integration hashes and
+  the release lockfile check passed. Full CI was waived.
+
+Local evidence branch `rustdoc-gp-20270101` at
+`d7f6e0bf52cdf8394f430954ae9d89b8af0e87a6` retains
+`docs/evidence/2027-01-01-gp` (83 files, 358,828 bytes,
+digest `89b3ff4af69b407be3fe0a987f563c128797ac47caa2ffb2489a7c81ed530ba9`).
+
+- Whole-file SHA-256 `crates/hyperevolution/benches/fitness.rs` `33e2e7747241a63028976232110a94f6b0eb4495a846e6b2d600261d083413bf`
+- Whole-file SHA-256 `crates/hyperevolution/examples/perf_atlas.rs` `a1ba3af77c17baf3005c960f54c3b6f2246325db50c93d24e7ade102c412c2ed`
+- Whole-file SHA-256 `crates/hyperevolution/fuzz/fuzz_targets/evolution_invariants.rs` `b9e1dd415e9607f6be8ff63373ef2d57c59ea569d72f17c14d22248791aca1ce`
+- Whole-file SHA-256 `crates/hyperevolution/src/gp.rs` `9db8e1e4280b3bed473bcb505362504e6c84fbadcdabd5a04e08a3ca1566a85d`
+- Whole-file SHA-256 `crates/hyperevolution/src/lib.rs` `574f1a56a1b381b3f8eba846ab89dee02f59453e42d91de09fa5b100f3023c33`
+- Whole-file SHA-256 `crates/hyperevolution/tests/dispatch_trace.rs` `36a3b7f6da8585c32134179dc74c828b1d79a86136a1f04397c7ac95b91fd1c3`
+- Whole-file SHA-256 `crates/hyperevolution/tests/fitness.rs` `5a8d302fa372c0afc760211d58628c53ee68f5c22f31751ed12ffc9fe5dd1d68`
+- Whole-file SHA-256 `crates/hyperevolution/tests/gp.rs` `6e76f947092cf23077b3b21bbc2bff7aee2d3d6f392876e3d8d9de7c8ccb9521`

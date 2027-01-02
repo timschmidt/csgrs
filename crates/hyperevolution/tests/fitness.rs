@@ -827,13 +827,8 @@ fn exact_structural_diversity_counts_equal_distinct_and_shape_mismatch_pairs() {
 /// Require separate diagnostics for the input index, tree depth, node count and zero divisor.
 #[test]
 fn gp_real_expr_validates_arity_bloat_and_zero_division_before_eval() {
-    let expression = GpRealExpr::Div(
-        Box::new(GpRealExpr::Add(
-            Box::new(GpRealExpr::Input(2)),
-            Box::new(GpRealExpr::Constant(Box::new(Real::from(1)))),
-        )),
-        Box::new(GpRealExpr::Constant(Box::new(Real::zero()))),
-    );
+    let expression = (GpRealExpr::input(2) + GpRealExpr::constant(Real::one()))
+        / GpRealExpr::constant(Real::zero());
 
     let report = expression.validate(GpValidationLimits {
         input_arity: 2,
@@ -865,10 +860,7 @@ fn gp_real_expr_validates_arity_bloat_and_zero_division_before_eval() {
 /// Check explicit zero, uncertain denominator, sparse lookup and successful retry.
 #[test]
 fn gp_division_preserves_scalar_failures_in_both_input_modes() {
-    let expression = GpRealExpr::Div(
-        Box::new(GpRealExpr::Input(0)),
-        Box::new(GpRealExpr::Input(1)),
-    );
+    let expression = GpRealExpr::input(0) / GpRealExpr::input(1);
     let unresolved = sine_addition_residual();
     assert_eq!(
         Real::zero() / &unresolved,
@@ -879,16 +871,10 @@ fn gp_division_preserves_scalar_failures_in_both_input_modes() {
     let inputs = HashMap::from([(0, Real::zero()), (1, unresolved), (2, Real::from(3))]);
     let batch = eval_gp_batch(
         &[
-            GpRealExpr::Div(
-                Box::new(GpRealExpr::Input(2)),
-                Box::new(GpRealExpr::Input(0)),
-            ),
-            GpRealExpr::Neg(Box::new(expression.clone())),
-            GpRealExpr::Div(
-                Box::new(GpRealExpr::Input(3)),
-                Box::new(GpRealExpr::Input(0)),
-            ),
-            GpRealExpr::Input(2),
+            GpRealExpr::input(2) / GpRealExpr::input(0),
+            -expression.clone(),
+            GpRealExpr::input(3) / GpRealExpr::input(0),
+            GpRealExpr::input(2),
         ],
         &inputs,
     );
@@ -918,13 +904,8 @@ fn gp_division_preserves_scalar_failures_in_both_input_modes() {
 /// Validate the supported arithmetic tree and evaluate (3 + 2) × 4.
 #[test]
 fn gp_real_expr_evaluates_exactly_after_validation() {
-    let expression = GpRealExpr::Mul(
-        Box::new(GpRealExpr::Add(
-            Box::new(GpRealExpr::Input(0)),
-            Box::new(GpRealExpr::Constant(Box::new(Real::from(2)))),
-        )),
-        Box::new(GpRealExpr::Input(1)),
-    );
+    let expression =
+        (GpRealExpr::input(0) + GpRealExpr::constant(Real::from(2))) * GpRealExpr::input(1);
     let report = expression.validate(GpValidationLimits {
         input_arity: 2,
         max_depth: 4,
@@ -941,7 +922,7 @@ fn gp_real_expr_evaluates_exactly_after_validation() {
 /// Keep the observed value for slot zero and return a missing-input error for slot one.
 #[test]
 fn gp_batch_keeps_sparse_inputs_missing_instead_of_filling_zero() {
-    let expressions = [GpRealExpr::Input(0), GpRealExpr::Input(1)];
+    let expressions = [GpRealExpr::input(0), GpRealExpr::input(1)];
     let inputs = HashMap::from([(0, Real::from(7))]);
     let results = eval_gp_batch(&expressions, &inputs);
 

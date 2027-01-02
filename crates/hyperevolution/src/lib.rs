@@ -54,6 +54,10 @@ pub use fitness::FitnessValue;
 /// Separates equal and incomparable vectors from dominance and unresolved comparisons.
 ///
 pub use fitness::ParetoRelation;
+/// Identifies the ordered arithmetic operation on a node’s two children.
+pub use gp::GpBinaryOp;
+/// Describes one leaf or operator in an expression’s prefix traversal.
+pub use gp::GpNode;
 /// Encodes arithmetic trees over native real constants and indexed input slots.
 ///
 pub use gp::GpRealExpr;

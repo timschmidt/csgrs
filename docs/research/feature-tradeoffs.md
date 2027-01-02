@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Iterative GP expressions (1 January 2027)
+
+Keep the [flat expression tree](rustdoc-audit.part-6.md#iterative-gp-expressions-1-january-2027).
+Seven isolated operations on a chain of 32,768 negations exhausted a
+256 KiB stack at `b1ca91c7d`. All ten probes now finish. On Linux
+x86-64 the expression record grew from 24 to 56 bytes. Keeping the
+root inline avoids growing a full buffer just to add the root.
+
+The table gives requested heap bytes across construction, validation,
+evaluation and destruction at 4,096 operators with one integer input.
+Both trials returned to baseline after dropping the result and tree.
+
+| Chain | Previous peak | Current peak | Previous live before drop | Current live before drop |
+| --- | ---: | ---: | ---: | ---: |
+| Negation | 98,304 | 73,728 | 98,304 | 65,536 |
+| Left-deep subtraction | 196,816 | 139,664 | 196,712 | 131,176 |
+| Right-deep subtraction | 196,608 | 335,872 | 196,608 | 131,072 |
+
+Right-deep subtraction holds completed left operands on the heap
+while evaluating the right subtree. This cost buys independence
+from the native call stack for tree traversal. The development
+fitness benchmark grew by 11,632 bytes and the atlas by 6,160.
+Recheck operand storage and repeated denominator visits at phase
+close, preserving evaluation order and error precedence.
+
 ### Hyperevolution surrogate fitness (1 January 2027)
 
 Keep the [score qualification](rustdoc-audit.part-6.md#hyperevolution-surrogate-fitness-1-january-2027).

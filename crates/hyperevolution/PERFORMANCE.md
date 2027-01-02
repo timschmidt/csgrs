@@ -69,14 +69,14 @@ checks keep exact values attached to the right combinatorial candidate and
 prevent a proposal adapter from inventing evidence.
 
 A candidate holds an ID, genome and proposal seed. Archive insertion checks
-`ReplayStatus::Accepted` on the fitness report. The evaluator owns the
+`FitnessReport::is_promotable`, which requires both accepted replay and
+a direct score. The evaluator owns the
 evidence for that status. The archive does not rerun the model. The former
 replay-policy flag had no effect on admission.
 
-Surrogate reports are structurally separate from archive fitness reports, so
-the former `surrogate_allows_archive_promotion` helper could only return
-`false`. It has been removed in favor of the report's immediate
-`PromoteToReplay`, `ProposalOnly`, or `Reject` decision. Serialized candidate
+Screening decisions remain separate from domain acceptance. A score
+produced by a surrogate carries the stage through archive admission.
+The following measurements predate that change. Serialized candidate
 runs bracketed the aggregate baseline at 3.823--4.011 us versus 3.868 us;
 interval comparison remained 61--63 ns versus 62 ns and GP validation measured
 15 ns versus 17 ns.
@@ -120,11 +120,14 @@ the incumbent intact.
 
 ### Koza, Genetic Programming
 
-[Validation](src/gp.rs) visits the tree to collect input and structural
-division issues, node count and depth. It applies size and depth limits
-after traversal. These limits cannot bound the traversal itself. Evaluation
-is a separate call and can still fail on a missing input or division.
-Sparse batch evaluation looks up each requested key directly.
+[Validation](src/gp.rs) reads depth and node count before visiting the
+flat prefix sequence. A size violation leaves the diagnostic scan intact.
+Each division uses its relative offset to evaluate just its denominator
+without bindings. Nested denominators can still lead to quadratic visits.
+Each validation or sparse batch shares temporary evaluation storage across
+its subtrees or entries. No scalar results are cached between evaluations.
+Measure the storage used to build the tree separately from the temporary
+buffers used to evaluate it.
 
 ### COCO/BBOB
 

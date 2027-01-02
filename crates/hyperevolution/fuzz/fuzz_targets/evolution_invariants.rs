@@ -19,10 +19,7 @@ fuzz_target!(|data: &[u8]| {
 
     for (left_index, left) in values.iter().enumerate() {
         for (right_index, right) in values.iter().enumerate() {
-            let add = GpRealExpr::Add(
-                Box::new(GpRealExpr::Constant(Box::new(left.clone()))),
-                Box::new(GpRealExpr::Constant(Box::new(right.clone()))),
-            );
+            let add = GpRealExpr::constant(left.clone()) + GpRealExpr::constant(right.clone());
             let validation = add.validate(GpValidationLimits {
                 input_arity: 0,
                 max_depth: 3,

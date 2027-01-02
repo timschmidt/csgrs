@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperevolution expression trees (2027-01-01)
+
+Use `GpRealExpr::input(index)` and `GpRealExpr::constant(value)` for
+leaves. Replace boxed `Add`, `Sub`, `Mul`, `Div` and `Neg` construction
+with arithmetic on expressions. For example, write
+`(GpRealExpr::input(0) - GpRealExpr::constant(Real::one())) / denominator`.
+The operators consume both subtrees and defer all arithmetic to evaluation.
+Clone an expression explicitly to use it twice.
+
+Replace recursive pattern matching with `expr.nodes()`. At position
+`i`, a unary child or the first binary operand starts at `i + 1`. A
+`GpNode::Binary` identifies the `GpBinaryOp` and the distance to its
+second operand, which starts at `i + right_offset`. Matching gives
+borrowed nodes. The expression owns the complete sequence. Debug text
+now shows the flat representation and is unsuitable for interchange.
+
 ## Hyperevolution surrogate scores (2027-01-01)
 
 Move `BlackBoxEvaluationReport::surrogate_stage` to

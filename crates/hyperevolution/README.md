@@ -154,10 +154,20 @@ from an oracle result preserves that distinction.
 
 ### GP, oracles, and surrogate screening
 
+- Build `GpRealExpr` trees with `input(index)`, `constant(real)` and the
+  arithmetic operators `+`, `-`, `*`, `/` and unary `-`. For example,
+  `GpRealExpr::input(0) / GpRealExpr::input(1)` proposes a quotient.
+  `nodes()` visits the root first, then the left and right subtrees.
+  `depth()` and `node_count()` take constant time.
 - `GpRealExpr::validate` traverses the entire tree, checks input indices and
   constant denominators, and compares the observed size and depth to the
   supplied limits. `eval` evaluates with the supplied input slice. Call
-  `validate` separately when admission depends on those limits.
+  `validate` separately when admission depends on those limits. Validation
+  reports all issues even for an oversized tree. Each divisor is checked
+  independently, so nested divisors can repeat scalar work.
+- Traversal uses temporary buffers proportional to expression depth.
+  Cloning, formatting and dropping the tree also avoid recursive descent.
+  The size thresholds do not bound scalar computation or allocation.
 - `eval_gp_batch` evaluates a list of expressions against one sparse input
   map. Each expression has its own result in input order, including an error
   for a missing slot. Both evaluators report a proved zero divisor as

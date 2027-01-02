@@ -483,42 +483,42 @@ fn next_nonsquare(n: i64) -> i64 {
 
 /// Choose a positive literal from the series named in the tree or chain label.
 fn constant(kind: &str, rng: &mut Rng) -> GpRealExpr {
-    GpRealExpr::Constant(Box::new(match kind {
+    GpRealExpr::constant(match kind {
         k if k.contains("irrational") => sqrt(next_nonsquare(rng.range(2, 64))),
         // Bound each rational factor between one half and two.
         k if k.contains("rational") => frac(rng.range(64, 128), rng.range(64, 128) as u64),
         _ => int(rng.range(1, 9)),
-    }))
+    })
 }
 
 /// A complete binary tree of `depth` levels over two inputs.
 fn balanced(kind: &str, depth: usize, rng: &mut Rng) -> GpRealExpr {
     if depth <= 1 {
         return if rng.coin() {
-            GpRealExpr::Input(rng.below(2) as usize)
+            GpRealExpr::input(rng.below(2) as usize)
         } else {
             constant(kind, rng)
         };
     }
-    let left = Box::new(balanced(kind, depth - 1, rng));
-    let right = Box::new(balanced(kind, depth - 1, rng));
+    let left = balanced(kind, depth - 1, rng);
+    let right = balanced(kind, depth - 1, rng);
     match rng.below(3) {
-        0 => GpRealExpr::Add(left, right),
-        1 => GpRealExpr::Sub(left, right),
-        _ => GpRealExpr::Mul(left, right),
+        0 => left + right,
+        1 => left - right,
+        _ => left * right,
     }
 }
 
 /// Apply `n` operators to input zero. Counting the initial leaf gives depth `n + 1`.
 fn chain(kind: &str, n: usize, rng: &mut Rng) -> GpRealExpr {
-    let mut expr = GpRealExpr::Input(0);
+    let mut expr = GpRealExpr::input(0);
     for _ in 0..n {
-        let mut c = || Box::new(constant(kind, rng));
+        let mut c = || constant(kind, rng);
         expr = match kind {
-            k if k.starts_with("add") => GpRealExpr::Add(Box::new(expr), c()),
-            k if k.starts_with("mul") => GpRealExpr::Mul(Box::new(expr), c()),
-            k if k.starts_with("div") => GpRealExpr::Div(Box::new(expr), c()),
-            _ => GpRealExpr::Neg(Box::new(expr)),
+            k if k.starts_with("add") => expr + c(),
+            k if k.starts_with("mul") => expr * c(),
+            k if k.starts_with("div") => expr / c(),
+            _ => -expr,
         };
     }
     expr
@@ -578,9 +578,9 @@ fn validation_tree(kind: &str, n: f64, rng: &mut Rng) -> GpRealExpr {
             // Div(c, Div(c, Div(c, ...))): every divisor is a constant subtree.
             let mut expr = constant("rational", rng);
             for _ in 0..(nodes - 3) / 2 {
-                expr = GpRealExpr::Div(Box::new(constant("rational", rng)), Box::new(expr));
+                expr = constant("rational", rng) / expr;
             }
-            GpRealExpr::Div(Box::new(GpRealExpr::Input(0)), Box::new(expr))
+            GpRealExpr::input(0) / expr
         }
         _ => unreachable!("unknown validation series {kind}"),
     }
@@ -874,7 +874,7 @@ fn main() {
     ] {
         atlas.sweep(
             kind,
-            // Limit the depth of recursive evaluation and destruction.
+            // Keep the historical operator counts for comparisons.
             &powers_of_two(0, 13),
             |n, rng| {
                 let expr = chain(kind, n as usize, rng);
@@ -982,11 +982,12 @@ mod tests {
             .map(sqrt)
             .collect();
         for _ in 0..256 {
-            let GpRealExpr::Constant(value) = constant("irrational constants (√c)", &mut rng)
-            else {
+            let expr = constant("irrational constants (√c)", &mut rng);
+            let Some(hyperevolution::GpNode::Constant(value)) = expr.nodes().next() else {
                 panic!("expected a constant")
             };
-            assert!(expected_roots.contains(&value));
+            assert_eq!(expr.node_count(), 1);
+            assert!(expected_roots.contains(value));
             assert!(value.exact_rational_ref().is_none(), "{value:?}");
         }
         let (_, reports) = scalar_reports("irrational (√n)", 64, &mut rng);

@@ -94,13 +94,7 @@ fn main() {
     let mut distinct_pairs = 0_u128;
     let oracle = BenchOracle;
     let mut oracle_promoted = 0_usize;
-    let gp_expr = GpRealExpr::Mul(
-        Box::new(GpRealExpr::Input(0)),
-        Box::new(GpRealExpr::Add(
-            Box::new(GpRealExpr::Input(1)),
-            Box::new(GpRealExpr::Constant(Box::new(Real::from(1)))),
-        )),
-    );
+    let gp_expr = GpRealExpr::input(0) * (GpRealExpr::input(1) + GpRealExpr::constant(Real::one()));
     let gp_limits = GpValidationLimits {
         input_arity: 2,
         max_depth: 4,
