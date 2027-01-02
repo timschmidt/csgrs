@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -53,6 +54,19 @@ class MatrixEvidenceTests(unittest.TestCase):
 
     def test_catalog_rejects_ambiguous_witnesses(self):
         self.reject(lambda c: c["fixtures"].append(copy.deepcopy(c["fixtures"][0])))
+
+    def test_polynomial_composition_and_region_witnesses_are_registered(self):
+        """Compare the direct test declarations in both suites with their catalog rows."""
+        self.maxDiff = None
+        rows = matrix.load_catalog(matrix.DEFAULT_CATALOG)["fixtures"]
+        for target in ("polynomial_closure_composition", "polynomial_region_admission"):
+            with self.subTest(target=target):
+                source = DRIVER.parents[1] / "tests" / f"{target}.rs"
+                text = source.read_text(encoding="utf-8")
+                names = re.findall(r"^#\[test\]\s+fn (\w+)\(", text, re.MULTILINE)
+                self.assertTrue(names)
+                self.assertEqual(len(names), text.count("#[test]"))
+                self.assertCountEqual(names, [row["test"] for row in rows if row["target"] == target])
 
     def test_svg_replay_families_match_the_witness_geometry(self):
         """Keep the rectangle, stroke and qualified empty fixtures distinct."""
@@ -140,6 +154,7 @@ class MatrixEvidenceTests(unittest.TestCase):
         binary.write_text(f"#!{sys.executable}\n" + '''
 import os, signal, subprocess, sys, time
 from pathlib import Path
+import re
 mode = os.environ['FIXTURE_MODE']
 if '--list' in sys.argv:
     if '--ignored' not in sys.argv or mode == 'ignored':

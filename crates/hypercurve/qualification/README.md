@@ -676,3 +676,32 @@ parse/sign costs are retained separately. These finite results do not qualify
 all 463 catalog rows or a new main publication. Reproduction and evidence are
 recorded in the
 [admission](../../../docs/research/svg-circle-ellipse-validation-2026-11-10.md).
+
+## Polynomial composition and region admission
+
+The catalog test compares direct test declarations in
+[polynomial_closure_composition](../tests/polynomial_closure_composition.rs) and
+[polynomial_region_admission](../tests/polynomial_region_admission.rs)
+with the registered names in both directions. The release driver separately
+checks discovery in the compiled test binary.
+
+For example, run these four rows together to distinguish the claims made by
+a mapped loop, a shared component and two reconstructed regions.
+
+```sh
+python3 crates/hypercurve/scripts/capability_matrix.py \
+  --output /tmp/hypercurve-polynomial-examples \
+  --fixture mapped_loop_differentials --fixture mapped_selected_chord_overlap \
+  --fixture implicit_region_circle --fixture implicit_region_elliptic_chamfer
+```
+
+- The loop uses the original increasing abscissa for both derivatives, even
+  on the reversed sheet. The orientation test applies to the whole loop.
+- The shared chord has a nonlinear parameter correspondence. The test checks
+  an interior inverse as well as both ends. A fold still yields `Unsupported`.
+- The disk intersection retains circular support in rational quadratic
+  pieces. Substitution into the circle equation gives a numerator of degree
+  at most four, so five distinct exact zeros on each piece prove the identity.
+- The elliptic cap uses a straight chamfer with two Euclidean chord setbacks.
+  Clipping the reconstructed result away from the edited corner must recover
+  the same filled set as clipping the original cap.

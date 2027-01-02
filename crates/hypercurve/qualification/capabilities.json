@@ -4491,7 +4491,8 @@
       "families": [
         "ImplicitPolynomial",
         "Line",
-        "CircularArc"
+        "CircularArc",
+        "RationalQuadraticBezier"
       ],
       "policies": [
         "STRICT"
@@ -4504,7 +4505,7 @@
           "assertion": "Two selected polynomial pieces, two circular pieces and one line remain consumable exact boundaries."
         }
       ],
-      "oracle": "Polynomial/circle contacts satisfy x\u00b2+x=1/4 with alpha=(sqrt(2)-1)/2; source domains, circle equations, cap x-coordinate and independent filled-set points.",
+      "oracle": "The positive root of x\u00b2+x=1/4 bounds both polynomial sheets. Each reconstructed rational quadratic contains five distinct exact points of the radius-1/2 circle, forcing its degree-at-most-four residual numerator to vanish. Check the vertical side, material probes and reconstructed symmetric difference separately.",
       "timeout_seconds": 300
     },
     {
@@ -4683,6 +4684,47 @@
         }
       ],
       "oracle": "Independent two-lobe inequalities, exact shared origin incidence, point roles and subtraction identity.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "implicit_region_elliptic_chamfer",
+      "target": "polynomial_region_admission",
+      "test": "elliptic_cap_chamfer_retains_both_supports_and_the_vertical_setback",
+      "owner": "Hypercurve CurveRegion2 corner edits",
+      "properties": [
+        "P12",
+        "P15",
+        "P17",
+        "P18",
+        "P19"
+      ],
+      "domain": "Two selected sheets of y\u00b2 = 1 + x\u00b3 on [-1,0] closed by the vertical edge at x = 0.",
+      "origins": [
+        "authored",
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Trim only at (0,-1) with Euclidean chord setbacks of 1/64 on both supports. Reconstruct under even-odd fill and intersect with the left half of the cap.",
+      "claims": [
+        {
+          "stage": "corner_edits",
+          "outcome": "exact_success",
+          "assertion": "The unique chamfer joins the two setback points and preserves both selected sheets."
+        },
+        {
+          "stage": "booleans",
+          "outcome": "successful_empty",
+          "assertion": "The clipped reconstruction has empty symmetric difference with the same clip of the original cap."
+        }
+      ],
+      "oracle": "Both squared distances equal 1/4096. The lower cut satisfies the cubic with negative x and y, the vertical cut is (0,-63/64), and clipping to [-1,-1/2] removes the edited corner.",
       "timeout_seconds": 300
     },
     {
@@ -5488,6 +5530,424 @@
         }
       ],
       "oracle": "Invert X=u+u^2/4 independently at X=0, 9/16 and 1. Compare paired source and chord evaluations to the original selected ordinate at exact abscissas. The entire image ends at X=5/4.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "mapped_similarity_trim",
+      "target": "polynomial_closure_composition",
+      "test": "similarity_certified_rational_images_trim_inside_regions",
+      "owner": "Hypercurve selected polynomial images",
+      "properties": [
+        "P15",
+        "P17",
+        "P18",
+        "P19"
+      ],
+      "domain": "The graph y = x\u00b2 for |x| \u2264 1 under (2y,2x), clipped to the unit half-width square.",
+      "origins": [
+        "authored",
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Apply the same orientation-reversing similarity as a rational map and as a native similarity. Compare each retained chart with its own input.",
+      "claims": [
+        {
+          "stage": "restriction_reconstruction",
+          "outcome": "exact_success",
+          "assertion": "Both encodings retain one interval [-1/2,1/2] with the original parameterization and map list."
+        }
+      ],
+      "oracle": "|2x| \u2264 1 forces |x| \u2264 1/2, where 2x\u00b2 \u2264 1/2.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "mapped_affine_trim",
+      "target": "polynomial_closure_composition",
+      "test": "affine_rational_images_trim_inside_regions",
+      "owner": "Hypercurve selected polynomial images",
+      "properties": [
+        "P15",
+        "P17",
+        "P18",
+        "P19"
+      ],
+      "domain": "The graph y = x\u00b2 for |x| \u2264 1 under (sx,y) with s = \u00b12.",
+      "origins": [
+        "authored",
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Trim to [-1,1]\u00b2 and separately intersect the image with the upward line segment at X = s/4.",
+      "claims": [
+        {
+          "stage": "restriction_reconstruction",
+          "outcome": "exact_success",
+          "assertion": "Both signs keep one source interval [-1/2,1/2] and the original map."
+        },
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "Each image has one crossing with the expected sign."
+        }
+      ],
+      "oracle": "The vertical sides impose |x| \u2264 1/2. The tangent determinant against (0,2) is 2s.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "mapped_nonlinear_pullback",
+      "target": "polynomial_closure_composition",
+      "test": "nonlinear_rational_images_intersect_lines_through_pullbacks",
+      "owner": "Hypercurve selected polynomial images",
+      "properties": [
+        "P15",
+        "P17",
+        "P18",
+        "P19"
+      ],
+      "domain": "The graph y = x\u00b2 mapped to (x,y+x\u00b2), the square [-1,1]\u00b2 and finite cuts at Y = 1/2 and X = 1/4.",
+      "origins": [
+        "authored",
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Clip, differentiate and intersect in the original x chart. Evaluate each contact on both operands.",
+      "claims": [
+        {
+          "stage": "differentials",
+          "outcome": "exact_success",
+          "assertion": "The tangent at x = 1/4 is (1,1)."
+        },
+        {
+          "stage": "restriction_reconstruction",
+          "outcome": "exact_success",
+          "assertion": "Both selected bounds evaluate to (\u00b1\u221a2/2,1) on the image and on its restriction."
+        },
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "The horizontal contacts have parameters 3/8 and 5/8 on the cut, and the vertical contact has parameter 9/32 with positive crossing sign."
+        }
+      ],
+      "oracle": "Y = 2X\u00b2 gives slope 4X. The horizontal and vertical line parameters are (X+2)/4 and (Y+1)/4.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "mapped_shared_nonlinear_chart",
+      "target": "polynomial_closure_composition",
+      "test": "injective_nonlinear_images_intersect_in_their_shared_source_chart",
+      "owner": "Hypercurve selected polynomial images",
+      "properties": [
+        "P14",
+        "P15",
+        "P17",
+        "P19"
+      ],
+      "domain": "Two graphs y = x\u00b2 and y = 1/2 \u2212 x\u00b2 mapped by (sx,y+x\u00b2/4), s = \u00b11.",
+      "origins": [
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Use a common injective map, then try different maps on the two inputs.",
+      "claims": [
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "The two contacts retain their unique source parameters with the expected image signs."
+        },
+        {
+          "stage": "incidence_order",
+          "outcome": "unsupported",
+          "assertion": "Opposite map signs on the operands block this chart reduction."
+        }
+      ],
+      "oracle": "At x = \u00b11/2 the source tangent determinant is \u22124x. The map multiplies it by s and raises the ordinate from 1/4 to 5/16.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "mapped_loop_differentials",
+      "target": "polynomial_closure_composition",
+      "test": "injective_nonlinear_images_keep_loop_orientation",
+      "owner": "Hypercurve selected polynomial images",
+      "properties": [
+        "P15",
+        "P17",
+        "P18",
+        "P19"
+      ],
+      "domain": "The lower and upper graphs of x\u00b2 + y\u00b2 = 1/2 mapped by (s(x+x\u00b2/4),y) for s = \u00b11.",
+      "origins": [
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Reverse the upper sheet to close the loop. Differentiate with respect to increasing source x.",
+      "claims": [
+        {
+          "stage": "transforms",
+          "outcome": "exact_success",
+          "assertion": "The counterclockwise source loop reverses orientation precisely for negative s."
+        },
+        {
+          "stage": "differentials",
+          "outcome": "exact_success",
+          "assertion": "Image positions and both derivatives agree at both regular test parameters on each sheet."
+        }
+      ],
+      "oracle": "The horizontal derivative s(1+x/2) has sign s throughout. At x = \u00b11/2 the two source sheets have y = \u00b11/2, slope \u2212x/y and second derivative \u22121/(2y\u00b3).",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "mapped_isolated_pullback",
+      "target": "polynomial_closure_composition",
+      "test": "nonlinear_line_pullback_keeps_isolated_contacts",
+      "owner": "Hypercurve selected polynomial images",
+      "properties": [
+        "P15",
+        "P17",
+        "P18",
+        "P19"
+      ],
+      "domain": "The branch y = 0 for |x| \u2264 1 under (x,x\u00b2+y\u00b2) against the segment from (-2,0) to (2,0).",
+      "origins": [
+        "authored",
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Retain an isolated real zero of the pulled-back line equation.",
+      "claims": [
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "One contact at the origin has zero tangent cross sign."
+        }
+      ],
+      "oracle": "The sum of squares vanishes only at the origin, where the image tangent is horizontal.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "mapped_joint_injectivity",
+      "target": "polynomial_closure_composition",
+      "test": "nonlinear_shared_chart_requires_joint_injectivity",
+      "owner": "Hypercurve selected polynomial images",
+      "properties": [
+        "P14",
+        "P17",
+        "P19"
+      ],
+      "domain": "Complex squaring of y = 0 on [-3,-1] and [1,3] with source rectangles of half-height 1/10.",
+      "origins": [
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Certify injectivity on each rectangle independently before intersecting the images.",
+      "claims": [
+        {
+          "stage": "incidence_order",
+          "outcome": "unsupported",
+          "assertion": "Separate injectivity certificates leave the joint intersection blocked."
+        }
+      ],
+      "oracle": "Opposite source points map to identical points on [1,9] \u00d7 {0}. Disjoint source intervals cannot justify disjoint images.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "mapped_shear_chain",
+      "target": "polynomial_closure_composition",
+      "test": "nonlinear_map_chains_keep_sections_after_restriction_reversal_and_reflection",
+      "owner": "Hypercurve selected polynomial images",
+      "properties": [
+        "P15",
+        "P17",
+        "P18",
+        "P19"
+      ],
+      "domain": "Apply (x,y+x\u00b2) twice to y = x\u00b2, once with negative weight, then swap coordinates, translate by (2,3) and restrict to [-3/4,3/4].",
+      "origins": [
+        "authored",
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Intersect both traversals with the upward segment at X = 11/4 from Y = 1 to Y = 5.",
+      "claims": [
+        {
+          "stage": "restriction_reconstruction",
+          "outcome": "exact_success",
+          "assertion": "The restriction in both directions keeps both ordered shear maps."
+        },
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "Both contacts replay on both operands and from point definitions with the expected crossing signs."
+        }
+      ],
+      "oracle": "The image (2+3x\u00b2,3+x) gives x = \u00b11/2 and line parameters 3/8 and 5/8. Reversal negates the tangent determinant.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "mapped_shear_two_cutters",
+      "target": "polynomial_closure_composition",
+      "test": "sheared_parabola_keeps_both_contacts_with_polynomial_and_authored_lines",
+      "owner": "Hypercurve selected polynomial images",
+      "properties": [
+        "P15",
+        "P17",
+        "P18",
+        "P19"
+      ],
+      "domain": "The shear (x+y,y) of y = x\u00b2 against the horizontal line Y = 1/2.",
+      "origins": [
+        "authored",
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Use a selected polynomial cutter and an authored segment in separate intersections.",
+      "claims": [
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "Both encodings give two contacts with no overlaps and exact evaluation on both operands."
+        }
+      ],
+      "oracle": "The inverse shear gives (X\u2212Y)\u00b2 = Y, hence X = 1/2 \u00b1 \u221a(1/2).",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "mapped_distinct_affine_parameters",
+      "target": "polynomial_closure_composition",
+      "test": "distinct_affine_charts_intersect_with_each_original_parameter",
+      "owner": "Hypercurve selected polynomial images",
+      "properties": [
+        "P15",
+        "P17",
+        "P18",
+        "P19"
+      ],
+      "domain": "A parabola y = x\u00b2 and its reversed image under (x,1/2\u2212y) on [-1,1].",
+      "origins": [
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Swap operands without changing either public parameter chart.",
+      "claims": [
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "Both original parameters equal the contact abscissa and recover the contact point in either order."
+        }
+      ],
+      "oracle": "Solving x\u00b2 = 1/2\u2212x\u00b2 gives x = \u00b11/2 with common ordinate 1/4.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "mapped_selected_chord_contacts",
+      "target": "polynomial_closure_composition",
+      "test": "nonlinear_images_intersect_chords_with_selected_coefficients",
+      "owner": "Hypercurve selected polynomial images",
+      "properties": [
+        "P14",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20"
+      ],
+      "domain": "The image Y = 2X\u00b2 for X in [0,1] against finite chords at a, the root of a\u2075+a = 1 in (0,1). Also test a negative denominator chart at height a/4.",
+      "origins": [
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial",
+        "Line"
+      ],
+      "policies": [
+        "STRICT",
+        "APPROXIMATE_512"
+      ],
+      "semantics": "Deny counted work, retry, then revisit the first contact under strict, approximate and strict policies. Exercise reflection, reversal and both operand orders separately.",
+      "claims": [
+        {
+          "stage": "resource_recovery",
+          "outcome": "exhausted",
+          "assertion": "Zero budget gives a typed refusal with a positive unmet request before a larger-budget retry succeeds."
+        },
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "The policy sequence certifies the same contact. The traversal cases and negative-weight chart retain exact contact equations, signs and parameters."
+        },
+        {
+          "stage": "incidence_order",
+          "outcome": "successful_empty",
+          "assertion": "The segment ending at X = 1/4 is disjoint."
+        }
+      ],
+      "oracle": "The positive root \u221a(a/2) exceeds 1/2. On the negative-weight chart (X,Y) = (x,y)/(1+x) the contact satisfies (1\u2212X)Y = X\u00b2.",
       "timeout_seconds": 300
     },
     {

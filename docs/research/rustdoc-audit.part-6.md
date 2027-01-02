@@ -34669,3 +34669,55 @@ digest `158e2e904f5198fb33887bcf2a13c85c91ba5a07313c4ad9b8ee77a4365af1c2`).
 - Whole-file SHA-256 `crates/hypercurve/tests/polynomial_algebraic_similarities.rs` `6ce045b25970da159c3be8fe6a09a1426dae523d14f386c76bc7a599a5fe56cb`
 - Whole-file SHA-256 `crates/hypercurve/tests/polynomial_vertical_components.rs` `659a5c0b9fb4d1e88d8285e0de6fe85a14936b698699aa24efe2960bcd3ed352`
 - Whole-file SHA-256 `crates/hypercurve/tests/selected_polynomial_points.rs` `478d57498a89a276853acfbd7fb39b82ec7d3b59d3418230a91507fca7e8d625`
+
+## Polynomial composition and region admission (2 January 2027)
+
+Reviewed both Hypercurve integration files line by line from
+`0e51ed01247d6ed7ff9315093a11464378bd8e94` through the versions below.
+The owning layer is the qualification suite for selected polynomial
+branches and the shared region arrangement (P12–P20, P37). The parent
+passed all 34 tests. It could pass without checking promised derivatives,
+replaying the line parameter or visiting both sheets after clipping.
+The new [catalog check](../../crates/hypercurve/scripts/test_capability_matrix.py)
+failed on eleven missing composition tests and one elliptic cap test
+before registration. It covers the direct declarations in these suites.
+The compiled release listings independently matched the registered names.
+
+On the mapped circle the lower sheet runs forward and the upper sheet
+runs backward. Check positions and the first two derivatives with respect
+to increasing source x on both sheets at x = ±1/2. The overlap check
+inverts X = u + u²/4 at X = 9/16 in both operand orders. Retain exact
+chart maps through restrictions, check both contact parameters, and
+require typed zero-work refusal followed by a successful retry.
+
+The reconstructed cap, clipped cusp and both nodal lobes require separate
+lower and upper roots. The second open clip preserves the same interval,
+traversal and parameterization. The disk intersection returns rational
+quadratics. Five distinct rational circle points per piece force the
+degree-at-most-four residual numerator to vanish. The elliptic chamfer
+cut satisfies its original cubic as well as the squared chord setback.
+
+Both suites passed with all features and with defaults disabled, including
+strict targeted Clippy. The [qualification guide](../../crates/hypercurve/qualification/README.md#polynomial-composition-and-region-admission)
+describes the selected examples. All 24 catalog tests and 34 isolated
+release witnesses passed. Their 63 stage claims comprise 49 exact
+successes, five successful empty results, five unsupported outcomes,
+three exhaustions and one qualified approximation. This run covers
+these suites only. Library code and API contracts are unchanged.
+
+Nightly private Rustdoc and expanded checks found 18 linked pages,
+no missing items and 34 documented tests. Formatting, release lockfiles
+and 115 integration digests passed. The inventory counted 106,030
+literal descriptions among 108,142 declarations, 2,108 module interiors,
+four README inclusions and all 1,299 documented block locals. Current
+records cover 434 of 609 Hypercurve files and 2,318 of 3,807 Rust files
+overall. The Boolean line runs, oblique probes and sector tests remain
+for individual review.
+
+Local evidence branch `rustdoc-regions-20270102` at
+`e7e830993eff2958e9f6d33155d38e95710e8e61` retains
+`docs/evidence/2027-01-02-regions` (51 files, 548,842 bytes,
+digest `f2d3a68991f032145d8f9f1353dfc13a1df0eafedb485add38d0e9a6dae30146`).
+
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_closure_composition.rs` `e89354d669b256e1fc0bdfbe41dd59a6fc73439fa0fc2b6fcd3be1997094b2b7`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_region_admission.rs` `86a9e05b5362f495fbaa3fea713bb80e48c31ea2018371c95af45aadee449a2e`

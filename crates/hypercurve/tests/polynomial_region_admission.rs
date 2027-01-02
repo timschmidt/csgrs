@@ -1,4 +1,8 @@
-//! The original polynomial-boundary region witness must reach one arrangement.
+//! Exercise the filled regions bounded by selected polynomial sheets and connecting edges.
+//!
+//! Reuse the boundaries after Boolean operations, clipping and corner edits. Compare
+//! exact trim domains and branch identities separately from equality of filled sets.
+//! The nonzero offset and fillet cases record the limits of the admitted operations.
 
 use hypercurve::{
     BooleanOp, Curve2, CurveFamily2, CurveLoopOrientation2, CurveParameterRange2, CurvePath2,
@@ -233,6 +237,26 @@ fn parabola_region() -> CurveRegion2 {
     CurveRegion2::try_from_boundary_paths(&[parabola_path()], FillRule::NonZero).unwrap()
 }
 
+/// Return the lower and upper sheets of a single two-branch cap, independent
+/// of the loop's starting edge. Fail if reconstruction lost or duplicated either sheet.
+fn cap_branches(path: &CurvePath2) -> [&Curve2; 2] {
+    let mut branches = path
+        .curves()
+        .iter()
+        .filter(|curve| curve.polynomial_branch().is_some());
+    let mut pair = [
+        branches.next().expect("first sheet"),
+        branches.next().expect("second sheet"),
+    ];
+    assert!(branches.next().is_none());
+    pair.sort_by_key(|curve| curve.polynomial_branch().unwrap().root_index());
+    assert_eq!(
+        pair.map(|curve| curve.polynomial_branch().unwrap().root_index()),
+        [0, 1]
+    );
+    pair
+}
+
 /// Classify interior, exterior and boundary points on the reconstructed path,
 /// including points obtained from both selected polynomial branches.
 #[test]
@@ -257,11 +281,7 @@ fn reconstructed_polynomial_path_classifies_native_and_selected_points() {
             expected
         );
     }
-    for curve in path
-        .curves()
-        .iter()
-        .filter(|curve| curve.polynomial_branch().is_some())
-    {
+    for curve in cap_branches(path) {
         let point = curve.point_at(&q(1, 8).into()).unwrap();
         assert_eq!(
             path.classify_point(&point).unwrap(),
@@ -466,10 +486,15 @@ fn polynomial_region_regularizes_contact_but_keeps_nearby_distinct_boundaries() 
             .unwrap(),
         RegionPointLocation::Inside
     );
+    let restored = thin.boolean_region(&empty, BooleanOp::Xor).unwrap();
     assert!(
-        thin.boolean_region(&empty, BooleanOp::Xor)
-            .unwrap()
+        restored
             .boolean_region(&thin, BooleanOp::Difference)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        thin.boolean_region(&restored, BooleanOp::Difference)
             .unwrap()
             .is_empty()
     );
@@ -658,39 +683,26 @@ fn polynomial_region_clips_open_authored_curves() {
 fn polynomial_region_clips_open_generated_curves() {
     let region = parabola_region();
     let clip = rectangle(q(1, 16), q(1, 8), (-1).into(), 1.into());
-    for source in parabola_path()
-        .curves()
-        .iter()
-        .filter(|curve| curve.polynomial_branch().is_some())
-    {
+    for source in cap_branches(&parabola_path()) {
         let pieces = source.trim_inside_region_with_parameters(&clip).unwrap();
         assert_eq!(pieces.len(), 1);
         let curve = pieces[0].curve();
-        assert_eq!(
-            curve
-                .parameter_domain()
-                .start()
-                .compare(&q(1, 16).into())
-                .unwrap(),
-            std::cmp::Ordering::Equal
-        );
-        assert_eq!(
-            curve
-                .parameter_domain()
-                .end()
-                .compare(&q(1, 8).into())
-                .unwrap(),
-            std::cmp::Ordering::Equal
-        );
-        assert_eq!(
-            curve.polynomial_branch().unwrap().root_index(),
-            source.polynomial_branch().unwrap().root_index()
-        );
-        assert!(
-            curve.trim_inside_region(&region).unwrap()[0]
-                .polynomial_branch()
-                .is_some()
-        );
+        let clipped_again = curve.trim_inside_region(&region).unwrap();
+        assert_eq!(clipped_again.len(), 1);
+        let original = source.polynomial_branch().unwrap();
+        for retained in [curve, &clipped_again[0]] {
+            let branch = retained.polynomial_branch().unwrap();
+            assert_eq!(branch.root_index(), original.root_index());
+            assert_eq!(branch.is_reversed(), original.is_reversed());
+            assert!(branch.certify_same_parameterization(original).is_decided());
+            let domain = retained.parameter_domain();
+            for (bound, expected) in [(domain.start(), q(1, 16)), (domain.end(), q(1, 8))] {
+                assert_eq!(
+                    bound.compare(&expected.into()).unwrap(),
+                    std::cmp::Ordering::Equal
+                );
+            }
+        }
     }
 }
 
@@ -728,7 +740,7 @@ fn polynomial_region_mixed_circular_boolean_retains_original_supports() {
     assert_eq!(paths.len(), 1);
     assert_eq!(paths[0].curves().len(), 5);
     let mut branches = 0;
-    let mut circular = 0;
+    let mut circular = Vec::new();
     let mut lines = 0;
     for curve in paths[0].curves() {
         if curve.polynomial_branch().is_some() {
@@ -761,7 +773,39 @@ fn polynomial_region_mixed_circular_boolean_retains_original_supports() {
                 );
             }
         } else {
-            circular += 1;
+            // Reconstruction retains each circular visit as one rational quadratic.
+            // Five distinct points force the degree-at-most-four numerator of
+            // 4(X² + Y²) − 1 to vanish identically. The circle chart below has
+            // t = n/(4n+1) in [2/9, 6/25] for n = 2..=6.
+            assert_eq!(curve.family(), CurveFamily2::RationalQuadraticBezier);
+            let side = if coordinate(&curve.start(), false)
+                .compare_to_real(&Real::zero())
+                .unwrap()
+                .is_lt()
+            {
+                -1
+            } else {
+                1
+            };
+            circular.push(side);
+            for n in 2..=6 {
+                let d = 4 * n + 1;
+                let norm = n * n + d * d;
+                let point = Point2::new(q(n * d, norm), q(side * (d * d - n * n), 2 * norm)).into();
+                let hypercurve::CurvePointLocations2::Locations(visits) =
+                    curve.point_locations(&point).unwrap()
+                else {
+                    panic!("the circular visit must be isolated");
+                };
+                assert_eq!(visits.len(), 1);
+                assert!(
+                    curve
+                        .point_at(&visits[0].parameter().unwrap())
+                        .unwrap()
+                        .coincides_with(&point)
+                        .unwrap()
+                );
+            }
             for point in [curve.start(), curve.end()] {
                 assert_eq!(
                     point
@@ -781,7 +825,9 @@ fn polynomial_region_mixed_circular_boolean_retains_original_supports() {
             }
         }
     }
-    assert_eq!((branches, circular, lines), (2, 2, 1));
+    circular.sort_unstable();
+    assert_eq!(circular, [-1, 1]);
+    assert_eq!((branches, lines), (2, 1));
     for (x, y, expected) in [
         // 8² + 15² = 17². At x = 4/17 both circle points lie strictly
         // inside the parabola cap and therefore on the retained circular arcs.
@@ -821,20 +867,27 @@ fn polynomial_region_zero_offset_keeps_sources_and_remaining_gaps_are_typed() {
             .is_empty()
     );
     let paths = zero.boundary_paths().unwrap();
-    assert_eq!(
-        paths[0]
-            .curves()
-            .iter()
-            .filter(|curve| curve.polynomial_branch().is_some())
-            .count(),
-        2
-    );
+    assert_eq!(paths.len(), 1);
+    let original = source.boundary_paths().unwrap();
+    for (before, after) in cap_branches(&original[0])
+        .into_iter()
+        .zip(cap_branches(&paths[0]))
+    {
+        assert!(
+            after
+                .polynomial_branch()
+                .unwrap()
+                .certify_same_parameterization(before.polynomial_branch().unwrap())
+                .is_decided()
+        );
+        assert!(before.start().coincides_with(&after.start()).unwrap());
+        assert!(before.end().coincides_with(&after.end()).unwrap());
+    }
     // This same original corner now has a unique exact trim-only chamfer.
     // Its supports and chord setbacks determine the convex retained cap;
     // successful construction alone is not the acceptance criterion.
     use hypercurve::CurveCornerSolutions2;
     use std::cmp::Ordering;
-    let original = source.boundary_paths().unwrap();
     let original = original[0].curves();
     let CurveCornerSolutions2::Unique(chamfer) = source
         .chamfer_loop_vertex_by_setbacks(
@@ -924,21 +977,7 @@ fn polynomial_region_zero_offset_keeps_sources_and_remaining_gaps_are_typed() {
     assert_eq!(y.compare_to_real(&Real::zero()).unwrap(), Ordering::Less);
     let corner = original[1].start();
     for point in [&cut, &line_cut] {
-        let dx = coordinate(point, true)
-            .subtract(&coordinate(&corner, true))
-            .unwrap();
-        let dy = coordinate(point, false)
-            .subtract(&coordinate(&corner, false))
-            .unwrap();
-        assert_eq!(
-            dx.multiply(&dx)
-                .unwrap()
-                .add(&dy.multiply(&dy).unwrap())
-                .unwrap()
-                .compare_to_real(&q(1, 4096))
-                .unwrap(),
-            Ordering::Equal
-        );
+        setback(point, &corner);
     }
     assert!(
         chamfer
@@ -1146,11 +1185,7 @@ fn polynomial_region_cusp_keeps_one_sided_branch_incidence() {
     let paths = clipped.boundary_paths().unwrap();
     assert_eq!(paths.len(), 1);
     assert_eq!(paths[0].curves().len(), 4);
-    for curve in paths[0]
-        .curves()
-        .iter()
-        .filter(|curve| curve.polynomial_branch().is_some())
-    {
+    for curve in cap_branches(&paths[0]) {
         assert_eq!(
             curve
                 .parameter_domain()
@@ -1236,6 +1271,51 @@ fn polynomial_region_node_keeps_two_material_lobes_at_shared_vertex() {
             )
             .unwrap();
         assert_eq!(clipped.boundary_loops().len(), 2);
+        // Each surviving lobe runs from the node to its own side of the strip.
+        let mut sides = Vec::new();
+        for path in clipped.boundary_paths().unwrap() {
+            assert_eq!(path.curves().len(), 3);
+            let pair = cap_branches(&path);
+            let side = if pair[0]
+                .parameter_domain()
+                .start()
+                .compare(&Real::zero().into())
+                .unwrap()
+                .is_lt()
+            {
+                -1
+            } else {
+                1
+            };
+            sides.push(side);
+            let (start, end) = if side < 0 {
+                (q(-1, 2), Real::zero())
+            } else {
+                (Real::zero(), q(1, 2))
+            };
+            for (curve, sign) in pair.into_iter().zip([-1, 1]) {
+                let domain = curve.parameter_domain();
+                assert_eq!(
+                    domain.start().compare(&start.clone().into()).unwrap(),
+                    std::cmp::Ordering::Equal
+                );
+                assert_eq!(
+                    domain.end().compare(&end.clone().into()).unwrap(),
+                    std::cmp::Ordering::Equal
+                );
+                assert_eq!(
+                    curve.polynomial_branch().unwrap().topology().equation(),
+                    set.topology().equation()
+                );
+                let cut = curve.point_at(&q(side, 2).into()).unwrap();
+                assert!(
+                    cut.coincides_with(&Point2::new(q(side, 2), q(sign, 2)).into())
+                        .unwrap()
+                );
+            }
+        }
+        sides.sort_unstable();
+        assert_eq!(sides, [-1, 1]);
         assert!(
             clipped
                 .boolean_region(&region, BooleanOp::Difference)
@@ -1345,6 +1425,23 @@ fn elliptic_cap_chamfer_retains_both_supports_and_the_vertical_setback() {
     assert!(chord.start().coincides_with(&curve_cut).unwrap());
     assert!(chord.end().coincides_with(&line_cut).unwrap());
     assert!(vertical.start().coincides_with(&line_cut).unwrap());
+    // Verify the defining equation at the new cut separately from the chord length.
+    assert_eq!(
+        curve_cut
+            .rational_form(
+                original[0].curves()[0]
+                    .polynomial_branch()
+                    .unwrap()
+                    .topology()
+                    .equation()
+                    .clone(),
+                BivariatePolynomial::new(vec![vec![1.into()]])
+            )
+            .unwrap()
+            .compare_to_real(&Real::zero())
+            .unwrap(),
+        std::cmp::Ordering::Equal
+    );
     setback(&curve_cut, &corner);
     setback(&line_cut, &corner);
     assert!(

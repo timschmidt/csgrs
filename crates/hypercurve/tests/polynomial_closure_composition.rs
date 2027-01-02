@@ -1,4 +1,8 @@
-//! Composition witnesses for independently qualified selected-branch features.
+//! Follow selected polynomial branches through mapping, clipping and subsequent intersections.
+//!
+//! Contact parameters belong to the original charts, even when traversal reverses.
+//! Check them against exact world points and distinguish a complete empty relation
+//! from a refused correspondence or a work limit reached before publication.
 
 use hypercurve::{
     BooleanOp, Curve2, CurveLoopOrientation2, CurvePath2, CurveRegion2, FillRule, LineSeg2, Point2,
@@ -476,6 +480,14 @@ fn similarity_certified_rational_images_trim_inside_regions() {
     for curve in [&mapped, &direct] {
         let fragments = curve.trim_inside_region_with_parameters(&region).unwrap();
         assert_eq!(fragments.len(), 1);
+        let retained = fragments[0].curve().polynomial_branch().unwrap();
+        let original = curve.polynomial_branch().unwrap();
+        assert!(
+            retained
+                .certify_same_parameterization(original)
+                .is_decided()
+        );
+        assert_eq!(retained.rational_maps(), original.rational_maps());
         let (start, end) = fragments[0].represented_parameter_range().unwrap();
         assert_eq!(
             start
@@ -523,6 +535,14 @@ fn affine_rational_images_trim_inside_regions() {
         );
         let fragments = mapped.trim_inside_region_with_parameters(&region).unwrap();
         assert_eq!(fragments.len(), 1, "scale {scale}");
+        let retained = fragments[0].curve().polynomial_branch().unwrap();
+        let original = mapped.polynomial_branch().unwrap();
+        assert!(
+            retained
+                .certify_same_parameterization(original)
+                .is_decided()
+        );
+        assert_eq!(retained.rational_maps(), original.rational_maps());
         let (start, end) = fragments[0].represented_parameter_range().unwrap();
         assert_eq!(
             start
@@ -545,6 +565,7 @@ fn affine_rational_images_trim_inside_regions() {
         )
         .unwrap();
         let relation = mapped.intersect_curve(&side).unwrap();
+        assert!(relation.is_complete());
         assert_eq!(relation.contacts().len(), 1, "scale {scale}");
         crossings.push(relation.contacts()[0].tangent_cross_sign());
     }
@@ -610,12 +631,26 @@ fn nonlinear_rational_images_intersect_lines_through_pullbacks() {
     let region = rectangle((-1).into(), 1.into(), (-1).into(), 1.into());
     let fragments = mapped.trim_inside_region_with_parameters(&region).unwrap();
     assert_eq!(fragments.len(), 1);
-    // The ends are selected roots without a scalar parameter view; their
-    // replayed parameters evaluate to the exact boundary points.
+    // Replay each selected root on both the source image and the retained span.
+    let retained = fragments[0].curve();
+    assert!(
+        retained
+            .polynomial_branch()
+            .unwrap()
+            .certify_same_parameterization(mapped.polynomial_branch().unwrap())
+            .is_decided()
+    );
     let root = (Real::from(2).sqrt().unwrap() / Real::from(2)).unwrap();
     let range = fragments[0].parameter_range().unwrap();
     for (parameter, x) in [(range.start(), -root.clone()), (range.end(), root)] {
         let target = hypercurve::CurvePoint2::from(Point2::new(x, Real::one()));
+        assert!(
+            retained
+                .point_at(parameter)
+                .unwrap()
+                .coincides_with(&target)
+                .unwrap()
+        );
         assert!(
             mapped
                 .point_at(parameter)
@@ -632,14 +667,19 @@ fn nonlinear_rational_images_intersect_lines_through_pullbacks() {
     for (cut, expected) in [
         (
             &horizontal,
-            vec![(q(-1, 2), q(1, 2), Positive), (q(1, 2), q(1, 2), Negative)],
+            vec![
+                (q(-1, 2), q(1, 2), q(3, 8), Positive),
+                (q(1, 2), q(1, 2), q(5, 8), Negative),
+            ],
         ),
-        (&vertical, vec![(q(1, 4), q(1, 8), Positive)]),
+        (&vertical, vec![(q(1, 4), q(1, 8), q(9, 32), Positive)]),
     ] {
         let relation = mapped.intersect_curve(cut).unwrap();
         assert!(relation.is_complete());
         assert_eq!(relation.contacts().len(), expected.len());
-        for (x, y, sign) in expected {
+        assert!(relation.overlaps().is_empty() && relation.parameter_components().is_empty());
+        // On the two line segments t = (X + 2)/4 and t = (Y + 1)/4 respectively.
+        for (x, y, t, sign) in expected {
             let target = hypercurve::CurvePoint2::from(Point2::new(x, y));
             let contact = relation
                 .contacts()
@@ -647,6 +687,14 @@ fn nonlinear_rational_images_intersect_lines_through_pullbacks() {
                 .find(|contact| contact.point().coincides_with(&target).unwrap())
                 .expect("expected contact");
             assert_eq!(contact.tangent_cross_sign(), Some(sign));
+            let line_parameter = contact.second().parameter().unwrap();
+            assert_eq!(line_parameter.compare(&t.into()).unwrap(), Ordering::Equal);
+            assert!(
+                cut.point_at(&line_parameter)
+                    .unwrap()
+                    .coincides_with(&target)
+                    .unwrap()
+            );
             assert!(
                 mapped
                     .point_at(&contact.first().parameter().unwrap())
@@ -678,8 +726,7 @@ fn injective_nonlinear_images_intersect_in_their_shared_source_chart() {
     // y - x² and 2y + 2x² - 1.
     let up = branch(polynomial(&[&[0, 1], &[0], &[-1]]));
     let down = branch(polynomial(&[&[-1, 2], &[0], &[2]]));
-    // (x, y) -> (s x, y + x²/4): J = [[s, 0], [x/2, 1]] is injective on
-    // [-1, 1]² for s = 1 and s = -1 (which reverses orientation).
+    // Recover x = sX, then y = Y − x²/4. The Jacobian determinant is s.
     let map = |s: i32| {
         hypercurve::RationalMap2::new(
             [
@@ -744,6 +791,14 @@ fn injective_nonlinear_images_intersect_in_their_shared_source_chart() {
                     panic!("injective image");
                 };
                 assert_eq!(locations.len(), 1);
+                assert_eq!(
+                    locations[0]
+                        .parameter()
+                        .unwrap()
+                        .compare(&location.parameter().unwrap())
+                        .unwrap(),
+                    Ordering::Equal
+                );
                 assert!(
                     curve
                         .point_at(&location.parameter().unwrap())
@@ -769,8 +824,8 @@ fn injective_nonlinear_images_intersect_in_their_shared_source_chart() {
 
 /// The circle x² + y² = 1/2 as two graph branches forms a closed loop. Under
 /// an injective nonlinear map its image loop keeps the source orientation,
-/// and under a reflecting one reverses it; each image point's derivative is
-/// the map's Jacobian times the source tangent.
+/// and under a reflecting one reverses it. Check the first two derivatives
+/// on both sheets at x = ±1/2, away from the vertical tangents.
 #[test]
 fn injective_nonlinear_images_keep_loop_orientation() {
     // 2x² + 2y² - 1.
@@ -797,6 +852,7 @@ fn injective_nonlinear_images_keep_loop_orientation() {
     };
     let source = loop_of([set.curves()[0].clone(), set.curves()[1].clone()]);
     let expected = source.simple_loop_orientation().unwrap();
+    assert_eq!(expected, CurveLoopOrientation2::Counterclockwise);
     // (x, y) -> (s (x + x²/4), y).
     let map = |s: i32| {
         hypercurve::RationalMap2::new(
@@ -811,6 +867,40 @@ fn injective_nonlinear_images_keep_loop_orientation() {
             assert_eq!(orientation, expected);
         } else {
             assert_ne!(orientation, expected);
+            assert_eq!(orientation, CurveLoopOrientation2::Clockwise);
+        }
+        // Derivatives use increasing x even on the reversed upper sheet.
+        // y' = −x/y and y'' = −1/(2y³) follow from the source equation.
+        for curve in image.curves() {
+            let sign = match curve.polynomial_branch().unwrap().root_index() {
+                0 => -1,
+                1 => 1,
+                _ => panic!("unexpected circle sheet"),
+            };
+            for i in [-1, 1] {
+                let parameter = q(i, 2).into();
+                let point = Point2::new(q(s * (8 * i + 1), 16), q(sign, 2));
+                assert!(
+                    curve
+                        .point_at(&parameter)
+                        .unwrap()
+                        .coincides_with(&point.into())
+                        .unwrap()
+                );
+                let jets = curve.derivatives_at(&parameter, 2).unwrap();
+                assert_eq!(jets.len(), 2);
+                for (jet, expected) in jets.iter().zip([
+                    Point2::new(q(s * (4 + i), 4), Real::from(-i * sign)),
+                    Point2::new(q(s, 2), Real::from(-4 * sign)),
+                ]) {
+                    assert!(
+                        jet.coordinate_image()
+                            .unwrap()
+                            .coincides_with(&expected.into())
+                            .unwrap()
+                    );
+                }
+            }
         }
     }
 }
@@ -950,6 +1040,10 @@ fn nonlinear_map_chains_keep_sections_after_restriction_reversal_and_reflection(
         Point2::new(q(11, 4), 5.into()),
     );
     for (curve, reversed) in [(curve.clone(), false), (curve.reversed().unwrap(), true)] {
+        assert_eq!(
+            curve.polynomial_branch().unwrap().rational_maps(),
+            &[shear(1), shear(-1)]
+        );
         let relation = curve.intersect_curve(&cut).unwrap();
         assert!(relation.is_complete());
         assert_eq!(relation.contacts().len(), 2);
@@ -978,6 +1072,9 @@ fn nonlinear_map_chains_keep_sections_after_restriction_reversal_and_reflection(
                     .coincides_with(&target)
                     .unwrap()
             );
+            let t = contact.second().parameter().unwrap();
+            assert_eq!(t.compare(&q(4 + x, 8).into()).unwrap(), Ordering::Equal);
+            assert!(cut.point_at(&t).unwrap().coincides_with(&target).unwrap());
             let replay = contact.point().definition().unwrap().into_point().unwrap();
             assert!(replay.coincides_with(&target).unwrap());
         }
@@ -1210,15 +1307,9 @@ fn nonlinear_images_intersect_chords_with_selected_coefficients() {
     let curve = set.curves()[0].rational_image(&map).unwrap();
     let denied =
         hypersolve::work_budget::with_budget(hypersolve::work_budget::WorkBudget::ZERO, || {
-            let result = curve.intersect_curve(&chord);
-            match result {
-                Err(hypercurve::ExactCurveError::Blocked(blocker)) => assert_eq!(
-                    blocker.reason(),
-                    hypercurve::UncertaintyReason::BudgetExhausted
-                ),
-                Ok(result) => assert!(!result.is_complete()),
-                other => panic!("expected typed exhaustion before a completed result: {other:?}"),
-            }
+            assert!(matches!(curve.intersect_curve(&chord),
+                Err(hypercurve::ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == hypercurve::UncertaintyReason::BudgetExhausted));
         });
     let exhausted = denied.result.unwrap_err();
     assert_eq!((exhausted.limit(), exhausted.used()), (0, 0));
@@ -1357,7 +1448,7 @@ fn nonlinear_images_intersect_chords_with_selected_coefficients() {
     let short = Curve2::try_line(alpha.clone(), short_end).unwrap();
     let empty = curve.intersect_curve(&short).unwrap();
     assert!(empty.is_complete());
-    assert!(empty.contacts().is_empty() && empty.overlaps().is_empty());
+    assert!(empty.is_disjoint());
     // A genuinely rational chart with a negative original denominator:
     // (X,Y)=(x/(1+x),y/(1+x)), D=-(1+x), gives (1-X)Y=X².
     let height = hypercurve::CurvePointDefinition2::Similarity {
@@ -1557,6 +1648,35 @@ fn mapped_selected_line_components_never_become_empty_successes() {
             }
             let starts_at_low = first.start().coincides_with(&alpha).unwrap();
             assert_eq!(abscissas, [starts_at_low, !starts_at_low]);
+
+            // A linear interpolation of the endpoints would miss X(1/2) = 9/16.
+            let u = q(1, 2).into();
+            let interior = at_x(q(9, 16));
+            let t = if branch_first {
+                shared.second_parameter(&u).unwrap().unwrap()
+            } else {
+                shared.first_parameter(&u).unwrap().unwrap()
+            };
+            assert!(
+                segment
+                    .point_at(&t)
+                    .unwrap()
+                    .coincides_with(&interior)
+                    .unwrap()
+            );
+            let back = if branch_first {
+                shared.first_parameter(&t).unwrap().unwrap()
+            } else {
+                shared.second_parameter(&t).unwrap().unwrap()
+            };
+            assert_eq!(back.compare(&u).unwrap(), Ordering::Equal);
+            assert!(
+                branch
+                    .point_at(&back)
+                    .unwrap()
+                    .coincides_with(&interior)
+                    .unwrap()
+            );
         }
     }
     // Reuse the clipped branch as an operand. A chord extending past the
@@ -1587,6 +1707,7 @@ fn mapped_selected_line_components_never_become_empty_successes() {
         let result = segment.intersect_curve(&curve).unwrap();
         assert!(result.is_complete() && result.overlaps().is_empty());
         assert_eq!(result.contacts().len(), count);
+        assert_eq!(result.is_disjoint(), count == 0);
         if let [contact] = result.contacts() {
             assert!(contact.point().coincides_with(&at_x(q(5, 4))).unwrap());
         }
