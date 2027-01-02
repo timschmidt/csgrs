@@ -161,62 +161,131 @@ fn positive_quadratic_root(radicand: Real) -> AlgebraicRootRepresentation {
     }
 }
 
-/// The difference bracket of √2 and √3 in (1, 2] contains two conjugates.
-/// One resultant promotion suffices to report that ambiguity under either policy.
+/// The initial difference bracket for √2 and √3 contains two conjugates.
+/// Hypersolve refines the operands after promotion. Eighteen bisections
+/// suffice to isolate the negative difference on this schedule.
 #[test]
-fn ambiguous_arithmetic_spends_one_promotion_in_either_policy() {
+fn overlapping_arithmetic_spends_one_promotion_in_either_policy() {
     let left = positive_quadratic_root(Real::from(2));
     let right = positive_quadratic_root(Real::from(3));
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let budget = WorkBudget {
-            promotions: 1,
-            refinements: 32,
-        };
-        let outcome = evaluate_with_budget(policy.predicate_policy(), budget, || {
+        let subtract = || {
             arithmetic_algebraic_representations_with_policy(
                 &left,
                 Some(&right),
                 AlgebraicRootArithmeticOp::Subtract,
                 &policy,
             )
-        });
-        assert_eq!(outcome.usage.promotions, 1);
-        let report = outcome
-            .result
-            .expect("one promotion covers the exact construction")
-            .certified()
-            .expect("no approximate decision was consumed");
-        assert_eq!(report.status, AlgebraicRootArithmeticStatus::Undecided);
-        assert!(report.exact_result.is_none() && report.result_representation.is_none());
+        };
+        for refinements in [0, 17] {
+            let denied = evaluate_with_budget(
+                policy.predicate_policy(),
+                WorkBudget {
+                    promotions: 1,
+                    refinements,
+                },
+                || {
+                    let report = subtract();
+                    assert_eq!(
+                        report.status,
+                        AlgebraicRootArithmeticStatus::BudgetExhausted
+                    );
+                    assert!(
+                        report.result_representation.is_none() && report.exact_result.is_none()
+                    );
+                },
+            );
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(denied.usage.refinements, refinements);
+            assert_eq!(denied.usage.promotions, 1);
+        }
+        for refinements in [18, 32] {
+            let outcome = evaluate_with_budget(
+                policy.predicate_policy(),
+                WorkBudget {
+                    promotions: 1,
+                    refinements,
+                },
+                subtract,
+            );
+            assert_eq!(outcome.usage.promotions, 1);
+            assert_eq!(outcome.usage.refinements, 18);
+            let report = outcome.result.unwrap().certified().unwrap();
+            assert_eq!(
+                report.status,
+                AlgebraicRootArithmeticStatus::ComputedRepresentation
+            );
+            assert_eq!(report.operation, AlgebraicRootArithmeticOp::Subtract);
+            assert!(report.exact_result.is_none());
+            let root = report.result_representation.unwrap();
+            assert!(root.has_valid_local_evidence());
+            // Squaring z² = 5 − 2√6 gives the quartic. Only √2 − √3
+            // lies in (−1,0), since the other negative root is −√2 − √3.
+            assert_eq!(
+                root.polynomial_coefficients,
+                [r!(1), r!(0), r!(-10), r!(0), r!(1)]
+            );
+            assert_eq!(root.interval.lower, r!(-163 / 512));
+            assert_eq!(root.interval.upper, r!(-81 / 256));
+            let expected = r!(2).sqrt().unwrap() - r!(3).sqrt().unwrap();
+            assert_eq!(
+                compare_reals(&root.interval.lower, &expected, &policy),
+                Some(Ordering::Less)
+            );
+            assert_eq!(
+                compare_reals(&expected, &root.interval.upper, &policy),
+                Some(Ordering::Less)
+            );
+        }
     }
 }
 
-/// The positive roots of x²−2 and x²−(2+2⁻⁸⁰) share every default bisection.
-/// The remaining difference bracket contains both signs, even after one promotion.
+/// The positive roots of x²−2 and x²−(2+2⁻⁸⁰) agree through the initial
+/// bisections. Once the difference is promoted, 32 refinements no longer
+/// cover the proof. The larger retry must separate these distinct roots.
 #[test]
 fn close_root_comparison_spends_one_budget_in_either_policy() {
     let epsilon = (Real::one() / Real::from(1_u128 << 80)).unwrap();
     let left = positive_quadratic_root(Real::from(2));
     let right = positive_quadratic_root(Real::from(2) + epsilon);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let outcome = evaluate_with_budget(
+        let compare = || algebraic_coordinates_equal(&left, &right, &policy);
+        for refinements in [32, 289] {
+            let denied = evaluate_with_budget(
+                policy.predicate_policy(),
+                WorkBudget {
+                    refinements,
+                    promotions: 1,
+                },
+                || {
+                    assert_eq!(
+                        compare(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    )
+                },
+            );
+            let failure = denied.result.unwrap_err();
+            assert_eq!(failure.kind(), WorkKind::RootRefinement);
+            assert_eq!(failure.limit(), refinements as u64);
+            assert_eq!(failure.used(), refinements as u64);
+            assert_eq!(failure.requested(), 1);
+            assert_eq!(denied.usage.refinements, refinements);
+            assert_eq!(denied.usage.promotions, 1);
+        }
+        let retry = evaluate_with_budget(
             policy.predicate_policy(),
             WorkBudget {
-                refinements: 32,
+                refinements: 290,
                 promotions: 1,
             },
-            || algebraic_coordinates_equal(&left, &right, &policy),
+            compare,
         );
         assert_eq!(
-            outcome
-                .result
-                .expect("one solver pass fits")
-                .certified()
-                .unwrap(),
-            Classification::Decided(None)
+            retry.result.unwrap().certified().unwrap(),
+            Classification::Decided(Some(false))
         );
-        assert_eq!(outcome.usage.refinements, 32);
-        assert_eq!(outcome.usage.promotions, 1);
+        assert_eq!(retry.usage.refinements, 290);
+        assert_eq!(retry.usage.promotions, 1);
     }
 }
 

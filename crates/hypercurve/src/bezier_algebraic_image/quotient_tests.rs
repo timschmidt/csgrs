@@ -572,7 +572,7 @@ fn deferred_point_owners() {
         )
         .unwrap();
         let first = decided(crate::test_support::check_rational_dispatch(
-            (18, 10),
+            (QUADRATIC_IMAGE_COMPARISONS, 10),
             || cold.resolved(&policy),
         ))
         .unwrap();
@@ -615,7 +615,7 @@ fn deferred_point_owners() {
         assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
         assert!(cell.get().is_none());
         let result = decided(crate::test_support::check_rational_dispatch(
-            (18, 4),
+            (QUADRATIC_IMAGE_COMPARISONS, 4),
             resolve,
         ))
         .unwrap();

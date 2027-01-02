@@ -34267,3 +34267,84 @@ Local evidence branch `rustdoc-solve-axis-20270102` at
 digest `bb12b3b89122407c05981a50a0a20ebfbc2274ceb125a817e45e70eb059b8ca3`).
 
 - Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage.rs` `16027f29659754e46d8159b9718d3bf06fa3cb00ddbaeb48e5cc1caa819536a0`
+
+## Algebraic image storage and root budgets (2 January 2027)
+
+Following the [Hypersolve tensor checks](#tensor-retry-evidence-2-january-2027),
+reviewed the [Bézier image adapter](../../crates/hypercurve/src/bezier_algebraic_image.rs),
+its budget, projection and quotient tests, the companion algebraic image
+tests and the implicit map components in the rational image suite.
+This covers P4–P6, P8–P11, P14–P20 and P35–P37 for these paths.
+407 of 607 Hypercurve Rust files have a matching review digest.
+
+### Reproduction and correction
+
+On `2613b6aec`, a prior work denial still allowed a projected
+coordinate to compare equal and a tangent component to return positive.
+Both now report budget exhaustion. The exact witness, interval and
+represented-root comparisons keep their original decision order.
+
+Six isolated allocation refusals aborted their processes on the parent.
+They targeted a retained numerator, the second projected equation,
+quadratic position and velocity, cubic position and a unit weight.
+The same probes now report storage refusal through the construction
+error or uncertain classification of their caller. The adapter also
+checks the point owner and identity rows for a parameter query.
+[Projection tests](../../crates/hypercurve/src/bezier_algebraic_image/projection_tests.rs)
+refuse each coordinate in turn, check cancellation and retry with the
+original evidence. At 2t² = 1 the pair (2t², 4t²) must produce
+the equations x − 1 and y − 2. Editing an output equation must leave
+its source intact. Allocation sizes alone cannot identify every owner
+or establish a total memory bound.
+
+The parent and repaired projections matched on all sixteen recorded
+dispatch traces across both policies. With debug assertions the two
+constant-image validations add ten rational comparisons. An isolated
+parent build measured eight comparisons without them. The retained and
+deferred tests pin both counts and keep the separate product counts
+for cold construction and retry.
+
+### Exact outcomes and validation
+
+Two parent tests still expected unresolved results after solver refinement
+changed. The [budget cases](../../crates/hypercurve/src/bezier_algebraic_image/budget_tests.rs)
+retain the original inputs, both policies and the 32-refinement checks.
+With one promotion, √2 − √3 exhausts 17 refinements and succeeds at 18.
+The selected root of z⁴ − 10z² + 1 lies strictly between −163/512 and
+−81/256. Comparing √2 and √(2 + 2⁻⁸⁰) exhausts 32 and 289 refinements
+and certifies inequality at 290. These counts describe the fixtures.
+
+Stable passed 73 focused tests and 15 companion cases both with all
+features and without defaults, including the saved vertical quadratic,
+exterior poles and the order-80 derivative series. The 46 adapter cases
+passed on Rust 1.95, WASI and stable with debug assertions disabled.
+Another 128 Hypercurve integration tests, 22 doctests and 106 Hypersolve
+tests passed. The [implicit map cases](../../crates/hypercurve/tests/support/implicit_map_components.rs)
+exercise independent quintic selectors, punctured domains, retries
+and fresh-process replay of reversed charts.
+
+Clippy and private Rustdoc passed for both feature sets. Nightly checked
+603 public and 4,221 private library pages, 4,059 expanded unit tests
+and 27 rational image tests. The raw unit pages lack prose on 46
+compiler-generated equality checks. The archive includes verified
+supplementary notes. The source scan found literal documentation on
+105,993 of 108,103 declarations and all 1,299 block locals. The other
+declarations use 2,106 module interiors and four README inclusions.
+Formatting, the release lockfile test and 115 integration digests
+passed. Full CI was waived. No CORE defect was reproduced.
+
+Next inspect identity-map construction and component collection in
+`curve_rational_map_location.rs` and `curve_point_components.rs`.
+Reproduce allocation refusals before crediting either file.
+
+Local evidence branch `rustdoc-bezier-image-20270102` at
+`ddd4157743c703853d20b23fde449b939452ca65` retains
+`docs/evidence/2027-01-02-bezier-image` (66 files, 183,737 bytes,
+digest `4946dc24dae66825e3bcaee2bd11ec4c35ff8021a41f04ae457dbb84edef1d30`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image.rs` `0ba9787b4a51d48bd4ea4907c68c96c482f8a74a785c9fb9cb49fbd6555fa9fb`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image/budget_tests.rs` `6aed5bf9074bc026178c30fc7027c38b7fb608291e916430fddf9b9d54a3480b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image/projection_tests.rs` `a3e96c8f5b4fdf82a86be262abd2b845b02e4ba68e822141cfa7dbd3c2c482f3`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image/quotient_tests.rs` `082ed891bdf1661b7fcf28577641438bf60f37be96f817e8f04eb39089ca3774`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/implicit_map_components.rs` `f763465e41d6e7c07f4ed148afa6e01888fb53c9301be6dae1abfdc7da61e893`
+- Whole-file SHA-256 `crates/hypercurve/src/algebraic_image_tests.rs` `e0827ea26dcd7867d05f2c73de55871e8e1656976eb9027c2affbc1a8cdca44c`

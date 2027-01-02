@@ -187,6 +187,14 @@ impl BezierAlgebraicRationalCoordinateImage {
 #[path = "bezier_algebraic_image/budget_tests.rs"]
 mod budget_tests;
 
+/// Projecting (2t², 4t²) at 2t² = 1 takes eight rational comparisons.
+/// With debug assertions, each constant image needs five more for validation.
+#[cfg(test)]
+const QUADRATIC_IMAGE_COMPARISONS: u64 = if cfg!(debug_assertions) { 18 } else { 8 };
+
+#[cfg(test)]
+mod projection_tests;
+
 #[cfg(test)]
 mod quotient_tests;
 
@@ -790,37 +798,41 @@ fn strict_constant_rational_coordinate(numerator: &[Real], denominator: &[Real])
 /// Replay local selection evidence before using its point or checking the queried
 /// value against the equation and owned interval. An interval-only selection
 /// relies on its upstream isolation proof. Scalar decisions use the curve policy.
+/// Check work before replay and publication, including on a cached witness.
 fn compare_root_representation_to_real(
     representation: &AlgebraicRootRepresentation,
     value: &Real,
     policy: &CurveContext,
 ) -> crate::Classification<Ordering> {
-    if !representation.has_valid_local_evidence() {
-        return Classification::Uncertain(UncertaintyReason::Ordering);
-    }
-    if let Some(exact) = representation.exact_point_witness() {
-        return compare_reals(exact, value, policy)
-            .map(crate::Classification::Decided)
-            .unwrap_or(crate::Classification::Uncertain(
-                crate::UncertaintyReason::Ordering,
-            ));
-    }
-    // A proper isolator owns (lower, upper]. At the lower bound, let the
-    // root comparator distinguish a singleton from an excluded conjugate.
-    let residual = Real::eval_poly(&representation.polynomial_coefficients, value);
-    if real_sign(&residual, policy) == Some(RealSign::Zero)
-        && compare_reals(value, &representation.interval.lower, policy) == Some(Ordering::Greater)
-        && matches!(
-            compare_reals(value, &representation.interval.upper, policy),
-            Some(Ordering::Equal | Ordering::Less)
-        )
-    {
-        return crate::Classification::Decided(Ordering::Equal);
-    }
-    let exact = decided!(crate::storage::coefficient_storage(
-        AlgebraicRootRepresentation::from_exact_value(value)
-    ));
-    represented_order(representation, &exact)
+    crate::policy::classify_with_work(|| {
+        if !representation.has_valid_local_evidence() {
+            return Classification::Uncertain(UncertaintyReason::Ordering);
+        }
+        if let Some(exact) = representation.exact_point_witness() {
+            return compare_reals(exact, value, policy)
+                .map(crate::Classification::Decided)
+                .unwrap_or(crate::Classification::Uncertain(
+                    crate::UncertaintyReason::Ordering,
+                ));
+        }
+        // A proper isolator owns (lower, upper]. At the lower bound, let the
+        // root comparator distinguish a singleton from an excluded conjugate.
+        let residual = Real::eval_poly(&representation.polynomial_coefficients, value);
+        if real_sign(&residual, policy) == Some(RealSign::Zero)
+            && compare_reals(value, &representation.interval.lower, policy)
+                == Some(Ordering::Greater)
+            && matches!(
+                compare_reals(value, &representation.interval.upper, policy),
+                Some(Ordering::Equal | Ordering::Less)
+            )
+        {
+            return crate::Classification::Decided(Ordering::Equal);
+        }
+        let exact = decided!(crate::storage::coefficient_storage(
+            AlgebraicRootRepresentation::from_exact_value(value)
+        ));
+        represented_order(representation, &exact)
+    })
 }
 
 /// Compare two point witnesses under the curve policy after strict local
@@ -969,9 +981,9 @@ impl PartialEq for RationalBezierAlgebraicPointImage2 {
 impl RationalBezierAlgebraicPointImage2 {
     /// Returns whether both values share the same immutable exact image.
     ///
-    /// This is stronger than geometric equality evidence and therefore a
-    /// constant-time positive certificate.  It is particularly useful when a
-    /// topology carrier deliberately reuses an authored endpoint image.
+    /// Sharing certifies the same construction in constant time, as when a
+    /// topology carrier reuses an endpoint. Distinct allocations still
+    /// require geometric comparison.
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
         triomphe::Arc::ptr_eq(&self.data, &other.data)
     }
@@ -1103,6 +1115,9 @@ impl RationalBezierAlgebraicPointImage2 {
     /// Return both Cartesian roots together. A joint image can be valid yet
     /// lack standalone coordinates. Preserve a pole or refusal as reported
     /// by the projection instead of treating it as missing representation.
+    /// Reserve each retained row and each output equation and diagnostic
+    /// separately. A refusal drops the prefix and leaves the source reusable.
+    /// Scalar payloads have their own storage requirements.
     pub(crate) fn represented_coordinates(
         &self,
         policy: &CurveContext,
@@ -1114,9 +1129,9 @@ impl RationalBezierAlgebraicPointImage2 {
                 projected = decided!(
                     rational_point_image_from_power_basis(
                         &expression.parameter,
-                        expression.x_numerator.clone(),
-                        expression.y_numerator.clone(),
-                        expression.denominator.clone(),
+                        decided!(crate::storage::copy(&expression.x_numerator), Ok),
+                        decided!(crate::storage::copy(&expression.y_numerator), Ok),
+                        decided!(crate::storage::copy(&expression.denominator), Ok),
                         policy,
                     )?,
                     Ok
@@ -1129,7 +1144,16 @@ impl RationalBezierAlgebraicPointImage2 {
                 image.x().and_then(|x| x.representation()),
                 image.y().and_then(|y| y.representation()),
             ) {
-                (Some(x), Some(y)) => Ok(Classification::Decided([x.clone(), y.clone()])),
+                (Some(x), Some(y)) => Ok(Classification::Decided([
+                    decided!(
+                        crate::storage::coefficient_storage(hypersolve::copy_represented_root(x)),
+                        Ok
+                    ),
+                    decided!(
+                        crate::storage::coefficient_storage(hypersolve::copy_represented_root(y)),
+                        Ok
+                    ),
+                ])),
                 _ => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
             }
         })
@@ -1831,6 +1855,8 @@ impl RationalBezierAlgebraicPointImage2 {
 
     /// Pull a bivariate rational query back through the point's homogeneous map. The resulting form
     /// is evaluated at the selected parameter on the horizontal axis.
+    /// A refused point owner or identity map stops construction before
+    /// either pulled-back polynomial is returned.
     pub(crate) fn rational_query_source(
         &self,
         numerator: &hypersolve::BivariatePolynomial,
@@ -1849,13 +1875,13 @@ impl RationalBezierAlgebraicPointImage2 {
         let (numerator, denominator) = decided!(map.pullback(numerator, denominator), Ok);
         let source = match &evaluator.parameter {
             BezierParameter2::Exact(value) => {
-                crate::Point2::new(value.clone(), Real::zero()).into()
+                crate::Point2::try_new(value.clone(), Real::zero())?.into()
             }
             BezierParameter2::Algebraic(parameter) => match rational_point_image_from_power_basis(
                 parameter,
-                vec![Real::zero(), Real::one()],
+                decided!(crate::storage::pair(Real::zero(), Real::one()), Ok),
                 Vec::new(),
-                vec![Real::one()],
+                decided!(crate::storage::singleton(Real::one()), Ok),
                 policy,
             )? {
                 Classification::Decided(point) => point.into(),
@@ -2584,41 +2610,33 @@ impl RationalBezierAlgebraicTangentImage2 {
 }
 
 impl QuadraticBezier2 {
-    /// Evaluates this quadratic at an isolated algebraic parameter.
+    /// Evaluate both coordinates of a quadratic at the same selected root.
     ///
-    /// The returned x/y coordinates are `hypersolve` represented roots for the
-    /// exact coordinate polynomials
-    /// `P0 + 2(P1-P0)t + (P0-2P1+P2)t^2`. Polynomial and rational
-    /// curves share the same exact point carrier; a unit denominator preserves
-    /// arbitrary exact coefficients when coordinate projection is unavailable.
+    /// Each axis uses `P0 + 2(P1−P0)t + (P0−2P1+P2)t²`. Strict projection
+    /// returns two root images or keeps both polynomials over the unit
+    /// weight. A refused row or denied promotion blocks the whole point.
     pub(crate) fn point_at_algebraic_parameter(
         &self,
         parameter: &BezierAlgebraicParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierAlgebraicPointImage2>> {
-        point_image(parameter, quadratic_point_coefficients(self), policy)
+        point_image(parameter, quadratic_point_coefficients(self)?, policy)
     }
 
-    /// Evaluates this quadratic's first derivative at an isolated algebraic
-    /// parameter.
-    ///
-    /// The derivative coordinate polynomial is
-    /// `2(P1-P0) + 2(P0-2P1+P2)t`, again retained as represented-root evidence.
+    /// Evaluate the velocity `2(P1−P0) + 2(P0−2P1+P2)t` at the selection.
+    /// Reduce both components at the source root and keep the joint map
+    /// if separate projection declines. A refused row stops both axes.
     pub(crate) fn tangent_at_algebraic_parameter(
         &self,
         parameter: &BezierAlgebraicParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierAlgebraicTangentImage2>> {
-        tangent_image(parameter, quadratic_tangent_coefficients(self), policy)
+        tangent_image(parameter, quadratic_tangent_coefficients(self)?, policy)
     }
 
-    /// Evaluates this quadratic Bezier's second derivative at an isolated
-    /// algebraic parameter.
-    ///
-    /// The second derivative of a polynomial quadratic Bezier is constant, but
-    /// it is still returned as a represented coordinate image so arrangement
-    /// predicates can combine it with represented endpoint tangents without
-    /// crossing the exactness model's construction/decision boundary.
+    /// Return the constant acceleration `2(P0−2P1+P2)` with its selected
+    /// source so arrangement predicates can combine it with the velocity.
+    /// A refused derivative or image row withholds the complete vector.
     pub(crate) fn second_derivative_at_algebraic_parameter(
         &self,
         parameter: &BezierAlgebraicParameter2,
@@ -2626,29 +2644,30 @@ impl QuadraticBezier2 {
     ) -> CurveResult<Classification<RationalBezierAlgebraicTangentImage2>> {
         tangent_image(
             parameter,
-            derivative_polynomials(quadratic_tangent_coefficients(self))?,
+            derivative_polynomials(quadratic_tangent_coefficients(self)?)?,
             policy,
         )
     }
 }
 
 impl CubicBezier2 {
-    /// Evaluates this cubic at an isolated algebraic parameter.
+    /// Evaluate both cubic axes at a common selected parameter.
     ///
-    /// Coordinates use the exact power-basis form
-    /// `P0 + 3(P1-P0)t + 3(P0-2P1+P2)t^2`
-    /// `+ (-P0+3P1-3P2+P3)t^3`, represented through `hypersolve` polynomial
-    /// images rather than sampled into finite coordinates.
+    /// The power basis is `P0 + 3(P1−P0)t + 3(P0−2P1+P2)t²` plus
+    /// `(−P0+3P1−3P2+P3)t³`. Strict projection can retain both polynomials
+    /// over one when independent coordinate roots are unavailable. Refusing
+    /// either power row stops construction before projection.
     pub(crate) fn point_at_algebraic_parameter(
         &self,
         parameter: &BezierAlgebraicParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierAlgebraicPointImage2>> {
-        point_image(parameter, cubic_point_coefficients(self), policy)
+        point_image(parameter, cubic_point_coefficients(self)?, policy)
     }
 
-    /// Evaluates this cubic's first derivative at an isolated algebraic
-    /// parameter as exact represented coordinate images.
+    /// Differentiate the two cubic power rows before reducing their
+    /// values at the selection. Keep the joint velocity if the coordinates
+    /// cannot be projected separately. Refused storage blocks the pair.
     pub(crate) fn tangent_at_algebraic_parameter(
         &self,
         parameter: &BezierAlgebraicParameter2,
@@ -2657,13 +2676,9 @@ impl CubicBezier2 {
         tangent_image(parameter, cubic_tangent_coefficients(self)?, policy)
     }
 
-    /// Evaluates this cubic Bezier's second derivative at an isolated
-    /// algebraic parameter.
-    ///
-    /// The coordinate polynomials are derived by differentiating the cubic
-    /// tangent polynomial. Keeping the image represented lets local branch
-    /// order compare signed curvature exactly instead of sampling the
-    /// isolating interval; see the exactness model and the Bernstein curve model.
+    /// Evaluate the linear acceleration at the selected parameter for
+    /// local branch ordering. Each differentiation uses the unreduced
+    /// power rows. Failure on either axis withholds the vector.
     pub(crate) fn second_derivative_at_algebraic_parameter(
         &self,
         parameter: &BezierAlgebraicParameter2,
@@ -2676,12 +2691,9 @@ impl CubicBezier2 {
         )
     }
 
-    /// Evaluates this cubic Bezier's third derivative at an isolated algebraic
-    /// parameter.
-    ///
-    /// Cubic third derivatives are constant. The represented image is retained
-    /// for the same reason as the second derivative: arrangement code can
-    /// consume exact evidence and explicitly defer unresolved signs.
+    /// Retain the constant third derivative `6(−P0+3P1−3P2+P3)` at the
+    /// same parameter as the lower orders. Refusal during differentiation
+    /// or projection leaves no partial vector for branch ordering.
     pub(crate) fn third_derivative_at_algebraic_parameter(
         &self,
         parameter: &BezierAlgebraicParameter2,
@@ -2696,18 +2708,13 @@ impl CubicBezier2 {
 }
 
 impl RationalQuadraticBezier2 {
-    /// Evaluates this rational quadratic's affine point at an isolated
-    /// algebraic parameter.
+    /// Evaluate the two homogeneous numerators over the common weight.
     ///
-    /// Each coordinate is represented as `N(t)/D(t)` using the homogeneous
-    /// Bernstein numerator and weight denominator.  Denominator-domain
-    /// certification is delegated to `hypersolve`'s rational-image package, so
-    /// projective boundary uncertainty stays evidence-bearing instead of being
-    /// sampled into affine space.  This is the rational Bezier analogue of the
-    /// polynomial image construction above. Only a decided finite image can
-    /// become an exact curve point; a pole returns a boundary blocker and an
-    /// unresolved denominator retains its predicate reason. See the exactness model for the exact-object
-    /// boundary and the Bernstein curve model for the homogeneous conic equations.
+    /// If Hypersolve cannot project both coordinate roots, a strict nonzero
+    /// weight proof permits retaining the joint expression. A zero weight
+    /// gives a boundary blocker. An unresolved sign keeps its uncertainty,
+    /// and a storage or work refusal stops the projection.
+    ///
     /// Only fully transformed images computed outside edge preview are
     /// stored on the parameter. Preview may read an existing exact entry.
     pub(crate) fn point_at_algebraic_parameter(
@@ -2736,11 +2743,12 @@ impl RationalQuadraticBezier2 {
         Ok(crate::policy::classification_after_work(image))
     }
 
-    /// Evaluates exact affine derivative images through `max_order` in one
-    /// quotient-recurrence pass.
+    /// Construct all derivatives from order one through `max_order`.
+    /// The quotient recurrence uses the original chart derivatives and
+    /// reduces field values at the selected root. Order k has denominator
+    /// `D^(k+1)` at that root. Order zero requests an empty sequence.
+    /// Refusal at any order withholds the whole prefix.
     ///
-    /// The returned vector stores orders `1..=max_order`; order `k` is retained
-    /// as a rational image with denominator `D^(k+1)`.
     /// Only fully transformed images computed outside edge preview are
     /// stored on the parameter. Preview may read an existing exact entry.
     pub(crate) fn derivatives_at_algebraic_parameter(
@@ -2781,7 +2789,8 @@ impl RationalQuadraticBezier2 {
         Ok(crate::policy::classification_after_work(images))
     }
 }
-/// Project polynomial point coordinates using the constant denominator one.
+/// Project polynomial coordinates together over one. A refused unit row
+/// stops the projection before parameter validation or elimination.
 fn point_image(
     parameter: &BezierAlgebraicParameter2,
     coefficients: CoordinatePolynomials,
@@ -2792,7 +2801,7 @@ fn point_image(
         RationalCoordinatePolynomials {
             x_numerator: coefficients.x,
             y_numerator: coefficients.y,
-            denominator: vec![Real::one()],
+            denominator: decided!(crate::storage::singleton(Real::one()), Ok),
         },
         policy,
     )
@@ -3177,59 +3186,78 @@ fn validate_parameter_representation(
         validate_algebraic_root_representation(representation, policy.predicate_policy());
 }
 
-/// Expand the quadratic Bernstein controls on both axes into ascending power coefficients.
-fn quadratic_point_coefficients(curve: &QuadraticBezier2) -> CoordinatePolynomials {
-    CoordinatePolynomials {
-        x: quadratic_bernstein_to_power([curve.start().x(), curve.control().x(), curve.end().x()])
-            .into(),
-        y: quadratic_bernstein_to_power([curve.start().y(), curve.control().y(), curve.end().y()])
-            .into(),
-    }
+/// Reserve a complete quadratic row before expanding its Bernstein
+/// controls. Polynomial coordinates and weighted conic rows use the
+/// same power order and report the same allocation failure.
+fn quadratic_power_row(controls: [&Real; 3]) -> Classification<Vec<Real>> {
+    let mut row = decided!(crate::storage::workspace(controls.len()));
+    row.extend(quadratic_bernstein_to_power(controls));
+    Classification::Decided(row)
 }
 
-/// Form the linear derivative on each axis from successive quadratic control differences.
-fn quadratic_tangent_coefficients(curve: &QuadraticBezier2) -> CoordinatePolynomials {
+/// Expand both quadratic coordinates in ascending powers. If either
+/// reservation fails, neither axis reaches the image constructor.
+fn quadratic_point_coefficients(curve: &QuadraticBezier2) -> CurveResult<CoordinatePolynomials> {
+    use crate::storage::require_slots;
+    Ok(CoordinatePolynomials {
+        x: require_slots(quadratic_power_row([
+            curve.start().x(),
+            curve.control().x(),
+            curve.end().x(),
+        ]))?,
+        y: require_slots(quadratic_power_row([
+            curve.start().y(),
+            curve.control().y(),
+            curve.end().y(),
+        ]))?,
+    })
+}
+
+/// Form both linear derivatives from quadratic control differences.
+/// A refused pair stops the tangent and higher derivative paths.
+fn quadratic_tangent_coefficients(curve: &QuadraticBezier2) -> CurveResult<CoordinatePolynomials> {
     let two = Real::from(2_i8);
-    CoordinatePolynomials {
+    Ok(CoordinatePolynomials {
         x: quadratic_derivative_coefficients(
             curve.start().x(),
             curve.control().x(),
             curve.end().x(),
             &two,
-        ),
+        )?,
         y: quadratic_derivative_coefficients(
             curve.start().y(),
             curve.control().y(),
             curve.end().y(),
             &two,
-        ),
-    }
+        )?,
+    })
 }
 
-/// Convert the two cubic Bernstein coordinate functions to the power basis.
-fn cubic_point_coefficients(curve: &CubicBezier2) -> CoordinatePolynomials {
+/// Convert both cubic Bernstein coordinates to power rows. A failed
+/// reservation for either axis leaves the source controls unchanged.
+fn cubic_point_coefficients(curve: &CubicBezier2) -> CurveResult<CoordinatePolynomials> {
     let three = Real::from(3_i8);
-    CoordinatePolynomials {
+    Ok(CoordinatePolynomials {
         x: cubic_power_coefficients(
             curve.start().x(),
             curve.control1().x(),
             curve.control2().x(),
             curve.end().x(),
             &three,
-        ),
+        )?,
         y: cubic_power_coefficients(
             curve.start().y(),
             curve.control1().y(),
             curve.control2().y(),
             curve.end().y(),
             &three,
-        ),
-    }
+        )?,
+    })
 }
 
 /// Differentiate both cubic coordinates, declining the tangent if either row is refused.
 fn cubic_tangent_coefficients(curve: &CubicBezier2) -> CurveResult<CoordinatePolynomials> {
-    derivative_polynomials(cubic_point_coefficients(curve))
+    derivative_polynomials(cubic_point_coefficients(curve)?)
 }
 
 /// Expand the two weighted coordinate numerators and weight of a rational quadratic Bézier.
@@ -3238,11 +3266,6 @@ fn cubic_tangent_coefficients(curve: &CubicBezier2) -> CurveResult<CoordinatePol
 fn rational_point_coefficients(
     curve: &RationalQuadraticBezier2,
 ) -> Classification<RationalCoordinatePolynomials> {
-    let power = |controls: [&Real; 3]| {
-        let mut row = decided!(crate::storage::workspace(controls.len()));
-        row.extend(quadratic_bernstein_to_power(controls));
-        Classification::Decided(row)
-    };
     let weighted_x = [
         curve.start().x() * curve.start_weight(),
         curve.control().x() * curve.control_weight(),
@@ -3259,27 +3282,43 @@ fn rational_point_coefficients(
         curve.end_weight().clone(),
     ];
     Classification::Decided(RationalCoordinatePolynomials {
-        x_numerator: decided!(power(weighted_x.each_ref())),
-        y_numerator: decided!(power(weighted_y.each_ref())),
-        denominator: decided!(power(weights.each_ref())),
+        x_numerator: decided!(quadratic_power_row(weighted_x.each_ref())),
+        y_numerator: decided!(quadratic_power_row(weighted_y.each_ref())),
+        denominator: decided!(quadratic_power_row(weights.each_ref())),
     })
 }
 
 /// Return the constant and linear coefficients of a quadratic Bézier derivative on one axis, with
-/// two supplied as an exact scalar.
-fn quadratic_derivative_coefficients(p0: &Real, p1: &Real, p2: &Real, two: &Real) -> Vec<Real> {
-    vec![two * &(p1 - p0), two * &(p0 - &(two * p1) + p2)]
+/// two supplied as an exact scalar. Reserve the pair as one fallible row.
+fn quadratic_derivative_coefficients(
+    p0: &Real,
+    p1: &Real,
+    p2: &Real,
+    two: &Real,
+) -> CurveResult<Vec<Real>> {
+    crate::storage::require_slots(crate::storage::pair(
+        two * &(p1 - p0),
+        two * &(p0 - &(two * p1) + p2),
+    ))
 }
 
 /// Return the coefficients of a cubic Bernstein coordinate in ascending powers using its endpoint
-/// and interior controls.
-fn cubic_power_coefficients(p0: &Real, p1: &Real, p2: &Real, p3: &Real, three: &Real) -> Vec<Real> {
-    vec![
+/// and interior controls. Reserve all four slots before computing differences.
+fn cubic_power_coefficients(
+    p0: &Real,
+    p1: &Real,
+    p2: &Real,
+    p3: &Real,
+    three: &Real,
+) -> CurveResult<Vec<Real>> {
+    let mut row = crate::storage::require_slots(crate::storage::workspace(4))?;
+    row.extend([
         p0.clone(),
         three * &(p1 - p0),
         three * &(p0 - &(Real::from(2_i8) * p1) + p2),
         Real::zero() - p0 + &(three * p1) - &(three * p2) + p3,
-    ]
+    ]);
+    Ok(row)
 }
 
 /// Differentiate the two polynomial components with respect to their common parameter.
