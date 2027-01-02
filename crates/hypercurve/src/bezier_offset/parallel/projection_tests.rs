@@ -876,3 +876,217 @@ fn parallel_pair_diagonal_storage() {
         ));
     }
 }
+
+/// P(t)=(2t,t²) has unit tangent (1,0) at zero. A left unit
+/// parallel and translation (-1,2) put the anchor at (-1,3).
+fn displaced_point(tangent: i8, policy: &CurveContext) -> BezierAnalyticParallelPoint2 {
+    let source = QuadraticBezier2::new(point(0, 0), point(1, 0), point(2, 1));
+    let image = BezierAnalyticParallelPoint2::new_with_tangent_distance(
+        source.parallel_left(Real::one()).unwrap(),
+        BezierParameter2::Exact(Real::zero()),
+        Real::from(tangent),
+        policy,
+    )
+    .translated(&Real::from(-1_i8), &Real::from(2_i8), policy)
+    .unwrap();
+    image.frame_tangent_power_basis().unwrap();
+    image.data.parallel.source_power_basis().unwrap();
+    image
+}
+
+/// At (1,3) the linear form x+2y is seven and the squared distance
+/// to the origin is ten. Missing rows cannot certify either equality.
+/// Increasing the tangent distance by one moves one unit east.
+#[test]
+fn point_replay_residuals() {
+    use crate::storage::refuse_workspace_for;
+    use crate::test_support::check_rational_dispatch;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let p = displaced_point(2, &policy);
+        let q = displaced_point(3, &policy);
+        let linear =
+            || p.linear_residual_sign(&Real::one(), &Real::from(2_i8), &Real::from(7_i8), &policy);
+        let circle = || p.circle_residual_sign_to_exact(&point(0, 0), &Real::from(10_i8), &policy);
+        let form = || {
+            p.shared_tangent_displacement_linear_form_sign(&q, &Real::one(), &Real::zero(), &policy)
+                .unwrap()
+        };
+        assert!(matches!(
+            refuse_workspace_for::<Real, _>(3, linear),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert_eq!(
+            decided_ok(check_rational_dispatch((0, 49), linear)),
+            RealSign::Zero
+        );
+        assert!(matches!(
+            refuse_workspace_for::<Real, _>(5, circle),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert_eq!(
+            decided_ok(check_rational_dispatch((0, 60), circle)),
+            RealSign::Zero
+        );
+        assert!(matches!(
+            refuse_workspace_for::<Real, _>(2, form),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert_eq!(
+            decided_ok(check_rational_dispatch((0, 4), form)),
+            RealSign::Positive
+        );
+    }
+}
+
+/// Refuse the tangent speed and coordinate extents before publishing
+/// the line y=3 or its anchor. The successful retry must retain both
+/// coordinates in the same field and permit a warm clone to reuse it.
+#[test]
+fn point_replay_projection() {
+    use crate::storage::refuse_workspace_for;
+    use crate::test_support::check_rational_dispatch;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let p = displaced_point(2, &policy);
+        let q = displaced_point(3, &policy);
+        let tangent = || p.recursive_tangent_line_to(&q, &policy);
+        let coordinates = || p.represented_coordinates(&policy);
+        let project = || p.recursive_projective_point(&policy);
+        assert!(matches!(
+            refuse_workspace_for::<usize, _>(1, tangent),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let line = decided_ok(check_rational_dispatch((3, 29), tangent)).unwrap();
+        assert_eq!(decided_ok(line.x.sign(&policy)), RealSign::Zero);
+        assert_eq!(decided_ok(line.y.sign(&policy)), RealSign::Positive);
+        let at_three = line
+            .y
+            .scale(&Real::from(3_i8))
+            .unwrap()
+            .add(&line.denominator)
+            .unwrap();
+        assert_eq!(decided_ok(at_three.sign(&policy)), RealSign::Zero);
+        assert!(matches!(
+            refuse_workspace_for::<usize, _>(2, coordinates),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        // Debug validation of three canonical root witnesses adds
+        // five exact rational comparisons per witness.
+        let comparisons = if cfg!(debug_assertions) { 204 } else { 189 };
+        let [x, y] = decided_ok(check_rational_dispatch((comparisons, 89), coordinates));
+        assert_eq!(x.interval.exact_root, Some(Real::one()));
+        assert_eq!(y.interval.exact_root, Some(Real::from(3_i8)));
+        assert!(matches!(
+            refuse_workspace_for::<usize, _>(1, project),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        assert!(p.data.recursive_projective_point.get().is_none());
+        let image = decided_ok(check_rational_dispatch((4, 28), project)).unwrap();
+        assert!(
+            matches!(image.exact_point_with_retained_witnesses(),Classification::Decided(Some(value)) if value==point(1,3))
+        );
+        let warm = decided_ok(p.clone().recursive_projective_point(&policy)).unwrap();
+        assert!(
+            warm.denominator
+                .field()
+                .same_field(&image.denominator.field())
+        );
+    }
+}
+
+/// A quarter circle starts on the positive x axis.
+#[test]
+fn point_replay_quarter() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let arc =
+            crate::CircularArc2::try_from_center(point(2, 0), point(0, 2), point(0, 0), false)
+                .unwrap();
+        let spans = decided_ok(arc.rational_bezier_decomposition_raw(&policy));
+        let source = RationalBezier2::try_from(spans.spans()[0].curve()).unwrap();
+        let p = BezierAnalyticParallelPoint2::new(
+            source.parallel_left(Real::zero()).unwrap(),
+            BezierParameter2::Exact(Real::zero()),
+            &policy,
+        )
+        .translated(&Real::one(), &Real::one(), &policy)
+        .unwrap();
+        let query = point(3, 1);
+        let run = || p.rational_circle_source_point_equality(&query, &policy);
+        assert_eq!(run().unwrap(), Some(true));
+
+        let denied = Point2::refuse_storage(0, run);
+        assert!(matches!(denied, Err(CurveError::StorageUnavailable)));
+        assert_eq!(
+            crate::test_support::check_rational_dispatch((0, 12), run).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            p.rational_circle_source_point_equality(&point(-1, 1), &policy)
+                .unwrap(),
+            Some(false)
+        );
+    }
+}
+
+/// Reflect across the y axis and double. The original point (1,3)
+/// moves to (-2,6) and its left normal becomes a right normal.
+/// Replay the qualified image in separate observations for denial
+/// and retry so neither changes the next independent construction.
+#[test]
+fn point_replay_similarity() {
+    let transform = Similarity2::try_from_real_affine(
+        Real::from(-2_i8),
+        Real::zero(),
+        Real::zero(),
+        Real::from(2_i8),
+        Real::zero(),
+        Real::zero(),
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let p = displaced_point(2, &policy);
+        let parallel = p.data.parallel.transform_similarity(&transform).unwrap();
+        let image = CurvePoint2::from(
+            BezierSimilarityPoint2::from_retained_policy(
+                CurvePoint2::from(p),
+                transform.clone(),
+                &policy,
+            )
+            .unwrap(),
+        );
+        let q = BezierAnalyticParallelPoint2::new_with_tangent_distance(
+            parallel,
+            BezierParameter2::Exact(Real::zero()),
+            Real::from(4_i8),
+            &policy,
+        )
+        .translated(&Real::from(2_i8), &Real::from(4_i8), &policy)
+        .unwrap();
+        assert_eq!(decided_ok(q.represented_point(&policy)), Some(point(-2, 6)));
+        let prior = policy.retained_object_policy();
+        let run = || {
+            let compare = || q.same_point_evidence(&image, &policy);
+            if policy == CurveContext::APPROXIMATE_512 {
+                crate::test_support::qualified_observation(compare)
+            } else {
+                compare()
+            }
+        };
+        let denied = crate::storage::interrupt_owner::<BezierParallelData2, _>(0, None, run);
+        assert_eq!(policy.retained_object_policy(), prior);
+        assert_eq!(
+            denied,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            crate::test_support::check_rational_dispatch((0, 6), run),
+            Classification::Decided(true)
+        );
+        assert_eq!(policy.retained_object_policy(), prior);
+    }
+}

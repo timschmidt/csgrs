@@ -303,3 +303,57 @@ fn monotone_selections_clip_failure() {
         );
     }
 }
+
+/// The first visit t=1/4 maps to t+1/4=1/2. On the original
+/// parallel this is (1,-1), below both the x-axis and y=-x/2.
+/// The fractional map t/(1+t) gives 1/5, at height 11/25.
+/// An inverse map restores the original chart up to scale.
+#[test]
+fn monotone_selections_require_the_contact_parameter() {
+    use crate::classify::LineSide;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let [root, _] = crossings(&policy);
+        let source = root.monotone_authority().unwrap();
+        let chord = &source.side_chord;
+        let parallel = &source.side_parallel;
+        let shifted = decided_ok(root.projective_image_unbounded(
+            &[r!(1 / 4), r!(1)],
+            &[r!(1), r!(0)],
+            &policy,
+        ));
+        let query = |t: &BezierRecursiveProjectiveParameter2, target: &BezierAlgebraicChord2| {
+            let parameter = CurveParameter2::from_recursive_projective(t.clone());
+            let pt = BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
+                parallel.clone(),
+                &parameter,
+                r!(0),
+                &policy,
+            )
+            .unwrap();
+            let certified = t.certifies_monotone_chord_parallel_contact(target, parallel);
+            let side = target
+                .retained_procedural_point_side(&pt.into(), &policy)
+                .unwrap();
+            (certified, side)
+        };
+        assert_eq!(query(&root, chord), (true, Some(LineSide::On)));
+        assert_eq!(query(&shifted, chord), (false, Some(LineSide::Right)));
+        let diagonal = decided_ok(BezierAlgebraicChord2::try_new(
+            chord.start().clone(),
+            pt!(2, -1).into(),
+            &policy,
+        ));
+        assert_eq!(query(&shifted, &diagonal), (false, Some(LineSide::Right)));
+        let fraction =
+            decided_ok(root.projective_image_unbounded(&[r!(0), r!(1)], &[r!(1), r!(1)], &policy));
+        assert_eq!(query(&fraction, chord), (false, Some(LineSide::Left)));
+        let restored = decided_ok(fraction.projective_image_unbounded(
+            &[r!(0), r!(2)],
+            &[r!(2), r!(-2)],
+            &policy,
+        ));
+        assert_eq!(query(&restored, chord), (true, Some(LineSide::On)));
+        let reversed = root.unit_complement().unwrap();
+        assert_eq!(query(&reversed, chord), (false, Some(LineSide::On)));
+    }
+}

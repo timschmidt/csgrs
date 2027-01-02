@@ -3762,14 +3762,27 @@ impl BezierRecursiveProjectiveParameter2 {
         Ok(Classification::Uncertain(UncertaintyReason::Ordering))
     }
 
-    /// Recognize the chord support and parallel retained by the monotone contact.
-    /// This supplies incidence for that pair without solving the system again.
+    /// Borrow the original incidence only in its source chart. A map
+    /// (a + b t)/(c + d t) preserves that chart when a=d=0 and b=c.
+    /// The validated denominator is positive on the bracket. A different
+    /// map can fix an individual root or reach another contact, but the
+    /// mapped value then needs its own incidence proof.
+    pub(super) fn monotone_source_contact(&self) -> Option<&BezierRecursiveMonotoneParameter2> {
+        let contact = self.monotone_authority()?;
+        let [a, b] = &contact.map_numerator;
+        let [c, d] = &contact.map_denominator;
+        (a.zero_status() == ZeroKnowledge::Zero && d.zero_status() == ZeroKnowledge::Zero && b == c)
+            .then_some(contact)
+    }
+
+    /// Recognize a source-chart root on the retained chord and parallel.
+    /// False leaves incidence open for the mapped parameter.
     pub(crate) fn certifies_monotone_chord_parallel_contact(
         &self,
         chord: &BezierAlgebraicChord2,
         parallel: &BezierParallel2,
     ) -> bool {
-        let Some(authority) = self.monotone_authority() else {
+        let Some(authority) = self.monotone_source_contact() else {
             return false;
         };
         let chord_matches = authority.side_chord.shares_retained_support(chord);

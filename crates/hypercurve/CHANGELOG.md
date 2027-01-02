@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Recheck chord incidence after mapping a selected parallel parameter.
+  A shifted point could inherit the original contact even when it lay
+  strictly on one side of the chord.
+- Report refused storage during analytic point comparisons, including
+  similarity transport and circle tests. Check power rows and tensor
+  storage before publishing displaced coordinates or tangent lines.
+
 - Stop parallel intersection replay when either rational image,
   root pairing or tangent proof loses work or storage. A failed
   derivative allocation can no longer look like a missing crossing proof.

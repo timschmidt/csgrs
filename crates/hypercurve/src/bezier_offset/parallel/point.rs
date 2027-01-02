@@ -1,8 +1,37 @@
-//! Exact points on analytic parallels: evaluation, coordinates, bounds,
-//! equality and order against other retained point evidence.
+//! Evaluate and compare a point on a signed normal parallel.
+//!
+//! For finite source P, selected tangent H, left quarter turn J,
+//! tangent displacement a, normal displacement d and translation v,
+//! the point is `P + (a H + d J H)/|H| + v`. Only a nonzero displacement
+//! needs a regular frame. A one-sided limit can supply a reduced H.
+//!
+//! Keep the source chart and positive speed together for incidence
+//! and order. Reusing a selected root after a change of parameter
+//! preserves its definition, but can change which chords it meets.
+//! Checked power rows and tensor extents cover proof workspace.
+//! Scalar expressions and retained definitions have their own storage.
 
 use super::*;
-use crate::policy::{decided_after_work, optional_predicate};
+use crate::bezier_algebraic_image::quotient::product;
+use crate::bezier_power::{polynomial_difference, polynomial_sum, scaled_copy, squared_norm};
+use crate::policy::{decided_after_work, optional_predicate, optional_projection};
+
+/// Embed a nonempty parameter polynomial in a point proof. The first
+/// axis owns the selected parameter. Coordinate elimination reserves
+/// a second, initially constant axis for the image variable. For these
+/// shapes only a refused row can prevent storing a valid polynomial.
+fn point_axis_tensor<const RANK: usize>(
+    coefficients: &[Real],
+) -> Result<DenseTensorPolynomial, UncertaintyReason> {
+    if RANK == 0 || coefficients.is_empty() {
+        return Err(UncertaintyReason::Unsupported);
+    }
+    let mut dimensions = storage::proof_slots(storage::workspace(RANK))?;
+    dimensions.resize(RANK, 1);
+    dimensions[0] = coefficients.len();
+    let row = storage::proof_slots(storage::copy(coefficients))?;
+    Ok(DenseTensorPolynomial::try_new(dimensions, row).expect("only the parameter axis varies"))
+}
 
 impl BezierAnalyticParallelPoint2 {
     /// Admit both the frame construction and its selected scalar before
@@ -50,7 +79,7 @@ impl BezierAnalyticParallelPoint2 {
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Option<crate::classify::LineSide>> {
-        if !self.consume_policy(policy).is_decided() {
+        if !admit_optional_projection(self.consume_policy(policy))? {
             return Ok(None);
         }
         let support = chord.retained_support();
@@ -66,8 +95,8 @@ impl BezierAnalyticParallelPoint2 {
             || start.data.frame_tangent != end.data.frame_tangent
             || start.data.translation_x != end.data.translation_x
             || start.data.translation_y != end.data.translation_y
-            || !start.consume_policy(policy).is_decided()
-            || !end.consume_policy(policy).is_decided()
+            || !admit_optional_projection(start.consume_policy(policy))?
+            || !admit_optional_projection(end.consume_policy(policy))?
         {
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
@@ -334,9 +363,9 @@ impl BezierAnalyticParallelPoint2 {
                     return Ok(Some(oriented_side(sign)));
                 }
             }
-            let (Classification::Decided(point), Classification::Decided(origin)) = (
-                self.conservative_bounds_refined(refinement_steps, policy),
-                start.conservative_bounds_refined(refinement_steps, policy),
+            let (Some(point), Some(origin)) = (
+                optional_projection(self.conservative_bounds_refined(refinement_steps, policy))?,
+                optional_projection(start.conservative_bounds_refined(refinement_steps, policy))?,
             ) else {
                 continue;
             };
@@ -419,7 +448,7 @@ impl BezierAnalyticParallelPoint2 {
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Option<crate::classify::LineSide>> {
-        if !self.consume_policy(policy).is_decided()
+        if !admit_optional_projection(self.consume_policy(policy))?
             || self.data.tangent_distance.zero_status() != ZeroKnowledge::Zero
         {
             return Ok(None);
@@ -486,16 +515,16 @@ impl BezierAnalyticParallelPoint2 {
         Ok(Some(crate::classify::LineSide::from_real_sign(sign)))
     }
 
-    /// Returns whether this zero-displacement point is the retained root of
-    /// the exact incidence between `chord` and its analytic parallel.  The
-    /// monotone parameter owns that construction equation, so replaying it as
-    /// endpoint boxes would only rediscover an authored zero.
+    /// Reuse a selected incidence on its original parallel and chord
+    /// support. The point must remain in the source chart with no extra
+    /// tangent or world shift. A mapped parameter needs its own side test.
+    /// A refused work scope stops the query before any shortcut.
     pub(in crate::bezier_offset) fn certifies_monotone_chord_incidence(
         &self,
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<bool> {
-        if !self.consume_policy(policy).is_decided()
+        if !admit_optional_projection(self.consume_policy(policy))?
             || self.data.tangent_distance.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_x.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_y.zero_status() != ZeroKnowledge::Zero
@@ -507,16 +536,7 @@ impl BezierAnalyticParallelPoint2 {
         else {
             return Ok(false);
         };
-        let Some(authority) = parameter.monotone_authority() else {
-            return Ok(false);
-        };
-        if authority.side_parallel != self.data.parallel {
-            return Ok(false);
-        }
-        if authority.side_chord.shares_retained_support(chord) {
-            return Ok(true);
-        }
-        Ok(false)
+        Ok(parameter.certifies_monotone_chord_parallel_contact(chord, &self.data.parallel))
     }
 
     /// Classifies this retained parameter's point against another chord using
@@ -563,7 +583,7 @@ impl BezierAnalyticParallelPoint2 {
         }
         if let BezierAnalyticParallelPointParameter2::RecursiveProjective(parameter) =
             &self.data.parameter
-            && let Some(authority) = parameter.monotone_authority()
+            && let Some(authority) = parameter.monotone_source_contact()
         {
             // The retained point lies on `authority.side_chord`. If that
             // authored support and the query share an endpoint, its side is
@@ -830,16 +850,15 @@ impl BezierAnalyticParallelPoint2 {
             Ok(tangent) => tangent,
             Err(error) => return Some(Err(error)),
         };
-        let polynomial = polynomial_add(
-            &polynomial_scale(tangent_x, coefficient_x),
-            &polynomial_scale(tangent_y, coefficient_y),
-        );
-        let sign = self.parameter_polynomial_sign(&polynomial, policy);
-        Some(
-            sign.map(|classification| {
-                classification.map(|sign| product_sign(displacement_sign, sign))
-            }),
-        )
+        Some((|| {
+            let polynomial = polynomial_sum(
+                &scaled_copy(tangent_x, coefficient_x)?,
+                &scaled_copy(tangent_y, coefficient_y)?,
+            )?;
+            Ok(self
+                .parameter_polynomial_sign(&polynomial, policy)?
+                .map(|sign| product_sign(displacement_sign, sign)))
+        })())
     }
 
     /// Sign the chord's cross or dot product with the displacement from
@@ -937,16 +956,22 @@ impl BezierAnalyticParallelPoint2 {
             line.x.exact_real_value_with_retained_witnesses(),
             line.y.exact_real_value_with_retained_witnesses(),
         ) {
-            let polynomial = if cross {
-                polynomial_add(
-                    &polynomial_scale(tangent_x, &line_x),
-                    &polynomial_scale(tangent_y, &line_y),
-                )
-            } else {
-                polynomial_subtract(
-                    &polynomial_scale(tangent_x, &line_y),
-                    &polynomial_scale(tangent_y, &line_x),
-                )
+            let polynomial = (|| {
+                if cross {
+                    polynomial_sum(
+                        &scaled_copy(tangent_x, &line_x)?,
+                        &scaled_copy(tangent_y, &line_y)?,
+                    )
+                } else {
+                    polynomial_difference(
+                        &scaled_copy(tangent_x, &line_y)?,
+                        &scaled_copy(tangent_y, &line_x)?,
+                    )
+                }
+            })();
+            let polynomial = match polynomial {
+                Ok(row) => row,
+                Err(error) => return Some(Err(error)),
             };
             let sign = match parameter.polynomial_sign(&polynomial, policy) {
                 Ok(classification) => classification.map(orient),
@@ -1044,8 +1069,6 @@ impl BezierAnalyticParallelPoint2 {
         // recursive coefficient field.  Replay that polynomial through the
         // selected root authority instead of promoting the contact to an
         // independent dense source axis.
-        #[cfg(test)]
-        let authority = parameter.polynomial_authority()?;
         let degree = tangent_x.len().max(tangent_y.len());
         let zero = Real::zero();
         let coefficients = crate::storage::collect_proof((0..degree).map(|index| {
@@ -1066,7 +1089,9 @@ impl BezierAnalyticParallelPoint2 {
             }
         };
         #[cfg(test)]
-        if std::env::var_os("HYPERCURVE_DEBUG_PAIR_SCALAR").is_some() {
+        if std::env::var_os("HYPERCURVE_DEBUG_PAIR_SCALAR").is_some()
+            && let Some(authority) = parameter.polynomial_authority()
+        {
             let authority_depth = authority.field.extension_depth();
             let authority_base = authority.field.retained_base();
             let line_field = line.denominator.field();
@@ -1348,7 +1373,10 @@ impl BezierAnalyticParallelPoint2 {
                 .coefficients
                 .first()
                 .expect("a bivariate point-coordinate equation retains one row");
-            let polynomial = match polynomial_from_coefficients(coefficients.clone(), policy)? {
+            let polynomial = match polynomial_from_coefficients(
+                require_slots(storage::copy(coefficients))?,
+                policy,
+            )? {
                 Classification::Decided(Some(polynomial)) => polynomial,
                 Classification::Decided(None) => {
                     return Ok(Some(Classification::Uncertain(UncertaintyReason::Boundary)));
@@ -1547,25 +1575,25 @@ impl BezierAnalyticParallelPoint2 {
         let source = self.data.parallel.source_power_basis()?;
         let unit_weight = [Real::one()];
         let weight = source.weight.unwrap_or(&unit_weight);
-        let translated_x = polynomial_add(
+        let translated_x = polynomial_sum(
             source.x_numerator,
-            &polynomial_scale(weight, &self.data.translation_x),
-        );
-        let translated_y = polynomial_add(
+            &scaled_copy(weight, &self.data.translation_x)?,
+        )?;
+        let translated_y = polynomial_sum(
             source.y_numerator,
-            &polynomial_scale(weight, &self.data.translation_y),
-        );
+            &scaled_copy(weight, &self.data.translation_y)?,
+        )?;
         let (tangent_x, tangent_y) = self.frame_tangent_power_basis()?;
-        let speed_squared = polynomial_add(
-            &polynomial_multiply(tangent_x, tangent_x),
-            &polynomial_multiply(tangent_y, tangent_y),
-        );
-        let line_a = polynomial_scale(&polynomial_multiply(tangent_y, weight), &Real::from(-1_i8));
-        let line_b = polynomial_multiply(tangent_x, weight);
-        let line_c = polynomial_subtract(
-            &polynomial_multiply(tangent_y, &translated_x),
-            &polynomial_multiply(tangent_x, &translated_y),
-        );
+        let speed_squared = squared_norm(tangent_x, tangent_y)?;
+        let line_a = scaled_copy(
+            &require_slots(product(tangent_y, weight))?,
+            &Real::from(-1_i8),
+        )?;
+        let line_b = require_slots(product(tangent_x, weight))?;
+        let line_c = polynomial_difference(
+            &require_slots(product(tangent_y, &translated_x))?,
+            &require_slots(product(tangent_x, &translated_y))?,
+        )?;
 
         if let BezierAnalyticParallelPointParameter2::RecursiveProjective(parameter) =
             &self.data.parameter
@@ -1625,13 +1653,7 @@ impl BezierAnalyticParallelPoint2 {
                 speed
             } else {
                 match policy.strict_predicate_pass(|| {
-                    parameter.polynomial_sign(
-                        &polynomial_add(
-                            &polynomial_multiply(tangent_x, tangent_x),
-                            &polynomial_multiply(tangent_y, tangent_y),
-                        ),
-                        policy,
-                    )
+                    parameter.polynomial_sign(&squared_norm(tangent_x, tangent_y)?, policy)
                 })? {
                     Classification::Decided(RealSign::Positive) => {}
                     Classification::Decided(RealSign::Zero) => {
@@ -1721,11 +1743,8 @@ impl BezierAnalyticParallelPoint2 {
             }
         }
         let source_root = bezier_parameter_root_representation(&parameter)?;
-        let tensor =
-            |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients);
-        let Some(speed_squared) = tensor(&speed_squared) else {
-            return Ok(Classification::Decided(None));
-        };
+        let tensor = point_axis_tensor::<1>;
+        let speed_squared = decided!(Classification::from(tensor(&speed_squared)), Ok);
         let one = decided!(recursive_unit_tensor(1), Ok);
         let Some(field) = decided!(
             RecursiveQuadraticField::base(
@@ -1740,28 +1759,21 @@ impl BezierAnalyticParallelPoint2 {
         let RecursiveQuadraticField::Base(base) = &field else {
             unreachable!("an analytic tangent line begins at its dense base")
         };
-        let rational = |coefficients: &[Real]| {
-            recursive_quadratic_rational_value(
-                base,
-                tensor(coefficients).ok_or(UncertaintyReason::StorageUnavailable)?,
-            )
-        };
+        let rational =
+            |coefficients: &[Real]| recursive_quadratic_rational_value(base, tensor(coefficients)?);
         let line_with_speed = |rational_coefficients: &[Real], speed_coefficients: &[Real]| {
-            let zero = DenseTensorPolynomial::zero(vec![1])
-                .ok_or(UncertaintyReason::StorageUnavailable)?;
+            let zero = tensor(&[Real::zero()])?;
             RecursiveQuadraticValue::from_base(
                 base.clone(),
                 TwoSquareRootExpression {
-                    rational: tensor(rational_coefficients)
-                        .ok_or(UncertaintyReason::StorageUnavailable)?,
-                    first: tensor(speed_coefficients)
-                        .ok_or(UncertaintyReason::StorageUnavailable)?,
-                    second: zero.clone(),
+                    rational: tensor(rational_coefficients)?,
+                    first: tensor(speed_coefficients)?,
+                    second: tensor(&[Real::zero()])?,
                     product: zero,
                 },
             )
         };
-        let normal = polynomial_scale(weight, &(-self.data.parallel.distance().clone()));
+        let normal = scaled_copy(weight, &(-self.data.parallel.distance().clone()))?;
         let (Some(line_a), Some(line_b), Some(line_c)) = (
             decided!(optional_recursive_image(rational(&line_a)), Ok),
             decided!(optional_recursive_image(rational(&line_b)), Ok),
@@ -1818,9 +1830,9 @@ impl BezierAnalyticParallelPoint2 {
             |[x, y]| (x, y),
         );
         let translated_x =
-            polynomial_add(source.x_numerator, &polynomial_scale(weight, translation_x));
+            polynomial_sum(source.x_numerator, &scaled_copy(weight, translation_x)?)?;
         let translated_y =
-            polynomial_add(source.y_numerator, &polynomial_scale(weight, translation_y));
+            polynomial_sum(source.y_numerator, &scaled_copy(weight, translation_y)?)?;
         let source_degree = [translated_x.len(), translated_y.len(), weight.len()]
             .into_iter()
             .max()
@@ -1893,18 +1905,15 @@ impl BezierAnalyticParallelPoint2 {
             let Some(frame_degree) = source_degree.checked_add(tangent_degree) else {
                 return Ok(Classification::Decided(None));
             };
-            let frame_x = polynomial_subtract(
-                &polynomial_scale(tangent_x, &self.data.tangent_distance),
-                &polynomial_scale(tangent_y, self.data.parallel.distance()),
-            );
-            let frame_y = polynomial_add(
-                &polynomial_scale(tangent_x, self.data.parallel.distance()),
-                &polynomial_scale(tangent_y, &self.data.tangent_distance),
-            );
-            let speed_squared = polynomial_add(
-                &polynomial_multiply(tangent_x, tangent_x),
-                &polynomial_multiply(tangent_y, tangent_y),
-            );
+            let frame_x = polynomial_difference(
+                &scaled_copy(tangent_x, &self.data.tangent_distance)?,
+                &scaled_copy(tangent_y, self.data.parallel.distance())?,
+            )?;
+            let frame_y = polynomial_sum(
+                &scaled_copy(tangent_x, self.data.parallel.distance())?,
+                &scaled_copy(tangent_y, &self.data.tangent_distance)?,
+            )?;
+            let speed_squared = squared_norm(tangent_x, tangent_y)?;
             let Some(speed_squared) = decided!(
                 optional_recursive_image(
                     parameter.homogeneous_polynomial_value(&speed_squared, speed_degree)
@@ -1915,7 +1924,7 @@ impl BezierAnalyticParallelPoint2 {
             };
             let Some(frame_x) = decided!(
                 optional_recursive_image(parameter.homogeneous_polynomial_value(
-                    &polynomial_multiply(weight, &frame_x),
+                    &require_slots(product(weight, &frame_x))?,
                     frame_degree
                 )),
                 Ok
@@ -1924,7 +1933,7 @@ impl BezierAnalyticParallelPoint2 {
             };
             let Some(frame_y) = decided!(
                 optional_recursive_image(parameter.homogeneous_polynomial_value(
-                    &polynomial_multiply(weight, &frame_y),
+                    &require_slots(product(weight, &frame_y))?,
                     frame_degree
                 )),
                 Ok
@@ -2118,12 +2127,11 @@ impl BezierAnalyticParallelPoint2 {
             |[x, y]| (x, y),
         );
         let translated_x =
-            polynomial_add(source.x_numerator, &polynomial_scale(weight, translation_x));
+            polynomial_sum(source.x_numerator, &scaled_copy(weight, translation_x)?)?;
         let translated_y =
-            polynomial_add(source.y_numerator, &polynomial_scale(weight, translation_y));
+            polynomial_sum(source.y_numerator, &scaled_copy(weight, translation_y)?)?;
         let parameter_source = bezier_parameter_root_representation(&parameter)?;
-        let tensor =
-            |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients);
+        let tensor = point_axis_tensor::<1>;
         let sources = decided!(crate::storage::singleton(parameter_source), Ok);
         let point = if translation.is_some() {
             let Some(field) = decided!(recursive_rational_base(sources), Ok) else {
@@ -2133,10 +2141,7 @@ impl BezierAnalyticParallelPoint2 {
                 unreachable!("an analytic point recursive field begins at its dense base")
             };
             let value = |coefficients: &[Real]| {
-                recursive_quadratic_rational_value(
-                    base,
-                    tensor(coefficients).ok_or(UncertaintyReason::StorageUnavailable)?,
-                )
+                recursive_quadratic_rational_value(base, tensor(coefficients)?)
             };
             let Some(point) = decided!(
                 optional_recursive_image((|| {
@@ -2153,10 +2158,7 @@ impl BezierAnalyticParallelPoint2 {
             point
         } else {
             let (frame_tangent_x, frame_tangent_y) = self.frame_tangent_power_basis()?;
-            let speed_squared = polynomial_add(
-                &polynomial_multiply(frame_tangent_x, frame_tangent_x),
-                &polynomial_multiply(frame_tangent_y, frame_tangent_y),
-            );
+            let speed_squared = squared_norm(frame_tangent_x, frame_tangent_y)?;
             match policy.strict_predicate_pass(|| {
                 signed_coefficients_at_parameter(&speed_squared, &parameter, policy)
             })? {
@@ -2173,9 +2175,7 @@ impl BezierAnalyticParallelPoint2 {
                     return Ok(Classification::Uncertain(reason));
                 }
             }
-            let Some(speed_squared) = tensor(&speed_squared) else {
-                return Ok(Classification::Decided(None));
-            };
+            let speed_squared = decided!(Classification::from(tensor(&speed_squared)), Ok);
             let Some(field) = decided!(
                 RecursiveQuadraticField::base(
                     sources,
@@ -2190,28 +2190,27 @@ impl BezierAnalyticParallelPoint2 {
                 unreachable!("an analytic point recursive field begins at its dense base")
             };
             let expression = |rational: &[Real], first: &[Real]| {
-                let zero = DenseTensorPolynomial::zero(vec![1])
-                    .ok_or(UncertaintyReason::StorageUnavailable)?;
+                let zero = tensor(&[Real::zero()])?;
                 RecursiveQuadraticValue::from_base(
                     base.clone(),
                     TwoSquareRootExpression {
-                        rational: tensor(rational).ok_or(UncertaintyReason::StorageUnavailable)?,
-                        first: tensor(first).ok_or(UncertaintyReason::StorageUnavailable)?,
-                        second: zero.clone(),
+                        rational: tensor(rational)?,
+                        first: tensor(first)?,
+                        second: tensor(&[Real::zero()])?,
                         product: zero,
                     },
                 )
             };
-            let frame_x = polynomial_subtract(
-                &polynomial_scale(frame_tangent_x, &self.data.tangent_distance),
-                &polynomial_scale(frame_tangent_y, self.data.parallel.distance()),
-            );
-            let frame_y = polynomial_add(
-                &polynomial_scale(frame_tangent_x, self.data.parallel.distance()),
-                &polynomial_scale(frame_tangent_y, &self.data.tangent_distance),
-            );
-            let weighted_frame_x = polynomial_multiply(weight, &frame_x);
-            let weighted_frame_y = polynomial_multiply(weight, &frame_y);
+            let frame_x = polynomial_difference(
+                &scaled_copy(frame_tangent_x, &self.data.tangent_distance)?,
+                &scaled_copy(frame_tangent_y, self.data.parallel.distance())?,
+            )?;
+            let frame_y = polynomial_sum(
+                &scaled_copy(frame_tangent_x, self.data.parallel.distance())?,
+                &scaled_copy(frame_tangent_y, &self.data.tangent_distance)?,
+            )?;
+            let weighted_frame_x = require_slots(product(weight, &frame_x))?;
+            let weighted_frame_y = require_slots(product(weight, &frame_y))?;
             let zero = [Real::zero()];
             let Some(point) = decided!(
                 optional_recursive_image((|| {
@@ -2322,39 +2321,30 @@ impl BezierAnalyticParallelPoint2 {
             &bivariate_outer_product(coordinate, weight)?,
         );
         let denominator = bivariate_outer_product(weight, weight)?;
-        let (numerator_sign, denominator_sign) = policy.strict_predicate_pass(|| {
-            Ok::<_, CurveError>((
-                selected.predicate_sign(&numerator, policy)?,
-                selected.predicate_sign(&denominator, policy)?,
-            ))
-        })?;
-        let order = match (numerator_sign, denominator_sign) {
-            (
-                Classification::Decided(numerator),
-                Classification::Decided(denominator @ (RealSign::Positive | RealSign::Negative)),
-            ) => {
-                let sign = if denominator == RealSign::Positive {
-                    numerator
-                } else {
-                    match numerator {
-                        RealSign::Negative => RealSign::Positive,
-                        RealSign::Zero => RealSign::Zero,
-                        RealSign::Positive => RealSign::Negative,
-                    }
-                };
-                Classification::Decided(match sign {
+        let order = policy.strict_predicate_pass(|| -> CurveResult<_> {
+            let numerator = selected.predicate_sign(&numerator, policy)?;
+            if let Classification::Uncertain(reason) = numerator
+                && reason.is_resource_failure()
+            {
+                return Ok(Classification::Uncertain(reason));
+            }
+            let denominator = selected.predicate_sign(&denominator, policy)?;
+            if let Classification::Uncertain(reason) = denominator
+                && reason.is_resource_failure()
+            {
+                return Ok(Classification::Uncertain(reason));
+            }
+            if denominator == Classification::Decided(RealSign::Zero) {
+                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+            }
+            Ok(Classification::Decided(
+                match product_sign(decided!(numerator, Ok), decided!(denominator, Ok)) {
                     RealSign::Negative => std::cmp::Ordering::Less,
                     RealSign::Zero => std::cmp::Ordering::Equal,
                     RealSign::Positive => std::cmp::Ordering::Greater,
-                })
-            }
-            (_, Classification::Decided(RealSign::Zero)) => {
-                Classification::Uncertain(UncertaintyReason::Boundary)
-            }
-            (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => {
-                Classification::Uncertain(reason)
-            }
-        };
+                },
+            ))
+        })?;
         #[cfg(feature = "dispatch-trace")]
         if matches!(order, Classification::Decided(_)) {
             hyperreal::dispatch_trace::record(
@@ -2424,8 +2414,8 @@ impl BezierAnalyticParallelPoint2 {
     /// selects exact standalone coordinate roots under STRICT and the caller
     /// can build one complete mixed-carrier incidence tensor.  No represented
     /// coordinate is used to select a persistent geometry representation.
-    /// A refused speed row or squared frame equation stops projection
-    /// before either coordinate can be used as a complete point.
+    /// A refused tensor, speed row or squared frame equation stops
+    /// projection before either coordinate can be used as a complete point.
     pub(in crate::bezier_offset) fn represented_coordinates(
         &self,
         policy: &CurveContext,
@@ -2514,9 +2504,7 @@ impl BezierAnalyticParallelPoint2 {
                     Ok(Classification::Decided(x.zip(y).map(|(x, y)| [x, y])))
                 };
                 use crate::bezier_algebraic_image::quotient;
-                use crate::bezier_power::{
-                    polynomial_difference, polynomial_scaled, polynomial_sum, squared_norm,
-                };
+                use crate::bezier_power::polynomial_scaled;
                 use hypersolve::bivariate_arithmetic::polynomial_add_scaled;
                 let translated_x =
                     polynomial_add_scaled(source.x_numerator, weight, &self.data.translation_x)?;
@@ -2701,55 +2689,28 @@ impl BezierAnalyticParallelPoint2 {
             }
         };
         let parameter = bezier_parameter_root_representation(&parameter)?;
-        let tensor =
-            |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(2, 0, coefficients);
-        let (Some(x_numerator), Some(y_numerator), Some(weight_tensor)) = (
-            tensor(source.x_numerator),
-            tensor(source.y_numerator),
-            tensor(weight),
-        ) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let tensor = |row: &[Real]| Classification::from(point_axis_tensor::<2>(row));
+        let x_numerator = decided!(tensor(source.x_numerator), Ok);
+        let y_numerator = decided!(tensor(source.y_numerator), Ok);
+        let weight_tensor = decided!(tensor(weight), Ok);
         let selected = std::slice::from_ref(&parameter);
-        let source_x = represented_tensor_ratio(&x_numerator, &weight_tensor, selected);
-        let source_y = represented_tensor_ratio(&y_numerator, &weight_tensor, selected);
-        let reason = [&source_x, &source_y]
-            .into_iter()
-            .find_map(|value| match value {
-                Classification::Decided(_) => None,
-                Classification::Uncertain(reason) => Some(*reason),
-            });
-        let (Classification::Decided(source_x), Classification::Decided(source_y)) =
-            (source_x, source_y)
-        else {
-            return Ok(Classification::Uncertain(
-                reason.unwrap_or(UncertaintyReason::Unsupported),
-            ));
-        };
+        let source_x = decided!(
+            represented_tensor_ratio(&x_numerator, &weight_tensor, selected),
+            Ok
+        );
+        let source_y = decided!(
+            represented_tensor_ratio(&y_numerator, &weight_tensor, selected),
+            Ok
+        );
         if zero_frame {
             return Ok(translated_coordinates(source_x, source_y));
         }
 
         let (frame_tangent_x, frame_tangent_y) = self.frame_tangent_power_basis()?;
-        let (Some(tangent_x), Some(tangent_y)) = (tensor(frame_tangent_x), tensor(frame_tangent_y))
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let tangent_x = represented_dense_value_refined(&tangent_x, selected);
-        let tangent_y = represented_dense_value_refined(&tangent_y, selected);
-        let reason = [&tangent_x, &tangent_y]
-            .into_iter()
-            .find_map(|value| match value {
-                Classification::Decided(_) => None,
-                Classification::Uncertain(reason) => Some(*reason),
-            });
-        let (Classification::Decided(tangent_x), Classification::Decided(tangent_y)) =
-            (tangent_x, tangent_y)
-        else {
-            return Ok(Classification::Uncertain(
-                reason.unwrap_or(UncertaintyReason::Unsupported),
-            ));
-        };
+        let tangent_x = decided!(tensor(frame_tangent_x), Ok);
+        let tangent_y = decided!(tensor(frame_tangent_y), Ok);
+        let tangent_x = decided!(represented_dense_value_refined(&tangent_x, selected), Ok);
+        let tangent_y = decided!(represented_dense_value_refined(&tangent_y, selected), Ok);
         let speed_squared = match represented_vector_dot_cross(
             &[tangent_x.clone(), tangent_y.clone()],
             &[tangent_x.clone(), tangent_y.clone()],
@@ -2789,30 +2750,13 @@ impl BezierAnalyticParallelPoint2 {
         let negate = |value: &AlgebraicRootRepresentation| {
             represented_affine_coordinate(&[(value, &Real::from(-1_i8))], &Real::zero())
         };
-        let normal_x = match negate(&tangent_y) {
-            Classification::Decided(value) => represented_ratio(&value, &speed),
-            Classification::Uncertain(reason) => Classification::Uncertain(reason),
-        };
-        let normal_y = represented_ratio(&tangent_x, &speed);
-        let unit_tangent_x = represented_ratio(&tangent_x, &speed);
-        let unit_tangent_y = represented_ratio(&tangent_y, &speed);
-        let reason = [&normal_x, &normal_y, &unit_tangent_x, &unit_tangent_y]
-            .into_iter()
-            .find_map(|value| match value {
-                Classification::Decided(_) => None,
-                Classification::Uncertain(reason) => Some(*reason),
-            });
-        let (
-            Classification::Decided(normal_x),
-            Classification::Decided(normal_y),
-            Classification::Decided(unit_tangent_x),
-            Classification::Decided(unit_tangent_y),
-        ) = (normal_x, normal_y, unit_tangent_x, unit_tangent_y)
-        else {
-            return Ok(Classification::Uncertain(
-                reason.unwrap_or(UncertaintyReason::Unsupported),
-            ));
-        };
+        let normal_x = decided!(
+            represented_ratio(&decided!(negate(&tangent_y), Ok), &speed),
+            Ok
+        );
+        let normal_y = decided!(represented_ratio(&tangent_x, &speed), Ok);
+        let unit_tangent_x = decided!(represented_ratio(&tangent_x, &speed), Ok);
+        let unit_tangent_y = decided!(represented_ratio(&tangent_y, &speed), Ok);
         let x = represented_affine_coordinate(
             &[
                 (&source_x, &Real::one()),
@@ -2982,9 +2926,7 @@ impl BezierAnalyticParallelPoint2 {
                     Ok(Classification::Uncertain(reason)) => {
                         return Classification::Uncertain(reason);
                     }
-                    Err(_) => {
-                        return Classification::Uncertain(UncertaintyReason::Unsupported);
-                    }
+                    Err(error) => return crate::policy::projection_failure(error),
                 };
                 analytic_parallel_point_bounds_over_interval_with_tangent(
                     &self.data.parallel,
@@ -3007,9 +2949,7 @@ impl BezierAnalyticParallelPoint2 {
                     Ok(Classification::Uncertain(reason)) => {
                         return Classification::Uncertain(reason);
                     }
-                    Err(_) => {
-                        return Classification::Uncertain(UncertaintyReason::Unsupported);
-                    }
+                    Err(error) => return crate::policy::projection_failure(error),
                 };
                 let (lower, upper) = parameter.isolating_bounds();
                 analytic_parallel_point_bounds_over_interval_with_tangent(
@@ -3146,7 +3086,7 @@ impl BezierAnalyticParallelPoint2 {
                 &other_coordinates.y,
             ),
         };
-        let coordinate = polynomial_add(coordinate, &polynomial_scale(weight, translation));
+        let coordinate = polynomial_sum(coordinate, &scaled_copy(weight, translation)?)?;
         let zero = Real::zero();
         let difference = decided!(
             optional_recursive_image(crate::storage::collect_proof(
@@ -3222,6 +3162,8 @@ impl BezierAnalyticParallelPoint2 {
 
     /// Signs a*x+b*y-value before adjoining independent Cartesian roots.
     /// The same positive-speed and denominator proof serves axis queries.
+    /// Zero weight or a required but stationary frame leaves a boundary.
+    /// Refused coefficient rows stop the proof before a sign can be used.
     pub(in crate::bezier_offset) fn linear_residual_sign(
         &self,
         a: &Real,
@@ -3258,17 +3200,14 @@ impl BezierAnalyticParallelPoint2 {
                 self.data.translation_y.clone(),
             ),
             None => (
-                std::borrow::Cow::Owned(polynomial_add(
-                    &polynomial_scale(source.x_numerator, a),
-                    &polynomial_scale(source.y_numerator, b),
-                )),
+                std::borrow::Cow::Owned(polynomial_sum(
+                    &scaled_copy(source.x_numerator, a)?,
+                    &scaled_copy(source.y_numerator, b)?,
+                )?),
                 Real::dot2_refs([a, b], [&self.data.translation_x, &self.data.translation_y]),
             ),
         };
-        let rational = polynomial_add(
-            &coordinate,
-            &polynomial_scale(weight, &(translation - value)),
-        );
+        let rational = polynomial_sum(&coordinate, &scaled_copy(weight, &(translation - value))?)?;
         if self.data.parallel.distance().zero_status() == ZeroKnowledge::Zero
             && self.data.tangent_distance.zero_status() == ZeroKnowledge::Zero
         {
@@ -3278,23 +3217,23 @@ impl BezierAnalyticParallelPoint2 {
         }
         let (tangent_x, tangent_y) = self.frame_tangent_power_basis()?;
         let frame_coordinate = match axis {
-            Some(Axis2::X) => polynomial_subtract(
-                &polynomial_scale(tangent_x, &self.data.tangent_distance),
-                &polynomial_scale(tangent_y, self.data.parallel.distance()),
-            ),
-            Some(Axis2::Y) => polynomial_add(
-                &polynomial_scale(tangent_x, self.data.parallel.distance()),
-                &polynomial_scale(tangent_y, &self.data.tangent_distance),
-            ),
-            None => polynomial_add(
-                &polynomial_scale(
+            Some(Axis2::X) => polynomial_difference(
+                &scaled_copy(tangent_x, &self.data.tangent_distance)?,
+                &scaled_copy(tangent_y, self.data.parallel.distance())?,
+            )?,
+            Some(Axis2::Y) => polynomial_sum(
+                &scaled_copy(tangent_x, self.data.parallel.distance())?,
+                &scaled_copy(tangent_y, &self.data.tangent_distance)?,
+            )?,
+            None => polynomial_sum(
+                &scaled_copy(
                     tangent_x,
                     &Real::dot2_refs(
                         [a, b],
                         [&self.data.tangent_distance, self.data.parallel.distance()],
                     ),
-                ),
-                &polynomial_scale(
+                )?,
+                &scaled_copy(
                     tangent_y,
                     &Real::diff_of_products(
                         b,
@@ -3302,17 +3241,14 @@ impl BezierAnalyticParallelPoint2 {
                         a,
                         self.data.parallel.distance(),
                     ),
-                ),
-            ),
+                )?,
+            )?,
         };
-        let speed_squared = polynomial_add(
-            &polynomial_multiply(tangent_x, tangent_x),
-            &polynomial_multiply(tangent_y, tangent_y),
-        );
+        let speed_squared = squared_norm(tangent_x, tangent_y)?;
         Ok(self
             .parameter_radical_sum_sign(
                 &rational,
-                &polynomial_multiply(weight, &frame_coordinate),
+                &require_slots(product(weight, &frame_coordinate))?,
                 &speed_squared,
                 policy,
             )?
@@ -3321,6 +3257,8 @@ impl BezierAnalyticParallelPoint2 {
 
     /// Signs `|point - self|^2 - radius_squared` in the retained source
     /// parameter field without adjoining the source-speed square root.
+    /// Check the original weight even for a zero displacement. A displaced
+    /// point needs positive speed before comparing squared magnitudes.
     pub(in crate::bezier_offset) fn circle_residual_sign_to_exact(
         &self,
         point: &Point2,
@@ -3335,20 +3273,20 @@ impl BezierAnalyticParallelPoint2 {
         let translated_x = point.x() - &self.data.translation_x;
         let translated_y = point.y() - &self.data.translation_y;
         let delta_x =
-            polynomial_subtract(&polynomial_scale(weight, &translated_x), source.x_numerator);
+            polynomial_difference(&scaled_copy(weight, &translated_x)?, source.x_numerator)?;
         let delta_y =
-            polynomial_subtract(&polynomial_scale(weight, &translated_y), source.y_numerator);
+            polynomial_difference(&scaled_copy(weight, &translated_y)?, source.y_numerator)?;
         let normal_distance = self.data.parallel.distance();
         let tangent_distance = &self.data.tangent_distance;
         let constant = normal_distance * normal_distance + tangent_distance * tangent_distance
             - radius_squared;
-        let rational = polynomial_add(
-            &polynomial_add(
-                &polynomial_multiply(&delta_x, &delta_x),
-                &polynomial_multiply(&delta_y, &delta_y),
-            ),
-            &polynomial_scale(&polynomial_multiply(weight, weight), &constant),
-        );
+        let rational = polynomial_sum(
+            &polynomial_sum(
+                &require_slots(product(&delta_x, &delta_x))?,
+                &require_slots(product(&delta_y, &delta_y))?,
+            )?,
+            &scaled_copy(&require_slots(product(weight, weight))?, &constant)?,
+        )?;
         match self.parameter_polynomial_sign(weight, policy)? {
             Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
             Classification::Decided(RealSign::Zero) => {
@@ -3364,28 +3302,25 @@ impl BezierAnalyticParallelPoint2 {
             return self.parameter_polynomial_sign(&rational, policy);
         }
         let (frame_tangent_x, frame_tangent_y) = self.frame_tangent_power_basis()?;
-        let frame_x = polynomial_subtract(
-            &polynomial_scale(frame_tangent_x, tangent_distance),
-            &polynomial_scale(frame_tangent_y, normal_distance),
-        );
-        let frame_y = polynomial_add(
-            &polynomial_scale(frame_tangent_x, normal_distance),
-            &polynomial_scale(frame_tangent_y, tangent_distance),
-        );
-        let radical = polynomial_scale(
-            &polynomial_multiply(
+        let frame_x = polynomial_difference(
+            &scaled_copy(frame_tangent_x, tangent_distance)?,
+            &scaled_copy(frame_tangent_y, normal_distance)?,
+        )?;
+        let frame_y = polynomial_sum(
+            &scaled_copy(frame_tangent_x, normal_distance)?,
+            &scaled_copy(frame_tangent_y, tangent_distance)?,
+        )?;
+        let radical = scaled_copy(
+            &require_slots(product(
                 weight,
-                &polynomial_add(
-                    &polynomial_multiply(&delta_x, &frame_x),
-                    &polynomial_multiply(&delta_y, &frame_y),
-                ),
-            ),
+                &polynomial_sum(
+                    &require_slots(product(&delta_x, &frame_x))?,
+                    &require_slots(product(&delta_y, &frame_y))?,
+                )?,
+            ))?,
             &Real::from(-2_i8),
-        );
-        let speed_squared = polynomial_add(
-            &polynomial_multiply(frame_tangent_x, frame_tangent_x),
-            &polynomial_multiply(frame_tangent_y, frame_tangent_y),
-        );
+        )?;
+        let speed_squared = squared_norm(frame_tangent_x, frame_tangent_y)?;
         self.parameter_radical_sum_sign(&rational, &radical, &speed_squared, policy)
     }
 
@@ -3416,10 +3351,13 @@ impl BezierAnalyticParallelPoint2 {
         let rational_sign = decided!(sign(rational)?, Ok);
         let radical_sign = decided!(sign(radical)?, Ok);
         two_term_sign(rational_sign, radical_sign, || {
-            let magnitude = polynomial_subtract(
-                &polynomial_multiply(&polynomial_multiply(rational, rational), speed_squared),
-                &polynomial_multiply(radical, radical),
-            );
+            let magnitude = polynomial_difference(
+                &require_slots(product(
+                    &require_slots(product(rational, rational))?,
+                    speed_squared,
+                ))?,
+                &require_slots(product(radical, radical))?,
+            )?;
             sign(&magnitude)
         })
     }
@@ -3427,13 +3365,15 @@ impl BezierAnalyticParallelPoint2 {
     /// Compares through the source circle and one coordinate. On a circle,
     /// fixing one coordinate and the sign of the other radial coordinate
     /// uniquely selects a point. This keeps irrational source coefficients
-    /// and selected parameters in their existing field.
+    /// and selected parameters in their existing field. A missing circle
+    /// or undecided coordinate leaves equality open. Refusal to store
+    /// the translated query or a residual row stops the comparison.
     pub(in crate::bezier_offset) fn rational_circle_source_point_equality(
         &self,
         point: &Point2,
         policy: &CurveContext,
     ) -> CurveResult<Option<bool>> {
-        if !self.consume_policy(policy).is_decided()
+        if !admit_optional_projection(self.consume_policy(policy))?
             || self.data.parallel.distance().zero_status() != ZeroKnowledge::Zero
             || self.data.tangent_distance.zero_status() != ZeroKnowledge::Zero
         {
@@ -3442,12 +3382,16 @@ impl BezierAnalyticParallelPoint2 {
         let BezierParallelSource2::Rational(source) = self.data.parallel.source() else {
             return Ok(None);
         };
-        let Classification::Decided(Some(circle)) =
-            crate::arc_bezier::rational_bezier_circular_arc(source, policy)?
+        let Some(Some(circle)) = optional_projection(
+            crate::arc_bezier::rational_bezier_circular_arc(source, policy)?,
+        )?
         else {
             return Ok(None);
         };
-        let point = point.translated(-&self.data.translation_x, -&self.data.translation_y);
+        let point = Point2::try_new(
+            point.x() + (-&self.data.translation_x),
+            point.y() + (-&self.data.translation_y),
+        )?;
         match crate::classify::is_zero(
             &(point.distance_squared(circle.center()) - circle.radius_squared_ref()),
             policy,
@@ -3457,9 +3401,10 @@ impl BezierAnalyticParallelPoint2 {
             None => return Ok(None),
         }
         let basis = source.homogeneous_power_basis()?;
-        let sign = |polynomial: &[Real]| self.parameter_polynomial_sign(polynomial, policy);
-        let Classification::Decided(weight_sign @ (RealSign::Positive | RealSign::Negative)) =
-            sign(&basis.weight)?
+        let sign = |polynomial: &[Real]| {
+            optional_projection(self.parameter_polynomial_sign(polynomial, policy)?)
+        };
+        let Some(weight_sign @ (RealSign::Positive | RealSign::Negative)) = sign(&basis.weight)?
         else {
             return Ok(None);
         };
@@ -3479,20 +3424,20 @@ impl BezierAnalyticParallelPoint2 {
                 circle.center().x(),
             ),
         ] {
-            if sign(&polynomial_subtract(
+            if sign(&polynomial_difference(
                 coordinate,
-                &polynomial_scale(&basis.weight, value),
-            ))? != Classification::Decided(RealSign::Zero)
+                &scaled_copy(&basis.weight, value)?,
+            )?)? != Some(RealSign::Zero)
             {
                 continue;
             }
             let Some(expected) = real_sign(&(other_value - center), policy) else {
                 continue;
             };
-            if let Classification::Decided(actual) = sign(&polynomial_subtract(
+            if let Some(actual) = sign(&polynomial_difference(
                 other,
-                &polynomial_scale(&basis.weight, center),
-            ))? {
+                &scaled_copy(&basis.weight, center)?,
+            )?)? {
                 return Ok(Some(product_sign(actual, weight_sign) == expected));
             }
         }
@@ -3545,17 +3490,17 @@ impl BezierAnalyticParallelPoint2 {
             }
             let (first_x, first_y) = self.frame_tangent_power_basis()?;
             let (second_x, second_y) = other.frame_tangent_power_basis()?;
-            let cross = polynomial_subtract(
-                &polynomial_multiply(first_x, second_y),
-                &polynomial_multiply(first_y, second_x),
-            );
+            let cross = polynomial_difference(
+                &require_slots(product(first_x, second_y))?,
+                &require_slots(product(first_y, second_x))?,
+            )?;
             let same_direction = match self.parameter_polynomial_sign(&cross, policy)? {
                 Classification::Decided(RealSign::Positive | RealSign::Negative) => false,
                 Classification::Decided(RealSign::Zero) => {
-                    let dot = polynomial_add(
-                        &polynomial_multiply(first_x, second_x),
-                        &polynomial_multiply(first_y, second_y),
-                    );
+                    let dot = polynomial_sum(
+                        &require_slots(product(first_x, second_x))?,
+                        &require_slots(product(first_y, second_y))?,
+                    )?;
                     match self.parameter_polynomial_sign(&dot, policy)? {
                         Classification::Decided(RealSign::Positive) => true,
                         Classification::Decided(RealSign::Negative) => false,
@@ -3596,10 +3541,7 @@ impl BezierAnalyticParallelPoint2 {
         decided!(self.consume_policy(policy));
         match other.validate_image(policy) {
             Ok(valid) => decided!(valid),
-            Err(CurveError::Blocked { reason }) => {
-                return Classification::Uncertain(reason);
-            }
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),
+            Err(error) => return crate::policy::projection_failure(error),
         }
         if let CurvePoint2(CurvePointData2::AnalyticParallel(other)) = other {
             if self == other {
@@ -3630,10 +3572,13 @@ impl BezierAnalyticParallelPoint2 {
             && source.data.frame_tangent.is_none()
             && self.data.tangent_distance
                 == &source.data.tangent_distance * image.data.transform.scale()
-            && let Ok(parallel) = source
-                .data
-                .parallel
-                .transform_similarity(&image.data.transform)
+            && let Some(parallel) = decided!(optional_coordinate_proof(
+                source
+                    .data
+                    .parallel
+                    .transform_similarity(&image.data.transform)
+                    .map(Classification::Decided)
+            ))
             && self.data.parallel == parallel
         {
             let (x, y) = image.data.transform.transform_vector_coordinates(

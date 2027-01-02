@@ -37435,3 +37435,121 @@ digest `c7170bba87a868e839c70dc9b5121fb9cd5f9933cc22404207ef1598078f601a`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/projection_tests.rs` `a82b8cddb86ab9dbbe002b51813792f46b563c963773c84a2609f25719359f8b`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs` `84ce6562b122a60b5225b28af3c70c7a6eec2e8394c102407496e3375621fc48`
 - Whole-file SHA-256 `crates/hypercurve/scripts/test-offset-pair-bench.sh` `48c86c3f07877fe9a0c3821ae0d38f7e0eb0993cf2134c379a943c4ccf6a6306`
+
+## Mapped contact replay and analytic points (2 January 2027)
+
+Starting at `34a5d430fcd5f9fffa76ff7e0b52ce462e9a6cad`, I reviewed
+`bezier_offset/parallel/point.rs` and `arrangement_tests.rs` end to end.
+I refreshed the projection and monotone tests against the recorded versions.
+I traced the changed part of `recursive_field.rs` through monotone map
+composition, chord-side queries and the Boolean contact comparison.
+The rest of that file remains open. Whole-file matches now cover 2,457
+of 3,810 Rust files, including 567 of 612 in Hypercurve. Continue with
+`bezier_offset/algebraic_chord/rational_kernel.rs` and its contact identities.
+
+### A chord contact belongs to a parameter
+
+P12–P20 apply to retained contacts across chart changes, directed
+side tests and subsequent arrangement choices. The x-axis cuts
+`P(t)=(2t,16t²−16t+3)` at 1/4 and 3/4. Both monotone brackets refer to
+one system. Translating the first root by 1/4 and evaluating the original
+curve gives (1,-1). The parent still certified contact and returned
+`On`. This also made the shared-endpoint side shortcut inapplicable.
+A chord from (0,0) to (2,-1) has determinant -1 against the shifted point.
+
+Only a source-chart incidence can now supply the shortcut. With positive
+denominator, `(a+bt)/(c+dt)` is the identity when a=d=0 and b=c.
+Lack of structural proof leaves incidence open. Other maps keep the
+selected source and its refinement history. The shifted point now
+classifies right of both directed chords. The fractional image
+`t/(1+t)=1/5` lies above the axis at height 11/25. Its scaled inverse
+restores the certificate. Reversal reaches the other true contact and
+proves incidence anew. Both policies exercise all these cases.
+
+### Analytic point replay
+
+P4, P6, P8–P10, P14–P20 and P30 cover the point frame, optional proofs,
+strict root selection, bounds, qualification and failure channels.
+For `P(t)=(2t,t²)` at zero, normal distance one, tangent distance two
+and translation (-1,2) give (1,3). Thus x+2y=7 and x²+y²=10. A unit
+increase in tangent distance moves the point east on y=3. Reflecting
+and doubling gives (-2,6). On the parent a denied transformed parallel
+still returned equality. Neither the linear residual nor the translated
+circle query reached its intended reservation. A radius-two quarter
+translated by (1,1) distinguishes (3,1) from (-1,1) on the same circle.
+
+The point kernel now uses checked coefficient rows, tensor extents and
+translated query storage. Coordinate, side and similarity paths keep
+resource refusals distinct from missing geometric evidence. The
+projection test denies storage before cache publication, then checks
+the exact retry and shared field. The optional tangent query in tests
+now performs the same polynomial replay as the library even without a
+local polynomial authority. The workspace checks do not bound scalar
+internals, all retained definitions or total work.
+
+I captured comparison and product counts on the parent. The linear
+residual used 0/49, the circle 0/60, the shared tangent form 0/4,
+the line 3/29 and projective replay 4/28. Coordinates used 204/89 in
+debug. The first optimized expectation failed at 189 comparisons.
+I reproduced 189/89 independently on the optimized parent. Three
+witnesses each use five extra comparisons in debug validation. The
+test pins both counts separately.
+
+WASI exposed an additional error in the new similarity test. The mapped
+case passed alone but returned no diagonal side after that test. I
+bisected the preceding cases and reproduced the pair with qualification
+logging. The similarity test had consumed qualified values outside its
+observation scope on the shared thread. It now checks storage refusal,
+qualified retry and restoration of the ambient policy. Both the pair
+and the larger selection pass with the exact right-side assertion.
+
+### Arrangement witnesses
+
+I checked the outgoing choices against the traversal and tangent order
+consumers, including reversed and permuted candidates, selected midpoint
+parameters and duplicate branches that must remain uncertain. A common
+tangent can need a quadratic or cubic separation. At equal abscissa
+t = u + u², the graph gap t² − u² = 2u³ + u⁴ is positive for u > 0.
+
+For P(t) = 4t³ − π, the branches (P,tP) and (P,tP+P²) pass through
+the origin at the same simple root in (0,1). Their slopes agree there.
+The x² gap persists under t = 2u and reflection reverses orientation.
+I checked the degree-six Bernstein coefficients separately for each
+power of π with rational arithmetic. The symbolic endpoint case uses
+two fragments and fourteen additional ones to exercise bucketing at
+sixteen. The split lens checks one closed chain of four pieces. The
+open chain generator ran 256 cases with seed 1234567.
+
+### Checks and limits
+
+The parent passed 119 selected tests. The same 136 final names passed
+on native stable, Rust 1.95, WASI and native without defaults. Additional
+selections passed for selected parameters (15), arrangements (23),
+consumers (79), certified Boolean successors (143), Hyperbrep (2) and
+csgrs (8). Release passed 201 library and 65 integration cases including
+fresh-process SVG replay and subsequent operations. Selections overlap.
+
+Both doctest groups (17 and 5), formatting, targeted Clippy, lockfile
+and inventory checks passed. Link checks covered 603 public, 4,238
+private and 5,187 unit pages. Library checks covered 3,456 fields
+and 671 public and 2,321 private derived methods. The unit review
+checked 3,479 fields and all 4,260 expanded tests. Of 1,720 unit
+derived methods, 46 generated Eq witnesses still lack inline prose.
+The archive keeps the raw failures and separate explanations. I also
+checked 29 rendered passages and 13 expanded test excerpts.
+
+Of 108,421 parsed declarations, 106,306 have literal documentation,
+2,111 use inner documentation and four include a README. All 1,306
+block-local declarations and 115 integration digests checked out.
+These inventories cannot establish semantic completeness. The owner
+waived full workflow checks. No new CORE issue surfaced.
+
+Local evidence branch `rustdoc-parallel-point-20270102` at
+`d590b083f0635ca5ed63a9449a02794a3afafab4` retains
+`docs/evidence/2027-01-02-parallel-point` (110 files, 274,777 bytes,
+digest `4823a459bcbe9fb835fbe51a85e78277a447b43877a166c0da034c15e61e5cd2`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/arrangement_tests.rs` `e8406553241bd4310cc9e24510cbcc9615ce0a87a2054d1756446767f9ef2559`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/point.rs` `007e70d38862c42e7b51d01bd00bd590ec9e7a646a06b16756883c9b7195bf60`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/projection_tests.rs` `1d9b38c9dd4c0c19cbdc50d43c00b272ceca73a84bfa26b3e34c6b57c9fd1e2b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/recursive_field/monotone_tests.rs` `b453807c9caa7cfa4e6bce91cf193c12b6d5c82fd849fbb5164b0a6c9743c1db`
