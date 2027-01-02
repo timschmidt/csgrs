@@ -292,13 +292,7 @@ pub(crate) fn join_is_revisited(
     let mut result = Classification::Decided(false);
     for segment in incident {
         if let Segment2::Arc(arc) = segment {
-            let full = arc
-                .retained_facts
-                .sweep_kind
-                .certified()
-                .map(|kind| *kind == crate::arc_bezier::ArcSweepKind::FullCircle)
-                .or_else(|| crate::segment::points_equal(arc.start(), arc.end(), policy));
-            match full {
+            match arc.is_full_turn(policy) {
                 Some(true) => return Classification::Decided(true),
                 Some(false) => {}
                 None => result = Classification::Uncertain(UncertaintyReason::RealSign),

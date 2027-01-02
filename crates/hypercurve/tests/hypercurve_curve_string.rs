@@ -1255,3 +1255,129 @@ fn finite_arc_chord_limit_counts_each_circular_segment() {
     assert_eq!(result.points().first(), Some(&[3.0, 0.0]));
     assert_eq!(result.points().last(), Some(&[-1.0, 0.0]));
 }
+
+/// The forward cut from the antipode to the seam uses the final visit.
+/// Its reverse choice of cuts traverses the other half of the same circle.
+/// A seam-to-seam interval on this one turn has only one positive width.
+#[test]
+fn full_turn_point_trims_keep_both_seam_visits() {
+    let seam = p(2, 0);
+    let opposite = p(-2, 0);
+    for clockwise in [false, true] {
+        let lap = Segment2::Arc(
+            CircularArc2::try_from_center(seam.clone(), seam.clone(), p(0, 0), clockwise).unwrap(),
+        );
+        let ring = CurveString2::try_new(vec![lap.clone()]).unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            hypercurve::evaluate_under(policy, || {
+                let sign = if clockwise { -1 } else { 1 };
+                for (a, b, t0, t1, height) in [
+                    (&opposite, &seam, 1, 2, -2 * sign),
+                    (&seam, &opposite, 0, 1, 2 * sign),
+                ] {
+                    let explicit = ring
+                        .trim_between_parameters(
+                            CurveStringTrimPoint2::new(0, q(t0, 2)),
+                            CurveStringTrimPoint2::new(0, q(t1, 2)),
+                        )
+                        .unwrap();
+                    let by_point = ring.trim_between_points(a, b).unwrap();
+                    for part in [by_point, explicit] {
+                        let [Segment2::Arc(arc)] = part.segments() else {
+                            panic!("expected a half turn")
+                        };
+                        assert_eq!((arc.start(), arc.end()), (a, b));
+                        assert_eq!(arc.center(), &p(0, 0));
+                        assert_eq!(arc.radius_squared(), s(4));
+                        assert_eq!(arc.is_clockwise(), clockwise);
+                        let middle = p(0, height);
+                        assert_eq!(arc.point_at_sweep_fraction(&q(1, 2)).unwrap(), middle);
+                        let again = part.trim_between_points(&middle, b).unwrap();
+                        assert_eq!((again.start(), again.end()), (Some(&middle), Some(b)));
+                    }
+                }
+                assert_eq!(ring.trim_between_points(&seam, &seam).unwrap(), ring);
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+}
+
+/// The tail offers two different positive trims to the seam. Explicit
+/// locations select either the short line or the line and the whole turn.
+#[test]
+fn full_turn_tail_cut_requires_a_visit() {
+    let seam = p(2, 0);
+    let lap = Segment2::Arc(
+        CircularArc2::try_from_center(seam.clone(), seam.clone(), p(0, 0), false).unwrap(),
+    );
+    let tail = line_segment(4, 0, 2, 0);
+    let path = CurveString2::try_new(vec![tail, lap.clone()]).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy,|| {
+            let start=CurveStringTrimPoint2::new(0,q(1,2));
+            for visit in 0..=1 {
+                let result=path.trim_between_parameters(start.clone(),CurveStringTrimPoint2::new(1,s(visit))).unwrap();
+                assert_eq!(result.len(),1+visit as usize);
+                assert_line(&result.segments()[0],p(3,0),seam.clone());
+                if visit==1 {assert_eq!(result.segments()[1],lap);}
+            }
+            let result = path.trim_between_points(&p(3, 0), &seam);
+            assert!(matches!(
+                result, Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::Boundary
+            ));
+        }).certified().unwrap();
+    }
+}
+
+/// A join on either side of a lap aliases just one of its visits.
+/// Neither a second lap nor a nonadjacent visit is such a join.
+#[test]
+fn full_turn_joins_and_cutters_keep_visit_identity() {
+    let seam = p(2, 0);
+    let opposite = p(-2, 0);
+    let lap = Segment2::Arc(
+        CircularArc2::try_from_center(seam.clone(), seam.clone(), p(0, 0), false).unwrap(),
+    );
+    let ring = CurveString2::try_new(vec![lap.clone()]).unwrap();
+    let tail = line_segment(4, 0, 2, 0);
+    let exit = line_segment(2, 0, 2, 2);
+    let path = CurveString2::try_new(vec![tail.clone(), lap.clone(), exit.clone()]).unwrap();
+    let twice = CurveString2::try_new(vec![lap.clone(), lap.clone()]).unwrap();
+    let revisit = CurveString2::try_new(vec![lap, exit, line_segment(2, 2, 4, 0), tail]).unwrap();
+    let tangent = |x| CurveString2::try_new(vec![line_segment(x, -1, x, 1)]).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        hypercurve::evaluate_under(policy, || {
+            let Segment2::Arc(circle) = &ring.segments()[0] else {
+                unreachable!()
+            };
+            assert_eq!(circle.sweep_fraction(&seam).unwrap(), Real::zero());
+            assert_eq!(circle.point_at_sweep_fraction(&Real::one()).unwrap(), seam);
+            assert_eq!(path.trim_between_points(&seam, &seam).unwrap(), ring);
+            for (a, b, x, y) in [(&seam, &opposite, 2, -2), (&opposite, &seam, -2, 2)] {
+                let cut = path.trim_between_points(a, b).unwrap();
+                assert_eq!((cut.start(), cut.end()), (Some(a), Some(b)));
+                assert_eq!(cut.len(), 1);
+                assert_eq!(
+                    ring.trim_between_curve_intersections(&tangent(x), &tangent(y))
+                        .unwrap(),
+                    cut
+                );
+            }
+            for (source, b) in [
+                (&path, p(2, 1)),
+                (&twice, seam.clone()),
+                (&revisit, opposite.clone()),
+            ] {
+                let result = source.trim_between_points(&seam, &b);
+                assert!(matches!(
+                    result, Err(ExactCurveError::Blocked(blocker))
+                        if blocker.reason() == UncertaintyReason::Boundary
+                ));
+            }
+        })
+        .certified()
+        .unwrap();
+    }
+}

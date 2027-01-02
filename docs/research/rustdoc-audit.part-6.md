@@ -35764,3 +35764,95 @@ digest `cae4935d0a63b82edf8ec77ddbf0ead1c9c2408d1b526707b9f58825e7b7cf63`).
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_string.rs` `7ce9658b3742502972ec8592028fa90639a62c2f38d5842af3c1bf80870dd599`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_fragments.rs` `8b018ba6604f074657b8a19fe78a0188f760a3694e15bf2e2a12fec73341d419`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_self_contacts.rs` `9870813ae8cb0c1cceb933f31a8a27a4974022b09de05100027de438010d248c`
+
+## Full-circle trims and sweep evidence (2 January 2027)
+
+Reviewed the entire native segment implementation, segment metric and
+its unit tests, and the metric, arc and editing benchmarks. Refreshed
+the curve string implementation, integration tests and self-contact
+scan. Followed the directed fraction into fragment construction,
+cutter selection and Hyperbrep edge splits. The six new versions
+bring Hypercurve to 502 of 612 and the repository to 2,392 of 3,810.
+This covers P4, P6, P8–P10, P14, P16–P17, P19–P20, P30 and P37 for
+these paths.
+
+On `aabc5c758`, cutting a radius-two full circle from (−2, 0) to
+(2, 0) failed with `InvalidCurveRange` when (2, 0) was the seam.
+After an incoming line, a cut ending at the seam silently omitted the
+turn. Point inversion returns the initial visit. Trimming now keeps
+both visits until it knows the other cut. On that same turn there is
+one positive forward choice, including the entire sweep between two
+seam cuts. A cut elsewhere leaves an ambiguous visit and blocks with
+`Boundary`. The explicit parameter API selects either visit. See the
+[caller guidance](../MIGRATIONS.md#full-circle-trims-and-sweep-replay-2027-01-02).
+
+Checked both orientations and policies against directed endpoints,
+center, squared radius and a signed half-angle point. Restricted each
+half turn again. Compared tangent cutter results, adjacent joins,
+two laps and a nonadjacent return. A rational chart midpoint need
+not bisect the sweep. The arc and segment docs now distinguish these
+parameters and the special case of retained angular lineage.
+
+A terminal decision about an antipodal pair had let a later strict
+split reuse the fragment. An unproved radial equality could also
+replace the exact half-angle point on a subsequent strict read.
+The two clone-shared caches now accept only evidence from certified
+construction outside preview. The policy-aware angle cache still
+replays a qualified result with its receipt. Denied work had also
+escaped through warm splits and endpoint shortcuts. The tests check
+denial and retry, repeated policy changes and preview isolation.
+The parameter witness list still grows with distinct parameters.
+The fragment cache keeps eight entries. Neither is a total work
+or memory bound. Retained-point splits still rely on the caller's
+certificate of incidence at the supplied parameter.
+
+The final stable runs passed 147 focused unit tests and 121 integration
+cases with all features, 22 doctests and 125 no-default unit tests.
+Rust 1.95 and WASI each passed 129 focused unit cases and three
+full-turn tests. The early WASI binary built during the cache edits
+aborted on the source-angle regression. The rebuilt binary passed it.
+Downstream runs passed six Hyperbrep splits, 78 HyperDRC checks, two
+csgrs storage retries and four editor cases. Six additional optimized
+cases passed for major-arc chamfers, a zero offset followed by another
+cut, circle subdivision and strokes of generated and mixed arcs.
+The wider optimized run passed 220 tests across eleven suites.
+Counts overlap. Also checked
+formatting, Clippy with warnings denied, private documentation and
+lockfiles. All twelve metric smoke rows met their distance oracles.
+Also ran the arc and editing fixtures, including 256-arc promotion and
+a point cut on an ordinary semicircle. No comparative timing claim.
+The owner waived the full workflow matrix. No new CORE issue surfaced.
+
+Nightly checked 603 public and 4,225 private pages, 3,455 fields,
+671 public and 2,321 private derived methods and 42 rendered passages.
+The first inventory exposed two undocumented tuple fields on the new
+visit type. Both are now documented. The expanded unit inventory
+covered 5,164 pages, 3,478 fields and 4,143 documented tests. Among
+1,720 derived methods, 46 compiler-generated equality assertions
+needed separate notes. Retained the raw report and verified annotated
+copies. The expanded string suite and three benchmarks covered 146
+pages, six fields and 51 documented tests. The repository inventory
+found 106,128 literal comments among 108,243 declarations, 2,111
+inner module docs, four README inclusions and 1,301 of 1,301 documented
+block-local declarations. The 115 integration digests matched.
+
+Continue the corner, fidelity and Boolean reviews. In particular,
+check what happens when one incident domain is empty and evaluating
+the other side can consume work. The full-circle rule above is local
+to a single native turn. Multiple laps or unrelated repeated visits
+still require explicit cuts.
+
+Local evidence branch `rustdoc-trim-20270102` at
+`20dd5e9c557d98930934a16f5a9ebc4ffd40e3e3` retains
+`docs/evidence/2027-01-02-trim` (103 files, 328,131 bytes,
+digest `307c9bf692bd7e8a509af56b2d4b1e5d18cc91a4ca132ac3d6e79e8fecb5b136`).
+
+- Whole-file SHA-256 `crates/hypercurve/benches/arc.rs` `aab63b173f30495abcf9b636ac4661ce93f8aadcc14d14a2cf889da4bf914330`
+- Whole-file SHA-256 `crates/hypercurve/benches/editing.rs` `c3c9e9c6a7a064065c2b50708507575fd14bd4fda54d0b8f4669ff06301fa348`
+- Whole-file SHA-256 `crates/hypercurve/benches/segment_metric.rs` `1c9d426aaf90b3732aace31e14dd89e472e022294647475f3d61a6eb5629e53b`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_string.rs` `38ac5db62712e2191b1946a4c0c85af113cd1c50ee977e0613e93f0bca445cc8`
+- Whole-file SHA-256 `crates/hypercurve/src/segment.rs` `a620935f797bb2d4511d0eee8dd6644e612b96897003267ce55bd545d4b9be5f`
+- Whole-file SHA-256 `crates/hypercurve/src/segment_metric.rs` `5b207164eb25d5b611e234404f0f8390ad8ef5ad8955401bf5af074992624302`
+- Whole-file SHA-256 `crates/hypercurve/src/segment_metric/tests.rs` `fd6adef77b65d32323cf75cda6a689e5385e166303c49eeab26c12ee7c90e4e4`
+- Whole-file SHA-256 `crates/hypercurve/src/self_intersect.rs` `04998a99f4b669a890014a9c07ac5143a72ce4488afee78bdb8987f512169b06`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_string.rs` `b2f88b22a9ebb5ce9d6c996a0bbfc2f8734d06d4cbc36bd216628f1ca7792da8`

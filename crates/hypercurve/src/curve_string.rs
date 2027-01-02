@@ -664,8 +664,14 @@ impl CurveString2 {
 
     /// Keep the forward interval between two unambiguous point locations.
     /// Count an adjacent end and start as a single junction. Missing or
-    /// repeated nonadjacent locations block selection. A whole intervening
-    /// circle retains its traversal even though its endpoints coincide.
+    /// repeated nonadjacent locations block selection.
+    ///
+    /// A full circle visits its seam at both zero and one. If both cuts
+    /// lie on that circle, keep the unique positive forward interval,
+    /// including a whole turn for two seam cuts. With the other cut
+    /// outside the circle the seam is ambiguous. Use
+    /// [`Self::trim_between_parameters`] to select a visit explicitly.
+    /// A whole intervening circle retains its traversal.
     /// A refused location or segment buffer blocks the entire trim.
     pub fn trim_between_points(
         &self,
@@ -696,6 +702,11 @@ impl CurveString2 {
             let start = decided!(locate_trim_point(self, start_point, policy)?, Ok);
             let end = decided!(locate_trim_point(self, end_point, policy)?, Ok);
 
+            if (start.is_seam() || end.is_seam()) && start.segment_index() != end.segment_index() {
+                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+            }
+            let start = start.into_cut(self, CurveStringEndpoint2::Start);
+            let end = end.into_cut(self, CurveStringEndpoint2::End);
             match compare_trim_points(&start.trim_point, &end.trim_point, policy) {
                 Some(Ordering::Less) => {}
                 Some(Ordering::Equal | Ordering::Greater) => {
@@ -711,6 +722,8 @@ impl CurveString2 {
     /// Require one isolated point record from each cutter and trim between
     /// the located points in cutter order. Overlaps, repeated hits and
     /// uncertain contacts block selection, even at a common vertex.
+    /// A single hit at a full circle's seam follows the visit rules of
+    /// [`Self::trim_between_points`].
     /// Missing geometric bounds permit a full scan. Refused storage for
     /// bounds, sweep, contacts, locations or retained segments stops the trim.
     pub fn trim_between_curve_intersections(
@@ -1533,13 +1546,63 @@ fn trim_range_is_full(range: &ParamRange, policy: &CurveContext) -> Option<bool>
     Some(start_is_zero && end_is_one)
 }
 
+/// A point cut can identify one visit or both ends of a single full turn.
+/// Preserve the latter choice until the other cut has also been located.
+enum TrimVisits2 {
+    /// One traversal position after merging adjacent junctions.
+    Single(
+        /// Prefer the outgoing segment when the cut is a shared vertex.
+        LocatedTrimPoint2,
+    ),
+    /// Both endpoints of one full turn, including any adjacent joins.
+    Seam(
+        /// Index of the arc whose stored endpoints define the two cuts.
+        usize,
+    ),
+}
+
+impl TrimVisits2 {
+    /// Whether the other cut must constrain the choice of visit.
+    fn is_seam(&self) -> bool {
+        matches!(self, Self::Seam(_))
+    }
+
+    /// The source segment on which the cut can be made.
+    fn segment_index(&self) -> usize {
+        match self {
+            Self::Single(hit) => hit.trim_point.segment_index,
+            Self::Seam(index) => *index,
+        }
+    }
+
+    /// Once the other cut is known to lie on the same turn, only the
+    /// first seam visit can begin a positive range and only the last can
+    /// end one. Preserve the corresponding source endpoint in either case.
+    fn into_cut(self, source: &CurveString2, endpoint: CurveStringEndpoint2) -> LocatedTrimPoint2 {
+        match self {
+            Self::Single(hit) => hit,
+            Self::Seam(index) => {
+                let segment = &source.segments[index];
+                let (param, point) = match endpoint {
+                    CurveStringEndpoint2::Start => (Real::zero(), segment.start()),
+                    CurveStringEndpoint2::End => (Real::one(), segment.end()),
+                };
+                LocatedTrimPoint2 {
+                    trim_point: CurveStringTrimPoint2::new(index, param),
+                    point: point.clone(),
+                }
+            }
+        }
+    }
+}
+
 /// Test each segment for incidence and recover its local parameter. Unresolved incidence
 /// blocks selection, as do missing or ambiguous locations.
 fn locate_trim_point(
     curve_string: &CurveString2,
     point: &Point2,
     policy: &CurveContext,
-) -> CurveResult<Classification<LocatedTrimPoint2>> {
+) -> CurveResult<Classification<TrimVisits2>> {
     let mut located = Vec::new();
     for (segment_index, segment) in curve_string.segments().iter().enumerate() {
         match segment.contains_point_with_policy(point, policy) {
@@ -1561,34 +1624,39 @@ fn locate_trim_point(
         }
     }
 
-    match canonical_located_trim_point(located, policy) {
-        Some(point) => Ok(Classification::Decided(point)),
-        None => Ok(Classification::Uncertain(UncertaintyReason::Boundary)),
-    }
-}
-
-/// Accept one visit or consecutive end-to-start duplicates at a shared junction. Choose
-/// the last occurrence so a cut at a vertex starts the outgoing segment.
-fn canonical_located_trim_point(
-    mut located: Vec<LocatedTrimPoint2>,
-    policy: &CurveContext,
-) -> Option<LocatedTrimPoint2> {
-    match located.len() {
-        0 => None,
-        1 => located.pop(),
-        _ => {
-            // The incidence scan appends at most one visit per segment,
-            // in increasing segment order. No parameter sort is needed.
-            if located
-                .windows(2)
-                .all(|window| adjacent_vertex_duplicate(&window[0], &window[1], policy))
-            {
-                located.pop()
-            } else {
-                None
+    // Each segment contributes at most one hit, in traversal order.
+    // An arc inverse returns literal zero at its start. For a full turn,
+    // compare the incoming join there and the outgoing join at one.
+    let mut seam = None;
+    let mut previous = None;
+    for mut hit in located {
+        if let Some(left) = &previous
+            && !adjacent_vertex_duplicate(left, &hit, policy)
+        {
+            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+        }
+        let index = hit.trim_point.segment_index;
+        if let Segment2::Arc(arc) = &curve_string.segments[index]
+            && hit.trim_point.param.zero_status() == hyperreal::ZeroKnowledge::Zero
+        {
+            match arc.is_full_turn(policy) {
+                Some(true) => {
+                    if seam.replace(index).is_some() {
+                        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                    }
+                    hit.trim_point.param = Real::one();
+                }
+                Some(false) => {}
+                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
         }
+        previous = Some(hit);
     }
+    Ok(match (seam, previous) {
+        (Some(index), _) => Classification::Decided(TrimVisits2::Seam(index)),
+        (None, Some(hit)) => Classification::Decided(TrimVisits2::Single(hit)),
+        (None, None) => Classification::Uncertain(UncertaintyReason::Boundary),
+    })
 }
 
 /// Require adjacent source indices and the local parameters one then zero. Unresolved

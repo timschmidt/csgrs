@@ -724,7 +724,8 @@ pub(crate) struct CircularArcRetainedFacts2 {
     directed_sweep_angle: crate::policy::PolicyEvaluationCache<Real>,
     /// Map from a restriction’s local sweep fractions to its root arc.
     parameter_lineage: OnceLock<Box<CircularArcParameterLineage2>>,
-    /// Known sweep fractions and their incident points, reused during evaluation.
+    /// Certified parameter and point pairs shared across clones. Linear
+    /// lookup, with one record per distinct retained parameter and no eviction.
     parameter_witnesses: OnceLock<Box<Mutex<Vec<CircularArcParameterWitness2>>>>,
     /// Recent restrictions keyed by the parent range and both selected endpoints.
     fragments: OnceLock<Box<Mutex<Vec<CircularArcFragmentWitness2>>>>,
@@ -1331,10 +1332,12 @@ impl CircularArc2 {
 
     /// Returns a point in the interior of this arc's supported sweep.
     ///
-    /// The point is the exact midpoint of the requested minor, semicircular,
-    /// major, or full-circle traversal. Arc fragments retain their source
-    /// angular parameterization, so repeated and nested trims evaluate this
-    /// point without rebuilding nested trigonometric rotations.
+    /// Restrictions with retained angular lineage bisect the sweep on
+    /// the root circle. Other arcs use parameter one half in the rational
+    /// decomposition. Even a single rational span can put that point
+    /// away from the angular bisector. Use [`Self::point_at_sweep_fraction`] when
+    /// the exact half angle matters. Unresolved chart or sweep decisions
+    /// block the result.
     pub fn representative_point(&self) -> crate::ExactCurveResult<Point2> {
         self.representative_point_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -1394,13 +1397,24 @@ impl CircularArc2 {
         }
     }
 
-    /// Returns the exact directed-angular sweep fraction of a point on this arc.
+    /// A full turn visits its start twice. Reuse a certified sweep kind or
+    /// compare endpoints under the active policy. An unresolved comparison
+    /// leaves the number of visits unknown.
+    pub(crate) fn is_full_turn(&self, policy: &CurveContext) -> Option<bool> {
+        self.retained_facts
+            .sweep_kind
+            .certified()
+            .map(|kind| *kind == crate::arc_bezier::ArcSweepKind::FullCircle)
+            .or_else(|| points_equal(self.start(), self.end(), policy))
+    }
+
+    /// Return the directed fraction of the total angular sweep. Fractions
+    /// increase in traversal order from zero to one in either direction.
+    /// At a full circle's shared endpoint this returns zero, the first visit.
+    /// An off-arc point blocks with [`crate::UncertaintyReason::Boundary`].
+    /// Unresolved incidence or angle comparisons also block the result.
     ///
-    /// Zero is the arc start and one is the arc end. Interior values increase
-    /// in traversal order for clockwise, counterclockwise, minor, major, and
-    /// full-circle arcs. This is an angular ordering parameter; it is not the
-    /// piecewise rational-Bezier evaluation parameter returned by
-    /// [`CircularArc2::rational_bezier_decomposition`].
+    /// [`Self::rational_bezier_decomposition`] uses separate rational charts.
     pub fn sweep_fraction(&self, point: &Point2) -> crate::ExactCurveResult<Real> {
         self.sweep_fraction_with_policy(point, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -1425,6 +1439,7 @@ impl CircularArc2 {
         point: &Point2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Real>> {
+        decided!(crate::policy::poll_work(), Ok);
         match self.contains_point_with_policy(point, policy) {
             Classification::Decided(true) => self.sweep_fraction_for_incident_point(point, policy),
             Classification::Decided(false) => Ok(Classification::Uncertain(
@@ -1437,11 +1452,12 @@ impl CircularArc2 {
     /// Evaluates this arc at a directed-angular sweep fraction.
     ///
     /// Zero returns the stored start point and one returns the stored end point.
-    /// Interior fractions follow traversal order for clockwise,
-    /// counterclockwise, minor, major, and full-circle arcs. This is the
-    /// inverse parameterization of [`CircularArc2::sweep_fraction`], not the
-    /// piecewise rational-Bezier parameterization used by
-    /// [`CircularArc2::rational_bezier_decomposition`].
+    /// Interior fractions follow traversal order in either direction.
+    /// On a full circle both endpoints give the same position, so applying
+    /// [`Self::sweep_fraction`] there recovers zero even for input one.
+    /// A fraction outside `[0, 1]` is invalid. Undecided bounds, an
+    /// unresolved sweep or work denial block evaluation. Denied work also
+    /// blocks previously cached points.
     pub fn point_at_sweep_fraction(&self, fraction: &Real) -> crate::ExactCurveResult<Point2> {
         self.point_at_sweep_fraction_with_policy(fraction, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -1466,6 +1482,7 @@ impl CircularArc2 {
         fraction: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Point2>> {
+        decided!(crate::policy::poll_work(), Ok);
         match in_closed_unit_interval(fraction, policy) {
             Some(true) => {}
             Some(false) => return Err(CurveError::InvalidCurveParameter),
@@ -1606,6 +1623,7 @@ impl CircularArc2 {
         point: Point2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<(Self, Self)>> {
+        decided!(crate::policy::poll_work(), Ok);
         match compare_reals(fraction, &Real::zero(), policy) {
             Some(Ordering::Greater) => {}
             Some(_) => return Err(CurveError::InvalidCurveParameter),
@@ -1673,6 +1691,7 @@ impl CircularArc2 {
         fraction: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Real>> {
+        decided!(crate::policy::poll_work(), Ok);
         match compare_reals(fraction, &Real::zero(), policy) {
             Some(Ordering::Equal) => return Ok(Classification::Decided(Real::zero())),
             Some(Ordering::Greater) => {}
@@ -1894,7 +1913,9 @@ impl CircularArc2 {
 
     /// Restrict to supplied incident endpoints on a parent sweep interval, composing its
     /// parameter range with the root lineage. Seed certified sweep facts only when the
-    /// source angle was certified.
+    /// source angle was certified. Only publish restrictions to the
+    /// parent cache when construction used neither a preview nor a terminal.
+    /// Otherwise a later strict read could bypass the source angle check.
     pub(crate) fn fragment_between_sweep_range(
         &self,
         start: Point2,
@@ -1902,6 +1923,7 @@ impl CircularArc2 {
         source_range: &ParamRange,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
+        decided!(crate::policy::poll_work(), Ok);
         if let Some(fragment) = self.retained_fragment(source_range, &start, &end) {
             return Ok(Classification::Decided(fragment));
         }
@@ -1954,7 +1976,9 @@ impl CircularArc2 {
                     root_sweep_angle,
                     root_range,
                 }));
-        if source_sweep_is_certified {
+        let reusable =
+            source_sweep_is_certified && policy.retained_object_policy() == CurveContext::STRICT;
+        if reusable {
             fragment
                 .retained_facts
                 .directed_sweep_angle
@@ -1965,7 +1989,10 @@ impl CircularArc2 {
                 fragment.retained_facts.sweep_kind.seed_certified(kind);
             }
         }
-        self.retain_fragment(source_range, &start, &end, &fragment);
+        decided!(crate::policy::poll_work(), Ok);
+        if reusable {
+            self.retain_fragment(source_range, &start, &end, &fragment);
+        }
         Ok(Classification::Decided(fragment))
     }
 
@@ -2015,13 +2042,14 @@ impl CircularArc2 {
     }
 
     /// For a known incident point, divide its traversal angle by the total sweep and
-    /// remember the parameter-point pair. The shared endpoint of a full circle maps to
+    /// retain the pair on certified construction. A full circle's shared endpoint maps to
     /// zero.
     pub(crate) fn sweep_fraction_for_incident_point(
         &self,
         point: &Point2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Real>> {
+        decided!(crate::policy::poll_work(), Ok);
         match points_equal(point, self.start(), policy) {
             Some(true) => return Ok(Classification::Decided(Real::zero())),
             Some(false) => {}
@@ -2049,7 +2077,12 @@ impl CircularArc2 {
             }
         };
         let parameter = (point_angle / total_angle).map_err(CurveError::from)?;
-        self.retain_parameter_witness(&parameter, point);
+        decided!(crate::policy::poll_work(), Ok);
+        // This cache has no receipt. A preview or terminal incidence
+        // must never become the point used by a later certified query.
+        if policy.retained_object_policy() == CurveContext::STRICT {
+            self.retain_parameter_witness(&parameter, point);
+        }
         Ok(Classification::Decided(parameter))
     }
 
@@ -2162,7 +2195,8 @@ impl Segment2 {
         crate::facts::segment_facts(self)
     }
 
-    /// Returns a point in the interior of this segment.
+    /// Evaluate [`Self::point_at`] at one half. This chooses a chart
+    /// parameter on an arc and need not bisect its angular sweep.
     pub fn representative_point(&self) -> crate::ExactCurveResult<Point2> {
         self.representative_point_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -2185,7 +2219,11 @@ impl Segment2 {
         self.point_at_with_policy(&half, policy)
     }
 
-    /// Evaluates this segment at a normalized traversal parameter in `[0, 1]`.
+    /// Evaluate a line affinely or an arc in its piecewise rational
+    /// Bézier charts. To use an angular fraction, call
+    /// [`CircularArc2::point_at_sweep_fraction`] on the arc.
+    /// Parameters outside `[0, 1]` are invalid. Undecided bounds or
+    /// an unresolved chart selection block evaluation.
     pub fn point_at(&self, parameter: &Real) -> crate::ExactCurveResult<Point2> {
         self.point_at_with_policy(parameter, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -3195,6 +3233,106 @@ mod policy_cache_tests {
                 arc.start()
             );
         }
+    }
+
+    /// A terminal semicircle decision qualifies each split. The same
+    /// retained midpoint cannot authorize a later strict subdivision.
+    #[test]
+    fn sweep_replay_checks_the_source_angle() {
+        let start = point(3, 0);
+        let center = Point2::new(
+            Real::from(3_i8) + crate::test_support::terminally_unresolved_zero(),
+            Real::one(),
+        );
+        let arc = CircularArc2::new_with_certified_radius(
+            start.clone(),
+            point(3, 2),
+            center.clone(),
+            start.distance_squared(&center),
+            false,
+            None,
+        )
+        .unwrap();
+        let split = || arc.split_at_retained_sweep_point(&r!(1 / 2), point(4, 1));
+        assert!(matches!(split(), Err(crate::ExactCurveError::Blocked(_))));
+        for _ in 0..2 {
+            let (first, second) = crate::test_support::qualified_observation(split).unwrap();
+            assert_eq!(first.end(), &point(4, 1));
+            assert_eq!(second.start(), first.end());
+            assert!(matches!(split(), Err(crate::ExactCurveError::Blocked(_))));
+        }
+    }
+
+    /// A policy-only radial equality cannot teach the source that the
+    /// corresponding angular fraction selects a certified Cartesian point.
+    #[test]
+    fn sweep_replay_requires_proved_incidence() {
+        let arc =
+            CircularArc2::try_from_center(point(1, 0), point(-1, 0), point(0, 0), false).unwrap();
+        let top = Point2::new(
+            Real::zero(),
+            Real::one() + crate::test_support::terminally_unresolved_zero(),
+        );
+        assert!(matches!(
+            arc.sweep_fraction(&top),
+            Err(crate::ExactCurveError::Blocked(_))
+        ));
+        let half = crate::test_support::qualified_observation(|| arc.sweep_fraction(&top)).unwrap();
+        assert_eq!(half, r!(1 / 2));
+        assert_eq!(arc.point_at_sweep_fraction(&half).unwrap(), point(0, 1));
+    }
+
+    /// A preview can display provisional cuts. A later strict query on
+    /// an existing clone must compute its own witnesses, even if the
+    /// preview happened to choose exactly the same parameter.
+    #[test]
+    fn sweep_replay_excludes_preview_witnesses() {
+        for preview in [
+            crate::CurvePreviewOptions::try_strict(0.1, 0.1).unwrap(),
+            crate::CurvePreviewOptions::try_approximate_512(0.1, 0.1).unwrap(),
+        ] {
+            let arc = CircularArc2::try_from_center(point(1, 0), point(-1, 0), point(0, 0), false)
+                .unwrap();
+            let shared = arc.clone();
+            let top = point(0, 1);
+            preview.evaluate(|| {
+                let half = arc.sweep_fraction(&top).unwrap();
+                assert_eq!(half, r!(1 / 2));
+                let (first, second) = arc.split_at_sweep_fraction(&half).unwrap();
+                assert_eq!(first.end(), second.start());
+            });
+            assert!(shared.retained_facts.parameter_witnesses.get().is_none());
+            assert!(shared.retained_facts.fragments.get().is_none());
+            let half = shared.sweep_fraction(&top).unwrap();
+            let (first, _) = shared.split_at_sweep_fraction(&half).unwrap();
+            assert!(first.end().shares_storage(&top));
+            assert!(arc.retained_facts.fragments.get().is_some());
+        }
+    }
+
+    /// A warm restriction, its midpoint and its inverse must still
+    /// respect work denial. Retry can reuse the certified witnesses.
+    #[test]
+    fn sweep_replay_checks_work_before_returning_cached_results() {
+        let arc =
+            CircularArc2::try_from_center(point(1, 0), point(-1, 0), point(0, 0), false).unwrap();
+        let top = point(0, 1);
+        let half = arc.sweep_fraction(&top).unwrap();
+        let split = || arc.split_at_retained_sweep_point(&half, top.clone());
+        let expected = split().unwrap();
+        crate::test_support::after_denial(|| {
+            for error in [
+                split().err(),
+                arc.point_at_sweep_fraction(&half).err(),
+                arc.sweep_fraction(arc.start()).err(),
+                arc.parameter_at_sweep_fraction(&Real::one()).err(),
+            ] {
+                assert!(matches!(error, Some(crate::ExactCurveError::Blocked(b))
+                        if b.reason() == crate::UncertaintyReason::BudgetExhausted));
+            }
+        });
+        assert_eq!(split().unwrap(), expected);
+        assert_eq!(arc.point_at_sweep_fraction(&half).unwrap(), top);
     }
 
     /// Check that subdividing a sweep with terminal approximation leaves the certified

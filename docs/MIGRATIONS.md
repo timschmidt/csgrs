@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Full-circle trims and sweep replay (2027-01-02)
+
+`CircularArc2::sweep_fraction` returns zero at the seam. When both
+cuts lie on one full turn, `CurveString2::trim_between_points` uses
+zero for a starting seam and one for an ending seam. Two seam cuts
+keep the whole turn. A single cutter hit there follows the same rule.
+
+When the other cut lies outside the turn, handle a `Boundary` blocker
+or use `trim_between_parameters` with `CurveStringTrimPoint2` to choose
+the intended visit. For a line entering a circle, ending at fraction
+zero keeps just the line portion. Ending at one also keeps the circle.
+
+Keep the certainty receipt when approximating arc incidence or splitting
+a sweep. A later strict query on the source can still block. Denied
+work also blocks cached cuts and endpoint queries. Retry in a fresh
+work scope.
+
 ## Repeated contour visits and integral retries (2027-01-02)
 
 A full circular arc visits its seam twice. When another segment joins
