@@ -1,7 +1,7 @@
 //! Relative similarities retain both selected source parameters.
 use super::*;
 use crate::bezier_split::CurveParameterDomain2;
-use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale};
+use hypersolve::bivariate_arithmetic::bivariate_scale;
 
 /// Bidirectional correspondence between two selected graph charts on a common closed subarc.
 #[derive(Clone, Debug)]
@@ -95,6 +95,32 @@ fn location(parameter: CurveParameter2) -> CurveLocation2 {
         span_range: CurveSpanRange2::from_affine_chart(&Real::one(), &Real::zero()),
         local_parameter: parameter,
     }
+}
+
+/// Recover the second chart's ordinate partial by applying the second
+/// column of the inverse linear map to the pulled-back gradient. Keep
+/// the determinant in the first chart. Refusing either partial or the
+/// sum discards all forms before the caller can reuse them.
+fn relative_tangent_forms(
+    supports: &[BivariatePolynomial; 2],
+    both_shared: bool,
+    inverse_relative: &Similarity2,
+) -> ExactCurveResult<TangentForms> {
+    let mut forms = TangentForms::new(&supports[0], &supports[1], both_shared)?;
+    let (_, bb, _, bd, _, _) = inverse_relative.affine_components();
+    let ordinate = || {
+        let x = bivariate_scale(
+            supports[1].partial_derivative(CurveResultantParameter::First)?,
+            bb,
+        );
+        let y = bivariate_scale(
+            supports[1].partial_derivative(CurveResultantParameter::Second)?,
+            bd,
+        );
+        x.sum(&y)
+    };
+    forms.second_y = pair_storage(crate::storage::coefficient_storage(ordinate()))?;
+    Ok(forms)
 }
 
 /// Intersect graph charts when their relative similarity has six provably rational coefficients.
@@ -261,7 +287,7 @@ pub(super) fn intersect(
         }
         insert(&mut retained, value, policy)?;
     }
-    let forms = std::cell::OnceCell::new();
+    let forms = once_cell::unsync::OnceCell::new();
     let mut contacts = Vec::new();
     for value in retained {
         let mut on_overlap = false;
@@ -295,18 +321,9 @@ pub(super) fn intersect(
             )
             .map_err(invalid)?,
         );
-        let forms = forms.get_or_init(|| {
-            let mut forms = TangentForms::new(&supports[0], &supports[1], both_shared);
-            let (_, bb, _, bd, _, _) = inverse_relative.affine_components();
-            forms.second_y = bivariate_add(
-                &bivariate_scale(derivative(&supports[1], CurveResultantParameter::First), bb),
-                &bivariate_scale(
-                    derivative(&supports[1], CurveResultantParameter::Second),
-                    bd,
-                ),
-            );
-            forms
-        });
+        let forms = forms.get_or_try_init(|| {
+            relative_tangent_forms(&supports, both_shared, &inverse_relative)
+        })?;
         let tangent_cross_sign = forms.cross(&source, policy)?.map(|sign| {
             if a_image.reverses_orientation()
                 ^ relative.reverses_orientation()
@@ -371,4 +388,45 @@ fn relative_chart_identity_stops_on_work_denial() {
             if b.reason()==UncertaintyReason::BudgetExhausted && b.family()==Some(curve.family())));
     });
     assert!(attempt().unwrap().is_some());
+}
+
+/// A quarter turn sends the second ordinate direction to (1,0).
+/// The pulled-back equation 2y+x⁵ therefore contributes 5x⁴. After the
+/// two original gradients, refuse each new partial and the six-row sum.
+#[test]
+fn relative_tangent_grid_retry() {
+    use crate::bezier_offset::refuse_matching_row;
+    use crate::test_support::{bivariate, check_rational_dispatch};
+    let supports = [
+        bivariate(&[&[0, 1], &[], &[], &[], &[], &[1]]),
+        bivariate(&[&[0, 2], &[], &[], &[], &[], &[1]]),
+    ];
+    let inverse = Similarity2::try_from_real_affine(
+        0.into(),
+        1.into(),
+        (-1).into(),
+        0.into(),
+        0.into(),
+        0.into(),
+    )
+    .unwrap();
+    let query = || relative_tangent_forms(&supports, false, &inverse).map(|v| v.second_y);
+    for (rows, skip) in [(5, 2), (6, 2), (6, 3)] {
+        assert_eq!(
+            refuse_matching_row::<Vec<Real>, _>(rows, skip, query),
+            Err(span_pair_storage_error(
+                [CurveFamily2::ImplicitPolynomial; 2]
+            ))
+        );
+    }
+    let expected = bivariate(&[&[0], &[0], &[0], &[0], &[5], &[0]]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let value = crate::evaluate_under(policy.predicate_policy(), || {
+            check_rational_dispatch((0, 8), query)
+        })
+        .certified()
+        .unwrap()
+        .unwrap();
+        assert_eq!(value, expected);
+    }
 }

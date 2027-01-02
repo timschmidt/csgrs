@@ -7,9 +7,6 @@
 use std::cmp::Ordering;
 
 use hyperreal::RealSign;
-use hypersolve::bivariate_arithmetic::{
-    bivariate_multiply, bivariate_parameter_derivative as derivative, bivariate_subtract,
-};
 use hypersolve::{
     BivariatePolynomial, CurveIntersectionResultantConfig, CurveIntersectionResultantStatus,
     CurveResultantParameter,
@@ -159,23 +156,32 @@ struct TangentForms {
 }
 
 impl TangentForms {
-    /// Differentiate the two support equations and form their gradient determinant once per pair.
-    fn new(first: &BivariatePolynomial, second: &BivariatePolynomial, same_support: bool) -> Self {
-        let first_x = derivative(first, CurveResultantParameter::First);
-        let first_y = derivative(first, CurveResultantParameter::Second);
-        let second_x = derivative(second, CurveResultantParameter::First);
-        let second_y = derivative(second, CurveResultantParameter::Second);
-        let determinant = bivariate_subtract(
-            &bivariate_multiply(&first_x, &second_y),
-            &bivariate_multiply(&second_x, &first_y),
-        );
-        Self {
-            first_x,
-            first_y,
-            second_y,
-            determinant,
-            same_support,
-        }
+    /// Build the partials and determinant on the first confirmed contact.
+    /// A refused grid or denied work leaves the pair without a cached value.
+    fn new(
+        first: &BivariatePolynomial,
+        second: &BivariatePolynomial,
+        same_support: bool,
+    ) -> ExactCurveResult<Self> {
+        use CurveResultantParameter::{First, Second};
+        pair_storage(Classification::Decided(()))?;
+        let build = || {
+            let first_x = first.partial_derivative(First)?;
+            let first_y = first.partial_derivative(Second)?;
+            let second_x = second.partial_derivative(First)?;
+            let second_y = second.partial_derivative(Second)?;
+            let determinant = first_x
+                .product(&second_y)?
+                .difference(&second_x.product(&first_y)?)?;
+            Ok(Self {
+                first_x,
+                first_y,
+                second_y,
+                determinant,
+                same_support,
+            })
+        };
+        pair_storage(crate::storage::coefficient_storage(build()))
     }
 
     /// Classify the source-chart crossing. A singular or undecided slope
@@ -668,7 +674,7 @@ pub(super) fn intersect(
         }
         insert(&mut retained, value, policy)?;
     }
-    let forms = std::cell::OnceCell::new();
+    let forms = once_cell::unsync::OnceCell::new();
     let mut contacts = Vec::new();
     for value in retained {
         let first_parameter = local_parameter(first, &value, policy)?;
@@ -682,13 +688,13 @@ pub(super) fn intersect(
         if !decided(point.same_point(&other, policy))? {
             continue;
         }
-        let forms = forms.get_or_init(|| {
+        let forms = forms.get_or_try_init(|| {
             TangentForms::new(
                 &tangent_supports[0],
                 &tangent_supports[1],
                 shared_selected_support,
             )
-        });
+        })?;
         let source_point = match (affine_inverse, &source_curve) {
             (_, Some(source)) => source
                 .point_at_with_policy(&local_parameter(source, &value, policy)?, policy)?
@@ -772,7 +778,8 @@ fn polynomial_tangent_storage_retry() {
         &bivariate(&[&[0, 0, 0, 1], &[-1]]),
         &bivariate(&[&[-1, 0, 0, 2]]),
         false,
-    );
+    )
+    .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let query = || forms.cross(&point, &policy);
         for skip in 0..4 {
@@ -782,5 +789,48 @@ fn polynomial_tangent_storage_retry() {
             );
         }
         assert_eq!(query().unwrap(), Some(RealSign::Negative));
+    }
+}
+
+/// For F=y+x⁵ and G=2y+x⁵ the determinant is 5x⁴. Refuse all four
+/// partial tables, both ten-row products and their difference. A retry
+/// must recover the coefficient and preserve the padded high rows.
+#[test]
+fn polynomial_tangent_grid_retry() {
+    use crate::bezier_offset::refuse_matching_row;
+    use crate::test_support::{after_denial, bivariate, check_rational_dispatch};
+    let f = bivariate(&[&[0, 1], &[], &[], &[], &[], &[1]]);
+    let g = bivariate(&[&[0, 2], &[], &[], &[], &[], &[1]]);
+    let query = || TangentForms::new(&f, &g, false).map(|v| v.determinant);
+    let families = [CurveFamily2::ImplicitPolynomial; 2];
+    after_denial(|| {
+        assert_eq!(
+            query(),
+            Err(ExactCurveError::blocked_pair(
+                CurveOperation2::Intersection,
+                families[0],
+                families[1],
+                UncertaintyReason::BudgetExhausted
+            ))
+        );
+    });
+    for (rows, count) in [(5, 2), (6, 2), (10, 3)] {
+        for skip in 0..count {
+            assert_eq!(
+                refuse_matching_row::<Vec<Real>, _>(rows, skip, query),
+                Err(span_pair_storage_error(families))
+            );
+        }
+    }
+    let mut expected = vec![vec![Real::zero()]; 10];
+    expected[4][0] = Real::from(5);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let value = crate::evaluate_under(policy.predicate_policy(), || {
+            check_rational_dispatch((0, 6), query)
+        })
+        .certified()
+        .unwrap()
+        .unwrap();
+        assert_eq!(value.coefficients, expected);
     }
 }

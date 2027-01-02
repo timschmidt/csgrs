@@ -3,12 +3,11 @@
 use std::cmp::Ordering;
 
 use hyperreal::RealSign;
-use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_arithmetic::{
-    bivariate_active_total_degree, bivariate_parameter_derivative, polynomial_add,
-    polynomial_derivative, polynomial_multiply, polynomial_product_difference,
-    polynomial_quotient_derivative_numerator,
+    bivariate_active_total_degree, polynomial_quotient_derivative_numerator,
+    polynomial_rational_tangent_dot,
 };
+use hypersolve::{BivariatePolynomial, CurveResultantParameter};
 
 use super::*;
 use crate::bezier_split::CurveParameterDomain2;
@@ -115,36 +114,33 @@ struct Section {
 impl Section {
     /// Substitute the curve into the equation and both partials. Use a common weight
     /// power for the partials so the tangent sign is valid for either sign of the weight.
-    /// A refused weight or coordinate derivative blocks the entire section.
+    /// Refused partials, substitution rows or tangent products block the
+    /// whole section. The caller still checks the original parameter domain.
     fn new(equation: &BivariatePolynomial, curve: &RationalBezier2) -> ExactCurveResult<Self> {
+        decided(Ok(crate::policy::poll_work()))?;
         let basis = curve.homogeneous_power_basis().map_err(invalid)?;
         let (x, y, w) = (&basis.x_numerator, &basis.y_numerator, &basis.weight);
         let degree = |polynomial: &BivariatePolynomial| {
             bivariate_active_total_degree(polynomial)
                 .ok_or_else(|| blocked(UncertaintyReason::Unsupported))
         };
-        let fx =
-            bivariate_parameter_derivative(equation, hypersolve::CurveResultantParameter::First);
-        let fy =
-            bivariate_parameter_derivative(equation, hypersolve::CurveResultantParameter::Second);
+        let partial = |axis| {
+            decided(Ok(crate::storage::coefficient_storage(
+                equation.partial_derivative(axis),
+            )))
+        };
+        let fx = partial(CurveResultantParameter::First)?;
+        let fy = partial(CurveResultantParameter::Second)?;
         let gradient_degree = degree(&fx)?.max(degree(&fy)?);
         let fx = compose(&fx, x, y, w, gradient_degree)?;
         let fy = compose(&fy, x, y, w, gradient_degree)?;
-        let storage = || blocked(UncertaintyReason::StorageUnavailable);
-        let dw = polynomial_derivative(w).map_err(|_| storage())?;
-        let derivative = |numerator: &[Real]| {
-            let dn = polynomial_derivative(numerator).map_err(|_| storage())?;
-            polynomial_product_difference(&dn, w, numerator, &dw).ok_or_else(storage)
-        };
-        let cross = polynomial_add(
-            &polynomial_multiply(&fx, &derivative(x)?),
-            &polynomial_multiply(&fy, &derivative(y)?),
-        );
-        Ok(Self {
+        let cross = polynomial_rational_tangent_dot([&fx, &fy], [x, y, w])
+            .ok_or_else(|| blocked(UncertaintyReason::StorageUnavailable))?;
+        decided(Ok(crate::policy::decided_after_work(Self {
             equation: compose(equation, x, y, w, degree(equation)?)?,
             fy,
             cross,
-        })
+        })))
     }
 
     /// Recover the cross sign for increasing graph abscissa against increasing rational
@@ -274,7 +270,8 @@ pub(super) fn intersect(
             Some(inverse) => rational.transform_similarity(inverse).map_err(invalid)?,
             None => rational,
         };
-        let section = Section::new(branch.topology().graph_equation(), &rational)?;
+        let mut section = Section::new(branch.topology().graph_equation(), &rational)
+            .map_err(|error| attribute_pair_refusal(error, families))?;
         let range = if matches!(span.fragment, BezierSplitFragment2::Materialized { .. }) {
             CurveParameterRange2::unit()
         } else {
@@ -315,7 +312,7 @@ pub(super) fn intersect(
             .scalar_endpoints()
             .expect("finite discovery envelope is represented");
         let polynomial = decided(BezierParameterPolynomial::try_new_power_basis_with_policy(
-            section.equation.clone(),
+            std::mem::take(&mut section.equation),
             policy,
         ))?;
         let candidates = decided(polynomial.isolate_interval_roots(lower, upper, policy))?;
@@ -415,6 +412,50 @@ mod tests {
     use super::*;
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 
+    /// Pull y+x⁵ back to the weighted cubic. Both gradient terms
+    /// and their sum have 18 slots. The numerator is W⁶ times the
+    /// directional derivative. Check both endpoint jets after refusal.
+    #[test]
+    fn rational_tangent_rows_retry() {
+        use crate::bezier_offset::refuse_matching_row;
+        use crate::test_support::{
+            after_denial, bivariate, check_rational_dispatch, weighted_cubic,
+        };
+        let equation = bivariate(&[&[0, 1], &[], &[], &[], &[], &[1]]);
+        let curve = weighted_cubic();
+        curve.homogeneous_power_basis().unwrap();
+        let query = || Section::new(&equation, &curve).map(|v| v.cross);
+        after_denial(|| assert_eq!(query(), Err(blocked(UncertaintyReason::BudgetExhausted))));
+        for rows in [5, 6] {
+            assert_eq!(
+                refuse_matching_row::<Vec<Real>, _>(rows, 0, query),
+                Err(blocked(UncertaintyReason::StorageUnavailable))
+            );
+        }
+        for skip in 0..3 {
+            assert_eq!(
+                refuse_matching_row::<Real, _>(18, skip, query),
+                Err(blocked(UncertaintyReason::StorageUnavailable))
+            );
+        }
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let cross = crate::evaluate_under(policy.predicate_policy(), || {
+                check_rational_dispatch((0, 1291), query)
+            })
+            .certified()
+            .unwrap()
+            .unwrap();
+            assert_eq!(cross.len(), 18);
+            assert_eq!(cross[0], Real::from(18));
+            // At (4,0) the rational derivative is (9/4,−27/4) and W=4.
+            assert_eq!(
+                Real::eval_poly(&cross, &Real::one()),
+                Real::from(4_i32.pow(5) * (5 * 4_i32.pow(4) * 9 - 27))
+            );
+            assert_eq!(cross[16..], [Real::zero(), Real::zero()]);
+        }
+    }
+
     /// For F=y and C(t)=(t,t), the source tangent cross is positive.
     /// Reusing that exact sign inside an exhausted scope must retain the refusal.
     #[test]
@@ -439,6 +480,39 @@ mod tests {
                 section.cross(&t, &policy).unwrap(),
                 Some(RealSign::Positive)
             );
+        }
+    }
+
+    /// For y=x⁵ and the quadratic (2t,0) the gradient pullback
+    /// has nine slots. Refusing its column must identify both operands.
+    /// The sole intersection at the origin has parallel tangents.
+    #[test]
+    fn rational_section_ordered_refusal() {
+        use crate::test_support::{
+            assert_same_point, check_rational_dispatch, point, polynomial_graph,
+        };
+        let branch = polynomial_graph(&[&[0, 1], &[], &[], &[], &[], &[-1]]);
+        let span = Curve2::try_from(crate::QuadraticBezier2::new(
+            point(0, 0),
+            point(1, 0),
+            point(2, 0),
+        ))
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (a, b) in [(&branch, &span), (&span, &branch)] {
+                let query = || intersect(a, b, &policy);
+                assert_eq!(
+                    crate::storage::refuse_workspace_for::<Real, _>(9, query).unwrap_err(),
+                    span_pair_storage_error([a.family(), b.family()])
+                );
+                let report = check_rational_dispatch((15, 728), query).unwrap().unwrap();
+                assert!(report.is_complete() && report.overlaps().is_empty());
+                let [contact] = report.contacts() else {
+                    panic!("one root at zero")
+                };
+                assert_same_point(contact.point(), &point(0, 0).into(), &policy);
+                assert_eq!(contact.tangent_cross_sign(), Some(RealSign::Zero));
+            }
         }
     }
 }

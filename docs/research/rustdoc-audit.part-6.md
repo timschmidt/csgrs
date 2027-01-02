@@ -34554,3 +34554,118 @@ digest `657afb9b2b104edf9987b5f7b74ba60e213b5ece234f28a14aa599cce1c5f090`).
 - Whole-file SHA-256 `crates/hypercurve/tests/polynomial_pair_charts.rs` `b699cbbae84ab655b539face0c7b8326002899a4e9557c69497df574e0573285`
 - Whole-file SHA-256 `crates/hypercurve/tests/polynomial_line_components.rs` `240fbff79319bbe0a34c94f8fafb61a1a10ad6a87924b01fb56b0428186c6370`
 - Whole-file SHA-256 `crates/hypercurve/tests/polynomial_query_fibers.rs` `602516eff4a87187f36d1a34f7527790285d81a0d911086f1322bb78aaf32662`
+
+## Polynomial tangent storage and line admission (2 January 2027)
+
+Continued from [parameter charts](#parameter-charts-and-chord-reversal-2-january-2027).
+P4, P6, P8–P11, P14, P19, P20 and P35–P37 apply to contact evidence,
+ordered failures, retained trims and replay. Reviewed the changes
+against the recorded parent versions of Hypersolve arithmetic and
+the three tangent modules. Read line admission and the six integration
+sources in full. The [Rustdoc check](../../scripts/test-hypercurve-rustdoc.py)
+now requires the line-section source and its test registrations.
+
+### Refusal before a tangent can be cached
+
+At `eb923f08b` thirteen isolated allocation refusals aborted with
+debug assertions enabled and again with them disabled. For
+F = y + x⁵ and G = 2y + x⁵, the [shared chart](../../crates/hypercurve/src/polynomial_curve_pair.rs)
+needs the determinant 5x⁴. The two partial table sizes are five
+and six rows. The two products and difference each retain ten rows.
+The [relative chart](../../crates/hypercurve/src/polynomial_curve_pair_charts.rs)
+also evaluates the second gradient against the second column of
+the inverse linear map. A quarter turn selects the x partial, again
+5x⁴. Both paths now reserve each grid and publish the lazy value
+only after the entire construction succeeds.
+
+The [rational section](../../crates/hypercurve/src/polynomial_curve_rational.rs)
+substitutes both partials with a common weight power. Multiplying
+the tangent numerator by the sign of the substituted ordinate partial
+cancels the effect of that common factor on orientation wherever
+the weight and ordinate partial are nonzero. The [solver kernel](../../crates/hypersolve/src/bivariate_arithmetic.rs)
+differentiates W once and forms A(X′W − XW′) + B(Y′W − YW′).
+It preserves high zero coefficients. The weighted cubic for F needs
+two 18-slot products and their sum. At t = 0 the numerator is 18.
+At t = 1 it is 4⁵(5 · 4⁴ · 9 − 27). The cancellation test for X = 1+t,
+Y = t² and W = 1−t requires four zero slots because X′W − XW′
+retains the trailing zero in [2, 0].
+
+All thirteen faults now yield `StorageUnavailable`. The permanent
+tests also refuse the second support's original partials. Retrying
+under both policies checks independent coefficients and signs.
+For y = x⁵ against (2t,0), refusal of the nine-entry gradient column
+previously omitted the quadratic counterpart. Both operand orders
+now identify the pair and recover one tangent contact at the origin.
+The nonconstant equation moves into isolation after overlap dispatch.
+These checks cover the listed containers. Scalar allocations, total
+work and unrelated operand conversions have separate limits.
+
+### Endpoint fallback and subsequent use
+
+In [line admission](../../crates/hypercurve/src/polynomial_curve_section.rs)
+the root of (1−8t³)² meets the lower trim of (2t,0) at t = 1/2.
+The parent returned that boundary despite a refused Sturm row.
+An ordinary unresolved order may use endpoint coincidence by
+injectivity. A resource refusal from either proof now stops the
+query. Both traversals recover the retained half on retry. Denied
+work at exact endpoints, an interior parameter and both exterior
+parameters already blocked on the parent and remains covered.
+
+- [Algebraic lines](../../crates/hypercurve/tests/polynomial_algebraic_lines.rs)
+  check the original quintic fiber and independently transformed
+  equations. [Generated lines](../../crates/hypercurve/tests/polynomial_generated_lines.rs)
+  cover selected endpoints, two-way clipping and nonlinear speed.
+- [Pairs](../../crates/hypercurve/tests/polynomial_algebraic_pairs.rs)
+  check shared fields, both fill rules and reconstruction. The
+  displaced seventh-root chart still expects `Unsupported`.
+  [Similarities](../../crates/hypercurve/tests/polynomial_algebraic_similarities.rs)
+  separate reflection, irrational area scale and a singular prefix.
+- [Vertical components](../../crates/hypercurve/tests/polynomial_vertical_components.rs)
+  retain factor powers, exchanged axes and reversed cuts after cold
+  replay. [Selected points](../../crates/hypercurve/tests/selected_polynomial_points.rs)
+  retain independent cubics, a degree-21 dependency and original
+  denominator guards, including distinct radicands separated by 2⁻¹⁶⁰.
+
+### Checks and limits
+
+The [allocation record](feature-tradeoffs.md#polynomial-tangent-storage-2-january-2027)
+compares three constructors and three caller queries. No CORE issue
+was reproduced. The owner waived full CI. Stable Clippy with warnings
+denied and private Rustdoc passed for both crates with all features
+and for Hypercurve without defaults. Hypersolve passed nine focused
+tests and 45 doctests. Hypercurve passed 176 filtered tests in each
+stable feature set and 24 each on Rust 1.95, WASI and stable without
+debug assertions. The final production code passed 174 integration
+cases and 22 doctests. A broader run before the line edit included
+all 66 curve intersection cases. Hyperbrep passed 37 filtered unit
+tests and 13 replay and parameter tests.
+
+Nightly link checks covered 1,114 public and 2,544 private Hypersolve
+pages and 603 public and 4,224 private Hypercurve pages. Expanded
+checks covered 792 and 4,080 unit registrations and 83 integration
+registrations. Verified supplementary notes for 100 and 46 generated
+equality methods missing prose in raw unit pages. Formatting,
+release lockfiles and 115 integration digests passed. The inventory
+found 106,029 literal descriptions in 108,141 declarations plus
+2,108 module interiors and four README inclusions. All 1,299 block
+locals had literal documentation. Current records cover 527 of 527
+Hypersolve files, 432 of 609 Hypercurve files and 2,316 of 3,807 Rust
+files overall. The large polynomial region and closure-composition
+fixtures still need individual review.
+
+Local evidence branch `rustdoc-tangents-20270102` at
+`2a0592428a35733a6ac0609b1720027bceca81f2` retains
+`docs/evidence/2027-01-02-tangents` (152 files, 353,926 bytes,
+digest `158e2e904f5198fb33887bcf2a13c85c91ba5a07313c4ad9b8ee77a4365af1c2`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/bivariate_arithmetic.rs` `7903e9e7a4cb6642981f3343cfeb6c5ea225a55782f34d9a0010738bbbf7f388`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_pair.rs` `620b001c2f7c27cd8e05b880fb1f3cef29247ebd0ebfd39befe71987ad18df4b`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_pair_charts.rs` `5c5b433103d05944a0c4811667c0d41cc98f4ad2d77165866eba5828afc3359a`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_rational.rs` `a857604bcc86c26665e2c64ce839bbc320e2a0c0be3a94dbed4a56aee800a70c`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_section.rs` `b51641195d7ff77c4e70b3ff81e4981b266b736cee65c0c78dc5e60e79147731`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_algebraic_lines.rs` `7c8e4e23141af3b30b547afdb286246d5c4843c7ab718eed3462cf26da38312e`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_generated_lines.rs` `42c524e087bd8347dd37e831d2864510c3abecdf554f268ace54f5cacf8d1606`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_algebraic_pairs.rs` `54a8c9b456ea82d94200333ab30f0df5e76877553ac6147e21baddb2f3080ed0`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_algebraic_similarities.rs` `6ce045b25970da159c3be8fe6a09a1426dae523d14f386c76bc7a599a5fe56cb`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_vertical_components.rs` `659a5c0b9fb4d1e88d8285e0de6fe85a14936b698699aa24efe2960bcd3ed352`
+- Whole-file SHA-256 `crates/hypercurve/tests/selected_polynomial_points.rs` `478d57498a89a276853acfbd7fb39b82ec7d3b59d3418230a91507fca7e8d625`

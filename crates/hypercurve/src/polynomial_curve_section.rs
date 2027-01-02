@@ -234,9 +234,11 @@ fn shared_line_section(
 
 /// Admits a line parameter in the active domain of `curve`.
 ///
-/// A boundary keeps its retained parameter. The line chart is injective, so
-/// when an order is undecided, a proved equal endpoint point identifies the
-/// boundary parameter. Any other undecided order is a typed blocker.
+/// The caller establishes incidence and supplies the point for this
+/// parameter. The chart is injective, so endpoint coincidence can resolve
+/// a geometrically undecided order. Return the retained parameter on a
+/// boundary and no parameter outside the trim. Work or storage refusal in
+/// either proof blocks admission before any further comparison.
 pub(super) fn admit_line_parameter(
     curve: &Curve2,
     parameter: CurveParameter2,
@@ -262,9 +264,21 @@ pub(super) fn admit_line_parameter(
             Classification::Decided(Ordering::Equal) => return Ok(Some(boundary.clone())),
             Classification::Decided(order) if order == outside => return Ok(None),
             Classification::Decided(_) => continue,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Err(ExactCurveError::blocked(
+                    CurveOperation2::Intersection,
+                    curve.family(),
+                    reason,
+                ));
+            }
             Classification::Uncertain(reason) => reason,
         };
-        if point.same_point(endpoint, policy) == Classification::Decided(true) {
+        let coincident = ExactCurveError::decided_for(
+            CurveOperation2::Intersection,
+            curve.family(),
+            crate::policy::optional_predicate(point.same_point(endpoint, policy)),
+        )?;
+        if coincident == Some(true) {
             return Ok(Some(boundary.clone()));
         }
         uncertainty.get_or_insert(reason);
@@ -292,8 +306,9 @@ fn negate(sign: hyperreal::RealSign) -> hyperreal::RealSign {
 /// parameter-preserving rational line or a generated chord. Mapped branches
 /// use the available exact section in their source chart. Return `None` when
 /// this dispatch has no applicable representation or correspondence.
-/// Both active domains are checked. The line parameter is `(y - y0) / dy`
-/// of the branch point, or `(x - x0) / dx` for a horizontal line. A contact
+/// Both active domains are checked. A generated chord retains point
+/// parameters. For isolated contacts on a scalar line chart, use
+/// `(y - y0) / dy` or, on a horizontal line, `(x - x0) / dx`. A contact
 /// is certified transverse only when the branch classifies a nonzero tangent
 /// cross sign; a certified tangency publishes a zero sign. Reversing either
 /// traversal or swapping the operands negates the sign.
@@ -843,14 +858,10 @@ mod tests {
         }
     }
 
-    /// Make a rational cut abscissa from an integer numerator and a nonzero denominator.
-    fn q(numerator: i32, denominator: i32) -> Real {
-        (Real::from(numerator) / Real::from(denominator)).unwrap()
-    }
-
     /// Check repeated, boundary and out-of-range cuts against the original source chart.
     #[test]
     fn polynomial_cuts_stay_in_the_source_chart() {
+        use crate::test_support::ratio;
         // The unique ordinate of y⁵ + 5y + 5 = x on [−1, 1].
         let source = polynomial_graph(&[&[5, 5, 0, 0, 0, 1], &[-1]]);
         let policy = CurveContext::STRICT;
@@ -867,10 +878,16 @@ mod tests {
             assert_eq!(cut(&[]).unwrap(), whole);
             // Endpoint and repeated cuts do not create empty pieces.
             assert_eq!(cut(&[(0, (-1).into()), (0, 1.into())]).unwrap(), whole);
-            let pieces = cut(&[(0, q(1, 2)), (0, q(-1, 2)), (0, q(1, 2)), (0, 1.into())]).unwrap();
+            let pieces = cut(&[
+                (0, ratio(1, 2)),
+                (0, ratio(-1, 2)),
+                (0, ratio(1, 2)),
+                (0, 1.into()),
+            ])
+            .unwrap();
             assert_eq!(pieces.len(), 3);
             let reversed = curve.polynomial_branch().unwrap().is_reversed();
-            let bounds = [(-1).into(), q(-1, 2), q(1, 2), 1.into()];
+            let bounds = [(-1).into(), ratio(-1, 2), ratio(1, 2), 1.into()];
             for (index, piece) in pieces.iter().enumerate() {
                 let index = if reversed { 2 - index } else { index };
                 let domain = piece.parameter_domain();
@@ -894,6 +911,70 @@ mod tests {
                         ..
                     })
                 ));
+            }
+        }
+    }
+
+    /// A previously denied scope must block even at an exact boundary,
+    /// in the interior and beyond either end of a native segment.
+    #[test]
+    fn line_admission_work_retry() {
+        use crate::test_support::{after_denial, point, ratio};
+        let line =
+            Curve2::try_from(crate::LineSeg2::try_new(point(0, 0), point(2, 0)).unwrap()).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for x in [0, 1, 2, -1, 3] {
+                let parameter = CurveParameter2::from(ratio(i64::from(x), 2));
+                let point = point(x, 0).into();
+                let query = || admit_line_parameter(&line, parameter.clone(), &point, &policy);
+                after_denial(|| {
+                    assert_eq!(
+                        query(),
+                        Err(ExactCurveError::blocked(
+                            CurveOperation2::Intersection,
+                            line.family(),
+                            UncertaintyReason::BudgetExhausted
+                        ))
+                    )
+                });
+                assert_eq!(query().unwrap(), (0..=2).contains(&x).then_some(parameter));
+            }
+        }
+    }
+
+    /// The repeated root of (1−8t³)² is the lower trim at 1/2.
+    /// A coincident endpoint cannot rescue a refused Sturm row.
+    /// On retry the retained boundary replaces the selected root.
+    #[test]
+    fn line_admission_storage_retry() {
+        use crate::bezier_offset::refuse_comparison_row;
+        use crate::test_support::{check_rational_dispatch, point, ratio, repeated_half_parameter};
+        let line =
+            Curve2::try_from(crate::LineSeg2::try_new(point(0, 0), point(2, 0)).unwrap()).unwrap();
+        let half = CurveParameter2::from(ratio(1, 2));
+        let trim = line
+            .restrict_source(
+                CurveParameterRange2::try_new(half.clone(), Real::one().into()).unwrap(),
+            )
+            .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for curve in [&trim, &trim.reversed().unwrap()] {
+                let selected =
+                    CurveParameter2::from(BezierParameter2::Algebraic(repeated_half_parameter()));
+                let endpoint = point(1, 0).into();
+                let query = || admit_line_parameter(curve, selected.clone(), &endpoint, &policy);
+                assert_eq!(
+                    refuse_comparison_row(query),
+                    Err(ExactCurveError::blocked(
+                        CurveOperation2::Intersection,
+                        curve.family(),
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                );
+                assert_eq!(
+                    check_rational_dispatch((13, 19), query).unwrap(),
+                    Some(half.clone())
+                );
             }
         }
     }

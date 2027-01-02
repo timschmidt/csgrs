@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Polynomial tangent storage (2 January 2027)
+
+Keep the [checked tangent constructions and line admission](rustdoc-audit.part-6.md#polynomial-tangent-storage-and-line-admission-2-january-2027).
+The direct probes compare `eb923f08b` with the tangent patch in
+isolation. The caller probes include the line admission change.
+First and repeated dispatch counts matched on every recorded path
+within each policy. The figures below count allocations and resizes
+at their requested size on the calling thread after two queries.
+
+| Completed query | Parent requests | Revised requests | Parent bytes | Revised bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Shared chart determinant | 41 | 41 | 2,880 | 2,880 |
+| Quarter-turn ordinate and determinant | 52 | 52 | 3,672 | 3,672 |
+| Weighted cubic section, STRICT | 745 | 745 | 59,176 | 59,176 |
+| Weighted cubic section, APPROXIMATE_512 | 727 | 727 | 56,296 | 56,296 |
+| Repeated root at the line trim | 8 | 8 | 1,208 | 1,208 |
+| Quintic against a quadratic span, either order | 593 | 592 | 46,156 | 45,628 |
+
+The weighted cubic runs used a shared process in the order shown.
+Cache state may contribute to the difference between policies.
+Moving the eleven coefficients into root isolation saves one 528-byte
+copy on the quadratic fixture. The first four rows matched with debug
+assertions on and off. The caller probes ran with assertions enabled.
+
+The unoptimized test binary for the direct probes grew by 14,704
+bytes with debug assertions and 15,056 bytes without. This includes
+probe code. No timing, peak memory or shipped size claim follows.
+Recheck when changing polynomial storage or chart transport.
+
 ### Parameter chart decisions (2 January 2027)
 
 Keep the [work checks and certified chord reversal](rustdoc-audit.part-6.md#parameter-charts-and-chord-reversal-2-january-2027).

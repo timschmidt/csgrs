@@ -832,7 +832,13 @@ pub fn polynomial_add_scaled(
     scale: &Real,
 ) -> Result<Vec<Real>, TryReserveError> {
     let scaled = crate::curve_resultant::scale_exact_polynomial(term, scale)?;
-    let values = sum_coefficients(sum, &scaled);
+    reserved_sum(sum, &scaled)
+}
+
+/// Reserve the longer row before adding either coefficient sequence.
+/// Preserve explicit high zeros even when both sequences cancel.
+fn reserved_sum(first: &[Real], second: &[Real]) -> Result<Vec<Real>, TryReserveError> {
+    let values = sum_coefficients(first, second);
     let mut row = reserved_row(values.len())?;
     row.extend(values);
     Ok(row)
@@ -1176,6 +1182,29 @@ pub fn polynomial_quotient_derivative_numerator(
     Ok(subtract_products(left, right))
 }
 
+/// Pair two power rows with the derivative of the rational curve
+/// `(X/W, Y/W)`. Return `A (X′W − XW′) + B (Y′W − YW′)` in ascending
+/// powers. Divide by `W²` for the dot product where `W ≠ 0`. The caller
+/// must check the original denominator and account for any common
+/// homogenizing factor in `A` and `B`.
+///
+/// Differentiate the weight once, then form the x and y terms in order.
+/// An empty factor gives an empty product. Keep the longer term's width
+/// through cancellation. Return `None` on any row size or reservation
+/// failure. Scalar operations can allocate separately.
+pub fn polynomial_rational_tangent_dot(
+    [a, b]: [&[Real]; 2],
+    [x, y, w]: [&[Real]; 3],
+) -> Option<Vec<Real>> {
+    let dw = polynomial_derivative(w).ok()?;
+    let term = |factor: &[Real], numerator: &[Real]| {
+        let dn = polynomial_derivative(numerator).ok()?;
+        let tangent = polynomial_product_difference(&dn, w, numerator, &dw)?;
+        power_product(factor, &tangent).ok()
+    };
+    reserved_sum(&term(a, x)?, &term(b, y)?).ok()
+}
+
 /// Drops structurally zero leading coefficients, keeping the constant term.
 /// They carry no value, and the local field's reduced-form invariant and
 /// sign cache keys require a canonical degree.
@@ -1356,6 +1385,25 @@ mod tests {
     /// Evaluate the two ascending power axes at the supplied exact scalars.
     fn evaluate(polynomial: &BivariatePolynomial, s: &Real, t: &Real) -> Real {
         Real::eval_poly(&bivariate_specialize_second(polynomial, t).unwrap(), s)
+    }
+
+    /// With X=1+t, Y=t² and W=1−t the derivative numerators are
+    /// 2 and 2t−t². Check both terms, cancellation at full width,
+    /// an absent x term and the sign for a negative constant weight.
+    #[test]
+    fn rational_tangent_dot_preserves_weight_and_padding() {
+        let x = [r(1), r(1)];
+        let y = [r(0), r(0), r(1)];
+        let w = [r(1), r(-1)];
+        let dot =
+            |a: &[Real], b: &[Real]| polynomial_rational_tangent_dot([a, b], [&x, &y, &w]).unwrap();
+        assert_eq!(dot(&[r(3)], &[r(2)]), [r(6), r(4), r(-2)]);
+        // X′W − XW′ stores [2, 0], so the quadratic factor occupies four slots.
+        assert_eq!(dot(&[r(0), r(-2), r(1)], &[r(2)]), [r(0), r(0), r(0), r(0)]);
+        assert_eq!(
+            polynomial_rational_tangent_dot([&[], &[r(1)]], [&[], &y, &[r(-1)]]).unwrap(),
+            [r(0), r(-2)]
+        );
     }
 
     /// Preserve the sign of either longer product, even when an empty
