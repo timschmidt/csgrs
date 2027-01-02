@@ -2463,8 +2463,10 @@ pub(super) fn coalesced_retained_parallel_offset_run(
 /// contact that is not a geometric corner. Keeping that partition through the
 /// unary arrangement repeats correlated parameter proofs and constructs two
 /// identical concentric carriers. The fragment authority accepts only the
-/// same carrier, traversal, and an exactly shared/equal cut; every other case
-/// falls back to the ordinary per-fragment path.
+/// same carrier and traversal with a shared cut or equality admitted by
+/// the active policy. Retain both input qualifications and any terminal
+/// decision. A geometric decline ends the run. A policy, storage or
+/// work failure stops the offset before publishing a shorter run.
 pub(super) fn coalesced_algebraic_circle_offset_run(
     fragments: &[BezierSplitFragment2],
     first_index: usize,

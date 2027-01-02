@@ -660,10 +660,7 @@ mod tests {
         let qualified =
             crate::policy::resolve_certified_operation(&CurveContext::APPROXIMATE_512, |policy| {
                 policy.observe_approximate_512();
-                Ok::<_, CurveError>(BezierAlgebraicCuspSemicircleFragment2::full(
-                    circle(center.clone(), policy),
-                    policy,
-                ))
+                BezierAlgebraicCuspSemicircleFragment2::full(circle(center.clone(), policy), policy)
             })
             .unwrap()
             .into_value();
@@ -691,7 +688,8 @@ mod tests {
                 BezierAlgebraicCuspSemicircleFragment2::full(
                     circle(center, &CurveContext::STRICT),
                     &CurveContext::STRICT,
-                ),
+                )
+                .unwrap(),
             ),
         )
         .unwrap();

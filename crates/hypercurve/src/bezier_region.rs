@@ -3657,9 +3657,13 @@ impl CurveRegion2 {
                         // arrangement traversal may reconnect the endpoint to
                         // another carrier, so never publish that transient
                         // certificate into a later Boolean or offset.
-                        fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(
-                            circle.clone().without_certified_tangent_endpoints(),
-                        ));
+                        fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(decided!(
+                            circle
+                                .clone()
+                                .without_certified_tangent_endpoints()
+                                .map(Classification::Decided)
+                                .unwrap_or_else(crate::policy::projection_failure)
+                        )));
                     }
                     BezierSplitFragment2::SelectedFiber(_)
                     | BezierSplitFragment2::Polynomial(_) => {

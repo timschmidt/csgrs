@@ -240,7 +240,7 @@ fn finite_radius_does_not_certify_a_tangent_support() {
             ),
         )
         .unwrap();
-        let arc = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy);
+        let arc = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy).unwrap();
         let through = crate::BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
             pt!(0, -2).into(),
             pt!(0, 2).into(),

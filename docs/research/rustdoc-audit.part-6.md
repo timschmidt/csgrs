@@ -38181,3 +38181,127 @@ digest `635e1b3530fce3962ebef7c06b39bd27c071d0cb191cfae312cc2af4b74dcf0b`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_region/offset_spans.rs` `535b561fe5b725bedbaaac5ad721795dbe251e26c5b172308314190980cae24d`
 - Whole-file SHA-256 `crates/hypercurve/src/curve_corner_chart.rs` `30b954638e225fdff73a3c034fe01cc46fe32462a3218f0a183e1d3e1f82237f`
 - Whole-file SHA-256 `crates/hypercurve/src/curve_corner_chart/tests.rs` `bdb6d0b1f546264db91755d75aea202228766b60e6c0882ea4353aaebc787d00`
+
+## Selected semicircle ownership (2 January 2027)
+
+I reviewed the selected semicircle fragment owner and its new
+regression module line by line. I followed the calls through
+subdivision, reversal, chamfer and fillet construction, join
+assembly, arrangement reconstruction, offsetting and their tests.
+Of 32 affected Rust files, two have new records, 17 have refreshed
+records and 13 have partial reviews. This brings the repository to
+2,475 matching versions among 3,819 tracked Rust files. Hypercurve
+has 585 of 621. All 527 Hypersolve and 12 Hypercurve UI records
+still match. The 1,344 open files include the large parent modules.
+
+### Selection and inherited certainty
+
+Hypercurve owns the directed interval, its two cuts in increasing
+source order, its retained policy and its evidence of tangency to
+neighboring pieces. For P4, P8, P9, P14, P15, P18 and P19 I tested
+two adjacent quarters of the unit upper semicircle with a common
+apex. The frame and cut values are exact. Only the second traversal
+piece was built under a consumed approximate decision. On
+`25f283c5c` the merged result reported `Certified` and strict replay
+succeeded. The identical cut allowed both input receipts to be
+skipped.
+
+The join now admits both policies before relying on shared evidence
+and carries the weakest consumed decision, including any terminal
+comparison. An unavailable geometric proof ends the run. A resource
+refusal stops the caller. Tests run in both directions and require
+strict rejection after merging, reversal, restriction and a further
+offset. The existing independent terminal equality test now checks
+the retained interval as well as the operation receipt.
+
+### Refusal and geometric controls
+
+For P5, P6, P10 and P30 I reproduced three missed reservations on
+the parent in debug and release. Full selection, reversal and a
+changed shared tangent annotation bypassed the fallible allocator.
+The parent also returned a merged interval after explicit work
+denial. The fragment now has a fallible shared owner. An unchanged
+annotation reuses the owner and a unique record can change in
+place. Changing a shared record requires a private copy. The
+callers propagate the refusal through their own typed channels.
+
+The new tests refuse storage and cancel at the same reservations,
+then retry the original inputs. A reversed half keeps the images
+indexed by source cut. Translation by (2,3) maps the endpoints
+(1,0) and (−1,0) to (3,3) and (1,3). An inward offset by 1/2
+ends at (±1/2,0). Both operations start with fresh image
+slots. The initial test used integer division for its expected radius.
+The corrected oracle uses exact ratios, independently checked
+with rational arithmetic. The public reversal test requires a
+storage blocker tagged with the reversal operation.
+
+A round join stages its one or two selected charts in traversal
+order, reserves the entire append and checks cancellation before
+publishing either piece. The prefix survives refusal and late
+cancellation. Tests check the ordered retry. Eight full dispatch
+and rational snapshots matched the parent for exact partition,
+reassembly, reversal and a further offset across the two policies
+and directions. This comparison makes no timing claim.
+
+### Documentation and verification
+
+The repository scan found 106,368 literal descriptions among
+108,492 declarations. I resolved 2,120 module declarations to
+inner descriptions and four to included READMEs. All 1,306 local
+declarations and 115 integration digests matched. The interval
+inventory now reflects two earlier range helper renames and two
+test declarations. All 14 inventory checks passed.
+
+I checked 36 rendered passages and four expanded regression
+descriptions. Link checks covered 603 public and 4,250 private
+library pages. The library checks covered 3,458 local fields,
+671 public and 2,321 private derived methods. The expanded unit
+build had 5,212 pages, 3,481 local fields and 4,293 documented
+tests. Of 1,720 derived methods, 46 generated Eq witnesses
+lack inline prose. The archive preserves the raw findings and
+the independently checked supplemental descriptions.
+
+Native debug, release and Rust 1.95 passed the same 23 selections.
+Minimal passed 22 and WASI passed 24. All four new regressions
+and the strengthened terminal test passed on each build. Release
+checks covered 67 direct selections, 63 related consumers,
+88 corner and projection selections, 134 integration tests,
+three stroke cases and seven polynomial chamfer tests. The 143
+Boolean successor tests passed. Downstream checks passed two
+Hyperbrep archive tests, eight csgrs storage tests and two csgrs
+SVG fillet replay tests. Selections overlap. Formatting, 22
+doctests and the selected Clippy and documentation checks with
+warnings denied passed. Full CI was waived. No new CORE finding
+arose.
+
+Continue with the remaining circle and chain callers. Mapped
+chamfer parameters still use a separate infallible owner. Offset
+band loops also construct temporary vectors and may split both
+connectors at represented vertices. Check these allocations and
+their consumers separately. The fragment and round join tests
+establish no general resource bound for those constructions.
+
+Local evidence branch `rustdoc-half-owners-20270102` at
+`b13b58fe00a9b2f9422047e23eb15cd29b40a5cd` retains
+`docs/evidence/2027-01-02-half-owners` (108 files, 284,062 bytes,
+digest `ac01c16fbe5d5f2fe5a455b14fe115be883bc60a94fb6a4777e4d58be97fc9aa`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/arc_ray_replay.rs` `07c73815486264257727724fb1b6ea898be560e8a95aea172e90907a5c7ccc07`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_tangents.rs` `1c701f0d74876750779726f1e95937fc75bc69ffa19e34f2dfde54a14d3cd158`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/cusp_center.rs` `a5da00cd02e25053ed79ea09252239c635e890bd6893075d626d236e406aae68`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/half_owners.rs` `55036d75e3419bd08946135e25ec4d312fdbe8439f106e02ff450262c6a463d1`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/lazy_endpoint.rs` `dd93a2d44c6d7d7cf1ef467171c7491d0cdb8bcb7ede904db5b6471797836be9`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/manual_offsets.rs` `8dc146e606b7d2aa7974d189ecd3a41850b73e04c6e987cf4a2ed37cd45e8a42`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/support_restriction.rs` `70504ef01e8deb8c4f3d1e83af85314a3bb1a1789eab24a428b0831312baae47`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment/ownership.rs` `fe14cd8ed063d5cfa003c4d398f2062afa9fd402eaea17734adbed59dc5b6059`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/incident_point.rs` `a57e1fcb17c7a33e6ffc380eeaabca793bf6e024ac7c522edaed23752f124d8d`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/replay.rs` `a924bce65466a803a03e288ecd12cca588893a8953394c9390a28378b2b907e1`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/k06_selected_field_bench.rs` `4ca6439b0560f49f395160482580b48dc7c0863bc1156f9164bd3493ceed3c92`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/corner_edit.rs` `7f9bf21d4ef45229a64debdba6771819af7de69d1cd950e3ec38b55dc187ceb6`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/offset_spans.rs` `56d7aac78ba09f6244e05fee1ceb141262b5e07987d8ac6569a0e5dd604b53c9`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/span_storage.rs` `abea35a456ec11b5faaeb771588e119c7de2c84b50d76db8d43cf8a6da2d9656`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_split.rs` `2f9f03621f19febb564bb9c24b184a3fa45ac7ff3e3fb765c5fa47a04a6b4697`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_region_boolean/certified_successor_tests/chord_shortcuts.rs` `b91b75e5773b172984b31a91501cb7934042b1a3399a455eaf515533556b4f1b`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_subdivision/tests.rs` `55b99d34bc88ae7ca3c103c50a2d43cfd314ca2fffbe3a3a882b03e13371c24d`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support_intersection.rs` `f114a773f79f614ac3eae3601f7edf8d1dde0c7d8dff1073459f904e77cd8bff`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/parallel_circle_tests.rs` `c12cf029794d62cb6d853c68f7ad62de540f2347724061a03d9f14e70bfc4103`

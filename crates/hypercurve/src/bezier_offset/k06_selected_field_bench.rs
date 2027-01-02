@@ -503,7 +503,10 @@ fn general_route_select(
     sections: Vec<CurvePoint2>,
     policy: &CurveContext,
 ) -> Outcome {
-    let half = BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), policy);
+    let half = match BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), policy) {
+        Ok(half) => half,
+        Err(error) => return Outcome::Failed(format!("{error:?}")),
+    };
     let mut points = Vec::new();
     for point in sections {
         match half.contains_point(&point, policy) {

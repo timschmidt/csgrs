@@ -30,7 +30,7 @@ fn qualified_range(rational: bool) -> BezierAlgebraicCuspSemicircleFragment2 {
     let policy = CurveContext::APPROXIMATE_512;
     qualified_observation(|| {
         policy.observe_approximate_512();
-        BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy)
+        BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy).unwrap()
     })
 }
 
@@ -65,7 +65,7 @@ fn strict_replay() {
 fn upper_half() {
     let policy = CurveContext::APPROXIMATE_512;
     let fragment = qualified_range(true);
-    for (source, delta) in [(fragment.clone(), 1), (fragment.reversed(), -1)] {
+    for (source, delta) in [(fragment.clone(), 1), (fragment.reversed().unwrap(), -1)] {
         let ray = qualified_observation(|| decided_ok(source.algebraic_ray_evaluator(&policy)));
         let center = pt!(0, 0).into();
         let north = pt!(0, 1).into();
@@ -115,7 +115,7 @@ fn upper_half() {
 fn right_half() {
     let policy = CurveContext::APPROXIMATE_512;
     let fragment = qualified_range(false);
-    for (source, delta) in [(fragment.clone(), -1), (fragment.reversed(), 1)] {
+    for (source, delta) in [(fragment.clone(), -1), (fragment.reversed().unwrap(), 1)] {
         let ray = qualified_observation(|| decided_ok(source.algebraic_ray_evaluator(&policy)));
         assert_eq!(
             qualified_replay(|| ray.forward_ray_winding_delta_for_point(
@@ -138,7 +138,8 @@ fn blocked_projection() {
         let fragment = BezierAlgebraicCuspSemicircleFragment2::full(
             synthetic_independent_unit_cusp_semicircle(&policy),
             &policy,
-        );
+        )
+        .unwrap();
         let ray = decided_ok(fragment.algebraic_ray_evaluator(&policy));
         let center = pt!(0, 0).into();
         let signs =

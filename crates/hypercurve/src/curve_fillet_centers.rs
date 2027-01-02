@@ -3814,7 +3814,7 @@ pub(super) fn fillet_offset_centers(
                                             circle.clone(),
                                             policy,
                                         )
-                                            .endpoint_tangent_chord(start, policy)
+                                            .and_then(|half|half.endpoint_tangent_chord(start,policy))
                                             .map_err(|cause| {
                                                 ExactCurveError::invalid(
                                                     CurveOperation2::Fillet,

@@ -2196,7 +2196,7 @@ impl<'a> CurveCornerChain2<'a> {
             CurveOperation2::Fillet,
             CurveFamily2::CircularArc,
         )?;
-        let mut append = |half, end| {
+        let mut append = |half, end| -> ExactCurveResult<()> {
             let piece = crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
                 half,
                 zero.clone(),
@@ -2204,17 +2204,23 @@ impl<'a> CurveCornerChain2<'a> {
                 !anchor_is_previous,
                 policy,
             )
-            .with_certified_tangent_endpoints();
+            .and_then(
+                crate::BezierAlgebraicCuspSemicircleFragment2::with_certified_tangent_endpoints,
+            )
+            .map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Fillet, CurveFamily2::CircularArc, cause)
+            })?;
             fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(piece));
+            Ok(())
         };
         if crosses_complementary_half {
             append(
                 fillet,
                 crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2::Exact(Real::one()),
-            );
-            append(terminal_circle, terminal_parameter);
+            )?;
+            append(terminal_circle, terminal_parameter)?;
         } else {
-            append(fillet, terminal_parameter);
+            append(fillet, terminal_parameter)?;
         }
         if !anchor_is_previous {
             fragments.reverse();
@@ -2823,7 +2829,14 @@ impl<'a> CurveCornerChain2<'a> {
                     end,
                     companion.is_reversed(),
                     policy,
-                );
+                )
+                .map_err(|cause| {
+                    ExactCurveError::invalid(
+                        CurveOperation2::Fillet,
+                        CurveFamily2::CircularArc,
+                        cause,
+                    )
+                })?;
             let terminal_radial_sign = match real_sign(terminal_circle.radial_distance(), policy) {
                 Some(sign @ (RealSign::Negative | RealSign::Positive)) => sign,
                 Some(RealSign::Zero) => {
@@ -3198,7 +3211,10 @@ impl<'a> CurveCornerChain2<'a> {
                     reversed,
                     policy,
                 )
-                .with_certified_tangent_endpoints(),
+                .and_then(
+                    crate::BezierAlgebraicCuspSemicircleFragment2::with_certified_tangent_endpoints,
+                )
+                .map_err(invalid)?,
             ));
             Ok(())
         };

@@ -666,7 +666,7 @@ fn circle_cover_range_qualification() {
     let halves = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();
         [circle.clone(), circle.complementary_half().unwrap()]
-            .map(|half| BezierAlgebraicCuspSemicircleFragment2::full(half, &policy))
+            .map(|half| BezierAlgebraicCuspSemicircleFragment2::full(half, &policy).unwrap())
     })
     .into_unverified();
     let fragments = halves.map(crate::BezierSplitFragment2::AlgebraicCuspSemicircle);

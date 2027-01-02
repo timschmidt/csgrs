@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Keep both fragments’ certainty when joining adjacent pieces of a
+  selected semicircle. Strict callers reject a join that depended on
+  an approximate decision. Reversing, trimming and offsetting these
+  pieces report refused storage or cancellation. A failed round join
+  leaves the previous boundary intact.
+
 - Stop chamfers and fillets when a circular chart or replacement span
   cannot be shared. A failed extension leaves both cuts unchanged.
   Selected-circle endpoint checks now respect work limits and replay

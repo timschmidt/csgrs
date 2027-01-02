@@ -2920,7 +2920,7 @@ mod circle_dispatch_tests {
         )
         .unwrap();
         Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicCuspSemicircle(
-            BezierAlgebraicCuspSemicircleFragment2::full(circle, policy),
+            BezierAlgebraicCuspSemicircleFragment2::full(circle, policy).unwrap(),
         ))
         .unwrap()
     }
@@ -3160,7 +3160,8 @@ mod circle_dispatch_tests {
                     BezierAlgebraicCuspSemicircleFragment2::full(
                         fragment.semicircle().complementary_half().unwrap(),
                         &policy,
-                    ),
+                    )
+                    .unwrap(),
                 ))
                 .unwrap();
             for a in [false, true] {
@@ -4027,7 +4028,7 @@ mod circle_dispatch_tests {
             .unwrap();
             let circle =
                 Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicCuspSemicircle(
-                    BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy),
+                    BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy).unwrap(),
                 ))
                 .unwrap();
             let overlap = query(&circle, &rational_semicircle(&policy), &policy);

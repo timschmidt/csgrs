@@ -76,7 +76,8 @@ fn certified_restriction_replays_circle_frame() {
     let source = BezierAlgebraicCuspSemicircleFragment2::full(
         super::cusp_center::qualified_center_circle(),
         &CurveContext::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
     for end in [
         source.end_parameter().clone(),
         BezierAlgebraicCuspSemicircleParameter2::Exact(r!(1 / 2)),
@@ -93,7 +94,8 @@ fn certified_restriction_replays_mapped_cut() {
     let source = BezierAlgebraicCuspSemicircleFragment2::full(
         general_analytic_circle_overlap(&CurveContext::STRICT).0,
         &CurveContext::STRICT,
-    );
+    )
+    .unwrap();
     let overlap = super::overlap_replay::qualified_overlap();
     let cut = decided_ok(overlap.cusp_parameter_for_other(&r!(1 / 3).into(), &policy));
     assert_eq!(decided_ok(cut.scalar_value(&policy)), Some(r!(1 / 4)));

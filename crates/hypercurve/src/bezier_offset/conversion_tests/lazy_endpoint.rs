@@ -14,7 +14,7 @@ fn lazy_circle_endpoint_retains_range_qualification() {
             if qualified {
                 policy.observe_approximate_512();
             }
-            BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), policy)
+            BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), policy).unwrap()
         });
         let curve: Curve2 = built.value.try_into().unwrap();
         let point = curve.start();
@@ -90,6 +90,7 @@ fn lazy_circle_endpoint_refuses_exhausted_projection_and_recovers() {
         synthetic_independent_unit_cusp_semicircle(&strict),
         &strict,
     )
+    .unwrap()
     .try_into()
     .unwrap();
     let point = curve.start();

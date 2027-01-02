@@ -988,7 +988,8 @@ fn sibling_circle_tangency_preserves_half_chart_and_finite_range_ownership() {
                 )
                 .unwrap(),
             )
-            .with_certified_tangent_endpoints();
+            .with_certified_tangent_endpoints()
+            .unwrap();
             let (start_index, end_index) = if reversed {
                 (upper, lower)
             } else {
@@ -1079,7 +1080,7 @@ fn sibling_circle_tangency_preserves_half_chart_and_finite_range_ownership() {
                         );
                         if target_reversed {
                             target.geometry =
-                                CurveSupport2::Circle(target.geometry.circle().reversed());
+                                CurveSupport2::Circle(target.geometry.circle().reversed().unwrap());
                             target.reversed = true;
                         }
                         let empty = CurveRegion2::empty();
@@ -1202,8 +1203,9 @@ fn isolated_circle_endpoint_contacts_retain_transverse_signs() {
             let chord = decided(
                 crate::BezierAlgebraicChord2::try_new(start, center.clone(), &policy).unwrap(),
             );
-            let fragment = BezierAlgebraicCuspSemicircleFragment2::full(semicircle, &policy);
-            for fragment in [fragment.clone(), fragment.reversed()] {
+            let fragment =
+                BezierAlgebraicCuspSemicircleFragment2::full(semicircle, &policy).unwrap();
+            for fragment in [fragment.clone(), fragment.reversed().unwrap()] {
                 for reversed_chord in [false, true] {
                     let chord = if reversed_chord {
                         chord.reversed().unwrap()
@@ -4144,7 +4146,7 @@ fn unit_disk_on_normal(source: &QuadraticBezier2, policy: &CurveContext) -> Curv
         [half.clone(), half.complementary_half().unwrap()]
             .map(|circle| {
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
-                    BezierAlgebraicCuspSemicircleFragment2::full(circle, policy),
+                    BezierAlgebraicCuspSemicircleFragment2::full(circle, policy).unwrap(),
                 )
             })
             .to_vec(),
@@ -6784,10 +6786,10 @@ fn unary_cusp_regularization_samples_sides_in_the_selected_field() {
         let second = first.complementary_half().unwrap();
         let forward = vec![
             BezierSplitFragment2::AlgebraicCuspSemicircle(
-                BezierAlgebraicCuspSemicircleFragment2::full(first, &policy),
+                BezierAlgebraicCuspSemicircleFragment2::full(first, &policy).unwrap(),
             ),
             BezierSplitFragment2::AlgebraicCuspSemicircle(
-                BezierAlgebraicCuspSemicircleFragment2::full(second, &policy),
+                BezierAlgebraicCuspSemicircleFragment2::full(second, &policy).unwrap(),
             ),
         ];
         let reversed = forward
@@ -6909,7 +6911,7 @@ fn boolean_topology_seeds_a_general_cusp_run_from_an_adjacent_carrier() {
         let boundary = CurveRegionBoundaryLoop2::new(
             vec![
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
-                    BezierAlgebraicCuspSemicircleFragment2::full(semicircle, &policy),
+                    BezierAlgebraicCuspSemicircleFragment2::full(semicircle, &policy).unwrap(),
                 ),
                 BezierSplitFragment2::AnalyticParallel(end_fragment)
                     .reversed()
@@ -6961,7 +6963,8 @@ fn boolean_topology_seeds_a_general_cusp_run_from_an_adjacent_carrier() {
 fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let fragment =
-            BezierAlgebraicCuspSemicircleFragment2::full(cusp_test_semicircle(&policy), &policy);
+            BezierAlgebraicCuspSemicircleFragment2::full(cusp_test_semicircle(&policy), &policy)
+                .unwrap();
         let Classification::Decided(point) = fragment.representative_point().unwrap() else {
             panic!("the selected cusp representative must retain an exact point image");
         };
@@ -9639,7 +9642,7 @@ fn endpoint_only_boolean_splits_preserve_work_refusal() {
             for reversed in [false, true] {
                 carrier.reversed = reversed;
                 if reversed && let CurveSupport2::Circle(arc) = &mut carrier.geometry {
-                    *arc = arc.reversed();
+                    *arc = arc.reversed().unwrap();
                 }
                 let events = [(&carrier.end, 7), (&carrier.start, 3)].map(|(p, v)| CarrierEvent {
                     parameter: p.clone(),
@@ -10343,7 +10346,7 @@ fn check_cut_retry(
     for reversed in [false, true] {
         carrier.reversed = reversed;
         if reversed && let CurveSupport2::Circle(arc) = &mut carrier.geometry {
-            *arc = arc.reversed();
+            *arc = arc.reversed().unwrap();
         }
         let split = || split_carrier(&carrier, events, contacts, &[], policy);
         for reason in [

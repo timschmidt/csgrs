@@ -2805,10 +2805,12 @@ fn selected_circle_subdivision_preserves_frame_and_outer_tangency() {
         .unwrap()
         .unwrap();
         let full = BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), &policy)
-            .with_certified_tangent_endpoints();
+            .unwrap()
+            .with_certified_tangent_endpoints()
+            .unwrap();
         for reversed in [false, true] {
             let original = if reversed {
-                full.reversed()
+                full.reversed().unwrap()
             } else {
                 full.clone()
             };

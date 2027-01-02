@@ -76,7 +76,8 @@ fn selected_circle_row() {
             selected_chord_normal_circle(&policy),
             selected_parallel_normal_circle(&policy),
         ] {
-            let source = crate::BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy);
+            let source =
+                crate::BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy).unwrap();
             let span = retry_span(|| {
                 exact_offset_span_from_algebraic_cusp_semicircle(&source, &q(1, 2), &policy)
             });
@@ -213,5 +214,53 @@ fn bevel_component_refusal() {
             chart(),
             Classification::Decided(Some((crate::Axis2::Y, true)))
         );
+    }
+}
+
+/// A refusal at the final join reservation must leave the boundary prefix
+/// intact for a retry, even if cancellation arrives during successful growth.
+#[test]
+fn selected_round_pieces_commit_together() {
+    use crate::storage::interrupt_growth;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let half = crate::BezierAlgebraicCuspSemicircleFragment2::full(
+            selected_chord_normal_circle(&policy),
+            &policy,
+        )
+        .unwrap();
+        let back = half.reversed().unwrap();
+        let split = BezierSplitFragment2::AlgebraicCuspSemicircle;
+        for both in [false, true] {
+            let mut boundary = vec![split(back.clone())];
+            let append = |out: &mut Vec<_>| {
+                append_selected_round_pieces(out, half.clone(), both.then(|| back.clone()))
+            };
+            assert!(matches!(
+                interrupt_growth::<BezierSplitFragment2, _>(0, None, || append(&mut boundary)),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            ));
+            assert_eq!(boundary, [split(back.clone())]);
+            let token = CancellationToken::new();
+            let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                assert!(matches!(
+                    interrupt_growth::<BezierSplitFragment2, _>(0, Some(token.clone()), || append(
+                        &mut boundary
+                    )),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+            assert_eq!(boundary, [split(back.clone())]);
+            assert_eq!(append(&mut boundary), Classification::Decided(()));
+            assert_eq!(boundary.len(), 2 + usize::from(both));
+            assert_eq!(boundary[0], split(back.clone()));
+            assert_eq!(boundary[1], split(half.clone()));
+            if both {
+                assert_eq!(boundary[2], split(back.clone()));
+            }
+        }
     }
 }

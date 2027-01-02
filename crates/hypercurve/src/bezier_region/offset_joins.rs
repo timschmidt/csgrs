@@ -777,6 +777,24 @@ fn offset_circle_contact(
     })
 }
 
+/// Append one or two completed circular charts in boundary order.
+/// Check cancellation after reserving the entire join so a refusal
+/// preserves every previous piece and cannot leave half a join.
+pub(super) fn append_selected_round_pieces(
+    fragments: &mut Vec<BezierSplitFragment2>,
+    first: crate::BezierAlgebraicCuspSemicircleFragment2,
+    second: Option<crate::BezierAlgebraicCuspSemicircleFragment2>,
+) -> Classification<()> {
+    decided!(crate::policy::classification_after_work(
+        storage::reserve_for_append(fragments, 1 + usize::from(second.is_some()))
+    ));
+    fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(first));
+    if let Some(second) = second {
+        fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(second));
+    }
+    Classification::Decided(())
+}
+
 /// Reuses the retained fillet-circle constructor for a round offset join
 /// anchored by one algebraic analytic-parallel endpoint.
 ///
@@ -785,6 +803,9 @@ fn offset_circle_contact(
 /// authored round radius. Selected circular and chord companions reuse the
 /// certified normal-contact parameters used by fillets. Tangent relations
 /// select the chart before the common retained circle publication.
+/// Construct both halves in traversal order within each chart and
+/// reserve the whole join before appending either piece. A refusal
+/// leaves the earlier boundary untouched.
 pub(super) fn append_retained_parallel_round_join(
     fragments: &mut Vec<BezierSplitFragment2>,
     previous: &ExactOffsetSpan2,
@@ -992,50 +1013,28 @@ pub(super) fn append_retained_parallel_round_join(
             crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2::Exact(Real::zero());
         let exact_one =
             crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2::Exact(Real::one());
-        let mut inserted = if sweep_halves == 1 {
-            vec![
-                crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
-                    fillet,
-                    exact_zero,
-                    contact_parameter,
-                    false,
-                    policy,
-                )
-                .with_certified_tangent_endpoints(),
-            ]
-        } else {
-            vec![
-                crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
-                    fillet,
-                    exact_zero.clone(),
-                    exact_one,
-                    false,
-                    policy,
-                )
-                .with_certified_tangent_endpoints(),
-                crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
-                    terminal_circle,
-                    exact_zero,
-                    contact_parameter,
-                    false,
-                    policy,
-                )
-                .with_certified_tangent_endpoints(),
-            ]
+        let piece = |circle, end| {
+            crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
+                circle,
+                exact_zero.clone(),
+                end,
+                !anchor_is_previous,
+                policy,
+            )?
+            .with_certified_tangent_endpoints()
         };
-        if !anchor_is_previous {
-            inserted = inserted
-                .into_iter()
-                .rev()
-                .map(|fragment| fragment.reversed())
-                .collect();
-        }
-        fragments.extend(
-            inserted
-                .into_iter()
-                .map(BezierSplitFragment2::AlgebraicCuspSemicircle),
-        );
-        Ok(Classification::Decided(()))
+        let (first, second) = if sweep_halves == 1 {
+            (piece(fillet, contact_parameter)?, None)
+        } else {
+            let anchor = piece(fillet, exact_one)?;
+            let terminal = piece(terminal_circle, contact_parameter)?;
+            if anchor_is_previous {
+                (anchor, Some(terminal))
+            } else {
+                (terminal, Some(anchor))
+            }
+        };
+        Ok(append_selected_round_pieces(fragments, first, second))
     })())
 }
 
@@ -1360,10 +1359,11 @@ pub(super) fn append_exact_round_join(
                     }
                 }
             }
-            fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(
-                fragment.with_certified_tangent_endpoints(),
+            return Ok(append_selected_round_pieces(
+                fragments,
+                fragment.with_certified_tangent_endpoints()?,
+                None,
             ));
-            return Ok(Classification::Decided(()));
         }
     }
     if matches!(
@@ -1503,10 +1503,11 @@ pub(super) fn append_selected_circle_chord_round_join(
         "curve-region-exact-offset-join",
         "selected-circle-chord-round",
     );
-    fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(
-        fragment.with_certified_tangent_endpoints(),
-    ));
-    Ok(Classification::Decided(()))
+    Ok(append_selected_round_pieces(
+        fragments,
+        fragment.with_certified_tangent_endpoints()?,
+        None,
+    ))
 }
 
 /// Join two tangent supports about the original vertex. Try the represented
@@ -1646,10 +1647,11 @@ pub(super) fn append_selected_chord_pair_round_join(
         "curve-region-exact-offset-join",
         "selected-chord-pair-round",
     );
-    fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(
-        fragment.with_certified_tangent_endpoints(),
-    ));
-    Ok(Classification::Decided(()))
+    Ok(append_selected_round_pieces(
+        fragments,
+        fragment.with_certified_tangent_endpoints()?,
+        None,
+    ))
 }
 
 /// Append a represented miter leg as an affine quadratic, retaining its

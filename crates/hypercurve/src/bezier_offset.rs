@@ -5883,7 +5883,7 @@ fn parametric_point_parameter_candidates(
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleFragment2 {
     /// Shared selected circle, ascending local range and traversal flag.
-    data: Arc<BezierAlgebraicCuspSemicircleFragmentData2>,
+    data: triomphe::Arc<BezierAlgebraicCuspSemicircleFragmentData2>,
 }
 
 carrier_traits!(BezierAlgebraicCuspSemicircleFragment2 { data });
@@ -7052,7 +7052,7 @@ impl PartialEq for BezierAlgebraicCuspSemicircleFragment2 {
     /// point images and tangent annotations do not participate in this structural
     /// comparison.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
             || (self.data.semicircle == other.data.semicircle
                 && self.data.start.shares_exact_evidence(&other.data.start)
                 && self.data.end.shares_exact_evidence(&other.data.end)

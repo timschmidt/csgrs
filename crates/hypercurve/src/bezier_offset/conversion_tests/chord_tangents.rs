@@ -236,7 +236,8 @@ fn diameter_tangent_refusal_and_retry() {
         let arc = BezierAlgebraicCuspSemicircleFragment2::full(
             synthetic_independent_unit_cusp_semicircle(&policy),
             &policy,
-        );
+        )
+        .unwrap();
         let point = |start| decided_ok(arc.endpoint_point_evidence(start, &policy)).unwrap();
         let diameter = decided_ok(BezierAlgebraicChord2::try_new(
             point(true),
@@ -293,7 +294,8 @@ fn vertical_tangent_refusal_and_retry() {
         let arc = BezierAlgebraicCuspSemicircleFragment2::full(
             synthetic_independent_unit_cusp_semicircle(&policy),
             &policy,
-        );
+        )
+        .unwrap();
         let up = decided_ok(BezierAlgebraicChord2::try_new(
             pt!(1, 0).into(),
             pt!(1, 2).into(),
@@ -332,7 +334,8 @@ fn sole_chord_endpoint_refusal_and_retry() {
         let arc = BezierAlgebraicCuspSemicircleFragment2::full(
             synthetic_independent_unit_cusp_semicircle(&policy),
             &policy,
-        );
+        )
+        .unwrap();
         let point = decided_ok(arc.endpoint_point_evidence(true, &policy)).unwrap();
         let chord = decided_ok(BezierAlgebraicChord2::try_new(
             point,
@@ -367,7 +370,8 @@ fn diameter_secant_replays_chord_qualification() {
     let arc = BezierAlgebraicCuspSemicircleFragment2::full(
         synthetic_independent_unit_cusp_semicircle(&policy),
         &policy,
-    );
+    )
+    .unwrap();
     let point = |start| decided_ok(arc.endpoint_point_evidence(start, &policy)).unwrap();
     let diameter = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();
@@ -397,7 +401,8 @@ fn radial_adjacency_preserves_concentric_cross_signs() {
         let arc = BezierAlgebraicCuspSemicircleFragment2::full(
             synthetic_independent_unit_cusp_semicircle(&policy),
             &policy,
-        );
+        )
+        .unwrap();
         let offset = decided_ok(arc.offset_left(&r!(1 / 2), &policy)).unwrap();
         let point = decided_ok(arc.endpoint_point_evidence(true, &policy)).unwrap();
         for (end, sign) in [
@@ -460,7 +465,9 @@ fn authored_tangent_replays_each_operand_qualification() {
                 policy.observe_approximate_512();
             }
             BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy)
+                .unwrap()
                 .with_certified_tangent_endpoints()
+                .unwrap()
         })
         .into_unverified();
         let chord = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {

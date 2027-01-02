@@ -8521,7 +8521,7 @@ mod tests {
                 }
             };
             for reversed in [false, true] {
-                let constraint_reversed_fragment = fragment.reversed();
+                let constraint_reversed_fragment = fragment.reversed().unwrap();
                 let constraint_reversed_retained = retained.reversed();
                 let solve = |retained_source: bool, mode| {
                     match (retained_source, reversed) {
@@ -8633,7 +8633,7 @@ mod tests {
                 }
             };
             for reversed in [false, true] {
-                let constraint_reversed_fragment = fragment.reversed();
+                let constraint_reversed_fragment = fragment.reversed().unwrap();
                 let solve = |native: bool, mode| {
                     match (native, reversed) {
                         (true, false) => solve_exact_fillet_corner(
@@ -8884,7 +8884,8 @@ mod tests {
                 other => panic!("the exact selected circle must construct: {other:?}"),
             };
             let cusp_source =
-                crate::BezierAlgebraicCuspSemicircleFragment2::full(cusp_circle.clone(), &policy);
+                crate::BezierAlgebraicCuspSemicircleFragment2::full(cusp_circle.clone(), &policy)
+                    .unwrap();
             let cusp_carrier = FilletOffsetCarrier2::AlgebraicCusp {
                 source: &cusp_source,
                 support: cusp_source.clone(),

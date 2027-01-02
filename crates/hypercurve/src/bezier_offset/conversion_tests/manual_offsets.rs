@@ -114,14 +114,15 @@ pub(super) fn correlated_circle_partition() {
             }
         } else {
             fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(
-                BezierAlgebraicCuspSemicircleFragment2::full(upper.clone(), &policy),
+                BezierAlgebraicCuspSemicircleFragment2::full(upper.clone(), &policy).unwrap(),
             ));
         }
         fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(
             BezierAlgebraicCuspSemicircleFragment2::full(
                 upper.complementary_half().unwrap(),
                 &policy,
-            ),
+            )
+            .unwrap(),
         ));
         CurveRegion2::try_new_with_loop_topology(
             vec![CurveRegionBoundaryLoop2::new(fragments, &policy).unwrap()],

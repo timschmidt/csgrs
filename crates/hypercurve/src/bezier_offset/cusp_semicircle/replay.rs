@@ -1261,7 +1261,8 @@ mod tests {
             crate::policy::resolve_certified_operation(&CurveContext::APPROXIMATE_512, |policy| {
                 policy.observe_approximate_512();
                 let circle = build(policy);
-                let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), policy);
+                let fragment =
+                    BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), policy).unwrap();
                 Ok::<_, CurveError>((circle, fragment))
             })
             .unwrap();

@@ -172,7 +172,10 @@ pub(super) fn retained_cusp_run_candidate_cut(
             let full_source = crate::BezierAlgebraicCuspSemicircleFragment2::full(
                 source_semicircle.clone(),
                 policy,
-            );
+            )
+            .map_err(|cause| {
+                ExactCurveError::invalid(operation, CurveFamily2::CircularArc, cause)
+            })?;
             // Endpoint-only coincident halves cannot own a point certified in
             // the strict interior of the source half. This avoids asking a
             // general point locator to rediscover a known non-endpoint.
@@ -959,7 +962,10 @@ pub(super) fn retained_cusp_fragment_extension(
                     range_end,
                     reversed,
                     policy,
-                ),
+                )
+                .map_err(|cause| {
+                    ExactCurveError::invalid(operation, CurveFamily2::CircularArc, cause)
+                })?,
             )),
             std::cmp::Ordering::Equal => {}
             std::cmp::Ordering::Greater => {

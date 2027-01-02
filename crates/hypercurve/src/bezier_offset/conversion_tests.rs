@@ -11703,9 +11703,10 @@ fn algebraic_cusp_semicircle_point_incidence_selects_exactly_one_half() {
             ((3, 4), ((2, 3), (4, 5)), 0_i64),
         ] {
             let semicircle = synthetic_reducible_cusp_semicircle(selected_root, interval, &policy);
-            let fragment = BezierAlgebraicCuspSemicircleFragment2::full(semicircle, &policy);
+            let fragment =
+                BezierAlgebraicCuspSemicircleFragment2::full(semicircle, &policy).unwrap();
             let point = |x, y| Point2::new(Real::from(x), Real::from(y));
-            for carrier in [fragment.clone(), fragment.reversed()] {
+            for carrier in [fragment.clone(), fragment.reversed().unwrap()] {
                 for incident in [
                     point(center_x - 1, 0),
                     point(center_x, 1),
@@ -12275,7 +12276,9 @@ fn direct_algebraic_circle_left_offsets_cover_collapse_crossing_and_reversal() {
 
         let reversed =
             BezierAlgebraicCuspSemicircleFragment2::full(circle(Real::from(2_i8), false), &policy)
-                .reversed();
+                .unwrap()
+                .reversed()
+                .unwrap();
         let Classification::Decided(Some(offset)) = reversed.offset_left(&half, &policy).unwrap()
         else {
             panic!("the reversed selected-circle parallel must construct");
@@ -12334,7 +12337,7 @@ fn direct_algebraic_circle_cardinal_offsets_translate_cached_endpoint_fields() {
                 else {
                     panic!("the cardinal selected-circle fragment must construct");
                 };
-                for fragment in [fragment.clone(), fragment.reversed()] {
+                for fragment in [fragment.clone(), fragment.reversed().unwrap()] {
                     let Classification::Decided(Some(offset)) =
                         fragment.offset_left(&distance, &policy).unwrap()
                     else {
@@ -13270,6 +13273,7 @@ fn algebraic_cusp_semicircle_intersects_exact_oblique_chords_exactly() {
             );
             assert_eq!(
                 BezierAlgebraicCuspSemicircleFragment2::full(semicircle.clone(), &policy,)
+                    .unwrap()
                     .contains_point(&contact.point, &policy)
                     .unwrap(),
                 Classification::Decided(true),
@@ -14386,7 +14390,8 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
 
         let parallel = source.parallel_left(Real::one()).unwrap();
         assert!(parallel.data.certified_ph_offset.set(None).is_ok());
-        let fragment = BezierAlgebraicCuspSemicircleFragment2::full(semicircle.clone(), &policy);
+        let fragment =
+            BezierAlgebraicCuspSemicircleFragment2::full(semicircle.clone(), &policy).unwrap();
         for parameter in [Real::zero(), Real::one()] {
             let Classification::Decided(point) =
                 parallel.point_at_with_policy(&parameter, &policy).unwrap()
@@ -14608,7 +14613,8 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         let cusp_boundary = CurveRegionBoundaryLoop2::new(
             vec![
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
-                    BezierAlgebraicCuspSemicircleFragment2::full(semicircle.clone(), &policy),
+                    BezierAlgebraicCuspSemicircleFragment2::full(semicircle.clone(), &policy)
+                        .unwrap(),
                 ),
                 line_fragment(cusp_end, cusp_start.clone()),
             ],
@@ -21102,7 +21108,8 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
                     Real::one()
                 ),),
             );
-            let full = BezierAlgebraicCuspSemicircleFragment2::full(first.clone(), &policy);
+            let full =
+                BezierAlgebraicCuspSemicircleFragment2::full(first.clone(), &policy).unwrap();
             assert_eq!(
                 std::mem::size_of::<BezierAlgebraicCuspSemicircleFragment2>(),
                 std::mem::size_of::<usize>(),
@@ -21651,7 +21658,7 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
             fragment.representative_point().unwrap(),
             first.point_at(&three_quarters, &policy).unwrap(),
         );
-        let reversed_fragment = fragment.reversed();
+        let reversed_fragment = fragment.reversed().unwrap();
         assert!(reversed_fragment.is_reversed());
         assert_eq!(
             reversed_fragment
@@ -21896,16 +21903,22 @@ fn curve_region_offset_transports_an_internal_correlated_circle_partition() {
             BezierAlgebraicCuspSemicircleParameter2::Exact(Real::one()),
         );
         let authored = BezierAlgebraicCuspSemicircleFragment2::full(upper.clone(), &policy)
-            .with_certified_tangent_endpoints();
-        let certified_first = first.clone().inherit_certified_tangent_endpoints(&authored);
+            .unwrap()
+            .with_certified_tangent_endpoints()
+            .unwrap();
+        let certified_first = first
+            .clone()
+            .inherit_certified_tangent_endpoints(&authored)
+            .unwrap();
         let certified_second = second
             .clone()
-            .inherit_certified_tangent_endpoints(&authored);
+            .inherit_certified_tangent_endpoints(&authored)
+            .unwrap();
         assert!(certified_first.certified_tangent_endpoint(true));
         assert!(!certified_first.certified_tangent_endpoint(false));
         assert!(!certified_second.certified_tangent_endpoint(true));
         assert!(certified_second.certified_tangent_endpoint(false));
-        let reversed_certificate = certified_first.reversed();
+        let reversed_certificate = certified_first.reversed().unwrap();
         assert!(!reversed_certificate.certified_tangent_endpoint(true));
         assert!(reversed_certificate.certified_tangent_endpoint(false));
         let transformed_certificate = certified_first
@@ -21939,7 +21952,8 @@ fn curve_region_offset_transports_an_internal_correlated_circle_partition() {
         ));
         let reversed = second
             .reversed()
-            .coalesced_with_next(&first.reversed(), &policy)
+            .unwrap()
+            .coalesced_with_next(&first.reversed().unwrap(), &policy)
             .unwrap()
             .expect("the reversed shared mapped cut must coalesce");
         assert!(reversed.is_reversed());
@@ -21968,7 +21982,8 @@ fn curve_region_offset_transports_an_internal_correlated_circle_partition() {
         let lower = BezierAlgebraicCuspSemicircleFragment2::full(
             upper.complementary_half().unwrap(),
             &policy,
-        );
+        )
+        .unwrap();
         assert!(
             first
                 .coalesced_with_next(&lower, &policy)
@@ -21993,10 +22008,12 @@ fn curve_region_offset_transports_an_internal_correlated_circle_partition() {
                     vec![
                         BezierSplitFragment2::AlgebraicCuspSemicircle(
                             BezierAlgebraicCuspSemicircleFragment2::full(upper.clone(), &policy)
-                                .with_certified_tangent_endpoints(),
+                                .unwrap()
+                                .with_certified_tangent_endpoints()
+                                .unwrap(),
                         ),
                         BezierSplitFragment2::AlgebraicCuspSemicircle(
-                            lower.with_certified_tangent_endpoints(),
+                            lower.with_certified_tangent_endpoints().unwrap(),
                         ),
                     ],
                     &policy,
@@ -22202,7 +22219,12 @@ fn selected_circle_partition_coalescing_obeys_terminal_policy() {
                 coalesced.certainty,
                 crate::CurveCertainty::Approximate512Consumed
             );
-            assert!(coalesced.value.is_some());
+            let merged = coalesced.value.expect("terminal equality joins the ranges");
+            merged.validate_policy(&policy).unwrap();
+            assert!(matches!(
+                merged.validate_policy(&CurveContext::STRICT),
+                Err(CurveError::IncompatiblePredicatePolicy)
+            ));
         }
     }
 }
@@ -22284,7 +22306,7 @@ fn selected_circle_forward_winding_preserves_work_refusal() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let circle = synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy);
-        let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy);
+        let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy).unwrap();
         let winding = || {
             fragment
                 .forward_ray_winding_delta(&pt!(0, 0), &Real::one(), &Real::zero(), &policy)
@@ -22324,8 +22346,9 @@ fn algebraic_cusp_semicircle_forward_ray_obeys_half_open_winding() {
         let semicircle = BezierAlgebraicCuspSemicircleFragment2::full(
             synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy),
             &policy,
-        );
-        let reversed = semicircle.reversed();
+        )
+        .unwrap();
+        let reversed = semicircle.reversed().unwrap();
         let point = |x, y| Point2::new(Real::from(x), Real::from(y));
         let direction = |x, y| (Real::from(x), Real::from(y));
 
@@ -23345,7 +23368,7 @@ fn selected_circle_short_arc_projection() {
                 &policy,
             ));
         let options = FiniteProjectionOptions::try_new(2.0_f64.powi(-58)).unwrap();
-        for arc in [fragment.clone(), fragment.reversed()] {
+        for arc in [fragment.clone(), fragment.reversed().unwrap()] {
             let path = CurvePath2::try_new(vec![Curve2::try_from(arc).unwrap()]).unwrap();
             crate::evaluate_under(policy.predicate_policy(), || {
                 let full = path.project_to_finite_polyline(&options).unwrap();
@@ -23412,7 +23435,10 @@ fn selected_circle_mapped_projection() {
             &policy,
         ));
         let options = FiniteProjectionOptions::try_new(0.01).unwrap();
-        for (arc, reversed) in [(fragment.clone(), false), (fragment.reversed(), true)] {
+        for (arc, reversed) in [
+            (fragment.clone(), false),
+            (fragment.reversed().unwrap(), true),
+        ] {
             let path = CurvePath2::try_new(vec![Curve2::try_from(arc).unwrap()]).unwrap();
             let full = path.project_to_finite_polyline(&options).unwrap();
             let mut points = full.points().to_vec();
@@ -23446,7 +23472,7 @@ fn selected_circle_sample_limit() {
     use crate::{Curve2, CurvePath2, FiniteProjectionOptions};
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let circle = synthetic_independent_unit_cusp_semicircle(&policy);
-        let arc = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy);
+        let arc = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy).unwrap();
         let path = CurvePath2::try_new(vec![Curve2::try_from(arc).unwrap()]).unwrap();
         let options = FiniteProjectionOptions::try_new(0.01).unwrap();
         crate::evaluate_under(policy.predicate_policy(), || {
@@ -23478,7 +23504,7 @@ fn selected_circle_endpoint_image_retry_after_work_refusal() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let circle = synthetic_independent_unit_cusp_semicircle(&policy);
-        let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy);
+        let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy).unwrap();
         let denied = with_budget(WorkBudget::ZERO, || {
             consume(WorkKind::RootRefinement, 1).unwrap_err();
             assert!(matches!(
@@ -23494,7 +23520,7 @@ fn selected_circle_endpoint_image_retry_after_work_refusal() {
         let retry =
             crate::test_support::decided_ok(fragment.endpoint_point_image(true, &policy)).unwrap();
         assert_eq!(retry.exact_point(&policy).unwrap(), Some(pt!(1, 0)));
-        let reversed = fragment.reversed();
+        let reversed = fragment.reversed().unwrap();
         let warm =
             crate::test_support::decided_ok(reversed.endpoint_point_image(false, &policy)).unwrap();
         assert!(warm.shares_storage(&retry));
@@ -23518,7 +23544,7 @@ fn selected_circle_endpoint_image_replay_tracks_qualification() {
     let strict = CurveContext::STRICT;
     let provisional = CurveContext::APPROXIMATE_512;
     let circle = synthetic_independent_unit_cusp_semicircle(&strict);
-    let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), &strict);
+    let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), &strict).unwrap();
     let qualified_fragment = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         provisional.observe_approximate_512();
         let local =
@@ -23526,7 +23552,7 @@ fn selected_circle_endpoint_image_replay_tracks_qualification() {
                 .unwrap();
         assert_eq!(local.exact_point(&provisional).unwrap(), Some(pt!(1, 0)));
         assert!(fragment.data.start_point_image.get().is_none());
-        BezierAlgebraicCuspSemicircleFragment2::full(circle, &provisional)
+        BezierAlgebraicCuspSemicircleFragment2::full(circle, &provisional).unwrap()
     })
     .into_unverified();
     let strict_image =
@@ -23768,7 +23794,7 @@ fn curve_region_retains_and_classifies_an_algebraic_cusp_semicircle() {
             .expect("the synthetic rational cusp midpoint must materialize exactly");
         let clockwise = semicircle.is_clockwise();
         let cusp = crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
-            BezierAlgebraicCuspSemicircleFragment2::full(semicircle, &policy),
+            BezierAlgebraicCuspSemicircleFragment2::full(semicircle, &policy).unwrap(),
         );
         let crate::BezierSplitFragment2::AlgebraicCuspSemicircle(fragment) = &cusp else {
             unreachable!();
@@ -24048,7 +24074,7 @@ fn simple_general_algebraic_cusp_loop_regularizes_without_materializing_its_fiel
         let (_parallel, source_parameter, semicircle) =
             general_algebraic_cusp_semicircle(quarter.clone(), false, &policy);
         let cusp_fragment =
-            BezierAlgebraicCuspSemicircleFragment2::full(semicircle.clone(), &policy);
+            BezierAlgebraicCuspSemicircleFragment2::full(semicircle.clone(), &policy).unwrap();
         let Classification::Decided(representative) = cusp_fragment.representative_point().unwrap()
         else {
             panic!("the general cusp representative expression must be retained");
@@ -24207,7 +24233,7 @@ fn simple_general_algebraic_cusp_loop_regularizes_without_materializing_its_fiel
         let fragments = vec![
             crate::BezierSplitFragment2::AlgebraicCuspSemicircle(cusp_fragment),
             crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
-                BezierAlgebraicCuspSemicircleFragment2::full(complement, &policy),
+                BezierAlgebraicCuspSemicircleFragment2::full(complement, &policy).unwrap(),
             ),
         ];
         let boundary = crate::CurveRegionBoundaryLoop2::new(fragments, &policy)
@@ -24291,10 +24317,10 @@ fn algebraic_cusp_disk_classifies_an_independent_selected_root_directly() {
         let boundary = crate::CurveRegionBoundaryLoop2::new(
             vec![
                 crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
-                    BezierAlgebraicCuspSemicircleFragment2::full(upper.clone(), &policy),
+                    BezierAlgebraicCuspSemicircleFragment2::full(upper.clone(), &policy).unwrap(),
                 ),
                 crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
-                    BezierAlgebraicCuspSemicircleFragment2::full(lower, &policy),
+                    BezierAlgebraicCuspSemicircleFragment2::full(lower, &policy).unwrap(),
                 ),
             ],
             &policy,
@@ -24481,7 +24507,8 @@ fn distinct_mapped_algebraic_cusp_endpoint_fields_classify_directly() {
         let lower = BezierAlgebraicCuspSemicircleFragment2::full(
             upper.complementary_half().unwrap(),
             &policy,
-        );
+        )
+        .unwrap();
         let boundary = crate::CurveRegionBoundaryLoop2::new(
             vec![
                 crate::BezierSplitFragment2::AlgebraicCuspSemicircle(first),
@@ -28994,10 +29021,10 @@ fn dense_chord_normal_full_circle_region(
     let boundary = CurveRegionBoundaryLoop2::new(
         vec![
             BezierSplitFragment2::AlgebraicCuspSemicircle(
-                BezierAlgebraicCuspSemicircleFragment2::full(circle, policy),
+                BezierAlgebraicCuspSemicircleFragment2::full(circle, policy).unwrap(),
             ),
             BezierSplitFragment2::AlgebraicCuspSemicircle(
-                BezierAlgebraicCuspSemicircleFragment2::full(complementary_circle, policy),
+                BezierAlgebraicCuspSemicircleFragment2::full(complementary_circle, policy).unwrap(),
             ),
         ],
         policy,
@@ -33927,7 +33954,8 @@ fn recursively_pair_radial_cap_offsets_exactly() {
         let arc = BezierAlgebraicCuspSemicircleFragment2::full(
             recursively_pair_radial_half(&policy),
             &policy,
-        );
+        )
+        .unwrap();
         let Classification::Decided(Some(start)) =
             arc.endpoint_point_evidence(true, &policy).unwrap()
         else {
@@ -39560,10 +39588,10 @@ fn nested_independent_cusp_disks_complete_all_region_booleans() {
             let boundary = crate::CurveRegionBoundaryLoop2::new(
                 vec![
                     crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
-                        BezierAlgebraicCuspSemicircleFragment2::full(upper, &policy),
+                        BezierAlgebraicCuspSemicircleFragment2::full(upper, &policy).unwrap(),
                     ),
                     crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
-                        BezierAlgebraicCuspSemicircleFragment2::full(lower, &policy),
+                        BezierAlgebraicCuspSemicircleFragment2::full(lower, &policy).unwrap(),
                     ),
                 ],
                 &policy,
@@ -51412,7 +51440,7 @@ fn selected_parallel_normal_circle_uses_direct_exact_winding() {
         else {
             panic!("a regular selected line frame must construct");
         };
-        let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy);
+        let fragment = BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy).unwrap();
         assert_eq!(
             fragment.contains_point(&pt!(0, 0).into(), &policy).unwrap(),
             Classification::Decided(true),
@@ -51446,6 +51474,7 @@ fn selected_parallel_normal_circle_uses_direct_exact_winding() {
         assert_eq!(
             fragment
                 .reversed()
+                .unwrap()
                 .forward_ray_winding_delta(&pt!(-2, 0), &Real::one(), &Real::zero(), &policy,)
                 .unwrap(),
             Classification::Decided(1),
@@ -52770,7 +52799,8 @@ fn selected_parallel_normal_circle_retains_general_rational_contacts_in_one_fibe
             cusp_parameter,
             false,
             &policy,
-        );
+        )
+        .unwrap();
         assert!(matches!(
             fragment
                 .endpoint_tangent_cross_dot_linear_combination_retained_parallel(
@@ -54356,7 +54386,8 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
                 BezierAlgebraicCuspSemicircleFragment2::full(
                     circle.complementary_half().unwrap(),
                     &policy,
-                ),
+                )
+                .unwrap(),
             ),
         ];
         let selected_boundary = CurveRegionBoundaryLoop2::new(selected_fragments, &policy)
@@ -54371,13 +54402,14 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
         let reference_boundary = CurveRegionBoundaryLoop2::new(
             vec![
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
-                    BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), &policy),
+                    BezierAlgebraicCuspSemicircleFragment2::full(circle.clone(), &policy).unwrap(),
                 ),
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
                     BezierAlgebraicCuspSemicircleFragment2::full(
                         circle.complementary_half().unwrap(),
                         &policy,
-                    ),
+                    )
+                    .unwrap(),
                 ),
             ],
             &policy,
@@ -54496,7 +54528,8 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
                 BezierAlgebraicCuspSemicircleFragment2::full(
                     circle.complementary_half().unwrap(),
                     &policy,
-                ),
+                )
+                .unwrap(),
             ),
         ];
         let analytic_boundary = CurveRegionBoundaryLoop2::new(analytic_fragments, &policy)
@@ -56457,13 +56490,15 @@ fn selected_fiber_genuinely_analytic_contacts_complete_region_booleans() {
         let selected_boundary = CurveRegionBoundaryLoop2::new(
             vec![
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
-                    BezierAlgebraicCuspSemicircleFragment2::full(first_half.clone(), &policy),
+                    BezierAlgebraicCuspSemicircleFragment2::full(first_half.clone(), &policy)
+                        .unwrap(),
                 ),
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
                     BezierAlgebraicCuspSemicircleFragment2::full(
                         first_half.complementary_half().unwrap(),
                         &policy,
-                    ),
+                    )
+                    .unwrap(),
                 ),
             ],
             &policy,
@@ -56677,7 +56712,7 @@ fn selected_fiber_rational_circle_overlaps_complete_region_booleans() {
                 partial_first_half(quarter, three_quarters.clone()),
                 partial_first_half(three_quarters, Real::one()),
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
-                    BezierAlgebraicCuspSemicircleFragment2::full(second_half, &policy),
+                    BezierAlgebraicCuspSemicircleFragment2::full(second_half, &policy).unwrap(),
                 ),
             ],
             &policy,
@@ -56847,7 +56882,7 @@ fn selected_fiber_analytic_circle_overlaps_complete_region_booleans() {
                 partial_first_half(quarter, three_quarters.clone()),
                 partial_first_half(three_quarters, Real::one()),
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
-                    BezierAlgebraicCuspSemicircleFragment2::full(second_half, &policy),
+                    BezierAlgebraicCuspSemicircleFragment2::full(second_half, &policy).unwrap(),
                 ),
             ],
             &policy,
@@ -64227,7 +64262,7 @@ fn check_mapped_circle_cut_ray(policy: CurveContext) {
     );
     for reverse in [false, true] {
         let source = if reverse {
-            fragment.reversed()
+            fragment.reversed().unwrap()
         } else {
             fragment.clone()
         };
@@ -64412,6 +64447,7 @@ mod frame_storage;
 /// Selected circle contact and frame regressions.
 mod cusp_contact;
 
+mod half_owners;
 mod lazy_endpoint;
 
 mod overlap_replay;

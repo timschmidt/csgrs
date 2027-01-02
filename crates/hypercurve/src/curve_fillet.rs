@@ -4803,7 +4803,7 @@ mod tests {
             let halves = [circle.clone(), circle.complementary_half().unwrap()].map(|half| {
                 Curve2::from_retained_fragment(
                     crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
-                        crate::BezierAlgebraicCuspSemicircleFragment2::full(half, &policy),
+                        crate::BezierAlgebraicCuspSemicircleFragment2::full(half, &policy).unwrap(),
                     ),
                 )
                 .unwrap()

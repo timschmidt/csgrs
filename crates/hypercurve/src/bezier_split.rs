@@ -2154,7 +2154,7 @@ impl BezierSplitFragment2 {
             Self::AnalyticParallel(fragment) => Ok(Self::AnalyticParallel(fragment.reversed())),
             Self::AlgebraicChord(chord) => Ok(Self::AlgebraicChord(chord.reversed()?)),
             Self::AlgebraicCuspSemicircle(fragment) => {
-                Ok(Self::AlgebraicCuspSemicircle(fragment.reversed()))
+                Ok(Self::AlgebraicCuspSemicircle(fragment.reversed()?))
             }
             Self::SelectedFiber(fragment) => Ok(Self::SelectedFiber(fragment.reversed())),
             Self::Polynomial(branch) => {

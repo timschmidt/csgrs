@@ -2075,7 +2075,7 @@ mod tests {
             .unwrap();
             let source = Curve2::from_retained_fragment(
                 crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
-                    BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy),
+                    BezierAlgebraicCuspSemicircleFragment2::full(circle, &policy).unwrap(),
                 ),
             )
             .unwrap();
