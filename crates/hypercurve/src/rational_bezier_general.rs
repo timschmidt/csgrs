@@ -3353,8 +3353,10 @@ impl RationalBezier2 {
 
     /// Restrict to a nondecreasing represented unit range. A repeated cut
     /// requires a finite point and returns a constant net of the same degree.
-    /// A failed range check blocks ordering. Work and storage refusals
-    /// prevent returning even a cached full-domain result.
+    /// A proved exterior cut returns [`CurveError::InvalidBezierParameter`].
+    /// Descending unit cuts return [`CurveError::InvalidBezierRange`].
+    /// A required undecided comparison blocks subdivision. Work and storage
+    /// refusals prevent returning even a cached full-domain result.
     pub fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -3385,36 +3387,30 @@ impl RationalBezier2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
         crate::policy::classify_result_with_work(|| {
-            if in_closed_unit_interval(start, policy) != Some(true)
-                || in_closed_unit_interval(end, policy) != Some(true)
+            if decided!(
+                crate::bezier_split::unit_range_order(start, end, policy)?,
+                Ok
+            )
+            .is_eq()
             {
-                return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
-            }
-            match crate::classify::compare_reals(start, end, policy) {
-                Some(std::cmp::Ordering::Greater) | None => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
-                }
-                Some(std::cmp::Ordering::Equal) => {
-                    let point = decided!(self.point_at_classified(start, policy), Ok);
-                    decided!(self.retain_root_image_injectivity(policy), Ok);
-                    decided!(decided_after_work(()), Ok);
-                    let len = self.homogeneous_controls().len();
-                    let mut points = decided!(crate::storage::workspace(len), Ok);
-                    let mut weights = decided!(crate::storage::workspace(len), Ok);
-                    points.resize(len, point);
-                    weights.resize(len, Real::one());
-                    return Self::from_affine_controls(
-                        points,
-                        weights,
-                        Some(self.data.lineage.with_root_range(
-                            self.data.lineage.range.parameter_at_unit(start),
-                            self.data.lineage.range.parameter_at_unit(end),
-                        )),
-                        None,
-                    )
-                    .map(Classification::Decided);
-                }
-                Some(std::cmp::Ordering::Less) => {}
+                let point = decided!(self.point_at_classified(start, policy), Ok);
+                decided!(self.retain_root_image_injectivity(policy), Ok);
+                decided!(decided_after_work(()), Ok);
+                let len = self.homogeneous_controls().len();
+                let mut points = decided!(crate::storage::workspace(len), Ok);
+                let mut weights = decided!(crate::storage::workspace(len), Ok);
+                points.resize(len, point);
+                weights.resize(len, Real::one());
+                return Self::from_affine_controls(
+                    points,
+                    weights,
+                    Some(self.data.lineage.with_root_range(
+                        self.data.lineage.range.parameter_at_unit(start),
+                        self.data.lineage.range.parameter_at_unit(end),
+                    )),
+                    None,
+                )
+                .map(Classification::Decided);
             }
             if crate::classify::compare_reals(start, &Real::zero(), policy)
                 == Some(std::cmp::Ordering::Equal)

@@ -9,7 +9,9 @@
 //! Polynomial subdivision is affine. Rational curves use homogeneous
 //! controls, so an interior control at infinity need not invalidate a
 //! finite span. An unresolved required predicate or refused resource
-//! blocks the split without exposing a partial fragment list.
+//! blocks the split without exposing a partial fragment list. A proved
+//! exterior endpoint invalidates a unit restriction even if the opposite
+//! endpoint is unresolved. Affine extensions have separate domain checks.
 
 use hyperreal::{Real, RealSign};
 use std::cmp::Ordering;
@@ -792,22 +794,24 @@ impl<'a> CurveParameterDomain2<'a> {
     }
 
     /// Proves that both ends, and hence the whole finite interval, are covered.
-    /// Neither interval needs to replace its retained endpoint authorities.
+    /// An excluded end settles containment under strict predicates even
+    /// if the opposite end is unresolved. Identical intervals still require
+    /// live work and inclusion of both bounds. Retain all cut authorities.
     pub(crate) fn contains_finite_range(
         self,
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
         if self.finite == range {
-            return Ok(Classification::Decided(self.inclusion == [true; 2]));
+            return Ok(decided_after_work(self.inclusion == [true; 2]));
         }
-        for endpoint in [range.start(), range.end()] {
-            match self.contains_finite_parameter(endpoint, policy)? {
-                Classification::Decided(true) => {}
-                other => return Ok(other),
-            }
-        }
-        Ok(Classification::Decided(true))
+        crate::classify::all_required_results(
+            [range.start(), range.end()],
+            &policy.strict_counterpart(),
+            // Each membership check disables the terminal itself. Keep
+            // the caller's authority to replay already admitted fibers.
+            |endpoint, _| self.contains_finite_parameter(endpoint, policy),
+        )
     }
 
     /// Recognize the increasing, closed finite chart with represented endpoints zero and one.
@@ -2183,7 +2187,8 @@ impl QuadraticBezier2 {
 
     /// Restrict to nondecreasing cuts in the closed unit interval.
     /// Equal cuts give a constant curve. Proved exterior or descending cuts
-    /// are invalid. Unresolved membership or order blocks subdivision.
+    /// are invalid. Either exterior cut suffices even if membership at the
+    /// other cut is unresolved. A required undecided comparison blocks subdivision.
     pub fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -2206,7 +2211,7 @@ impl QuadraticBezier2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<QuadraticBezier2> {
-        validate_exact_range(start, end, policy)?;
+        require_projection(unit_cuts(start, end, policy)?)?;
         self.subcurve_between_affine_exact(start, end, policy)
     }
 
@@ -2219,8 +2224,7 @@ impl QuadraticBezier2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<QuadraticBezier2> {
-        validate_ordered_exact_range(start, end, policy)?;
-        if compare_reals(start, end, policy) == Some(Ordering::Equal) {
+        if require_projection(ordered_range(start, end, policy)?)?.is_eq() {
             let point = self.point_at(start.clone())?;
             return Ok(QuadraticBezier2::new(point.clone(), point.clone(), point));
         }
@@ -2318,7 +2322,8 @@ impl QuadraticBezier2 {
 impl CubicBezier2 {
     /// Restrict to nondecreasing cuts in the closed unit interval.
     /// Equal cuts give a constant curve. Proved exterior or descending cuts
-    /// are invalid. Unresolved membership or order blocks subdivision.
+    /// are invalid. Either exterior cut suffices even if membership at the
+    /// other cut is unresolved. A required undecided comparison blocks subdivision.
     pub fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -2341,7 +2346,7 @@ impl CubicBezier2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<CubicBezier2> {
-        validate_exact_range(start, end, policy)?;
+        require_projection(unit_cuts(start, end, policy)?)?;
         self.subcurve_between_affine_exact(start, end, policy)
     }
 
@@ -2354,8 +2359,7 @@ impl CubicBezier2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<CubicBezier2> {
-        validate_ordered_exact_range(start, end, policy)?;
-        if compare_reals(start, end, policy) == Some(Ordering::Equal) {
+        if require_projection(ordered_range(start, end, policy)?)?.is_eq() {
             let point = self.point_at(start.clone())?;
             return Ok(CubicBezier2::new(
                 point.clone(),
@@ -2439,7 +2443,9 @@ impl RationalQuadraticBezier2 {
     }
 
     /// Materializes the exact conic subcurve over `[start, end]` as general
-    /// curve geometry.
+    /// curve geometry. Strict predicates require nondecreasing unit cuts.
+    /// A proved exterior cut or descending range is invalid. A repeated cut
+    /// needs a finite image. An unresolved comparison blocks the restriction.
     ///
     /// A finite conic may have a zero interior homogeneous weight after a cut.
     /// Such a result retains its homogeneous quadratic instead of requiring an
@@ -2489,8 +2495,7 @@ impl RationalQuadraticBezier2 {
     ) -> CurveResult<Classification<BezierSubcurve2>> {
         crate::policy::classify_result_with_work(|| {
             let strict = policy.strict_counterpart();
-            validate_exact_range(start, end, &strict)?;
-            if compare_reals(start, end, &strict) == Some(Ordering::Equal) {
+            if require_projection(unit_range_order(start, end, &strict)?)?.is_eq() {
                 let point = decided!(self.point_at_with_policy(start.clone(), &strict), Ok);
                 return Ok(Classification::Decided(BezierSubcurve2::RationalQuadratic(
                     RationalQuadraticBezier2::try_new(
@@ -2881,13 +2886,9 @@ fn push_boundary(
             return Ok(Classification::Decided(()));
         }
     }
-    if boundaries.try_reserve(1).is_err() {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::StorageUnavailable,
-        ));
-    }
-    boundaries.push(candidate);
-    Ok(Classification::Decided(()))
+    Ok(crate::policy::classification_after_work(
+        crate::storage::push(boundaries, candidate),
+    ))
 }
 
 /// Insertion-sort cuts in increasing order without moving equal cuts
@@ -2933,40 +2934,46 @@ fn compare_boundary_parameters(
     }
 }
 
-/// Require both cuts in the closed unit interval before checking their
-/// order. A proved exterior cut is invalid. Unresolved membership blocks ordering.
-fn validate_exact_range(start: &Real, end: &Real, policy: &CurveContext) -> CurveResult<()> {
-    require_projection(Classification::Decided(()))?;
-    match require_projection(Classification::Decided((
-        in_closed_unit_interval(start, policy),
-        in_closed_unit_interval(end, policy),
-    )))? {
-        (Some(true), Some(true)) => {}
-        (Some(false), _) | (_, Some(false)) => return Err(CurveError::InvalidBezierParameter),
-        _ => {
-            return Err(CurveError::Blocked {
-                reason: UncertaintyReason::Ordering,
-            });
-        }
+/// Validate a represented closed unit restriction and return its order.
+/// Either exterior cut invalidates the input before a terminal comparison
+/// on the other. A descending interval is invalid. An undecided membership
+/// or order remains a blocker. Repeated cuts are allowed.
+pub(crate) fn unit_range_order(
+    start: &Real,
+    end: &Real,
+    policy: &CurveContext,
+) -> CurveResult<Classification<Ordering>> {
+    decided!(unit_cuts(start, end, policy)?, Ok);
+    ordered_range(start, end, policy)
+}
+
+/// Check membership before using a unit chart. Polynomial restrictions
+/// check order in the shared affine splitter after this admission.
+fn unit_cuts(start: &Real, end: &Real, policy: &CurveContext) -> CurveResult<Classification<()>> {
+    let admitted = crate::classify::all_required([start, end], policy, |cut, context| {
+        in_closed_unit_interval(cut, context).map_or(
+            Classification::Uncertain(UncertaintyReason::Ordering),
+            Classification::Decided,
+        )
+    });
+    if !decided!(admitted, Ok) {
+        return Err(CurveError::InvalidBezierParameter);
     }
-    validate_ordered_exact_range(start, end, policy)
+    Ok(Classification::Decided(()))
 }
 
 /// Accept nondecreasing affine cuts, including equality. Reject descent
 /// as an invalid range and retain an undecided order as a blocker.
-fn validate_ordered_exact_range(
+fn ordered_range(
     start: &Real,
     end: &Real,
     policy: &CurveContext,
-) -> CurveResult<()> {
-    require_projection(Classification::Decided(()))?;
-    match require_projection(Classification::Decided(compare_reals(start, end, policy)))? {
+) -> CurveResult<Classification<Ordering>> {
+    crate::policy::classify_result_with_work(|| match compare_reals(start, end, policy) {
         Some(Ordering::Greater) => Err(CurveError::InvalidBezierRange),
-        Some(_) => Ok(()),
-        None => Err(CurveError::Blocked {
-            reason: UncertaintyReason::Ordering,
-        }),
-    }
+        Some(order) => Ok(Classification::Decided(order)),
+        None => Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+    })
 }
 
 #[cfg(test)]

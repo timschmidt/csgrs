@@ -36131,3 +36131,92 @@ digest `7ec2c1ca88fcd55ac959537e32d1a2f9abe4767d30337067d00305b07952765f`).
 - Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/circle_incidence.rs` `f4df6841334a2fa64aafc34a28382c12a952da8e6eceda67494b7fac7c9b4794`
 - Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs` `fa48a90ccea53755dea1408c503d87c4bef2fcd24ee6fa80b18d264399e28253`
 - Whole-file SHA-256 `crates/hypercurve/src/rational_bezier_general/intersections.rs` `e256ca7be3bf96b4f9ef3542d5ea5aa7c719c21afe986427801c6bb8cdf2583c`
+
+## Unit restrictions and paired overlap cuts (2 January 2027)
+
+Parent `2570eff5dab97e5807eed8c0faf81adb5fe4af8d`. The Hypercurve
+classification, subdivision, intersection and parameter layers own
+these decisions under P4, P6, P8–P10, P14–P20, P30 and P35–P39.
+Reviewed the split module, represented root projections, selected
+fiber budget tests, two algebraic parameter integration suites and
+the algebraic parameter benchmark. Refreshed four earlier records.
+The [general rational implementation](../../crates/hypercurve/src/rational_bezier_general.rs)
+has section review only, around parent lines 3335–3450.
+
+- A contact identifies two visits. Either parameter can distinguish a
+  retracing. For a shared line or arc check both ends in both charts,
+  respecting the second traversal. A strict mismatch establishes
+  partial coverage without provisional equality elsewhere. Unresolved
+  line coverage keeps the contacts. An undecided required arc comparison
+  blocks. Work refusal takes precedence over a later geometric exclusion.
+- An exterior unit cut invalidates the restriction. Two unit cuts in
+  descending order give a range error. A required comparison can still
+  block. Checked polynomial, conic and general rational inputs, including
+  a repeated finite cut followed by another split. See the
+  [caller guidance](../MIGRATIONS.md#unit-restrictions-and-overlap-endpoints-2027-01-02).
+- A known exterior endpoint can exclude a finite range. Identical
+  ranges still require live work and both endpoint inclusions. The first
+  draft lost a qualified fiber's replay policy during a strict pass.
+  Keep the caller's policy inside each strict membership test. A charged
+  selection keeps its qualification, an uncharged one can decline and a
+  strict caller still rejects an incompatible selection.
+- A split list already reserved storage fallibly. Its growth bypassed
+  the shared refusal probe. Checked refusal, cancellation and retry.
+  Check work before low-degree formulas and before returning even an
+  empty row or declining the formula. Native quadratic projection still
+  checks the original isolator and polynomial without promoting the
+  general field cache.
+
+Ten tests failed on the parent. Two further tests failed on the
+unchanged candidate generator after the first fixes. The draft replay
+failure has its own patch. All 15 additions passed, including two
+controls for unresolved comparisons and terminal receipts. The stable
+run passed 197 unit tests, 75 integration tests and 22 doctests.
+Four additional consumer tests passed for ray ownership, conservative
+control hulls, finite circle tangency and unit weight proofs.
+Rust 1.95 passed the same 197 unit tests. WASI passed 196 without the
+64-bit word test. The minimal build passed 195 without dispatch tracing.
+The optimized selection passed 86 tests including coefficient roots,
+fresh-process SVG replay, derivatives, reversal, similarity, selected
+fillets and region Booleans. Downstream checks passed four csgrs storage
+tests, 78 HyperDRC, 13 HyperBrep and six UI tests. Filters overlap.
+
+Both Clippy configurations denied warnings. The three benchmarks
+completed 24 rows. An independent integer calculation recovered the
+distance quintic and bounded five sign changes on disjoint intervals.
+The rational root test excludes rational roots in the unit interval.
+No speed comparison, total resource bound or general closure proof
+follows. Full CI was waived. No new CORE defect was reproduced.
+
+Checked 59 rendered passages, 3,455 library fields, links on 603 public
+and 4,232 private pages, and 671 public and 2,321 private derived methods.
+The unit expansion checked 5,177 pages, 3,478 fields and 4,197 documented
+tests. The raw test pages still omit prose for 46 of 1,720 derived methods,
+all compiler-generated equality assertions. Preserved the findings and
+verified the separate generated notes. The two integration suites and
+benchmark added 78 checked pages and 39 documented integration tests.
+The repository inventory matched 106,200 literal comments among 108,315
+declarations, 2,111 inner module docs and four README inclusions.
+All 1,301 block-local declarations and 115 integration digests matched.
+
+Continue with general rational restrictions, parameter comparison and
+the region consumers of finite ranges. Check how a known upper bound
+interacts with an unresolved lower bound within one membership query,
+and how order is reported when unit membership remains undecided.
+These questions still require independent witnesses.
+
+Local evidence branch `rustdoc-visits-20270102` at
+`c0c1cdd39fceb68a81c06be5df913f901e5200bc` retains
+`docs/evidence/2027-01-02-visits` (88 files, 258,761 bytes,
+digest `12a053ea632e5f914881526ecb92a1b42eda1a1f52859ebfd275f8828f912e6a`).
+
+- Whole-file SHA-256 `crates/hypercurve/benches/bezier_algebraic_parameter.rs` `c2700261cf030ba5b34e0f049153d5fe4f82ae3cd47fde3498b8f72b76793fbd`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs` `0069467d9fc3c0f6afcba150fdeb975aac29c710b888de281a4b32ac70837844`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_parameter/represented_roots.rs` `1d97d27ad9a456052e5525ac923a3d0eb10f603dcb5172c82519476be7b4c488`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_split.rs` `b667de190d4d0da08d923eef6965f03f722109099ae16e4970080c3877643aa4`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_split/work_tests.rs` `f7f4cd9bed451c42bde2a6976f6c19363e31a97262023802e1bd3f64a0ddeac0`
+- Whole-file SHA-256 `crates/hypercurve/src/classify.rs` `86da5ce5c331265fbce722cd87d15d71c023f21923ee2656f29c56a784d027e6`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_intersection.rs` `fd4d6c10ed85b36d266abba581a803097d5fb1f2267af6e4556afd8e0068f766`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_intersection/parameter_work_tests.rs` `6ab0e5e3ae28078cfa2f579ebdb82f8089f70496ad863cf75ee02a6b3575af75`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_bezier_algebraic_parameter.rs` `9673b2d3e79ba6f853038fabf0874e5642e305bca67d13c53f35acbeea43942c`
+- Whole-file SHA-256 `crates/hypercurve/tests/selected_coefficient_roots.rs` `c31478f450475a211a78202c52b5c33b6d9a073c792751611c3f720f1902eebd`

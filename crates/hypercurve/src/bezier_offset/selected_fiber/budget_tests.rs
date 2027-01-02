@@ -1416,3 +1416,44 @@ fn native_fiber_affine_storage() {
         );
     }
 }
+
+/// Strict containment can decline a qualified dependency without rejecting
+/// its caller. A second, strictly exterior cut still proves exclusion.
+#[test]
+fn visit_required_fiber_replay() {
+    use crate::bezier_split::{CurveParameterDomain2, CurveParameterRange2};
+    use crate::policy::resolve_certified_value;
+    let policy = CurveContext::APPROXIMATE_512;
+    let cut = resolve_certified_value(&policy, |attempt| {
+        attempt.observe_approximate_512();
+        CurveParameter2::from_selected_fiber(selected_parameter(attempt))
+    })
+    .value;
+    let unit = CurveParameterRange2::unit();
+    let domain = CurveParameterDomain2::new(&unit, None);
+    for (end, expected) in [
+        (1, Classification::Uncertain(UncertaintyReason::Unsupported)),
+        (2, Classification::Decided(false)),
+    ] {
+        let query = CurveParameterRange2::new_validated(cut.clone(), Real::from(end).into());
+        let result = resolve_certified_value(&policy, |attempt| {
+            domain.contains_finite_range(&query, attempt)
+        });
+        assert_eq!(result.value, Ok(expected));
+        assert_eq!(result.certainty, crate::CurveCertainty::Certified);
+        let admitted = resolve_certified_value(&policy, |attempt| {
+            with_admitted_fibers(&query, None, attempt, || {
+                domain.contains_finite_range(&query, attempt)
+            })
+        });
+        assert_eq!(admitted.value, Ok(Classification::Decided(end == 1)));
+        assert_eq!(
+            admitted.certainty,
+            crate::CurveCertainty::Approximate512Consumed
+        );
+        assert_eq!(
+            domain.contains_finite_range(&query, &CurveContext::STRICT),
+            Err(CurveError::IncompatiblePredicatePolicy)
+        );
+    }
+}

@@ -351,3 +351,188 @@ fn zero_parallel() {
         assert_eq!(decided_ok(make(r!(4), r!(3))), segment);
     }
 }
+
+/// The symbolic zero is unresolved relative to the lower boundary.
+/// The other cut is beyond one in either traversal of the query.
+#[test]
+fn visit_regression_domain_exclusion() {
+    let unit = CurveParameterRange2::unit();
+    let domain = CurveParameterDomain2::new(&unit, None);
+    let zero = CurveParameter2::from(terminally_unresolved_zero());
+    for (a, b) in [(zero.clone(), r!(2).into()), (r!(2).into(), zero)] {
+        let query = CurveParameterRange2::try_new(a, b).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let result = crate::evaluate_under(policy.predicate_policy(), || {
+                domain.contains_finite_range(&query, &policy)
+            });
+            assert_eq!(result.certified(), Some(Ok(Classification::Decided(false))));
+        }
+    }
+}
+
+/// Identical ranges settle containment by endpoint ownership alone.
+/// A denied scope must still withhold that answer until retry.
+#[test]
+fn visit_regression_domain_identity() {
+    let unit = CurveParameterRange2::unit();
+    for inclusion in [[true, true], [false, true], [true, false], [false, false]] {
+        let domain = CurveParameterDomain2::new(&unit, None).with_finite_inclusion(inclusion);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || domain.contains_finite_range(&unit, &policy);
+            after_denial(|| assert_eq!(query(), Ok(Classification::Uncertain(BudgetExhausted))));
+            assert_eq!(query(), Ok(Classification::Decided(inclusion == [true; 2])));
+        }
+    }
+}
+
+/// Check invalid input separately from an undecided order for all
+/// degree and weight representations. A proved exterior endpoint
+/// dominates symbolic uncertainty at the opposite end.
+fn invalid_restriction(start: &Real, end: &Real, cause: CurveError) {
+    let quadratic = line();
+    let cubic = CubicBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1), pt!(3, 1));
+    let conic =
+        RationalQuadraticBezier2::try_new(pt!(0, 0), pt!(1, 0), pt!(1, 1), r!(1), r!(2), r!(1))
+            .unwrap();
+    let rational = weighted_cubic();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (family, restriction) in [
+            (
+                CurveFamily2::QuadraticBezier,
+                crate::evaluate_under(policy.predicate_policy(), || {
+                    quadratic.subcurve_between_exact(start, end).map(|_| ())
+                }),
+            ),
+            (
+                CurveFamily2::CubicBezier,
+                crate::evaluate_under(policy.predicate_policy(), || {
+                    cubic.subcurve_between_exact(start, end).map(|_| ())
+                }),
+            ),
+            (
+                CurveFamily2::RationalQuadraticBezier,
+                crate::evaluate_under(policy.predicate_policy(), || {
+                    conic.subcurve_between_exact(start, end).map(|_| ())
+                }),
+            ),
+            (
+                CurveFamily2::RationalBezier,
+                crate::evaluate_under(policy.predicate_policy(), || {
+                    rational.subcurve_between_exact(start, end).map(|_| ())
+                }),
+            ),
+        ] {
+            assert_eq!(
+                restriction.certified(),
+                Some(Err(ExactCurveError::Invalid {
+                    operation: CurveOperation2::Subdivision,
+                    family: Some(family),
+                    cause: cause.clone()
+                }))
+            );
+        }
+    }
+}
+
+/// An exact cut beyond one cannot be admitted in a unit chart.
+#[test]
+fn visit_regression_exterior() {
+    invalid_restriction(&r!(0), &r!(2), CurveError::InvalidBezierParameter);
+    invalid_restriction(&r!(-1), &r!(1), CurveError::InvalidBezierParameter);
+}
+
+/// The two cuts are admissible separately but their order is invalid.
+#[test]
+fn visit_regression_descending() {
+    invalid_restriction(&r!(3 / 4), &r!(1 / 4), CurveError::InvalidBezierRange);
+}
+
+/// No approximate comparison is needed to reject the outside cut.
+#[test]
+fn visit_regression_mixed_exterior() {
+    let zero = terminally_unresolved_zero();
+    invalid_restriction(&zero, &r!(2), CurveError::InvalidBezierParameter);
+    invalid_restriction(&r!(-1), &(r!(1) + zero), CurveError::InvalidBezierParameter);
+}
+
+/// Interrupt the first growth beyond the outer cuts. Retrying the
+/// original curve must yield two pieces meeting at the exact image.
+#[test]
+fn visit_regression_cut_growth() {
+    let source = line();
+    let cuts = [BezierParameter2::Exact(r!(1 / 2))];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let partition = || source.split_at_parameters(&cuts, &policy);
+        let refused = crate::storage::interrupt_growth::<BezierParameter2, _>(0, None, partition);
+        assert!(matches!(
+            refused,
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let token = crate::CancellationToken::new();
+        let denied =
+            hypersolve::work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                let result = crate::storage::interrupt_growth::<BezierParameter2, _>(
+                    0,
+                    Some(token.clone()),
+                    partition,
+                );
+                assert!(matches!(
+                    result,
+                    Ok(Classification::Uncertain(BudgetExhausted))
+                ));
+            });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let split = decided_ok(partition());
+        let [
+            BezierSplitFragment2::Materialized { curve: a, .. },
+            BezierSplitFragment2::Materialized { curve: b, .. },
+        ] = split.fragments()
+        else {
+            panic!("expected two materialized pieces")
+        };
+        assert_eq!(a.start(), source.start());
+        assert_eq!(a.end(), &pt!(1, 1));
+        assert_eq!(a.end(), b.start());
+        assert_eq!(b.end(), source.end());
+    }
+}
+
+/// A genuine uncertainty at the initial cut stays a blocker under
+/// strict predicates. An allowed equality consumes a terminal without
+/// qualifying subsequent strict reads. Repeated rational cuts retain
+/// their common image under further subdivision.
+#[test]
+fn visit_required_unit_comparison() {
+    let source = weighted_cubic();
+    let zero = terminally_unresolved_zero();
+    for policy in [
+        CurveContext::STRICT,
+        CurveContext::APPROXIMATE_512,
+        CurveContext::STRICT,
+    ] {
+        let restriction = crate::evaluate_under(policy.predicate_policy(), || {
+            source.subcurve_between_exact(&zero, &r!(1))
+        });
+        if policy == CurveContext::STRICT {
+            blocked(
+                restriction.certified().unwrap(),
+                CurveFamily2::RationalBezier,
+                UndecidedOrder,
+            );
+        } else {
+            assert!(!restriction.is_certified());
+            assert_eq!(restriction.into_unverified().unwrap(), source);
+        }
+        let constant = source
+            .subcurve_between_exact(&r!(1 / 2), &r!(1 / 2))
+            .unwrap();
+        assert_eq!(constant.degree(), source.degree());
+        let (left, right) = constant.split_at_exact(&r!(1 / 3)).unwrap();
+        for child in [left, right] {
+            assert_eq!(child.start(), &pt!(r!(49 / 20), r!(9 / 4)));
+            assert_eq!(child.end(), child.start());
+        }
+    }
+}

@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Unit restrictions and overlap endpoints (2027-01-02)
+
+When calling `RationalBezier2::subcurve_between_exact`, handle
+`InvalidBezierParameter` for a cut outside the closed unit interval and
+`InvalidBezierRange` for descending unit cuts. Correct those inputs before
+retrying. A required comparison that remains undecided can still block
+subdivision. Equal cuts require a finite image and give a constant curve.
+
+A shared position can have distinct parameter visits. Keep both parameters
+when consuming intersection contacts. A strict mismatch on either curve
+can distinguish the visits or rule out full overlap even if another
+comparison remains unresolved.
+
 ## Prepared circle intersections (2027-01-02)
 
 A finite sweep or rational chart can rule out a supporting circle

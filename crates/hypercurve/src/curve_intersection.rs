@@ -2029,8 +2029,9 @@ fn build_native_line_evidence(
                     ));
                 }
             };
-            let contacts = if parameter_range_covers_unit(a_range, first, policy)?
-                && parameter_range_covers_unit(b_range, second, policy)?
+            let full = line_overlap_covers_unit(a_range, b_range, orientation, policy);
+            let contacts = if pair_decision(first, second, crate::policy::optional_predicate(full))?
+                == Some(true)
             {
                 Vec::new()
             } else {
@@ -2256,29 +2257,34 @@ fn append_native_line_arc_contact(
     Ok(())
 }
 
-/// Check both extremities of a directed affine interval against zero and one. An
-/// unresolved direction blocks the test. Omit separate endpoint contacts only
-/// with proof of full coverage.
-fn parameter_range_covers_unit(
-    range: &ParamRange,
-    curve: &Curve2,
+/// Test whether a shared segment covers both unit charts. The segment
+/// follows the first line. The second chart can run backwards. A single
+/// interior cut proves a partial overlap. If equality stays unresolved,
+/// the caller keeps both endpoint contacts.
+fn line_overlap_covers_unit(
+    first: &ParamRange,
+    second: &ParamRange,
+    orientation: CurveOverlapOrientation2,
     policy: &CurveContext,
-) -> ExactCurveResult<bool> {
-    let (lower, upper) = match compare_reals(range.start(), range.end(), policy) {
-        Some(std::cmp::Ordering::Less) => (range.start(), range.end()),
-        Some(std::cmp::Ordering::Greater) => (range.end(), range.start()),
-        Some(std::cmp::Ordering::Equal) => return Ok(false),
-        None => {
-            return Err(ExactCurveError::blocked(
-                CurveOperation2::Intersection,
-                curve.family(),
-                UncertaintyReason::Ordering,
-            ));
-        }
+) -> Classification<bool> {
+    let zero = Real::zero();
+    let one = Real::one();
+    let (lower, upper) = match orientation {
+        CurveOverlapOrientation2::Same => (second.start(), second.end()),
+        CurveOverlapOrientation2::Reversed => (second.end(), second.start()),
     };
-    Ok(
-        compare_reals(lower, &Real::zero(), policy) == Some(std::cmp::Ordering::Equal)
-            && compare_reals(upper, &Real::one(), policy) == Some(std::cmp::Ordering::Equal),
+    crate::classify::all_required(
+        [
+            (first.start(), &zero),
+            (first.end(), &one),
+            (lower, &zero),
+            (upper, &one),
+        ],
+        policy,
+        |(cut, bound), context| match compare_reals(cut, bound, context) {
+            Some(order) => Classification::Decided(order.is_eq()),
+            None => Classification::Uncertain(UncertaintyReason::Ordering),
+        },
     )
 }
 
@@ -2593,9 +2599,12 @@ fn build_native_coincident_arc_evidence(
                         ));
                     }
                 };
-                if !(bezier_parameter_range_covers_unit(&first_range, first, policy)?
-                    && bezier_parameter_range_covers_unit(&second_range, second, policy)?)
-                {
+                if !arc_overlap_covers_unit(
+                    (first, &first_range),
+                    (second, &second_range),
+                    orientation,
+                    policy,
+                )? {
                     append_native_arc_span_contact(
                         &mut contacts,
                         first,
@@ -2795,44 +2804,40 @@ fn native_arc_overlap_range(
     }
 }
 
-/// Require exact endpoint equality with both ends of the unit interval in either
-/// traversal. A singleton cannot cover the interval.
-fn bezier_parameter_range_covers_unit(
-    range: &BezierParameterRange2,
-    curve: &Curve2,
+/// Test the four cuts of a common arc in the original rational charts.
+/// The shared arc follows the first sweep. One proved mismatch suffices
+/// even when another chart has an undecided endpoint. Preserve the
+/// originating curve on comparison errors and both operands on refusal.
+fn arc_overlap_covers_unit(
+    (first, a): (&Curve2, &BezierParameterRange2),
+    (second, b): (&Curve2, &BezierParameterRange2),
+    orientation: CurveOverlapOrientation2,
     policy: &CurveContext,
 ) -> ExactCurveResult<bool> {
-    let order = range
-        .start()
-        .cmp_by_interval_with_policy(range.end(), policy)
-        .map_err(|cause| native_arc_parameter_error(curve, cause))?;
-    let (lower, upper) = match order {
-        Classification::Decided(std::cmp::Ordering::Less) => (range.start(), range.end()),
-        Classification::Decided(std::cmp::Ordering::Greater) => (range.end(), range.start()),
-        Classification::Decided(std::cmp::Ordering::Equal) => return Ok(false),
-        Classification::Uncertain(reason) => {
-            return Err(ExactCurveError::blocked(
-                CurveOperation2::Intersection,
-                curve.family(),
-                reason,
-            ));
-        }
-    };
     let zero = BezierParameter2::Exact(Real::zero());
     let one = BezierParameter2::Exact(Real::one());
-    let lower_is_zero = lower
-        .same_value(&zero, policy)
-        .map_err(|cause| native_arc_parameter_error(curve, cause))?;
-    let upper_is_one = upper
-        .same_value(&one, policy)
-        .map_err(|cause| native_arc_parameter_error(curve, cause))?;
-    ExactCurveError::decided_for(
-        CurveOperation2::Intersection,
-        curve.family(),
-        lower_is_zero
-            .zip(upper_is_one)
-            .map(|(lower, upper)| lower && upper),
-    )
+    let (lower, upper) = match orientation {
+        CurveOverlapOrientation2::Same => (b.start(), b.end()),
+        CurveOverlapOrientation2::Reversed => (b.end(), b.start()),
+    };
+    let full = crate::classify::all_required_results(
+        [
+            (first, a.start(), &zero),
+            (first, a.end(), &one),
+            (second, lower, &zero),
+            (second, upper, &one),
+        ],
+        policy,
+        |(curve, cut, bound), context| {
+            cut.same_value(bound, context).map_err(|cause| {
+                attribute_pair_refusal(
+                    native_arc_parameter_error(curve, cause),
+                    [first.family(), second.family()],
+                )
+            })
+        },
+    )?;
+    pair_decision(first, second, full)
 }
 
 /// Find every promoted sweep containing a known point of the arc. The single-span
@@ -4671,25 +4676,21 @@ fn matching_contact_index(
 }
 
 /// Compare both visits independently. A proved difference on either operand
-/// distinguishes the pair even when the other geometric comparison is unresolved.
+/// distinguishes the pair before a permitted terminal can decide the other
+/// comparison. Work and storage refusals stop the search.
 fn same_contact(
     first: &CurveIntersectionContact2,
     second: &CurveIntersectionContact2,
     policy: &CurveContext,
 ) -> Classification<bool> {
-    let first_parameter = same_curve_parameter(&first.first, &second.first, policy);
-    match first_parameter {
-        Classification::Decided(false) => return Classification::Decided(false),
-        Classification::Uncertain(reason) if reason.is_resource_failure() => {
-            return first_parameter;
-        }
-        _ => {}
-    }
-    let second_parameter = same_curve_parameter(&first.second, &second.second, policy);
-    if second_parameter == Classification::Decided(false) {
-        return Classification::Decided(false);
-    }
-    first_parameter.zip(second_parameter).map(|(a, b)| a && b)
+    crate::classify::all_required(
+        [
+            (&first.first, &second.first),
+            (&first.second, &second.second),
+        ],
+        policy,
+        |(a, b), context| same_curve_parameter(a, b, context),
+    )
 }
 
 /// Compare local cuts within one chart. Across charts, first exclude strictly

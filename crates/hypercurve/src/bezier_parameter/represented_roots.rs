@@ -1,4 +1,9 @@
 //! Optional scalar views of selected roots, retaining the original isolator.
+//!
+//! The low-degree formulas generate candidates without installing them
+//! as witnesses. Native projection must still select the interior branch
+//! and replay the polynomial. A denied computation cannot publish an
+//! empty candidate list or invite a fallback to another isolator.
 
 use super::*;
 use crate::storage::{require_slots, singleton, workspace};
@@ -10,70 +15,74 @@ use crate::storage::{require_slots, singleton, workspace};
 /// undecided leading or discriminant signs give `None`. Division and square
 /// root failures propagate. Refusing the one or two candidate slots
 /// returns a storage error. Scalar arithmetic has separate allocation
-/// requirements. Each caller must check incidence and its domain.
+/// requirements. Check work before attempting even a constant equation
+/// and before returning a candidate row or declining the formula.
+/// Each caller must check incidence and its domain.
 pub(super) fn exact_low_degree_root_candidates(
     coefficients: &[Real],
 ) -> CurveResult<Option<Vec<Real>>> {
     /// Stop the candidate sign filters at this binary precision.
     const EXACT_REFINEMENT_PRECISION: i32 = -512;
 
-    let candidates = match coefficients {
-        [_constant] => Vec::new(),
-        [constant, linear] => {
-            if !matches!(
-                linear.certified_sign_until(EXACT_REFINEMENT_PRECISION),
-                CertifiedRealSign::Known {
-                    sign: RealSign::Positive | RealSign::Negative,
-                    ..
+    crate::policy::curve_result_with_work(|| {
+        let candidates = match coefficients {
+            [_constant] => Vec::new(),
+            [constant, linear] => {
+                if !matches!(
+                    linear.certified_sign_until(EXACT_REFINEMENT_PRECISION),
+                    CertifiedRealSign::Known {
+                        sign: RealSign::Positive | RealSign::Negative,
+                        ..
+                    }
+                ) {
+                    return Ok(None);
                 }
-            ) {
-                return Ok(None);
+                require_slots(singleton((-constant.clone() / linear)?))?
             }
-            require_slots(singleton((-constant.clone() / linear)?))?
-        }
-        [constant, linear, quadratic] => {
-            match quadratic.certified_sign_until(EXACT_REFINEMENT_PRECISION) {
-                CertifiedRealSign::Known {
-                    sign: RealSign::Positive | RealSign::Negative,
-                    ..
-                } => {}
-                CertifiedRealSign::Known {
-                    sign: RealSign::Zero,
-                    ..
+            [constant, linear, quadratic] => {
+                match quadratic.certified_sign_until(EXACT_REFINEMENT_PRECISION) {
+                    CertifiedRealSign::Known {
+                        sign: RealSign::Positive | RealSign::Negative,
+                        ..
+                    } => {}
+                    CertifiedRealSign::Known {
+                        sign: RealSign::Zero,
+                        ..
+                    }
+                    | CertifiedRealSign::Unknown { .. } => return Ok(None),
+                };
+                let discriminant = linear * linear - Real::from(4_i8) * quadratic * constant;
+                match discriminant.certified_sign_until(EXACT_REFINEMENT_PRECISION) {
+                    CertifiedRealSign::Known {
+                        sign: RealSign::Negative,
+                        ..
+                    } => Vec::new(),
+                    CertifiedRealSign::Known {
+                        sign: RealSign::Zero,
+                        ..
+                    } => require_slots(singleton(
+                        (-linear.clone() / (Real::from(2_i8) * quadratic))?,
+                    ))?,
+                    CertifiedRealSign::Known {
+                        sign: RealSign::Positive,
+                        ..
+                    } => {
+                        let denominator = Real::from(2_i8) * quadratic;
+                        let vertex = ((-linear.clone()) / &denominator)?;
+                        let delta = (discriminant / (&denominator * &denominator))?.sqrt()?;
+                        let mut pair = require_slots(workspace(2))?;
+                        pair.push(&vertex - &delta);
+                        pair.push(vertex + delta);
+                        pair
+                    }
+                    CertifiedRealSign::Unknown { .. } => return Ok(None),
                 }
-                | CertifiedRealSign::Unknown { .. } => return Ok(None),
-            };
-            let discriminant = linear * linear - Real::from(4_i8) * quadratic * constant;
-            match discriminant.certified_sign_until(EXACT_REFINEMENT_PRECISION) {
-                CertifiedRealSign::Known {
-                    sign: RealSign::Negative,
-                    ..
-                } => Vec::new(),
-                CertifiedRealSign::Known {
-                    sign: RealSign::Zero,
-                    ..
-                } => require_slots(singleton(
-                    (-linear.clone() / (Real::from(2_i8) * quadratic))?,
-                ))?,
-                CertifiedRealSign::Known {
-                    sign: RealSign::Positive,
-                    ..
-                } => {
-                    let denominator = Real::from(2_i8) * quadratic;
-                    let vertex = ((-linear.clone()) / &denominator)?;
-                    let delta = (discriminant / (&denominator * &denominator))?.sqrt()?;
-                    let mut pair = require_slots(workspace(2))?;
-                    pair.push(&vertex - &delta);
-                    pair.push(vertex + delta);
-                    pair
-                }
-                CertifiedRealSign::Unknown { .. } => return Ok(None),
             }
-        }
-        _ => return Ok(None),
-    };
+            _ => return Ok(None),
+        };
 
-    Ok(Some(candidates))
+        Ok(Some(candidates))
+    })
 }
 
 impl BezierAlgebraicParameter2 {
@@ -132,10 +141,15 @@ pub(crate) fn selected_quadratic_scalar(
     if coefficients.len() != 3 {
         return Ok(Classification::Decided(None));
     }
-    let Some(candidates) = exact_low_degree_root_candidates(coefficients)? else {
-        return Ok(classification_after_work(Classification::Uncertain(
-            UncertaintyReason::RealSign,
-        )));
+    let candidates = match exact_low_degree_root_candidates(coefficients) {
+        Ok(Some(candidates)) => candidates,
+        Ok(None) => {
+            return Ok(classification_after_work(Classification::Uncertain(
+                UncertaintyReason::RealSign,
+            )));
+        }
+        Err(CurveError::Blocked { reason }) => return Ok(Classification::Uncertain(reason)),
+        Err(cause) => return Err(cause),
     };
     let mut unresolved = None;
     for root in candidates {
@@ -406,6 +420,65 @@ mod tests {
                 compare_reals(&actual, &Real::from(upper), &CurveContext::STRICT),
                 Some(Ordering::Less)
             );
+        }
+    }
+
+    /// No answer, an empty row and a pair of real roots each require
+    /// permission to start. A refused attempt leaves the equation reusable.
+    #[test]
+    fn visit_regression_candidate_entry() {
+        for (coefficients, expected) in [
+            (vec![r!(1), r!(0), r!(0), r!(1)], None),
+            (vec![r!(1), r!(0), r!(1)], Some(Vec::new())),
+            (vec![r!(-1), r!(0), r!(1)], Some(vec![r!(-1), r!(1)])),
+        ] {
+            let query = || exact_low_degree_root_candidates(&coefficients);
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    query(),
+                    Err(CurveError::Blocked {
+                        reason: UncertaintyReason::BudgetExhausted
+                    })
+                );
+            });
+            assert_eq!(query().unwrap(), expected);
+        }
+    }
+
+    /// Cancellation at the candidate reservation must withhold the row
+    /// before either branch is passed on for domain and incidence checks.
+    #[test]
+    fn visit_regression_candidate_publication() {
+        for (coefficients, expected) in [
+            (vec![r!(-1), r!(2)], vec![r!(1 / 2)]),
+            (vec![r!(1), r!(-2), r!(1)], vec![r!(1)]),
+            (vec![r!(-1), r!(0), r!(4)], vec![r!(-1 / 2), r!(1 / 2)]),
+        ] {
+            let query = || exact_low_degree_root_candidates(&coefficients);
+            let token = crate::CancellationToken::new();
+            let denied = hypersolve::work_budget::with_cancellable_budget(
+                crate::WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let attempt = crate::storage::interrupt_workspace_for::<Real, _>(
+                        expected.len(),
+                        0,
+                        Some(token.clone()),
+                        query,
+                    );
+                    assert_eq!(
+                        attempt,
+                        Err(CurveError::Blocked {
+                            reason: UncertaintyReason::BudgetExhausted
+                        })
+                    );
+                },
+            );
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                crate::WorkKind::Cancellation
+            );
+            assert_eq!(query().unwrap(), Some(expected));
         }
     }
 }

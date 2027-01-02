@@ -26,7 +26,22 @@ pub(crate) fn all_required<T: Copy, const N: usize>(
     policy: &CurveContext,
     test: impl Fn(T, &CurveContext) -> Classification<bool>,
 ) -> Classification<bool> {
-    decided!(crate::policy::poll_work());
+    let Ok(answer) = all_required_results(conditions, policy, |condition, context| {
+        Ok::<_, std::convert::Infallible>(test(condition, context))
+    });
+    answer
+}
+
+/// Check independent conditions in order, retaining only unresolved
+/// predicates for a permitted terminal pass. A single strict exclusion
+/// suffices. Stop on a typed error or resource refusal even after an
+/// earlier geometric comparison declined.
+pub(crate) fn all_required_results<T: Copy, E, const N: usize>(
+    conditions: [T; N],
+    policy: &CurveContext,
+    test: impl Fn(T, &CurveContext) -> Result<Classification<bool>, E>,
+) -> Result<Classification<bool>, E> {
+    decided!(crate::policy::poll_work(), Ok);
     let mut pending = [true; N];
     let strict = policy.strict_counterpart();
     let mut context = &strict;
@@ -36,11 +51,11 @@ pub(crate) fn all_required<T: Copy, const N: usize>(
             if !*pending {
                 continue;
             }
-            match crate::policy::classification_after_work(test(condition, context)) {
+            match crate::policy::classification_after_work(test(condition, context)?) {
                 Classification::Decided(true) => *pending = false,
-                Classification::Decided(false) => return Classification::Decided(false),
+                Classification::Decided(false) => return Ok(Classification::Decided(false)),
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                    return Classification::Uncertain(reason);
+                    return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Uncertain(reason) => {
                     unresolved.get_or_insert(reason);
@@ -48,10 +63,10 @@ pub(crate) fn all_required<T: Copy, const N: usize>(
             }
         }
         let Some(reason) = unresolved else {
-            return Classification::Decided(true);
+            return Ok(Classification::Decided(true));
         };
         if !policy.permits_approximate_512() || context.permits_approximate_512() {
-            return Classification::Uncertain(reason);
+            return Ok(Classification::Uncertain(reason));
         }
         context = policy;
     }

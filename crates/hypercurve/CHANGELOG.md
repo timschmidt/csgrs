@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Report exterior and descending unit cuts on general rational Bézier
+  curves as invalid input. Keep unresolved comparisons retryable.
+- Check both parameter visits before merging contacts. One interior cut
+  on either operand proves that a native overlap is partial.
+- Honor work refusal on identical finite ranges and low-degree root
+  candidates. Report refused storage when growing a list of split cuts.
+
 - Use either finite circle chart to prove a miss before an approximate
   inverse. Skip inverse construction for an empty native arc report.
 - Report refused span tables and seam visits without publishing a
