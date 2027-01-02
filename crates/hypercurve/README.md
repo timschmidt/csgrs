@@ -303,10 +303,18 @@ exact signatures.
   and arbitrary-degree weight carriers whose rational-root deflation leaves
   either a power of one irreducible quadratic or a quartic product of two,
   plus certified flattening and fitting. Exact cuts go through `Curve2::split_at`.
-- Parallel entry points include `parallel_left`, `parallel_right`, and
-  `approximate_parallel_blend2d_certified`. Their result types retain error and
-  singularity evidence; exact topology-producing offsets are owned by the
-  unified `CurveRegion2` engine below.
+- Use `parallel_left` or `parallel_right` to retain the analytic parallel.
+  Call `singularity_analysis` on the parameter range of interest.
+- For a polynomial fit, pass a positive tolerance and a positive depth
+  to `BezierParallelVerificationOptions::try_new`, then call
+  `approximate_parallel_blend2d_certified`. Fitting and verification each
+  count bisections along a branch from depth zero. A leaf can pass at the
+  limit. A required further split can leave the fit unsupported. Cancellation
+  or refused work storage stops the operation. Depth alone cannot bound
+  scalar work or memory.
+  Keep the original source and evaluation certainty with the fitted spans.
+  The error bound compares points at matching parameters. Use the unified
+  `CurveRegion2` engine below for exact region offsets and topology.
 - `BezierParallel2::{from_source, source, distance, point_at, derivative_at,
   reversed, split_at_exact, subcurve_between_exact, conservative_bounds,
   transform_similarity}` is the compact exact procedural parallel carrier.

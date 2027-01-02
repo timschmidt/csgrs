@@ -37223,3 +37223,107 @@ digest `e3f4070b91e923505e7bf9574066b4ed189bfea2e107c0ddd9cb2b81b2969eee`).
 - Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained/tests.rs` `58ec6f8e73c8829d6c4139da944d867435dce0cd1776e9d4010fada90ba2a9f0`
 - Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/scenes.rs` `98cbc7b0bcff533f8b49941a315798d25367dfd63568a7f8cb979bee3568a04d`
 - Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/torture_scene.rs` `2527019eba824963fac142a1ae6f3287bd084a8850bb874e066045473fced532`
+
+## Dyadic parallel fitting and benchmark checksums (2 January 2027)
+
+Reviewed the polynomial parallel approximation module and both the
+offset and rational Bézier benchmarks in full against `eeff42bbd53e`.
+Updated the construction and construction test records after checking
+the edits against their reviewed versions. Traced verification through
+the analytic parallel and strict SVG replay without crediting partial
+reads. This adds three files and refreshes two. Matching whole-file
+records now cover 563 of 612 Hypercurve files and 2,453 of 3,810
+repository Rust files. There are 1,357 still open.
+
+### Depth, storage and acceptance
+
+Hypercurve owns the fitted spans and the matching-parameter proof.
+P4, P6, P8–P10, P14–P20 and P30 apply to the fitting, replay and
+failure paths. P35–P37 also apply to the benchmark evidence.
+
+- With 2 MiB test stacks, three independent debug processes aborted
+  on the parent. For zero displacement, constant quadratics two units
+  apart cannot meet a unit tube at any subdivision. The verifier died
+  before its depth-1,024 diagnostic. Constant sources at nonzero
+  displacement forced repeated declines in the quadratic and cubic
+  builders at depth 512. Those two internal witnesses intentionally
+  bypass public regularity admission.
+- All three traversals now process the left child first and retain at
+  most one pending right sibling per active level. A cubic starts with
+  the tangent fit. Each reduced quadratic is checked against the original
+  cubic half before any further tangent attempt. A required split at
+  the limit remains unsupported on the deep fixtures. SVG replay can
+  distinguish a verifier cutoff from denied work. Retrying at distance
+  one between the constant curves accepts the root.
+- The original derivative row missed an injected reservation refusal.
+  Borrow the point controls, reserve velocity, acceleration and elevated
+  nets fallibly, and reuse the source row for differences. Exercise a
+  line in both quadratic and cubic degree orders and a nonzero offset.
+  Refuse initial and later sibling growth, distinguish cancellation
+  from storage refusal and retry under both policies. These checks
+  cover the managed buffers. Depth alone permits exponentially many
+  leaves and supplies no bound on coefficient size or nested allocation.
+- Against the origin, the candidate `(0,t)` gives successive bounds
+  3/2, 3/4, 5/4, 7/8 and 9/8. The three accepted intervals are
+  the left half and both right quarters. Equality at the depth limit
+  succeeds. Both policies retain 188 exact rational multiplications,
+  148 zero constructions and no approximation event in the traced case.
+  Retain the source and certainty separately. This distance certificate
+  alone cannot prove simplicity or winding.
+
+### Benchmark observations
+
+- The large rational benchmark reported three zeros after both two and
+  ten iterations. Accumulate all 64 bits of cold x and cached y and
+  both split control counts modulo 2⁶⁴. The shell regression checks two
+  iterations at four controls against the weighted midpoint
+  `(9/5, -157/20)`. Independent rational calculations matched one, two
+  and ten repetitions there and the 64-control default on native and
+  WASI. The [migration](../MIGRATIONS.md#large-rational-bezier-benchmark-checksums-2027-01-02)
+  covers changed observations.
+- Checked the rationalized parabola overlap fixture independently.
+  With `h = u/(4-u)` and `t = h/(1-h²)` on the unit u interval, the
+  inverse speed is `(1-h²)/(1+h²)`, positive through `t = 3/8`.
+  Positive weights and nonvanishing chart denominators permit clearing
+  fractions. Both coordinate identities agreed at 17 distinct rational
+  arguments, more than the degree bound of 12 after clearing.
+- All ten default offset benchmark observations matched. A hundred
+  certified fits produced 400 spans and 4,300 verification leaves.
+  The initial runs took 92.587 and 95.198 seconds (parent then change)
+  under different loads. Two concurrent pinned comparisons with cores
+  exchanged took 92.382 and 92.035, then 92.224 and 91.676 seconds.
+  Each whole process peaked at 62,380 KiB in the pairs. The development
+  executable grew from 23,426,880 to 23,430,848 bytes. No general speed,
+  heap or shipped binary size conclusion follows.
+
+### Checks and limits
+
+- Stable debug, release, Rust 1.95 and WASI each passed the same 37
+  targeted tests. The minimal build passed 22. Release passed all
+  6 carrier, 54 fitting, 12 fidelity and 13 SVG replay tests, including
+  fresh-process reuse. Candidate debug ran the first three groups
+  except two long stationary PH cases exercised in release. Two
+  Hyperbrep archive and three csgrs dispatch and storage cases passed.
+  All 22 doctests, formatting, targeted Clippy and private docs passed.
+- Checked links on 603 public, 4,236 private and 5,184 expanded unit
+  pages plus 52 offset and 30 rational benchmark pages. Inspected
+  24 rendered passages. Field scans covered 3,456 library and 3,479
+  unit fields. All 4,250 expanded tests had docs. Raw unit HTML lacks
+  prose for 46 generated Eq methods. Verified their separate annotations.
+- Of 108,404 parsed declarations, 106,289 carried literal docs. The
+  remaining 2,111 inner module docs and four README includes were
+  resolved separately. All 1,306 local declarations had literal docs.
+  These inventories do not count as manual review. Full CI was waived.
+  No new CORE defect was reproduced. Continue with the analytic
+  parallel implementation and its point and pair predicates.
+
+Local evidence branch `rustdoc-offset-approximation-20270102` at
+`1a95daa28fb7bbd3a608947708cdffc87989fed3` retains
+`docs/evidence/2027-01-02-offset-approximation` (120 files, 289,691 bytes,
+digest `67e14b5c1e56861c768bdd09aef79c2f3492e064aea98821edad1ef62e52d83a`).
+
+- Whole-file SHA-256 `crates/hypercurve/benches/offset.rs` `4770ca7efee9acb688998e6420fbd16acb560f153c2ab66ca551b2af50db0444`
+- Whole-file SHA-256 `crates/hypercurve/benches/rational_bezier.rs` `4b5738b88b6189ecdb23cd6eb81634f471d9dad9a9a42b53eade8f2a6bc72e00`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/approximation.rs` `11391b560e48a16d7fac37c996fa024e07b84852cd8cb7b0781d42e41282470b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel_construction.rs` `76d1b89044c3c5877696dbbc8890a62488f0c749b2a326563be111a51a4b1d10`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel_construction/tests.rs` `046a61e362540a9f77c9e9b4a7f424107e0ef89e4876f56904447a40197b8b74`

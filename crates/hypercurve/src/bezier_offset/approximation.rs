@@ -5,6 +5,7 @@
 //! admission checks. Provisional callers must retain their certainty receipt.
 
 use super::*;
+use crate::storage::{require_slots, workspace};
 
 /// Blend2D quadratic parallel candidate with an exact radial-excursion bound.
 ///
@@ -129,6 +130,10 @@ impl BezierParallelVerificationOptions {
     /// Require a positive Euclidean tolerance and a nonzero subdivision depth.
     /// A nonpositive tolerance or zero depth is invalid. An unresolved sign
     /// blocks construction. Depth limits each subdivision tree independently.
+    /// Both trees use a fallible work list with at most one waiting right
+    /// sibling per level. A depth limit bounds neither total scalar work
+    /// nor bytes retained by the controls. A complete tree can have
+    /// `2^max_depth` leaves.
     pub fn try_new(max_error: Real, max_depth: usize) -> crate::ExactCurveResult<Self> {
         Self::try_new_with_policy(max_error, max_depth, &crate::policy::principal_context())
     }
@@ -169,13 +174,17 @@ impl BezierParallelVerificationOptions {
         &self.max_error
     }
 
-    /// Returns the maximum exact bisection depth.
+    /// Returns the maximum number of bisections on a branch, starting
+    /// at depth zero. The verifier can accept a leaf at this depth.
     pub const fn max_depth(&self) -> usize {
         self.max_depth
     }
 }
 
-/// Certificate proving a polynomial candidate remains within an exact analytic parallel tube.
+/// A same-parameter bound for one polynomial and the parallel supplied
+/// to the verifier. Keep the source and the evaluation certainty with
+/// this result. The certificate stores neither the source controls nor
+/// the proof tree. It makes no claim about winding or simplicity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierParallelApproximation2 {
     /// Candidate whose local unit parameter was used for the error proof.
@@ -467,41 +476,38 @@ impl PolynomialBezierNode2 {
         })
     }
 
-    /// Form the Bernstein controls of the first derivative with respect to the local parameter
-    /// by scaling adjacent control differences by the degree.
-    pub(super) fn derivative_controls(&self) -> Vec<(Real, Real)> {
-        let controls: Vec<&Point2> = match self {
-            Self::Quadratic(curve) => curve.control_points().into_iter().collect(),
-            Self::Cubic(curve) => curve.control_points().into_iter().collect(),
+    /// Scale adjacent control differences by the local degree. Borrow
+    /// the point references and reserve the entire derivative row before
+    /// computing its first vector.
+    fn derivative_controls(&self) -> Classification<Vec<(Real, Real)>> {
+        let controls: &[&Point2] = match self {
+            Self::Quadratic(curve) => &curve.control_points(),
+            Self::Cubic(curve) => &curve.control_points(),
         };
         let degree = Real::from((controls.len() - 1) as u64);
-        controls
-            .windows(2)
-            .map(|pair| {
-                let delta = pair[1].delta_from(pair[0]);
-                (&degree * delta.0, &degree * delta.1)
-            })
-            .collect()
+        let mut row = decided!(workspace(controls.len() - 1));
+        for pair in controls.windows(2) {
+            let delta = pair[1].delta_from(pair[0]);
+            row.push((&degree * delta.0, &degree * delta.1));
+        }
+        Classification::Decided(row)
     }
 
-    /// Differentiate the first derivative’s control net in the same local chart to bound
-    /// acceleration.
-    pub(super) fn second_derivative_controls(&self) -> Vec<(Real, Real)> {
-        let derivative = self.derivative_controls();
-        let degree = derivative.len().saturating_sub(1);
-        if degree == 0 {
-            return Vec::new();
-        }
+    /// Differentiate in the same unit chart. A quadratic has one
+    /// acceleration control and a cubic has two. A refused row cannot
+    /// supply a zero acceleration bound.
+    fn second_derivative_controls(&self) -> Classification<Vec<(Real, Real)>> {
+        let derivative = decided!(self.derivative_controls());
+        let degree = derivative.len() - 1;
         let scale = Real::from(degree as u64);
-        derivative
-            .windows(2)
-            .map(|pair| {
-                (
-                    &scale * (&pair[1].0 - &pair[0].0),
-                    &scale * (&pair[1].1 - &pair[0].1),
-                )
-            })
-            .collect()
+        let mut row = decided!(workspace(degree));
+        for pair in derivative.windows(2) {
+            row.push((
+                &scale * (&pair[1].0 - &pair[0].0),
+                &scale * (&pair[1].1 - &pair[0].1),
+            ));
+        }
+        Classification::Decided(row)
     }
 
     /// Evaluate the retained parallel at the local midpoint. Propagate undefined normals,
@@ -542,10 +548,38 @@ pub(super) struct ParallelVerificationTrace {
     pub(super) depth_limit_reached: bool,
 }
 
-/// Bound the error at matching parameters by the midpoint error plus half a uniform derivative-
-/// error bound on this unit chart. A certified zero offset omits the normal term. For a
-/// displaced source the normal derivative needs a positive speed bound. Subdivide inconclusive
-/// cells up to the depth limit, propagating exhausted budgets and unresolved comparisons.
+/// Visit the dyadic cells of a fit or verification in source order.
+/// The visitor returns no children for an accepted leaf. For a split,
+/// keep only the right child pending while visiting the left. The caller
+/// permits a split only below its depth limit. A refused reservation or
+/// interrupted visit discards all pending siblings before returning.
+pub(super) fn visit_parallel_cells<T>(
+    mut cell: T,
+    mut depth: usize,
+    mut visit: impl FnMut(T, usize) -> CurveResult<Classification<Option<(T, T)>>>,
+) -> CurveResult<Classification<()>> {
+    let mut pending = Vec::new();
+    loop {
+        match decided!(
+            crate::policy::classify_result_with_work(|| visit(cell, depth))?,
+            Ok
+        ) {
+            Some((left, right)) => {
+                depth += 1;
+                decided!(crate::storage::push(&mut pending, (right, depth)), Ok);
+                cell = left;
+            }
+            None => match pending.pop() {
+                Some(next) => (cell, depth) = next,
+                None => return Ok(Classification::Decided(())),
+            },
+        }
+    }
+}
+
+/// Verify corresponding source and candidate cells. Both halves use
+/// the same local parameter. Count a leaf only after its entire bound
+/// succeeds, and stop at the first unresolved cell.
 pub(super) fn verify_parallel_node(
     source: PolynomialBezierNode2,
     candidate: PolynomialBezierNode2,
@@ -555,11 +589,36 @@ pub(super) fn verify_parallel_node(
     depth: usize,
     trace: &mut ParallelVerificationTrace,
 ) -> CurveResult<Classification<()>> {
-    if hypersolve::work_budget::exhaustion().is_some() {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::BudgetExhausted,
-        ));
-    }
+    visit_parallel_cells((source, candidate), depth, |(source, candidate), depth| {
+        if decided!(
+            verify_parallel_cell(&source, &candidate, distance, options, policy, depth, trace)?,
+            Ok
+        ) {
+            return Ok(Classification::Decided(None));
+        }
+        let (source_left, source_right) = source.split_half()?;
+        let (candidate_left, candidate_right) = candidate.split_half()?;
+        Ok(Classification::Decided(Some((
+            (source_left, candidate_left),
+            (source_right, candidate_right),
+        ))))
+    })
+}
+
+/// Bound the matching-parameter error by the midpoint error plus half
+/// the derivative bound on this unit chart. A proved zero displacement
+/// needs no normal. Otherwise a positive speed bound is required.
+/// True accepts this cell. False requests a split and is returned only
+/// below the limit. At the limit, record a needed split for SVG replay.
+fn verify_parallel_cell(
+    source: &PolynomialBezierNode2,
+    candidate: &PolynomialBezierNode2,
+    distance: Option<&Real>,
+    options: &BezierParallelVerificationOptions,
+    policy: &CurveContext,
+    depth: usize,
+    trace: &mut ParallelVerificationTrace,
+) -> CurveResult<Classification<bool>> {
     trace.maximum_depth = trace.maximum_depth.max(depth);
     let exact_midpoint = match distance {
         Some(distance) => decided!(source.exact_parallel_midpoint(distance, policy)?, Ok),
@@ -569,16 +628,10 @@ pub(super) fn verify_parallel_node(
     let midpoint_error = exact_midpoint
         .distance_squared(&candidate_midpoint)
         .sqrt()?;
-    let source_derivatives = source.derivative_controls();
-    let difference_bound = |candidate_derivatives: &[(Real, Real)]| {
-        vector_control_norm_sum(&derivative_control_differences(
-            &source_derivatives,
-            candidate_derivatives,
-        )?)
-    };
+    let source_derivatives = decided!(source.derivative_controls(), Ok);
     let error_derivative_upper = if let Some(distance) = distance {
-        let source_accelerations = source.second_derivative_controls();
-        let candidate_derivatives = candidate.derivative_controls();
+        let source_accelerations = decided!(source.second_derivative_controls(), Ok);
+        let candidate_derivatives = decided!(candidate.derivative_controls(), Ok);
         let minimum_source_speed = match derivative_hull_minimum_speed(&source_derivatives, policy)?
         {
             Classification::Decided(Some(speed)) => speed,
@@ -587,15 +640,7 @@ pub(super) fn verify_parallel_node(
                     trace.depth_limit_reached = true;
                     return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
                 }
-                return subdivide_parallel_verification(
-                    source,
-                    candidate,
-                    Some(distance),
-                    options,
-                    policy,
-                    depth,
-                    trace,
-                );
+                return Ok(Classification::Decided(false));
             }
             Classification::Uncertain(reason) => {
                 if reason.is_resource_failure() {
@@ -605,34 +650,27 @@ pub(super) fn verify_parallel_node(
                     trace.depth_limit_reached = true;
                     return Ok(Classification::Uncertain(reason));
                 }
-                return subdivide_parallel_verification(
-                    source,
-                    candidate,
-                    Some(distance),
-                    options,
-                    policy,
-                    depth,
-                    trace,
-                );
+                return Ok(Classification::Decided(false));
             }
         };
         let source_acceleration_upper = vector_control_norm_sum(&source_accelerations)?;
-        let difference = difference_bound(&candidate_derivatives)?;
+        let difference = derivative_difference_bound(source_derivatives, candidate_derivatives)?;
         let normal_derivative_upper = (source_acceleration_upper / minimum_source_speed)?;
         difference + distance.abs() * normal_derivative_upper
     } else {
-        difference_bound(&candidate.derivative_controls())?
+        derivative_difference_bound(
+            source_derivatives,
+            decided!(candidate.derivative_controls(), Ok),
+        )?
     };
     let leaf_error_upper = midpoint_error + (error_derivative_upper / Real::from(2_i8))?;
     match compare_reals(&leaf_error_upper, &options.max_error, policy) {
         Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {
             trace.leaf_count = decided!(combined_leaf_count(trace.leaf_count, 1), Ok);
-            Ok(Classification::Decided(()))
+            Ok(Classification::Decided(true))
         }
         Some(std::cmp::Ordering::Greater) if depth < options.max_depth => {
-            subdivide_parallel_verification(
-                source, candidate, distance, options, policy, depth, trace,
-            )
+            Ok(Classification::Decided(false))
         }
         Some(std::cmp::Ordering::Greater) => {
             trace.depth_limit_reached = true;
@@ -640,42 +678,6 @@ pub(super) fn verify_parallel_node(
         }
         None => Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
     }
-}
-
-/// Bisect source and candidate synchronously. Complete the left proof before the right and
-/// share the same depth and leaf accounting.
-pub(super) fn subdivide_parallel_verification(
-    source: PolynomialBezierNode2,
-    candidate: PolynomialBezierNode2,
-    distance: Option<&Real>,
-    options: &BezierParallelVerificationOptions,
-    policy: &CurveContext,
-    depth: usize,
-    trace: &mut ParallelVerificationTrace,
-) -> CurveResult<Classification<()>> {
-    let (source_left, source_right) = source.split_half()?;
-    let (candidate_left, candidate_right) = candidate.split_half()?;
-    match verify_parallel_node(
-        source_left,
-        candidate_left,
-        distance,
-        options,
-        policy,
-        depth + 1,
-        trace,
-    )? {
-        Classification::Decided(()) => {}
-        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-    }
-    verify_parallel_node(
-        source_right,
-        candidate_right,
-        distance,
-        options,
-        policy,
-        depth + 1,
-        trace,
-    )
 }
 
 /// Sum Euclidean lengths of vector controls. Nonnegative Bernstein weights give a conservative
@@ -688,37 +690,32 @@ pub(super) fn vector_control_norm_sum(controls: &[(Real, Real)]) -> CurveResult<
     Ok(sum)
 }
 
-/// Degree-elevate the two nonempty derivative nets to a common degree, then subtract matching
-/// Bernstein coefficients in the source-minus-candidate order.
-pub(super) fn derivative_control_differences(
-    first: &[(Real, Real)],
-    second: &[(Real, Real)],
-) -> CurveResult<Vec<(Real, Real)>> {
-    let target_degree = first.len().max(second.len()).saturating_sub(1);
-    let first = elevate_vector_bernstein(first, target_degree)?;
-    let second = elevate_vector_bernstein(second, target_degree)?;
-    Ok(first
-        .into_iter()
-        .zip(second)
-        .map(|(first, second)| (first.0 - second.0, first.1 - second.1))
-        .collect())
+/// Match the two nonempty derivative nets by degree elevation.
+/// Reuse the source row for the source-minus-candidate coefficients
+/// before summing their norms. Only the lower degree needs a new row.
+fn derivative_difference_bound(
+    first: Vec<(Real, Real)>,
+    second: Vec<(Real, Real)>,
+) -> CurveResult<Real> {
+    let target_len = first.len().max(second.len());
+    let mut first = elevate_vector_bernstein(first, target_len)?;
+    let second = elevate_vector_bernstein(second, target_len)?;
+    for (a, b) in first.iter_mut().zip(second) {
+        *a = (&a.0 - b.0, &a.1 - b.1);
+    }
+    vector_control_norm_sum(&first)
 }
 
-/// Elevate a nonempty vector control net one degree at a time, preserving endpoints and its
-/// parameterized polynomial. A target at or below the stored degree returns a copy. An empty
-/// net stays empty.
-pub(super) fn elevate_vector_bernstein(
-    controls: &[(Real, Real)],
-    target_degree: usize,
+/// Elevate a nonempty vector control net to the requested control
+/// count, preserving endpoints and parameterization. Keep the old net
+/// for a matching count. Refused growth stops the proof.
+fn elevate_vector_bernstein(
+    mut elevated: Vec<(Real, Real)>,
+    target_len: usize,
 ) -> CurveResult<Vec<(Real, Real)>> {
-    if controls.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut elevated = controls.to_vec();
-    while elevated.len() - 1 < target_degree {
-        let degree = elevated.len() - 1;
-        let next_degree = degree + 1;
-        let mut next = Vec::with_capacity(next_degree + 1);
+    while elevated.len() < target_len {
+        let next_degree = elevated.len();
+        let mut next = require_slots(workspace(next_degree + 1))?;
         next.push(elevated[0].clone());
         for index in 1..next_degree {
             let left_weight = (Real::from(index as u64) / Real::from(next_degree as u64))?;
@@ -728,7 +725,7 @@ pub(super) fn elevate_vector_bernstein(
                 &elevated[index - 1].1 * &left_weight + &elevated[index].1 * &right_weight,
             ));
         }
-        next.push(elevated[degree].clone());
+        next.push(elevated[next_degree - 1].clone());
         elevated = next;
     }
     Ok(elevated)

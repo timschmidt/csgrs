@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Large rational Bezier benchmark checksums (2027-01-02)
+
+Regenerate checksum baselines for the three `rational_bezier_large_`
+measurements. Each row now sums unsigned 64-bit values modulo 2⁶⁴ across
+iterations. Cold evaluation uses the binary64 bits of the midpoint's x
+coordinate, cached evaluation uses those of y, and the split row sums
+both output control counts. Previously, repeated observations cancelled
+in pairs under XOR and 32-bit targets discarded the high bits. Geometry
+and the timed operations are unchanged.
+
 ## Transforming exact points (2027-01-02)
 
 Replace `map.transform_point(&point)` with

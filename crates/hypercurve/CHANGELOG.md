@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- Fit and verify polynomial parallels without a recursive call per
+  subdivision. Report refused storage for pending spans and derivative
+  rows, including degree elevation.
+- Preserve full binary64 observations in the large rational Bézier
+  benchmark checksums on both 32-bit and 64-bit targets. See the
+  [checksum migration](../../docs/MIGRATIONS.md#large-rational-bezier-benchmark-checksums-2027-01-02).
+
 - Use `point.transform_similarity(&map)?` for exact point images.
   The single fallible method replaces `Similarity2::transform_point`.
   Propagate refused storage through arc and control images, selected

@@ -87,8 +87,11 @@ enum LargeWorkload {
 
 /// Time the requested half-parameter operations. Cold evaluation includes
 /// cloning both control arrays and constructing the curve. The warmed loop
-/// reuses the same curve. Subdivision consumes both output control counts.
-/// Any failed construction, operation or checksum conversion aborts the run.
+/// reuses the same curve. Accumulate the binary64 bits of the cold x
+/// and warm y coordinates and the two split control counts modulo 2⁶⁴.
+/// The sums observe repeated outputs even on 32-bit targets. They do
+/// not certify the coordinates. A failed construction, operation or
+/// coordinate conversion aborts the run.
 fn bench_large_rational_bezier(workload: LargeWorkload) {
     let policy = PredicatePolicy::STRICT;
     let control_count = large_rational_control_count();
@@ -98,13 +101,14 @@ fn bench_large_rational_bezier(workload: LargeWorkload) {
 
     if !matches!(workload, LargeWorkload::Split) {
         let started = Instant::now();
-        let mut cold_checksum = 0_usize;
+        let mut cold_checksum = 0_u64;
         for _ in 0..iterations {
             let curve = RationalBezier2::try_new(controls.clone(), weights.clone()).unwrap();
             let point = crate::support::under(&policy, || curve.point_at(&parameter))
                 .unwrap()
                 .into_certified();
-            cold_checksum ^= black_box(point.x().to_f64_lossy().unwrap().to_bits() as usize);
+            cold_checksum =
+                cold_checksum.wrapping_add(black_box(point.x().to_f64_lossy().unwrap().to_bits()));
         }
         let elapsed = started.elapsed();
         println!(
@@ -117,12 +121,13 @@ fn bench_large_rational_bezier(workload: LargeWorkload) {
             .unwrap()
             .into_certified();
         let started = Instant::now();
-        let mut cached_checksum = 0_usize;
+        let mut cached_checksum = 0_u64;
         for _ in 0..iterations {
             let point = crate::support::under(&policy, || curve.point_at(&parameter))
                 .unwrap()
                 .into_certified();
-            cached_checksum ^= black_box(point.y().to_f64_lossy().unwrap().to_bits() as usize);
+            cached_checksum = cached_checksum
+                .wrapping_add(black_box(point.y().to_f64_lossy().unwrap().to_bits()));
         }
         let elapsed = started.elapsed();
         println!(
@@ -134,13 +139,13 @@ fn bench_large_rational_bezier(workload: LargeWorkload) {
     if !matches!(workload, LargeWorkload::Evaluation) {
         let curve = RationalBezier2::try_new(controls, weights).unwrap();
         let started = Instant::now();
-        let mut split_checksum = 0_usize;
+        let mut split_checksum = 0_u64;
         for _ in 0..iterations {
             let (left, right) = crate::support::under(&policy, || curve.split_at_exact(&parameter))
                 .unwrap()
                 .into_certified();
-            split_checksum ^=
-                black_box(left.homogeneous_controls().len() + right.homogeneous_controls().len());
+            let controls = left.homogeneous_controls().len() + right.homogeneous_controls().len();
+            split_checksum = split_checksum.wrapping_add(black_box(controls as u64));
         }
         let elapsed = started.elapsed();
         println!(

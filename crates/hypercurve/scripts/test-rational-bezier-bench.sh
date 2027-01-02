@@ -33,3 +33,14 @@ output=$(HYPERCURVE_BENCH_RATIONAL_OPERATION=evaluation run_rational_benchmark "
 test "$(measurement_names "$output")" = "$evaluation"
 output=$(HYPERCURVE_BENCH_RATIONAL_OPERATION=split run_rational_benchmark "$@")
 test "$(measurement_names "$output")" = 'exact_split'
+
+# At t = 1/2 the four weighted Bernstein coefficients are proportional
+# to (1, 6, 9, 4). The midpoint is (9/5, -157/20). Check both binary64
+# bit sums modulo 2^64 and two sets of eight split controls. XOR used
+# to erase every observation after an even number of repetitions.
+export HYPERCURVE_BENCH_RATIONAL_ITERATIONS=2
+output=$(run_rational_benchmark "$@")
+sums=$(printf '%s\n' "$output" | sed -n 's/^rational_bezier_large_\(.*\)_4_controls: 2 iterations in .*checksum=\([0-9]*\)$/\1 \2/p')
+test "$sums" = 'cold_evaluation 9221570597003827610
+cached_evaluation 9241048665392205004
+exact_split 16'

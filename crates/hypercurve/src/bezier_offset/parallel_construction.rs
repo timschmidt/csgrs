@@ -452,12 +452,9 @@ impl QuadraticBezier2 {
         let mut trace = ParallelPathConstructionTrace::default();
         match construct_quadratic_parallel_spans(
             self.clone(),
-            Real::zero(),
-            Real::one(),
             &distance,
             options,
             policy,
-            0,
             &mut trace,
         )? {
             Classification::Decided(()) => {
@@ -582,12 +579,10 @@ impl CubicBezier2 {
         let mut trace = ParallelPathConstructionTrace::default();
         match construct_cubic_parallel_spans(
             self.clone(),
-            Real::zero(),
-            Real::one(),
+            None,
             &distance,
             options,
             policy,
-            0,
             &mut trace,
         )? {
             Classification::Decided(()) => {
@@ -1292,193 +1287,121 @@ fn optional_cubic_fit<T>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-/// Verify the Blend2D candidate on this source cell. If the fit cannot be certified, bisect the
-/// source and its original parameter interval, visiting the left child first. A depth cutoff
-/// leaves the path unpublished.
-pub(super) fn construct_quadratic_parallel_spans(
+/// Fit a quadratic on each dyadic cell, splitting the original source
+/// and parameter interval together after a geometric decline. Only a
+/// complete left-to-right sequence can become a certified path.
+fn construct_quadratic_parallel_spans(
     source: QuadraticBezier2,
-    source_start: Real,
-    source_end: Real,
     distance: &Real,
     options: &BezierParallelVerificationOptions,
     policy: &CurveContext,
-    depth: usize,
     trace: &mut ParallelPathConstructionTrace,
 ) -> CurveResult<Classification<()>> {
-    trace.maximum_depth = trace.maximum_depth.max(depth);
-    if let Some(candidate) = decided!(
-        optional_predicate(
-            source.blend2d_offset_left_candidate_with_policy(distance.clone(), policy)?
-        ),
-        Ok
-    ) {
-        let parallel = source.parallel_left(distance.clone())?;
-        if let Some(approximation) = decided!(
-            optional_predicate(parallel.verify_polynomial_candidate_with_policy(
-                candidate.curve().clone().into(),
-                options,
-                policy,
-            )?),
+    let root = (source, Real::zero(), Real::one());
+    visit_parallel_cells(root, 0, |(source, start, end), depth| {
+        trace.maximum_depth = trace.maximum_depth.max(depth);
+        if let Some(candidate) = decided!(
+            optional_predicate(
+                source.blend2d_offset_left_candidate_with_policy(distance.clone(), policy)?
+            ),
             Ok
         ) {
-            return Ok(trace.accept(source_start, source_end, approximation));
+            let parallel = source.parallel_left(distance.clone())?;
+            if let Some(approximation) = decided!(
+                optional_predicate(parallel.verify_polynomial_candidate_with_policy(
+                    candidate.curve().clone().into(),
+                    options,
+                    policy,
+                )?),
+                Ok
+            ) {
+                decided!(trace.accept(start, end, approximation), Ok);
+                return Ok(Classification::Decided(None));
+            }
         }
-    }
-    if hypersolve::work_budget::exhaustion().is_some() {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::BudgetExhausted,
-        ));
-    }
-    if depth >= options.max_depth {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    }
-    let half = (Real::one() / Real::from(2_i8))?;
-    let midpoint = (&source_start + &source_end) * &half;
-    let (left, right) = source.split_at_exact(half)?;
-    match construct_quadratic_parallel_spans(
-        left,
-        source_start,
-        midpoint.clone(),
-        distance,
-        options,
-        policy,
-        depth + 1,
-        trace,
-    )? {
-        Classification::Decided(()) => {}
-        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-    }
-    construct_quadratic_parallel_spans(
-        right,
-        midpoint,
-        source_end,
-        distance,
-        options,
-        policy,
-        depth + 1,
-        trace,
-    )
+        if depth >= options.max_depth {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        }
+        let half = (Real::one() / Real::from(2_i8))?;
+        let midpoint = (&start + &end) * &half;
+        let (left, right) = source.split_at_exact(half)?;
+        Ok(Classification::Decided(Some((
+            (left, start, midpoint.clone()),
+            (right, midpoint, end),
+        ))))
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
-/// Try a verified endpoint-tangent cubic before reducing to two quadratic candidates. Pass each
-/// original cubic half to the verifier so reduction error remains part of the measured
-/// displacement.
-pub(super) fn construct_cubic_parallel_spans(
+/// Fit a cubic over its local unit interval. The root tries the tangent
+/// cubic first. A child starts with the quadratic from its parent's
+/// reduction, checked against the original cubic half. Only a decline
+/// below the depth limit permits another tangent fit on that same half.
+fn construct_cubic_parallel_spans(
     source: CubicBezier2,
-    source_start: Real,
-    source_end: Real,
+    reduced_half: Option<QuadraticBezier2>,
     distance: &Real,
     options: &BezierParallelVerificationOptions,
     policy: &CurveContext,
-    depth: usize,
     trace: &mut ParallelPathConstructionTrace,
 ) -> CurveResult<Classification<()>> {
-    trace.maximum_depth = trace.maximum_depth.max(depth);
-    let parallel = source.parallel_left(distance.clone())?;
-    if let Some(candidate) = decided!(
-        optional_cubic_fit(parallel.levien_cubic_candidate_with_policy(policy))?,
-        Ok
-    ) && let Some(approximation) = decided!(
-        optional_cubic_fit(parallel.verify_polynomial_candidate_with_policy(
-            candidate.curve().clone().into(),
-            options,
-            policy,
-        ))?,
-        Ok
-    ) {
-        return Ok(trace.accept(source_start, source_end, approximation));
-    }
-    if hypersolve::work_budget::exhaustion().is_some() {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::BudgetExhausted,
-        ));
-    }
-    if depth >= options.max_depth {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    }
-    let half = (Real::one() / Real::from(2_i8))?;
-    let midpoint = (&source_start + &source_end) * &half;
-    let (source_left, source_right) = source.split_at_exact(half.clone())?;
-    let reduction = source.blend2d_two_quadratic_reduction()?;
-    match construct_cubic_reduced_half(
-        source_left,
-        reduction.first().clone(),
-        source_start,
-        midpoint.clone(),
-        distance,
-        options,
-        policy,
-        depth + 1,
-        trace,
-    )? {
-        Classification::Decided(()) => {}
-        Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-    }
-    construct_cubic_reduced_half(
-        source_right,
-        reduction.second().clone(),
-        midpoint,
-        source_end,
-        distance,
-        options,
-        policy,
-        depth + 1,
-        trace,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-/// Fit the reduced quadratic on this half but certify the candidate against the original
-/// cubic’s parallel. Fall back to another cubic construction step if depth permits.
-pub(super) fn construct_cubic_reduced_half(
-    source: CubicBezier2,
-    reduced: QuadraticBezier2,
-    source_start: Real,
-    source_end: Real,
-    distance: &Real,
-    options: &BezierParallelVerificationOptions,
-    policy: &CurveContext,
-    depth: usize,
-    trace: &mut ParallelPathConstructionTrace,
-) -> CurveResult<Classification<()>> {
-    trace.maximum_depth = trace.maximum_depth.max(depth);
-    if let Some(candidate) = decided!(
-        optional_cubic_fit(
-            reduced.blend2d_offset_left_candidate_with_policy(distance.clone(), policy)
-        )?,
-        Ok
-    ) {
-        let parallel = source.parallel_left(distance.clone())?;
-        if let Some(approximation) = decided!(
-            optional_cubic_fit(parallel.verify_polynomial_candidate_with_policy(
-                candidate.curve().clone().into(),
-                options,
-                policy,
-            ))?,
-            Ok
-        ) {
-            return Ok(trace.accept(source_start, source_end, approximation));
-        }
-    }
-    if hypersolve::work_budget::exhaustion().is_some() {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::BudgetExhausted,
-        ));
-    }
-    if depth >= options.max_depth {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    }
-    construct_cubic_parallel_spans(
-        source,
-        source_start,
-        source_end,
-        distance,
-        options,
-        policy,
-        depth,
-        trace,
+    let initial_depth = usize::from(reduced_half.is_some());
+    let root = (source, reduced_half, Real::zero(), Real::one());
+    visit_parallel_cells(
+        root,
+        initial_depth,
+        |(source, reduced, start, end), depth| {
+            trace.maximum_depth = trace.maximum_depth.max(depth);
+            if let Some(reduced) = reduced {
+                if let Some(candidate) = decided!(
+                    optional_cubic_fit(
+                        reduced.blend2d_offset_left_candidate_with_policy(distance.clone(), policy)
+                    )?,
+                    Ok
+                ) {
+                    let parallel = source.parallel_left(distance.clone())?;
+                    if let Some(approximation) = decided!(
+                        optional_cubic_fit(parallel.verify_polynomial_candidate_with_policy(
+                            candidate.curve().clone().into(),
+                            options,
+                            policy,
+                        ))?,
+                        Ok
+                    ) {
+                        decided!(trace.accept(start, end, approximation), Ok);
+                        return Ok(Classification::Decided(None));
+                    }
+                }
+                if depth >= options.max_depth {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                }
+            }
+            let parallel = source.parallel_left(distance.clone())?;
+            if let Some(candidate) = decided!(
+                optional_cubic_fit(parallel.levien_cubic_candidate_with_policy(policy))?,
+                Ok
+            ) && let Some(approximation) = decided!(
+                optional_cubic_fit(parallel.verify_polynomial_candidate_with_policy(
+                    candidate.curve().clone().into(),
+                    options,
+                    policy,
+                ))?,
+                Ok
+            ) {
+                decided!(trace.accept(start, end, approximation), Ok);
+                return Ok(Classification::Decided(None));
+            }
+            if depth >= options.max_depth {
+                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            }
+            let half = (Real::one() / Real::from(2_i8))?;
+            let midpoint = (&start + &end) * &half;
+            let (left, right) = source.split_at_exact(half)?;
+            let reduction = source.blend2d_two_quadratic_reduction()?;
+            Ok(Classification::Decided(Some((
+                (left, Some(reduction.first), start, midpoint.clone()),
+                (right, Some(reduction.second), midpoint, end),
+            ))))
+        },
     )
 }
 

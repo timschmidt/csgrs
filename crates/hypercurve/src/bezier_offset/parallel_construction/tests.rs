@@ -153,38 +153,34 @@ fn accepted_span_storage() {
             let query = |trace: &mut ParallelPathConstructionTrace| match family {
                 0 => construct_quadratic_parallel_spans(
                     quadratic.clone(),
-                    r!(0),
-                    r!(1),
                     &r!(1),
                     &options,
                     &policy,
-                    0,
                     trace,
                 ),
-                1 => construct_cubic_parallel_spans(
+                _ => construct_cubic_parallel_spans(
                     cubic.clone(),
-                    r!(0),
-                    r!(1),
+                    (family == 2).then(|| quadratic.clone()),
                     &r!(1),
                     &options,
                     &policy,
-                    0,
-                    trace,
-                ),
-                _ => construct_cubic_reduced_half(
-                    cubic.clone(),
-                    quadratic.clone(),
-                    r!(0),
-                    r!(1),
-                    &r!(1),
-                    &options,
-                    &policy,
-                    1,
                     trace,
                 ),
             };
             assert!(matches!(
                 crate::storage::with_refused_workspace(1, 0, || query(&mut trace)),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert!(trace.spans.is_empty());
+            assert_eq!(trace.verification_leaf_count, 0);
+            assert!(matches!(
+                crate::storage::interrupt_growth::<CertifiedBezierParallelSpan2, _>(
+                    0,
+                    None,
+                    || query(&mut trace)
+                ),
                 Ok(Classification::Uncertain(
                     UncertaintyReason::StorageUnavailable
                 ))
@@ -373,30 +369,14 @@ fn cubic_verification_refusal() {
         for reduction in [false, true] {
             let mut trace = ParallelPathConstructionTrace::default();
             let query = |trace: &mut ParallelPathConstructionTrace| {
-                if reduction {
-                    construct_cubic_reduced_half(
-                        source.clone(),
-                        reduced.clone(),
-                        r!(0),
-                        r!(1),
-                        &distance,
-                        &options,
-                        &policy,
-                        1,
-                        trace,
-                    )
-                } else {
-                    construct_cubic_parallel_spans(
-                        source.clone(),
-                        r!(0),
-                        r!(1),
-                        &distance,
-                        &options,
-                        &policy,
-                        0,
-                        trace,
-                    )
-                }
+                construct_cubic_parallel_spans(
+                    source.clone(),
+                    reduction.then(|| reduced.clone()),
+                    &distance,
+                    &options,
+                    &policy,
+                    trace,
+                )
             };
             assert!(matches!(
                 crate::storage::with_refused_workspace(1, 0, || query(&mut trace)),
@@ -815,4 +795,228 @@ fn ph_numerator_storage() {
     assert_eq!(result.curve().start(), &pt!(0, 1));
     assert_eq!(result.curve().end(), &pt!(1, 3));
     assert_eq!(result.rational_degree(), 5);
+}
+
+/// Two constant quadratics exactly two units apart never satisfy a
+/// one-unit tube. The first rejected branch can be much deeper than
+/// the native call stack. SVG replay also needs its cutoff diagnostic.
+#[test]
+fn deep_parallel_verification() {
+    let point = |y: i32| {
+        let p = Point2::new(r!(0), Real::from(y));
+        QuadraticBezier2::new(p.clone(), p.clone(), p)
+    };
+    let parallel = point(0).parallel_left(r!(0)).unwrap();
+    let options = BezierParallelVerificationOptions::try_new(r!(1), 1024).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let verify = |candidate: QuadraticBezier2| {
+            parallel
+                .verify_polynomial_candidate_with_depth_diagnostic(
+                    candidate.into(),
+                    &options,
+                    &policy,
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            verify(point(2)),
+            (
+                Classification::Uncertain(UncertaintyReason::Unsupported),
+                true
+            )
+        );
+        let (Classification::Decided(retry), false) = verify(point(1)) else {
+            panic!("the inclusive tube contains its boundary");
+        };
+        assert_eq!((retry.maximum_depth(), retry.leaf_count()), (0, 1));
+    }
+}
+
+/// Exercise only the adaptive builder, bypassing public regularity
+/// admission. A stationary source forces every attempted fit to decline
+/// without spending the verifier's separate depth allowance.
+fn deep_rejected_fit(cubic: bool) {
+    let options = BezierParallelVerificationOptions::try_new(r!(1), 512).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut trace = ParallelPathConstructionTrace::default();
+        let answer = if cubic {
+            construct_cubic_parallel_spans(
+                CubicBezier2::new(pt!(0, 0), pt!(0, 0), pt!(0, 0), pt!(0, 0)),
+                None,
+                &r!(1),
+                &options,
+                &policy,
+                &mut trace,
+            )
+        } else {
+            construct_quadratic_parallel_spans(
+                QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(0, 0)),
+                &r!(1),
+                &options,
+                &policy,
+                &mut trace,
+            )
+        };
+        assert_eq!(
+            answer.unwrap(),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+        assert_eq!(trace.maximum_depth, options.max_depth());
+        assert_eq!(trace.verification_leaf_count, 0);
+        assert!(trace.spans.is_empty());
+    }
+}
+
+/// The quadratic builder must reach its configured cutoff without
+/// exhausting the process stack or committing a tentative span.
+#[test]
+fn deep_quadratic_fit() {
+    deep_rejected_fit(false);
+}
+
+/// Each cubic split tries a reduced quadratic before retrying the
+/// original family. Both attempts share one construction depth.
+#[test]
+fn deep_cubic_fit() {
+    deep_rejected_fit(true);
+}
+
+/// For Q(t) = (0,t) against the origin, the quadratic derivative
+/// controls both have length one. A tolerance of 9/8 admits the left
+/// half and both right quarters, with equality on the last leaf.
+#[test]
+fn asymmetric_parallel_verification() {
+    let source = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(0, 0));
+    let candidate = QuadraticBezier2::new(pt!(0, 0), Point2::new(r!(0), r!(1 / 2)), pt!(0, 1));
+    let parallel = source.parallel_left(r!(0)).unwrap();
+    let options = BezierParallelVerificationOptions::try_new(r!(9 / 8), 2).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            parallel
+                .verify_polynomial_candidate_with_depth_diagnostic(
+                    candidate.clone().into(),
+                    &options,
+                    &policy,
+                )
+                .unwrap()
+        };
+        #[cfg(feature = "dispatch-trace")]
+        let result = {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            let result = trace::with_recording(query);
+            let counts = trace::take_trace();
+            assert_eq!(counts.path_count("real", "mul", "exact-rational"), 188);
+            assert_eq!(counts.path_count("real", "constructor", "zero"), 148);
+            assert_eq!(counts.correlation_summary().approximation_events, 0);
+            result
+        };
+        #[cfg(not(feature = "dispatch-trace"))]
+        let result = query();
+        let (Classification::Decided(proof), false) = result else {
+            panic!("the final leaf meets the tolerance");
+        };
+        assert_eq!((proof.leaf_count(), proof.maximum_depth()), (3, 2));
+        assert_eq!(proof.error_bound(), &r!(9 / 8));
+        assert_eq!(proof.curve(), &candidate.clone().into());
+    }
+}
+
+/// The zero-offset line and its degree elevation agree pointwise.
+/// All derivative rows, including the elevated row and final difference,
+/// must be available before the proof can publish a leaf.
+#[test]
+fn parallel_derivative_storage() {
+    let q = QuadraticBezier2::new(pt!(0, 0), pt!(3, 0), pt!(6, 0));
+    let c = CubicBezier2::new(pt!(0, 0), pt!(2, 0), pt!(4, 0), pt!(6, 0));
+    let options = BezierParallelVerificationOptions::try_new(r!(1), 1).unwrap();
+    for (parallel, candidate) in [
+        (
+            q.parallel_left(r!(0)).unwrap(),
+            BezierParallelApproximationCurve2::from(c.clone()),
+        ),
+        (c.parallel_left(r!(0)).unwrap(), q.clone().into()),
+    ] {
+        let verify = || parallel.verify_polynomial_candidate(candidate.clone(), &options);
+        // The lower-degree derivative needs two controls. Both the
+        // higher derivative and the elevated lower row need three.
+        for (len, skip) in [(2, 0), (3, 0), (3, 1)] {
+            refused(crate::storage::interrupt_workspace_for::<(Real, Real), _>(
+                len, skip, None, verify,
+            ));
+        }
+        let proof = verify().unwrap();
+        assert_eq!(proof.leaf_count(), 1);
+        assert_eq!(proof.curve(), &candidate);
+    }
+    let offset = q.parallel_left(r!(1)).unwrap();
+    let shifted = QuadraticBezier2::new(pt!(0, 1), pt!(3, 1), pt!(6, 1));
+    let verify = || offset.verify_polynomial_candidate(shifted.clone().into(), &options);
+    for (len, skip) in [(2, 0), (2, 1), (1, 0), (2, 2)] {
+        refused(crate::storage::interrupt_workspace_for::<(Real, Real), _>(
+            len, skip, None, verify,
+        ));
+    }
+    assert_eq!(verify().unwrap().leaf_count(), 1);
+}
+
+/// Refuse the first and a later growth of the verifier's pending
+/// siblings. Cancellation during growth must stop before the next
+/// cell, without changing a resource failure into a depth cutoff.
+#[test]
+fn pending_parallel_siblings() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    /// Right sibling with both local control nets and their common depth.
+    type Pending = ((PolynomialBezierNode2, PolynomialBezierNode2), usize);
+    let source = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(0, 0));
+    let candidate = QuadraticBezier2::new(pt!(0, 2), pt!(0, 2), pt!(0, 2));
+    let parallel = source.parallel_left(r!(0)).unwrap();
+    let options = BezierParallelVerificationOptions::try_new(r!(1), 32).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            parallel
+                .verify_polynomial_candidate_with_depth_diagnostic(
+                    candidate.clone().into(),
+                    &options,
+                    &policy,
+                )
+                .unwrap()
+        };
+        for skip in [0, 1] {
+            assert_eq!(
+                crate::storage::interrupt_growth::<Pending, _>(skip, None, query),
+                (
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                    false
+                )
+            );
+            let token = CancellationToken::new();
+            let mut checked = false;
+            let run = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                assert_eq!(
+                    crate::storage::interrupt_growth::<Pending, _>(
+                        skip,
+                        Some(token.clone()),
+                        query
+                    ),
+                    (
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted),
+                        false
+                    )
+                );
+                checked = true;
+            });
+            assert!(checked);
+            assert_eq!(run.result.unwrap_err().kind(), WorkKind::Cancellation);
+        }
+        assert_eq!(
+            query(),
+            (
+                Classification::Uncertain(UncertaintyReason::Unsupported),
+                true
+            )
+        );
+    }
 }

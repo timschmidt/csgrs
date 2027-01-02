@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,450 Rust files match explicit versions and 1,360
+At this checkpoint 2,453 Rust files match explicit versions and 1,357
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67646,7 +67646,7 @@ independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean
 transverse-crossing filter and arrangement status conversion. Continue with same-side
 equal-order contact beyond the available normalized comparisons.
-Continue from [cyclic editor seams](rustdoc-audit.part-6.md#sampled-roles-and-cyclic-editor-seams-2-january-2027).
+Continue from [dyadic parallel fitting](rustdoc-audit.part-6.md#dyadic-parallel-fitting-and-benchmark-checksums-2-january-2027).
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
 parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, qualified evidence in recursive-field chart transport and selected-fiber image promotion,
