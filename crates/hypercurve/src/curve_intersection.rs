@@ -204,7 +204,7 @@ pub struct CurveIntersectionOverlap2 {
     pub(crate) first_range: CurveParameterRange2,
     /// Local closure with endpoints paired to those of the first range.
     pub(crate) second_range: CurveParameterRange2,
-    /// Whether increasing local coordinates agree on the common arc.
+    /// Whether the two operand traversals agree on the common arc.
     pub(crate) orientation: CurveOverlapOrientation2,
     /// Membership of the paired start and end, in that order.
     pub(crate) endpoint_inclusion: [bool; 2],
@@ -4381,13 +4381,16 @@ impl CurveIntersectionOverlap2 {
         Ok(self.with_paired_ranges(first, second, policy)?.map(Some))
     }
 
-    /// Publishes certified paired subranges without rebasing the original map.
+    /// Publish subranges already paired by the caller, preserving the original
+    /// map. A cut inherits exclusion exactly when it equals an excluded first
+    /// bound. Even two closed ranges need a live work scope to reuse the proof.
     pub(crate) fn with_paired_ranges(
         &self,
         first_range: CurveParameterRange2,
         second_range: CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
+        decided!(decided_after_work(()), Ok);
         decided!(self.consume_circle_policy(policy)?, Ok);
         let mut endpoint_inclusion = [true, true];
         for (index, parameter) in [first_range.start(), first_range.end()]
@@ -4412,7 +4415,7 @@ impl CurveIntersectionOverlap2 {
                 }
             }
         }
-        Ok(Classification::Decided(Self {
+        Ok(decided_after_work(Self {
             first_range,
             second_range,
             endpoint_inclusion,
@@ -6329,3 +6332,6 @@ mod overlap_restriction_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod parameter_work_tests;

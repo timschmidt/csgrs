@@ -1,4 +1,10 @@
 //! Pair incidence preserves independent polynomial source charts.
+
+/// Exact ratio literals for the paired chart coordinates.
+#[macro_use]
+#[path = "../src/test_macros.rs"]
+mod test_macros;
+
 #[cfg(all(feature = "svg", not(target_arch = "wasm32")))]
 #[path = "support/replay.rs"]
 mod replay;
@@ -174,7 +180,7 @@ fn nonlinear_overlap_retains_bidirectional_parameter_transport() {
         } else {
             b.clone()
         };
-        for (first, second) in [(&a, &b), (&b, &a)] {
+        for (first, second, graph_first) in [(&a, &b, true), (&b, &a, false)] {
             let result = first.intersect_curve(second).unwrap();
             assert!(result.is_complete() && result.contacts().is_empty());
             assert_eq!(result.overlaps().len(), 1);
@@ -204,9 +210,7 @@ fn nonlinear_overlap_retains_bidirectional_parameter_transport() {
             }
             let quarter = (Real::one() / Real::from(4)).unwrap();
             let half = (Real::one() / Real::from(2)).unwrap();
-            let (a_clip, b_clip) = if first.polynomial_branch().unwrap().topology().equation()
-                == source.topology().equation()
-            {
+            let (a_clip, b_clip) = if graph_first {
                 (
                     [quarter.clone().into(), half.clone().into()],
                     [Real::zero().into(), Real::one().into()],
@@ -233,10 +237,22 @@ fn nonlinear_overlap_retains_bidirectional_parameter_transport() {
                         .unwrap()
                 );
             }
-            // The intersection of the two restrictions is maximal, not just
-            // an arbitrary pair of corresponding endpoint samples.
+            // An interior pair in the original charts must still satisfy
+            // u = t² after clipping, reversal and operand exchange.
+            let (t, u) = if graph_first {
+                (r!(3 / 8), r!(9 / 64))
+            } else {
+                (r!(9 / 64), r!(3 / 8))
+            };
+            let (t, u) = (t.into(), u.into());
+            let image = clipped.second_parameter(&t).unwrap().unwrap();
+            let preimage = clipped.first_parameter(&u).unwrap().unwrap();
+            assert!(image.compare(&u).unwrap().is_eq());
+            assert!(preimage.compare(&t).unwrap().is_eq());
+
+            // The common interval is maximal and follows the first traversal.
             let x = polynomial(&[&[], &[1]]);
-            let mut ends = [
+            let ends = [
                 first
                     .point_at(clipped.first_range().start())
                     .unwrap()
@@ -248,11 +264,14 @@ fn nonlinear_overlap_retains_bidirectional_parameter_transport() {
                     .rational_form(x, polynomial(&[&[1]]))
                     .unwrap(),
             ];
-            if ends[0].compare(&ends[1]).unwrap().is_gt() {
-                ends.swap(0, 1);
+            let expected = if !graph_first && reverse {
+                [&half, &quarter]
+            } else {
+                [&quarter, &half]
+            };
+            for (actual, expected) in ends.iter().zip(expected) {
+                assert!(actual.compare_to_real(expected).unwrap().is_eq());
             }
-            assert!(ends[0].compare_to_real(&quarter).unwrap().is_eq());
-            assert!(ends[1].compare_to_real(&half).unwrap().is_eq());
             let fragment = first
                 .restrict_source(
                     CurveParameterRange2::try_new(quarter.into(), half.into()).unwrap(),
@@ -565,6 +584,15 @@ fn degree_seventeen_overlap_keeps_nonmaterialized_inverse_cuts() {
         )
         .unwrap()
         .unwrap();
+    // (−1/2)¹⁷ lies strictly inside the second trim. The inverse
+    // must choose the negative root and preserve the clipped interval.
+    let half = r!(-1 / 2).into();
+    let power = r!(-1 / 131072).into();
+    let mapped = clipped.second_parameter(&half).unwrap().unwrap();
+    let recovered = clipped.first_parameter(&power).unwrap().unwrap();
+    assert!(mapped.compare(&power).unwrap().is_eq());
+    assert!(recovered.compare(&half).unwrap().is_eq());
+    assert!(clipped.first_parameter(&r!(0).into()).unwrap().is_none());
     for (s, t, boundary) in [
         (
             clipped.first_range().start(),

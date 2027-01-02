@@ -18,17 +18,18 @@ impl CurveParameter2 {
     ///
     /// A refused grid or row gives a construction blocker with
     /// [`UncertaintyReason::StorageUnavailable`]. The active work scope
-    /// is checked before and after copying a retained query. Replay with
+    /// also governs the decision that no recipe exists. Replay with
     /// [`crate::CurvePointRationalForm2::parameter`] checks the quotient again.
     pub fn retained_rational_form(
         &self,
     ) -> ExactCurveResult<Option<crate::CurvePointRationalForm2>> {
-        self.as_polynomial_query()
-            .map(|query| {
-                ExactCurveError::decided(CurveOperation2::Construction, query.checked_query())
-                    .map(crate::CurvePointRationalForm2::retained_query)
-            })
-            .transpose()
+        let result = match self.as_polynomial_query() {
+            Some(query) => query
+                .checked_query()
+                .map(|source| Some(crate::CurvePointRationalForm2::retained_query(source))),
+            None => crate::policy::decided_after_work(None),
+        };
+        ExactCurveError::decided(CurveOperation2::Construction, result)
     }
 
     /// Borrows a retained affine point definition when it authored this value.
@@ -122,25 +123,34 @@ impl<'a> CurveScalarChart2<'a> {
     }
 
     /// Transports an incident source parameter into the scalar chart.
-    /// Source membership is checked before reusing the complete support proof.
+    /// Evaluate on the source first to check membership. Even an identity
+    /// transfer requires a live work scope. An incident line recovers the
+    /// coordinate under strict predicates and can block on unresolved order.
     pub fn parameter(&self, parameter: &CurveParameter2) -> ExactCurveResult<CurveParameter2> {
-        let point = self.source.point_at(parameter)?;
-        let line = match &self.transport {
-            ParameterTransport::Identity => return Ok(parameter.clone()),
-            ParameterTransport::ReflectedUnit => {
-                return parameter.affine_image(&Real::from(-1), &Real::one());
-            }
-            ParameterTransport::IncidentLine(line) => line,
+        let transport = || {
+            let point = self.source.point_at(parameter)?;
+            let line = match &self.transport {
+                ParameterTransport::Identity => return Ok(parameter.clone()),
+                ParameterTransport::ReflectedUnit => {
+                    return parameter.affine_image(&Real::from(-1), &Real::one());
+                }
+                ParameterTransport::IncidentLine(line) => line,
+            };
+            crate::policy::resolve_certified_operation(&CurveContext::STRICT, |policy| {
+                crate::bezier_offset::affine_line_parameter_at_incident_point(line, &point, policy)
+            })
+            .map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Evaluation, self.source.family(), cause)
+            })
+            .and_then(|outcome| {
+                ExactCurveError::decided(CurveOperation2::Evaluation, outcome.into_value())
+            })
         };
-        crate::policy::resolve_certified_operation(&CurveContext::STRICT, |policy| {
-            crate::bezier_offset::affine_line_parameter_at_incident_point(line, &point, policy)
-        })
-        .map_err(|cause| {
-            ExactCurveError::invalid(CurveOperation2::Evaluation, self.source.family(), cause)
-        })
-        .and_then(|outcome| {
-            ExactCurveError::decided(CurveOperation2::Evaluation, outcome.into_value())
-        })
+        crate::curve::curve_operation_with_work(
+            CurveOperation2::Evaluation,
+            Some(self.source.family()),
+            transport,
+        )
     }
 }
 
@@ -153,66 +163,75 @@ impl Curve2 {
     /// denominator guards. Point-ordered chords require a certified affine
     /// support. A chart with no supported scalar conversion returns a typed
     /// blocker. The view retains the original source and endpoint selections.
+    /// An exhausted scope blocks even a borrowed identity chart.
     /// Refusing a chord's coefficient rows or support points blocks
     /// [native topology](CurveOperation2::NativeTopology) with
     /// [storage unavailable](UncertaintyReason::StorageUnavailable).
     pub fn scalar_chart(&self) -> ExactCurveResult<CurveScalarChart2<'_>> {
-        let invalid =
-            |cause| ExactCurveError::invalid(CurveOperation2::NativeTopology, self.family(), cause);
-        let authored = match self.retained_fragment() {
-            Some(BezierSplitFragment2::RetainedBezier { source_curve, .. }) => {
-                Some(Curve2::try_from(source_curve.clone()).map_err(invalid)?)
-            }
-            Some(BezierSplitFragment2::SelectedFiber(fragment)) => fragment
-                .rational_curve()
-                .cloned()
-                .map(Curve2::try_from)
-                .transpose()
-                .map_err(invalid)?,
-            _ => None,
-        };
-        if let Some(source) = authored
-            && let Some(curve) = source.authored_subrange(
-                self.parameter_domain().start().clone(),
-                self.parameter_domain().end().clone(),
-                &CurveContext::STRICT,
-            )?
-        {
-            let (curve, transport) = if self.source_traversal_is_reversed() {
-                let transport = if curve.geometry().is_some() {
-                    ParameterTransport::ReflectedUnit
-                } else {
-                    ParameterTransport::Identity
-                };
-                (curve.reversed()?, transport)
-            } else {
-                (curve, ParameterTransport::Identity)
+        let build = || {
+            let invalid = |cause| {
+                ExactCurveError::invalid(CurveOperation2::NativeTopology, self.family(), cause)
             };
-            return Ok(CurveScalarChart2 {
-                source: self,
-                curve: Cow::Owned(curve),
-                transport,
-            });
-        }
-        // Exact endpoint markers 0 and 1 do not make a point-ordered chord
-        // an affine scalar chart. Its interior still belongs to the chord.
-        if !matches!(
-            self.retained_fragment(),
-            Some(
-                BezierSplitFragment2::AlgebraicChord(_)
-                    | BezierSplitFragment2::AlgebraicCuspSemicircle(_)
-            )
-        ) {
-            return Ok(CurveScalarChart2 {
-                source: self,
-                curve: Cow::Borrowed(self),
-                transport: ParameterTransport::Identity,
-            });
-        }
-        crate::policy::resolve_certified_operation(&CurveContext::STRICT, |policy| {
-            self.scalar_chord_chart(policy)
-        })
-        .map(crate::CurveOutcome::into_value)
+            let authored = match self.retained_fragment() {
+                Some(BezierSplitFragment2::RetainedBezier { source_curve, .. }) => {
+                    Some(Curve2::try_from(source_curve.clone()).map_err(invalid)?)
+                }
+                Some(BezierSplitFragment2::SelectedFiber(fragment)) => fragment
+                    .rational_curve()
+                    .cloned()
+                    .map(Curve2::try_from)
+                    .transpose()
+                    .map_err(invalid)?,
+                _ => None,
+            };
+            if let Some(source) = authored
+                && let Some(curve) = source.authored_subrange(
+                    self.parameter_domain().start().clone(),
+                    self.parameter_domain().end().clone(),
+                    &CurveContext::STRICT,
+                )?
+            {
+                let (curve, transport) = if self.source_traversal_is_reversed() {
+                    let transport = if curve.geometry().is_some() {
+                        ParameterTransport::ReflectedUnit
+                    } else {
+                        ParameterTransport::Identity
+                    };
+                    (curve.reversed()?, transport)
+                } else {
+                    (curve, ParameterTransport::Identity)
+                };
+                return Ok(CurveScalarChart2 {
+                    source: self,
+                    curve: Cow::Owned(curve),
+                    transport,
+                });
+            }
+            // Exact endpoint markers 0 and 1 do not make a point-ordered chord
+            // an affine scalar chart. Its interior still belongs to the chord.
+            if !matches!(
+                self.retained_fragment(),
+                Some(
+                    BezierSplitFragment2::AlgebraicChord(_)
+                        | BezierSplitFragment2::AlgebraicCuspSemicircle(_)
+                )
+            ) {
+                return Ok(CurveScalarChart2 {
+                    source: self,
+                    curve: Cow::Borrowed(self),
+                    transport: ParameterTransport::Identity,
+                });
+            }
+            crate::policy::resolve_certified_operation(&CurveContext::STRICT, |policy| {
+                self.scalar_chord_chart(policy)
+            })
+            .map(crate::CurveOutcome::into_value)
+        };
+        crate::curve::curve_operation_with_work(
+            CurveOperation2::NativeTopology,
+            Some(self.family()),
+            build,
+        )
     }
 
     /// Enclose a certified chord on its affine support, then trim to the

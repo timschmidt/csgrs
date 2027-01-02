@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Parameter chart decisions (2 January 2027)
+
+Keep the [work checks and certified chord reversal](rustdoc-audit.part-6.md#parameter-charts-and-chord-reversal-2-january-2027).
+The comparison used the same nine regression tests and one measurement
+function on `7494a4258` and the revised implementation. Both builds
+completed eleven live queries under STRICT and APPROXIMATE_512.
+First and repeated dispatch counts matched on every recorded path.
+
+On reuse, exposing a chord definition took two allocation requests
+(920 bytes), reversing its order took two (120 bytes), and checking
+a line parameter took one (104 bytes). The other eight queries
+required none. These thread-local request totals include resizes
+at their new size. They matched across revisions and assertion modes.
+
+The unoptimized test executable grew by 11,048 bytes with debug
+assertions and 10,264 bytes without. These development sizes include
+the measurement code. No runtime, peak memory or shipped size claim
+follows. Recheck when changing chart representation or work polling.
+
 ### Rational point preimages (2 January 2027)
 
 Keep the [checked component collection](rustdoc-audit.part-6.md#rational-point-preimages-and-component-storage-2-january-2027).

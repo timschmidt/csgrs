@@ -366,25 +366,26 @@ impl CurveParameter2 {
         }
     }
 
-    /// Returns the selected point and oriented finite line defining a
-    /// point-ordered parameter. Replay must re-establish incidence and domain
-    /// membership; the returned definition is not a scalar coordinate.
-    /// Other parameters return `Ok(None)`. A refused line owner blocks
-    /// evaluation and leaves the parameter available for retry.
+    /// Return the directed finite line and selected point defining a
+    /// point-ordered cut. Replay must check incidence and domain membership
+    /// again. The selected point carries no scalar coordinate on the line.
+    ///
+    /// Other cuts return `Ok(None)` in a live work scope. Exhaustion blocks
+    /// both outcomes. Refusing the line owner blocks evaluation and leaves
+    /// the parameter available for retry.
     pub fn point_ordered_line_definition(
         &self,
     ) -> crate::ExactCurveResult<Option<(Curve2, CurvePoint2)>> {
+        let operation = crate::CurveOperation2::Evaluation;
         let Some(parameter) = self.as_algebraic_chord() else {
-            return Ok(None);
+            return crate::ExactCurveError::decided(operation, decided_after_work(None));
         };
-        let curve = Curve2::try_from(parameter.chord().clone()).map_err(|cause| {
-            crate::ExactCurveError::invalid(
-                crate::CurveOperation2::Evaluation,
-                crate::CurveFamily2::Line,
-                cause,
-            )
-        })?;
-        Ok(Some((curve, parameter.point().clone())))
+        let family = crate::CurveFamily2::Line;
+        crate::curve::curve_operation_with_work(operation, Some(family), || {
+            let curve = Curve2::try_from(parameter.chord().clone())
+                .map_err(|cause| crate::ExactCurveError::invalid(operation, family, cause))?;
+            Ok(Some((curve, parameter.point().clone())))
+        })
     }
 
     /// Borrow a point-ordered cut only for an algebraic chord chart.
@@ -469,23 +470,31 @@ impl CurveParameter2 {
             })
     }
 
-    /// Applies an authored affine chart while retaining the selected field.
+    /// Map a cut to `scale * t + offset` in its retained chart.
     ///
-    /// This does not promote a selected fiber or recursive field value into an
-    /// independent scalar root. Point-ordered geometric parameters admit the
-    /// identity map. A point-ordered chord also admits negation with zero
-    /// offset, which transports its point into the opposite order chart on the
-    /// same support. Other maps require a scalar chart from the owning curve.
+    /// The identity preserves every representation. Direct Bézier roots,
+    /// selected fibers and recursive fields require a certified nonzero
+    /// scale. A stored rational query can also represent a constant while
+    /// retaining its denominator guards. No independent scalar is required.
+    ///
+    /// A point-ordered chord admits negation by reversing the support at
+    /// the same point. Both coefficients must certify that exact map even
+    /// under [provisional evaluation](crate::provisional). An unresolved
+    /// sign blocks the decision. Other nonidentity maps of geometric cuts
+    /// need a [scalar chart](Curve2::scalar_chart) from the owning curve.
+    /// Denied work blocks even identity transport.
     pub fn affine_image(&self, scale: &Real, offset: &Real) -> crate::ExactCurveResult<Self> {
-        if scale == &Real::one() && offset.zero_status() == hyperreal::ZeroKnowledge::Zero {
-            return Ok(self.clone());
-        }
         let operation = crate::CurveOperation2::Evaluation;
-        crate::policy::resolve_certified_operation(&crate::policy::principal_context(), |policy| {
-            self.affine_image_unbounded(scale, offset, policy)
+        crate::curve::curve_operation_with_work(operation, None, || {
+            if scale == &Real::one() && offset.zero_status() == hyperreal::ZeroKnowledge::Zero {
+                return Ok(self.clone());
+            }
+            let result = crate::policy::resolve_certified_operation(
+                &crate::policy::principal_context(),
+                |policy| self.affine_image_unbounded(scale, offset, policy),
+            );
+            crate::ExactCurveError::principal_query(operation, result)
         })
-        .map_err(|cause| crate::ExactCurveError::invalid_unattributed(operation, cause))
-        .and_then(|outcome| crate::ExactCurveError::decided(operation, outcome.into_value()))
     }
 
     /// [`Self::compare`] under an explicit predicate policy.
@@ -566,19 +575,25 @@ impl CurveParameter2 {
             CurveParameterData2::Scalar(scalar) => Ok(scalar
                 .affine_image_unbounded(scale, offset, policy)?
                 .map(Self::from_selected_scalar)),
-            CurveParameterData2::AlgebraicChord(parameter)
-                if crate::classify::is_zero(&(scale + Real::one()), policy) == Some(true)
-                    && crate::classify::is_zero(offset, policy) == Some(true) =>
-            {
-                // Negation is the order-dual chart on the identical selected
-                // support point, not an independently materialized coordinate.
+            CurveParameterData2::AlgebraicChord(parameter) => {
+                // The reversed chart retains the original point. Terminal
+                // equality cannot justify dropping a displacement from it.
+                for residual in [&(scale + Real::one()), offset] {
+                    match is_zero(residual, &CurveContext::STRICT) {
+                        Some(true) => {}
+                        Some(false) => {
+                            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                        }
+                        None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+                    }
+                }
                 let reversed = parameter.chord().reversed()?;
                 Ok(Classification::Decided(Self::from_algebraic_chord(
                     reversed
                         .parameter_at_certified_support_point(parameter.point().clone(), policy)?,
                 )))
             }
-            CurveParameterData2::AlgebraicChord(_) | CurveParameterData2::AlgebraicCusp { .. } => {
+            CurveParameterData2::AlgebraicCusp { .. } => {
                 Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
             }
         }

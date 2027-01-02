@@ -34451,3 +34451,106 @@ digest `233bcc976de42f5c675ca434924f73b8389693d559d5b25701fc895a0064e80f`).
 - Whole-file SHA-256 `crates/hypercurve/tests/selected_rational_locations.rs` `0865236f83787652d240c20de6f1ed6f8d46e2002aa15995235522873acecb5d`
 - Whole-file SHA-256 `crates/hypercurve/benches/bezier_rational_overlap.rs` `5c8a0f786f91fd368f4ecea2ce761ca4a82cbd1bd96c1c171c3683ea3a2c0b07`
 - Whole-file SHA-256 `crates/hypercurve/tests/span_parameter_transport.rs` `d0bfb53dc34c6186f5e23c4e70bce4ab763daf915d7bb63304a042ac103f731b`
+
+## Parameter charts and chord reversal (2 January 2027)
+
+Continued from [point preimages](#rational-point-preimages-and-component-storage-2-january-2027).
+P4, P6, P8–P11, P14, P19, P20 and P35–P37 apply to live, denied and
+cancelled operations on scalar and geometric cuts. The owning layers
+are [cut transport](../../crates/hypercurve/src/bezier_split.rs),
+[scalar charts](../../crates/hypercurve/src/curve_scalar_chart.rs)
+and [paired ranges](../../crates/hypercurve/src/curve_intersection.rs).
+The two large split and intersection files still have partial review.
+
+### Which decisions require proof
+
+A chord cut retains a point and an oriented support. Negation can
+exchange the endpoints and retain the point only for scale −1 and
+offset zero. With ε = 10⁻²⁰⁰⁰, the difference
+exp(π + 2ε) − exp(π + ε) is strictly positive by monotonicity.
+On `7494a4258` the provisional path treated that displacement as zero
+and returned a reversed chord. The two coefficient tests now use
+strict zero decisions. An unresolved sign yields `RealSign` and a
+proved different map yields `Unsupported`. The selected support still
+uses its caller's replay policy. The exact reversal of the cut at
+(0,0) on the segment to (4,0) starts its chart at (4,0), keeps the
+point at (0,0) and recovers the original cut after a second reversal.
+
+The [regression suite](../../crates/hypercurve/src/curve_intersection/parameter_work_tests.rs)
+failed seven of nine cases on the parent. A previous denial could
+still permit identity transport, a borrowed scalar chart, a negative
+answer about a stored query or chord definition, or republication of
+a paired range. Cancellation also permitted that publication. The
+two passing controls covered direct affine correspondence and public
+lookup and restriction. All nine pass after the fixes. A zero
+allowance still permits an uncharged identity until work is denied.
+On retry, the line charts 4t and 6 − 4u pair 5/8 with 7/8 in both
+directions. An excluded endpoint and a singleton restriction still
+give successful absence.
+
+### Independent source coordinates
+
+The [pair tests](../../crates/hypercurve/tests/polynomial_pair_charts.rs)
+now check endpoint order before any sorting. The first traversal
+determines whether the clipped parabola starts at 1/4 or 1/2.
+Both operand orders must pair 3/8 with 9/64 in the original charts.
+The seventeenth-power test maps −1/2 to −1/131072 and back inside
+the negative trim, excluding zero. The same file exercises signed
+crossings under relative similarities, separate quintic and septic
+selectors, disk Booleans and fresh-process replay of split pieces.
+
+The pair kernels replay candidate abscissas on the selected branches.
+A shared nonlinear chart requires injectivity over a rectangle containing
+both domains. Separate affine charts can yield contacts without tangent
+signs. For a common rational support, stationary abscissas separate
+monotone visits. A constant abscissa needs a point-image proof before
+the whole span can contribute to one graph fiber. The line and query
+fixtures exercise nodes without gradient evidence, distinct irrational
+branches, dependent derivatives and replay of an excluded pole.
+
+The review found outstanding storage risks in `TangentForms::new`,
+the relative-chart gradient update and `Section::new`. These still
+use infallible polynomial grid or row operations. The isolated-section
+path also clones the equation before isolation. Exercise allocation
+refusal and retry at these sites next. A refusal during an optional
+sign proof already has separate coverage. No CORE issue was reproduced.
+
+### Validation and scope
+
+The [allocation comparison](feature-tradeoffs.md#parameter-chart-decisions-2-january-2027)
+covers eleven successful queries. The matched binaries also ran the
+regression corpus with debug assertions both enabled and disabled.
+On stable, 170 filtered library tests passed in each feature set.
+Clippy with warnings denied and private Rustdoc passed with all
+features and without defaults. Rust 1.95, WASI and stable without
+debug assertions each passed 29 focused cases. The final suite passed
+103 integration tests and 22 doctests. A wider run before the line
+definition edit included 66 more intersection cases. Hyperbrep passed
+37 unit tests and 13 integration cases, including point-ordered spatial
+conversion and native archive replay.
+
+Nightly checked 603 public and 4,223 private library pages, all 4,074
+expanded unit registrations and 34 integration registrations. The
+46 generated equality checks without raw unit-page prose have verified
+supplementary notes. Formatting, release lockfiles and 115 integration
+digests passed. The source scanner counted 106,020 literal descriptions
+among 108,132 declarations. The remainder used 2,108 module interiors
+and four README inclusions. All 1,299 block locals had literal docs.
+Ten whole-file records bring Hypercurve to 425 of 609 Rust files and
+the repository to 2,309 of 3,807. Full CI was waived.
+
+Local evidence branch `rustdoc-parameter-charts-20270102` at
+`eac5326c8bd00e59df571c3f4a6f992d1cca8eaf` retains
+`docs/evidence/2027-01-02-parameter-charts` (72 files, 185,553 bytes,
+digest `657afb9b2b104edf9987b5f7b74ba60e213b5ece234f28a14aa599cce1c5f090`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_scalar_chart.rs` `1d1b040c989fd1d0572190435fcb612fb16c019ecc2608932da58610e64ce906`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_intersection/parameter_work_tests.rs` `ee659e8cf8696aacb290374f4b5675d86cf6912d0be12dbc4bbf8542061861ec`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_split/work_tests.rs` `380961fd2d7da1dc0d898412fe5863aa5ddbf2eed5faa5de7de4815b8e23ba18`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_pair.rs` `b163d2e2a019db5b28eed4c64f37ae987ceb3e265fdb8a5278b8a62670f0b593`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_pair_charts.rs` `8860ac874539780dcaef7bd27a29feb7e60b7584fa58a8d83effbeee66f4b72e`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_rational.rs` `356517c30ee3791847b6a8651a9c807cb28ba9984ba6b667ad89cb90225e13ad`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_rational_overlap.rs` `b3dec19e9ee8316af9a9b830c8f1f19800086aa52f5c16253351effe780a82c9`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_pair_charts.rs` `b699cbbae84ab655b539face0c7b8326002899a4e9557c69497df574e0573285`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_line_components.rs` `240fbff79319bbe0a34c94f8fafb61a1a10ad6a87924b01fb56b0428186c6370`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_query_fibers.rs` `602516eff4a87187f36d1a34f7527790285d81a0d911086f1322bb78aaf32662`
