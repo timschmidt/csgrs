@@ -450,12 +450,14 @@ impl BezierAlgebraicChord2 {
                 first_parameter.as_bezier_parameter(),
                 second_parameter.as_bezier_parameter(),
             ) {
-                let cross = bivariate_outer_product(first_x, second_y)?
-                    .difference(&bivariate_outer_product(first_y, second_x)?)?;
-                let dot = bivariate_outer_product(first_x, second_x)?
-                    .sum(&bivariate_outer_product(first_y, second_y)?)?;
+                let expression = crate::bezier_offset::source_tangent::weighted_tangent_product(
+                    [first_x, first_y],
+                    [second_x, second_y],
+                    cross_scale,
+                    dot_scale,
+                )?;
                 signed_bivariate_at_parameter_pair(
-                    &bivariate_scale(cross, cross_scale).sum(&bivariate_scale(dot, dot_scale))?,
+                    &expression,
                     first_parameter,
                     second_parameter,
                     &strict,

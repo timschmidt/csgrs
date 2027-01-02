@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Report storage refusal while building source tangent fields and
+  comparing tangent directions on analytic parallels. A cancelled
+  reversal leaves the shared field available for retry. Denied work
+  also stops a query that found a cached constant GCD.
+
 - Classify the original tangent point against the displaced chord.
   A nonzero normal offset could turn an interior crossing into a false
   endpoint contact. Opposite offsets still restore exact incidence.

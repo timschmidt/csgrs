@@ -376,7 +376,8 @@ mod regular_parallel_contact_tests {
         ];
         // An approximate caller still obtains a STRICT factorization proof
         // that a later strict query can reuse.
-        let mut previous_frames: Option<[Arc<BezierAnalyticParallelTangentField2>; 2]> = None;
+        let mut previous_frames: Option<[triomphe::Arc<BezierAnalyticParallelTangentField2>; 2]> =
+            None;
         for policy in [CurveContext::APPROXIMATE_512, CurveContext::STRICT] {
             let shifted = source.with_distance(q(7, 5)).unwrap();
             let frames = ranges.each_ref().map(|range| {
@@ -387,7 +388,7 @@ mod regular_parallel_contact_tests {
                 )
                 .expect("a stationary cubic has a nonconstant tangent factor")
             });
-            assert!(!Arc::ptr_eq(&frames[0], &frames[1]));
+            assert!(!triomphe::Arc::ptr_eq(&frames[0], &frames[1]));
             for axis in 0..2 {
                 let reversed = CurveParameterRange2::new_validated(
                     ranges[axis].end().clone(),
@@ -400,11 +401,11 @@ mod regular_parallel_contact_tests {
                 )
                 .unwrap();
                 assert!(
-                    Arc::ptr_eq(&frames[axis], &reused),
+                    triomphe::Arc::ptr_eq(&frames[axis], &reused),
                     "the same source sheet must share its field across distances and range reversal"
                 );
                 if let Some(prior) = &previous_frames {
-                    assert!(Arc::ptr_eq(&prior[axis], &reused));
+                    assert!(triomphe::Arc::ptr_eq(&prior[axis], &reused));
                 }
                 let point = decided(
                     shifted

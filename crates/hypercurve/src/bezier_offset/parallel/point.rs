@@ -1293,7 +1293,7 @@ impl BezierAnalyticParallelPoint2 {
     pub(in crate::bezier_offset) fn new_with_region_parameter_and_frame_tangent(
         parallel: BezierParallel2,
         parameter: &CurveParameter2,
-        frame_tangent: Option<Arc<BezierAnalyticParallelTangentField2>>,
+        frame_tangent: Option<triomphe::Arc<BezierAnalyticParallelTangentField2>>,
         tangent_distance: Real,
         policy: &CurveContext,
     ) -> Option<Self> {

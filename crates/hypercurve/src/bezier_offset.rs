@@ -47,6 +47,7 @@ mod selected_dense;
 mod selected_fiber;
 pub(crate) use selected_fiber::with_admitted_fibers;
 mod similarity_point;
+mod source_tangent;
 pub(crate) use similarity_point::BezierSimilarityPoint2;
 
 pub(crate) use affine_form::*;
@@ -499,9 +500,9 @@ struct BezierParallelPrimitiveTangent2 {
     /// interior parameter selects the oriented field.
     factor: Vec<Real>,
     /// Exact polynomial quotient of the source tangent numerator by the common factor.
-    field: Arc<BezierAnalyticParallelTangentField2>,
+    field: triomphe::Arc<BezierAnalyticParallelTangentField2>,
     /// Negated quotient cached for intervals on which the common factor is negative.
-    reversed_field: OnceLock<Arc<BezierAnalyticParallelTangentField2>>,
+    reversed_field: OnceLock<triomphe::Arc<BezierAnalyticParallelTangentField2>>,
 }
 
 /// Borrowed homogeneous source coefficients for predicate and evaluation kernels.
@@ -5975,7 +5976,7 @@ struct BezierAnalyticParallelPointData2 {
     /// the carrier differential directly; source-cusp limit points retain
     /// this field so their unit normal and tangent remain defined at the
     /// singular parameter without changing the open-branch curve carrier.
-    frame_tangent: Option<Arc<BezierAnalyticParallelTangentField2>>,
+    frame_tangent: Option<triomphe::Arc<BezierAnalyticParallelTangentField2>>,
     /// Signed displacement along the source's unit tangent. The parallel
     /// distance already stores the orthogonal unit-normal displacement.
     tangent_distance: Real,

@@ -25736,7 +25736,10 @@ fn selected_analytic_point_replays_reduced_and_opposite_frames_locally() {
                         BezierAnalyticParallelPoint2::new_with_region_parameter_and_frame_tangent(
                             parallel.clone(),
                             &CurveParameter2::from_selected_fiber(parameter.clone()),
-                            Some(Arc::new(BezierAnalyticParallelTangentField2 { x, y })),
+                            Some(triomphe::Arc::new(BezierAnalyticParallelTangentField2 {
+                                x,
+                                y,
+                            })),
                             tangent.clone(),
                             &policy,
                         )
@@ -25800,7 +25803,7 @@ fn analytic_axis_order_reuses_polynomial_speed_across_reduced_tangent_fields() {
         let reduced = BezierAnalyticParallelPoint2::new_with_region_parameter_and_frame_tangent(
             parallel,
             &CurveParameter2::from(alpha),
-            Some(Arc::new(BezierAnalyticParallelTangentField2 {
+            Some(triomphe::Arc::new(BezierAnalyticParallelTangentField2 {
                 x: vec![Real::one(), Real::zero(), -Real::one()],
                 y: vec![Real::zero(), Real::from(2_i8)],
             })),

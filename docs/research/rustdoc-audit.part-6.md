@@ -37833,3 +37833,114 @@ digest `471bbd32f04e61c35c82f88753a39bddfd9a4c7adb2515df73befedc2cd5d67e`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/rational_kernel.rs` `f4322d1e864a260f39c231b24ef48275d6142ccec2c9dc4e81e79f74656620c3`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs` `190983705afa1ffc729f8371449e87d853c43a62e4229caac5ab7be96af9b363`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/side_replay.rs` `c6200928e26912cc278d77f5b987853965458aea5abb7f3dc73b2ecec76ad121`
+
+## Source tangents and selected root order (2 January 2027)
+
+From `dca280e08ac0cb8f0158839fe27a503feff71236` I reviewed
+the source tangent implementation extracted from `parallel.rs`,
+its eight tests and all of `bezier_tangent_order.rs`. I refreshed
+the changed chord, point and regression consumers listed below.
+The parent offset module, remaining parallel methods, conversion
+tests and arrangement callers received partial review only. This
+covers P4–P6, P8–P10, P14–P20, P30 and P37. Current whole-file
+records cover 2,467 of 3,812 Rust files, including 577 of 614 in
+Hypercurve. All 527 Hypersolve records still match.
+
+### Work, storage and orientation
+
+On the parent, a cached constant GCD allowed a denied query to
+return `Decided(None)`. Two more probes missed refusals at the first
+two-slot scaled vector row and the first shared field allocation.
+All three failed in debug and release. I also traced independent
+parameter sums and differences to infallible nested vector allocation
+in Hypersolve. The parallel and chord predicates now share checked
+products and weighted combinations. The checked grids keep coefficient
+order. The field uses fallible shared ownership. Work is checked
+before reusing the absence of a factor or publishing a reversal.
+
+For x = (2t−1)², removing the monic factor t−1/2 from the
+derivative leaves 8. The two branches require opposite directions.
+The tests refuse storage, cancel work and retry, including four
+concurrent native readers sharing a reversed field across distances.
+They also check constant rank, the positive extension of
+(1,2)(2t−1)² and the speed rows for a tangent line at t = 0.
+
+For (2t, ht²) at (h,t) = (2,1/2) and (8,1/4), the two directions
+(2,2) and (2,4) have determinant 4 and dot product 12. Weights
+2, 3 and 4 on the determinant give negative, zero and positive
+differences from the dot product. Swapping operands changes only
+the determinant sign. On both revisions the cold and warm pair
+used 44 and 24 rational multiplications, the weighted pair 20,
+the vector pair 12, its weighted query 8 and the same parameter
+case 8. Each used zero rational comparisons.
+
+For (1+2s,3) and (4,5+6t+7t²), three times the determinant less
+the dot product is −40+22s+36st+42st². The grid test checks the
+zero slots too. Two Hypersolve tests exercised refusal and retry
+in the grid layer. Hypercurve injected failures at the vector rows
+and field owners. This leaves scalar internals and end-to-end grid
+failure injection outside the demonstrated storage coverage.
+
+### Ordering selected tangents
+
+I followed sign-only enclosures, scalar witnesses, selected roots
+and bilinear products through the angular and higher-order decisions.
+The dot sign separates forward and backward collinear rays. Filled-left
+traversal reverses order within each half. I checked stale bounds,
+nonunique selectors, root arithmetic failures and terminal certainty.
+
+For squared speed S, same-side comparisons square the normal
+determinant and divide by S³ for curvature or S⁴ for third order at
+zero curvature. Negative sides reverse the magnitude order. One zero
+side alone can yield `SameDirection`. The arrangement caller checks
+both side witnesses and the normalized difference before advancing.
+At equal nonzero curvature the graph derivative uses
+(S cross(v,j) − 3 cross(v,a)(v·a))/S³ for velocity v, acceleration
+a and jerk j. Independent rational fixtures recover 2c and 6d for
+y = cx² + dx³ at zero with different speeds and accelerations.
+The 45 selected ordering and projection cases passed.
+
+### Documentation and verification
+
+The scan found literal docs on 106,330 of 108,447 declarations,
+2,113 inner module docs and four included READMEs. All 1,306
+block-local declarations and 115 integration digests matched.
+I refreshed 101 interval candidates, including three prior moves
+to `recursive_bounds.rs`. Only paths and lines changed. All 14
+interval inventory tests passed.
+
+Link checks covered 603 public, 4,241 private and 5,194 unit pages.
+Library checks covered 3,456 fields and 671 public and 2,321 private
+derived methods. Unit checks covered 3,479 fields, 1,720 derived
+methods and 4,276 expanded test descriptions. The 46 generated Eq
+witnesses without inline prose retain separately verified notes and
+raw findings. I checked 25 rendered passages and the eight new
+descriptions in the expansion.
+
+The unmodified parent passed 115 selected tests. The same 133
+names passed on the revised native debug, release, Rust 1.95
+and WASI builds. The minimal build passed 122, excluding exactly
+eleven SVG cases. The 143 Boolean successor tests, 134 release
+integration tests across ten suites including fresh-process replay,
+two Hyperbrep cases and eight csgrs storage cases passed. Selections
+overlap. Formatting, 22 doctests, private documentation and the
+selected Hypercurve library and test Clippy checks with warnings
+denied passed. Full CI was waived. No new CORE finding arose.
+
+Next, trace the remaining polynomial allocation paths in
+`source_circle_polynomial` and `circle_incidence_with_tangent_field`
+in `bezier_offset/parallel.rs` through their incidence callers.
+The full arrangement review remains open.
+
+Local evidence branch `rustdoc-source-tangents-20270102` at
+`472e25e7e1a9bb1680535c207e5ca83017d236d1` retains
+`docs/evidence/2027-01-02-source-tangents` (80 files, 219,766 bytes,
+digest `7da829259160835b66b919c49bcb3ce93f64421971637b817946fc0e0e893967`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs` `681feccf4cfca8b11e920b553a2efaac6d0061f86614c6b94eac4a2cc6890450`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs` `e7cdc89ceaf23ee0309c345bccb30b85c19d04833296fea124918c0785244db7`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/point.rs` `7c746205b26d8defaa8b35e59d9adb6456e0a44619f302e1e9a340808f9b2831`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/regression_tests.rs` `fc1f649cbdf31bf18a7b388e49609eddde640685d3efce5b88e68eaf508b7e79`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/source_tangent.rs` `3fd5d714c80efe3d33d69cd155d232e6b8be549170659b613b5a4808f96845f7`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/source_tangent/tests.rs` `f95929cff7bf5d1a588379467108748e890a2b7a3cfa85ab0096dcd5c414afe2`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_tangent_order.rs` `82c35431b8ee7956af7738b1536ba5a0a2e243eb4242d9abdf93630c5a1a8490`
