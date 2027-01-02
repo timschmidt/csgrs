@@ -353,3 +353,126 @@ fn planar_cubic_tangency_accepts_different_speeds_outside_both_spans() {
     check_replay(&sketch, handle, &[("t", 1)], &[0]);
     check_replay(&sketch, handle, &[("u", 0)], &[0]);
 }
+
+/// Compare P(t) = (3t, 3t²) and Q(u) = P(3 + su) + (0, 3k(1 + su)²)
+/// at t = 2 and u = −1/s. Both parameters lie outside the finite spans.
+/// For the spatial case the frame maps YZ to the measured plane, dropping
+/// the extra X coordinate. Return G1, G2 and C2 handles in that order.
+fn polynomial_contacts(
+    spatial: bool,
+    scale: i64,
+    bend: i64,
+) -> (SketchSolveProblem, [hypersolve::SketchConstraintHandle; 3]) {
+    let mut sketch = SketchSolveProblem::new();
+    let mut curve = |name: &str, controls: [(i64, i64); 4]| {
+        let [a, b, c, d] = controls.map(|(x, y)| {
+            let label = format!("{name}{x}");
+            if spatial {
+                sketch.add_point3d(label, (x * x).into(), x.into(), y.into())
+            } else {
+                sketch.add_point2d(label, x.into(), y.into())
+            }
+        });
+        if spatial {
+            sketch.add_cubic3(name, a, b, c, d)
+        } else {
+            sketch.add_cubic2(name, a, b, c, d)
+        }
+    };
+    let p = curve("p", [(0, 0), (1, 0), (2, 1), (3, 3)]);
+    // Q's y coefficients in ascending powers of u.
+    let a = 27 + 3 * bend;
+    let b = (18 + 6 * bend) * scale;
+    let c = 3 * (1 + bend) * scale.pow(2);
+    let q = curve(
+        "q",
+        [
+            (9, a),
+            (9 + scale, a + b / 3),
+            (9 + 2 * scale, a + (2 * b + c) / 3),
+            (9 + 3 * scale, a + b + c),
+        ],
+    );
+    let t = sketch.add_parameter("t", 2.into());
+    let u = sketch.add_parameter(
+        "u",
+        hyperreal::Rational::fraction(-1, scale as u64)
+            .unwrap()
+            .into(),
+    );
+    let contacts = if spatial {
+        let origin = sketch.add_point3d("origin", 0.into(), 0.into(), 0.into());
+        let h = hyperreal::Real::from(hyperreal::Rational::fraction(1, 2).unwrap());
+        let normal = sketch.add_normal3d("frame", h.clone(), h.clone(), h.clone(), h);
+        let plane = sketch.add_workplane("YZ", origin, normal);
+        [
+            sketch.add_projected_cubic_curve_cubic_curve_tangent3("g1", plane, p, t, q, u),
+            sketch.add_projected_cubic_curve_cubic_curve_g2_continuity3("g2", plane, p, t, q, u),
+            sketch.add_projected_cubic_curve_cubic_curve_c2_continuity3("c2", plane, p, t, q, u),
+        ]
+    } else {
+        [
+            sketch.add_cubic_cubic_tangent2("g1", p, t, q, u),
+            sketch.add_cubic_cubic_g2_continuity2("g2", p, t, q, u),
+            sketch.add_cubic_cubic_c2_continuity2("c2", p, t, q, u),
+        ]
+    };
+    (sketch, contacts)
+}
+
+/// At contact the first velocity is (3, 12) and the second is s times that
+/// vector. The vertical accelerations are 6 and 6s²(1 + k), so k = −2
+/// reverses curvature while preserving its magnitude.
+#[test]
+fn independent_parameters_separate_tangency_curvature_and_parametric_contact() {
+    use hypersolve::ConstraintKind::{Equality, GreaterOrEqual, GreaterThan};
+    for spatial in [false, true] {
+        for scale in [1_i64, 2] {
+            for bend in [-2_i64, -1, 0, 1] {
+                let (sketch, [g1, g2, c2]) = polynomial_contacts(spatial, scale, bend);
+                let lowering = sketch.lower_to_problem();
+                let context = hypersolve::context_from_problem(&lowering.problem);
+                let replay = hypersolve::certify_candidate(&lowering.problem.analyze(), &context);
+                let dot = 153 * scale;
+                let sign = 18_i64.pow(2) * scale.pow(3) * (1 + bend);
+                let magnitude =
+                    18_i64.pow(2) * (153 * scale.pow(2)).pow(3) * (1 - (1 + bend).pow(2));
+                let velocity = 3 * (1 - scale);
+                let acceleration = 6 * (1 - scale.pow(2) * (1 + bend));
+                let mut index = 0;
+                for (handle, expected) in [
+                    (g1, &[0, 0, 0, dot][..]),
+                    (g2, &[0, 0, 0, dot, magnitude, sign]),
+                    (c2, &[0, 0, velocity, 4 * velocity, 0, acceleration]),
+                ] {
+                    let forms = sketch.residual_forms_for_constraint(handle).forms;
+                    let frame = usize::from(spatial);
+                    assert_eq!(forms.len(), expected.len() + frame);
+                    for (i, form) in forms.iter().enumerate() {
+                        let raw = if i < frame { 0 } else { expected[i - frame] };
+                        let (kind, signed, valid) = if handle != c2 && i == frame + 3 {
+                            (GreaterThan, -raw, raw > 0)
+                        } else if handle == g2 && i == frame + 5 {
+                            (GreaterOrEqual, -raw, raw >= 0)
+                        } else {
+                            (Equality, raw, raw == 0)
+                        };
+                        let row = &replay.rows[index];
+                        assert_eq!(lowering.rows[index].constraint, handle);
+                        assert_eq!(
+                            form.residual.eval_real(context.bindings()).unwrap(),
+                            hyperreal::Real::from(raw)
+                        );
+                        assert_eq!(row.kind, kind);
+                        assert_eq!(row.signed_residual, Some(signed.into()));
+                        assert_eq!(row.status.is_certified_satisfied(), valid);
+                        assert_eq!(row.status.is_certified_violation(), !valid);
+                        index += 1;
+                    }
+                }
+                assert_eq!(index, replay.rows.len());
+                assert_eq!(replay.all_satisfied(), scale == 1 && bend == 0);
+            }
+        }
+    }
+}

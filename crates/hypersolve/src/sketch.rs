@@ -7,6 +7,25 @@
 //! [Construction replay](crate::certify_sketch_construction) checks the initial
 //! values. Later candidate bindings require their own replay.
 //!
+//! # Choosing a cubic join
+//!
+//! Each join evaluates two cubic polynomials at independently supplied parameters.
+//! To restrict the contact to both finite spans, add a [closed range](SketchSolveProblem::add_parameter_range)
+//! from zero through one for each parameter.
+//!
+//! | Contact | Required at the shared point | Stationary contact |
+//! | --- | --- | --- |
+//! | [G1](SketchConstraintKind::CubicCubicTangent2) | Velocities point the same way. Speeds may differ. | Excluded |
+//! | [G2](SketchConstraintKind::CubicCubicG2Continuity2) | G1 and equal signed curvature. Tangential accelerations may differ. | Excluded |
+//! | [C2](SketchConstraintKind::CubicCubicC2Continuity2) | Both velocity and acceleration match in the supplied parameters. | Allowed |
+//!
+//! Projected [G1](SketchConstraintKind::ProjectedCubicCurveCubicCurveTangent3),
+//! [G2](SketchConstraintKind::ProjectedCubicCurveCubicCurveG2Continuity3) and
+//! [C2](SketchConstraintKind::ProjectedCubicCurveCubicCurveC2Continuity3)
+//! check these conditions in workplane coordinates. A spatial velocity
+//! normal to the plane projects to zero. Two curves may meet in projection at
+//! different heights.
+//!
 //! The entity vocabulary draws on the public SolveSpaceLib API in `slvs.h`.
 
 mod authoring;
@@ -1298,6 +1317,7 @@ pub enum SketchConstraintKind {
     ///
     /// Replay checks the unit frame and equates the two U/V positions, velocities and
     /// accelerations at the retained parameters. Matching stationary jets satisfy these rows.
+    /// Each polynomial extends outside its span unless a separate range limits its parameter.
     ProjectedCubicCurveCubicCurveC2Continuity3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1313,8 +1333,9 @@ pub enum SketchConstraintKind {
     /// Require regular oriented G2 contact between two projected spatial cubics.
     ///
     /// Replay checks the unit frame and applies the planar signed-curvature equations of
-    /// [`SketchConstraintKind::CubicCubicG2Continuity2`] to the projected jets. Each
-    /// projected velocity must be nonzero, even when the spatial velocity is normal to the plane.
+    /// [`SketchConstraintKind::CubicCubicG2Continuity2`] to the projected jets. A velocity
+    /// normal to the workplane fails the positive dot product test. Each polynomial
+    /// extends outside its span unless a separate range limits its parameter.
     ProjectedCubicCurveCubicCurveG2Continuity3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1349,7 +1370,8 @@ pub enum SketchConstraintKind {
     /// `cross(v,a)² |w|⁶ = cross(w,b)² |v|⁶` and `cross(v,a) cross(w,b) ≥ 0`.
     /// The strictly positive G1 dot product excludes zero speeds before these equations
     /// can certify contact. Both curvatures may be zero. Acceleration along the tangent
-    /// can differ even when the two velocities are equal.
+    /// can differ even when the two velocities are equal. As for
+    /// [G1](Self::CubicCubicTangent2), each parameter needs its own range to limit the span.
     CubicCubicG2Continuity2 {
         /// First retained 2D cubic Bezier entity.
         first: SketchEntityHandle,
@@ -1364,6 +1386,7 @@ pub enum SketchConstraintKind {
     ///
     /// Replay equates both coordinates of position, velocity and acceleration.
     /// The two velocities may vanish, including when the common acceleration is nonzero.
+    /// Each polynomial extends outside its span unless a separate range limits its parameter.
     CubicCubicC2Continuity2 {
         /// First retained 2D cubic Bezier entity.
         first: SketchEntityHandle,
@@ -1787,17 +1810,17 @@ pub enum SketchResidualStrategy {
     ProjectedCubicLineTangent,
     /// Exact workplane-projected 3D cubic/3D-line tangency package.
     ProjectedCubicCurveLineTangent,
-    /// Exact workplane-projected 3D cubic/3D cubic G1 tangency package.
+    /// Coincident projected points and parallel, codirected nonzero projected velocities.
     ProjectedCubicCurveCubicCurveTangent,
-    /// Exact point/derivative package for retained cubic-cubic tangency.
+    /// Coincident planar points and parallel, codirected nonzero velocities.
     CubicCubicTangent,
-    /// Exact point/tangent/signed-curvature package for geometric cubic G2 continuity.
+    /// Planar G1 equations with equal signed curvature at the two parameters.
     CubicCubicG2Continuity,
     /// Exact point/first/second derivative rows for parametric cubic C2 continuity.
     CubicCubicC2Continuity,
     /// Exact projected point/first/second derivative rows for 3D cubic C2 continuity.
     ProjectedCubicCurveCubicCurveC2Continuity,
-    /// Exact projected point/tangent/signed-curvature rows for 3D cubic G2 continuity.
+    /// Projected G1 equations with equal signed curvature in workplane coordinates.
     ProjectedCubicCurveCubicCurveG2Continuity,
     /// Squared-cosine equality, matching cosine sign and four nonzero direction guards.
     SquaredCosineAngleEquality,
@@ -2174,9 +2197,9 @@ pub enum SketchResidualFormKind {
     /// Zero determinant of the two projected cubic velocities. The separate positive dot
     /// product excludes stationary projections.
     ProjectedCubicCurveCubicCurveTangentCrossProductPredicate,
-    /// Exact projected 3D cubic/cubic derivative strictly positive dot-product branch predicate.
+    /// Dot product of the projected velocities. Strict positivity excludes zero and opposite directions.
     ProjectedCubicCurveCubicCurveTangentDotProductPredicate,
-    /// One coordinate of the first projected position minus the second, in x then y order.
+    /// One coordinate of the first projected position minus the second, in U then V order.
     ProjectedCubicCurveCubicCurveC2PointPolynomial,
     /// First minus second projected velocity component, each differentiated in its own parameter.
     ProjectedCubicCurveCubicCurveC2FirstDerivativePolynomial,

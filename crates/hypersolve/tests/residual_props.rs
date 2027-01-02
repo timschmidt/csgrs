@@ -1,4 +1,12 @@
 //! Generated residual, certification, sketch and solver cases with bounded integer inputs.
+//!
+//! The sketch properties compare raw proof forms with geometric identities and
+//! check the signed comparisons used in candidate replay. Proposal tests inspect
+//! the seed choices and numerical stopping reports. A convergence report alone
+//! cannot certify satisfaction of the constraints.
+//!
+//! The polynomial tests distinguish increasing isolation order from the plus/minus
+//! formula order used to construct quadratic candidates.
 #[path = "../../hyperreal/tests/support/real_order.rs"]
 mod fixture_order;
 use fixture_order::real_order;
@@ -118,7 +126,8 @@ proptest! {
         }
     }
 
-    /// Compare both stored coefficients, the constant and the rebound affine value with integer arithmetic.
+    /// Compare the stored affine coefficients and constant with their integer inputs.
+    /// Rebind each column separately, then restore both initial values on the same analysis.
     #[test]
     fn affine_residual_forms_match_expression_evaluation(
         a in -16_i16..=16,
@@ -136,26 +145,31 @@ proptest! {
             "generated affine",
             x * Expr::int(i64::from(a)) + y * Expr::int(i64::from(b)) + Expr::int(i64::from(c)),
         ));
-        let context = context_from_problem(&problem);
+        let mut context = context_from_problem(&problem);
         let prepared = problem.analyze();
         let affine = prepared.affine_residuals()[0]
             .as_ref()
             .expect("generated affine row should prepare");
 
-        let expected = i64::from(a) * i64::from(x_value)
-            + i64::from(b) * i64::from(y_value) + i64::from(c);
-        prop_assert_eq!(affine.eval_real(&problem.variables, context.bindings()).unwrap(), Real::from(expected));
         prop_assert_eq!(affine.coefficients()[0].clone(), hyperreal::Real::from(i64::from(a)));
         prop_assert_eq!(affine.coefficients()[1].clone(), hyperreal::Real::from(i64::from(b)));
         prop_assert_eq!(affine.constant().clone(), hyperreal::Real::from(i64::from(c)));
-        prop_assert_eq!(
-            affine.eval_real(&problem.variables, context.bindings()).unwrap(),
-            problem.constraints[0].residual.eval_real(context.bindings()).unwrap()
-        );
-        prop_assert_eq!(
-            prepared.evaluate_residuals(&context).unwrap()[0].value.clone(),
-            problem.constraints[0].residual.eval_real(context.bindings()).unwrap()
-        );
+
+        let (x0, y0) = (i64::from(x_value), i64::from(y_value));
+        for (step, (dx, dy)) in [(0, 0), (1, 0), (0, -1), (0, 0)].into_iter().enumerate() {
+            if step != 0 {
+                context.bind(SymbolId(0), Real::from(x0 + dx));
+                context.bind(SymbolId(1), Real::from(y0 + dy));
+            }
+            let expected = Real::from(i64::from(a) * (x0 + dx) + i64::from(b) * (y0 + dy)
+                + i64::from(c));
+            let raw = problem.constraints[0].residual.eval_real(context.bindings()).unwrap();
+            let dense = affine.eval_real(&problem.variables, context.bindings()).unwrap();
+            let evaluated = prepared.evaluate_residuals(&context).unwrap();
+            prop_assert_eq!(&dense, &expected);
+            prop_assert_eq!(&dense, &raw);
+            prop_assert_eq!(&evaluated[0].value, &raw);
+        }
     }
 
     /// Bind x to the same integer used in the constant term of a·x − a·x₀ and require a certified zero.
@@ -3466,8 +3480,8 @@ proptest! {
         prop_assert_eq!(certification.has_certified_violation(), i64::from(gap) < margin);
     }
 
-    /// Decide membership using both closed endpoints. A reversed interval and an exterior
-    /// candidate each require a certified invalid preflight result.
+    /// Check the initial parameter against both closed endpoints. A reversed interval
+    /// or an exterior initial value must fail preflight.
     #[test]
     fn sketch_parameter_domain_preflight_generated_closed_bounds_match_integer_order(
         value in -32_i16..=32,
@@ -6217,8 +6231,9 @@ proptest! {
         prop_assert_eq!(report.preprocessing.rejected_quadratic_seed_assignments, 0);
     }
 
-    /// Set a lower bound strictly above the smaller of two integer roots. Require one accepted
-    /// quadratic seed and convergence before iteration.
+    /// Set the lower bound one unit above the smaller integer root. Both roots
+    /// satisfy the quadratic, so repeat with a cubic row that vanishes only at
+    /// the larger root and cannot supply an affine or quadratic seed.
     #[test]
     fn generated_bounded_quadratic_seeds_choose_exact_branch(
         start in -12_i16..=12,
@@ -6238,20 +6253,33 @@ proptest! {
                 + Expr::int(lower_root * upper_root),
         ));
 
-        let report = run_proposal(SolverState {
-            problem,
-            config: SolverConfig {
-                max_iterations: 1,
-                proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
-                ..SolverConfig::default()
-            },
-        });
+        let mut witnessed = problem.clone();
+        witnessed.add_constraint(Constraint::equality(
+            "distinguish the bounded seed",
+            Expr::symbol(SymbolId(0), "x").powi(3) - Expr::int(upper_root.pow(3)),
+        ));
+        for problem in [problem, witnessed] {
+            let active_rows = problem.constraints.len();
+            let report = run_proposal(SolverState {
+                problem,
+                config: SolverConfig {
+                    max_iterations: 1,
+                    proposal_engine: ProposalEngineKind::SeededDampedLeastSquares,
+                    ..SolverConfig::default()
+                },
+            });
 
-        prop_assert_eq!(report.reason, ConvergenceReason::Converged);
-        prop_assert_eq!(report.iterations, 0);
-        prop_assert_eq!(report.preprocessing.quadratic_soluble_alone_rows, 1);
-        prop_assert_eq!(report.preprocessing.quadratic_seed_assignments, 1);
-        prop_assert_eq!(report.preprocessing.rejected_quadratic_seed_assignments, 0);
+            prop_assert_eq!(report.reason, ConvergenceReason::Converged);
+            prop_assert_eq!(report.iterations, 0);
+            prop_assert_eq!(report.preprocessing.quadratic_soluble_alone_rows, 1);
+            prop_assert_eq!(report.preprocessing.quadratic_seed_assignments, 1);
+            prop_assert_eq!(report.preprocessing.rejected_quadratic_seed_assignments, 0);
+            prop_assert_eq!(report.preprocessing.affine_seed_assignments, 0);
+            prop_assert_eq!(report.residuals.len(), active_rows);
+            for row in &report.residuals {
+                prop_assert_eq!(&row.value, &Real::zero());
+            }
+        }
     }
 
     /// Give an unconstrained variable a positive drag weight and zero damping. Check proposal
@@ -6514,8 +6542,8 @@ proptest! {
         prop_assert!(certified.certification.as_ref().unwrap().all_satisfied());
     }
 
-    /// Check disjoint isolators for two distinct integer roots and match each interval to its own
-    /// root. Verify exact values when present, root counts and source multiplicity.
+    /// Require increasing, disjoint isolators for two distinct integer roots.
+    /// Each midpoint witness must be a singleton. Other brackets have nonroot ends.
     #[test]
     fn root_isolation_generated_integer_roots_are_distinct_intervals(
         first in -24_i16..=24,
@@ -6547,29 +6575,27 @@ proptest! {
         prop_assert_eq!(report.symbol, Some(SymbolId(0)));
         prop_assert_eq!(report.degree, Some(2));
         prop_assert_eq!(&report.multiplicity, &Some(hypersolve::RootMultiplicityStatus::SquareFree));
-        let mut intervals = [&report.intervals[0], &report.intervals[1]];
-        if real_order(&intervals[0].lower, &intervals[1].lower).is_gt() {
-            intervals.swap(0, 1);
-        }
+        let intervals = &report.intervals;
+        prop_assert!(real_order(&intervals[0].lower, &intervals[1].lower).is_lt());
         prop_assert!(real_order(&intervals[0].upper, &intervals[1].lower).is_le());
         let roots = [Real::from(first.min(second)), Real::from(first.max(second))];
-        for (i, interval) in intervals.into_iter().enumerate() {
+        for (i, interval) in intervals.iter().enumerate() {
             let root = &roots[i];
             let other = &roots[1 - i];
-            // Positive-width isolators own (lower, upper].
-            prop_assert!(real_order(other, &interval.lower).is_le() || real_order(&interval.upper, other).is_lt());
+            prop_assert!(real_order(other, &interval.lower).is_lt() || real_order(&interval.upper, other).is_lt());
             prop_assert_eq!(interval.distinct_root_count, 1);
             if let Some(exact) = &interval.exact_root {
                 prop_assert_eq!(exact, root);
-                prop_assert!(real_order(&interval.lower, root).is_le() && real_order(root, &interval.upper).is_le());
+                prop_assert!(real_order(&interval.lower, root).is_eq());
+                prop_assert!(real_order(&interval.upper, root).is_eq());
             } else {
                 prop_assert!(real_order(&interval.lower, root).is_lt() && real_order(root, &interval.upper).is_lt());
             }
         }
     }
 
-    /// Enumerate a monic quadratic’s branches, counting a repeated integer root once. Require a
-    /// satisfied residual certificate on each returned branch.
+    /// Positive leading coefficient gives the larger root first in formula order.
+    /// Check row, symbol, branch index, value and replay, counting a double root once.
     #[test]
     fn exact_quadratic_branch_enumeration_generated_roots_count_certified_branches(
         first in -12_i16..=12,
@@ -6596,6 +6622,14 @@ proptest! {
         prop_assert_eq!(report.unsupported_rows, 0);
         prop_assert_eq!(report.no_real_root_rows, 0);
         prop_assert_eq!(report.branches.len(), expected_branch_count);
+        prop_assert_eq!(report.construction_failures, 0);
+        let expected = [first.max(second), first.min(second)];
+        for (index, branch) in report.branches.iter().enumerate() {
+            prop_assert_eq!(branch.constraint_index, 0);
+            prop_assert_eq!(branch.symbol, Some(SymbolId(0)));
+            prop_assert_eq!(branch.root_index, Some(index));
+            prop_assert_eq!(branch.root.as_ref(), Some(&Real::from(expected[index])));
+        }
         let all_certified = report.branches.iter().all(|branch| {
             branch.status == hypersolve::ExactBranchStatus::ReplayCertified
                 && branch.certification.as_ref().unwrap().all_satisfied()

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,277 Rust files match explicit versions and 1,523
+At this checkpoint 2,278 Rust files match explicit versions and 1,522
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67058,9 +67058,10 @@ Hypersolve reviews cover
 [arc, circle and cubic–line contact](rustdoc-audit.part-6.md#endpoint-directions-in-sketch-contact-1-january-2027),
 [tangent inequalities and Jacobian proposals](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
 and [benchmark checks](rustdoc-audit.part-6.md#solver-benchmark-checks-1-january-2027).
-Continue in `sketch.rs` with cubic pairs (G1, G2, C2), remaining
-forms, lowering and resolution. Finish exports, algebraic unit tests,
-smoke and residual properties, storage harness and certification driver.
+The [cubic and residual review](rustdoc-audit.part-6.md#cubic-continuity-and-generated-residuals-1-january-2027)
+covers cubic pairs (G1, G2, C2) and all residual properties. Continue
+with the remaining `sketch.rs` forms, lowering and resolution, exports,
+algebraic unit tests, smoke, storage harness and certification driver.
 Review remaining uses of approximate component signs in extensions.
 Review caller construction of chord coefficient triples, work checks
 on the remaining tensor shortcuts and how consumers distinguish

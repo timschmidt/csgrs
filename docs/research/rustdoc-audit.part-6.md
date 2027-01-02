@@ -33739,3 +33739,68 @@ digest `4a29532bce65fc1a10d72929bf46d3734fb7359b6870116a4031411c0c9f87b6`).
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_cubic_contact_domains.rs` `b27d9bdef0e9d81e6816651f2ad96e3cf6e2f16de5b7dbc53b5568133cd396f4`
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_circle_tangency.rs` `7b15cb1dd89e92e8969d80fb7027665621b60fd03a851f9cd7f706e007823494`
 - Whole-file SHA-256 `crates/hypersolve/tests/support/sketch_contact.rs` `98d234e14da7f8e388f920c1e0ca92771ebd94c1085f97edf2ec5440f99400e0`
+
+## Cubic continuity and generated residuals (1 January 2027)
+
+At `fa1ea2fe8`, all 131 generated residual properties passed. Four
+could accept a wrong result. This review concerns Hypersolve's
+retained equations, bindings and branch evidence (P19, P35, P37).
+The [sketch module](../../crates/hypersolve/src/sketch.rs) now
+compares planar and projected G1, G2 and C2. Each parameter needs
+its own range for contact on finite spans. Reviewed extraction
+and lowering for these six cases. Source outside Rustdoc is
+unchanged in the library. The rest of the module remains open.
+
+The [cubic test](../../crates/hypersolve/tests/sketch_cubic_contact_domains.rs)
+uses `P(t) = (3t, 3t²)` and `Q(u) = P(3 + su) + (0, 3k(1 + su)²)`.
+At `t = 2` and `u = −1/s` both polynomials extend outside their
+spans. The dot product is `153s`. The product of curvature numerators
+is `324s³(1 + k)`. With `k = −2` the squared magnitudes match and
+only the sign test fails for G2. With `k = 0` and `s = 2` the join
+satisfies G2 but fails C2. Checked raw expressions, row ownership,
+signed residuals and replay decisions for both speeds and four
+bends in the plane and in a YZ projection.
+
+Completed [residual_props.rs](../../crates/hypersolve/tests/residual_props.rs)
+by reading parent lines 1–1067, 1685–2042, 2450–4144 and 4342–7448
+alongside the [previous ranges](#endpoint-directions-in-sketch-contact-1-january-2027)
+and reviewing the edits. The file covers affine and geometric rows,
+domains, diagnostics, proposals, isolation, certification, substitution
+and polynomial elimination. Four changes strengthen the checks.
+
+- Reuse one affine analysis after changing each coordinate and restoring
+  both. Compare integer arithmetic, dense and raw forms and prepared replay.
+- Repeat bounded quadratic seeding with a cubic equation that vanishes
+  only at the larger root. Require zero residuals before iteration.
+- Inspect the returned interval order directly. For these generated
+  roots, require singleton exact witnesses or strict interior containment.
+- Check the monic quadratic's plus root first, a double root once,
+  and each branch's row, symbol, index, value and replay.
+
+In disposable test copies, substituting initial bindings, forcing the
+smaller root, reversing the intervals and assigning branch index eight
+all passed the parent properties. Each revised property caught its
+corresponding mutation. These were injected errors. No solver defect
+was reproduced.
+
+Stable passed 545 all-feature and 527 no-default executions, including
+131 properties and 44 doctests per configuration. Rust 1.95 passed
+14 tests, WASI passed ten and Hyperpath passed 115. Formatting,
+focused Clippy, release lockfiles and 115 integration digests passed.
+Full CI was waived. No performance claim.
+
+Verified the table and six variant links in both Rustdoc views.
+Paired checks covered 2,383 fields, 1,113 public and 2,542 private
+pages, and 1,357 public and 1,692 private derived methods. Expanded
+checks found documentation on all 141 tests in the two files. Of
+108,069 workspace declarations, 105,963 had literal documentation,
+including 1,299 block locals. The rest resolved to 2,102 module
+introductions and four README inclusions.
+
+Local evidence branch `rustdoc-cubics-20270101` at
+`f15ffaa17f32f0ca995171c2f56255ee3e0c3c0a` retains
+`docs/evidence/2027-01-01-cubics` (59 files, 152,792 bytes,
+digest `73985b7f5a02510ccfeaf3973d01bfd72269d496004f83b0b76eb8e7cc94ba92`).
+
+- Whole-file SHA-256 `crates/hypersolve/tests/residual_props.rs` `799a3c569262a03a480772e64948cebf892d667b605d4c6340d6c9fe17742ff7`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_cubic_contact_domains.rs` `09a5414bdd757bd47ef4d608d80eb337def264b4fe67b05c7fbe579400da3553`
