@@ -146,3 +146,70 @@ fn affine_midpoint_and_coordinate_mirrors_admit_fixed_points() {
     assert!(cert.is_certified());
     assert_eq!(cert.residual_replay().certified_satisfied_rows, 6);
 }
+
+/// The quaternion (1, 2, 2, 0)/3 sends the normal to (4, −4, −7)/9.
+/// Moving the second point by (9, 18, 27) adds −25 to the doubled
+/// midpoint equation and (2, −19, 12) to the normality equations.
+#[test]
+fn oblique_workplane_reflection_keeps_world_component_order() {
+    use hyperreal::{Rational, Real};
+    use hypersolve::SketchResidualFormKind::{
+        WorkplaneSymmetryMidpointPlanePolynomial, WorkplaneSymmetryNormalOffsetPolynomial,
+        WorkplaneUnitQuaternionPolynomial,
+    };
+
+    let mut sketch = SketchSolveProblem::new();
+    let origin = sketch.add_point3d("origin", 1.into(), 2.into(), 3.into());
+    let third = Real::from(Rational::fraction(1, 3).unwrap());
+    let twice = third.clone() + third.clone();
+    let normal = sketch.add_normal3d("q", third, twice.clone(), twice, 0.into());
+    let plane = sketch.add_workplane("mirror", origin, normal);
+    // The midpoint (6, 7, 3) lies in the plane, five units along each of X and Y from its origin.
+    let a = sketch.add_point3d("a", 10.into(), 3.into(), (-4).into());
+    let b = sketch.add_point3d("b", 2.into(), 11.into(), 10.into());
+    let forward = sketch.add_symmetric_workplane3("forward", a, b, plane);
+    let reverse = sketch.add_symmetric_workplane3("reverse", b, a, plane);
+    let lower = sketch.lower_to_problem();
+    let analysis = lower.problem.analyze();
+    let original = context_from_problem(&lower.problem);
+    assert!(certify_candidate(&analysis, &original).all_satisfied());
+    let mut moved = original.clone();
+    for (name, value) in [("b.x", 11), ("b.y", 29), ("b.z", 37)] {
+        let variable = lower
+            .problem
+            .variables
+            .iter()
+            .find(|v| v.name == name)
+            .unwrap();
+        moved.bind(variable.symbol, value.into());
+    }
+    let replay = certify_candidate(&analysis, &moved);
+    assert_eq!(replay.certified_satisfied_rows, 2);
+    assert_eq!(replay.certified_violation_rows, 8);
+    let mut rows = lower.rows.iter();
+    for (handle, sign) in [(forward, 1), (reverse, -1)] {
+        let forms = sketch.residual_forms_for_constraint(handle).forms;
+        assert_eq!(forms.len(), 5);
+        assert_eq!(forms[0].kind, WorkplaneUnitQuaternionPolynomial);
+        assert_eq!(forms[1].kind, WorkplaneSymmetryMidpointPlanePolynomial);
+        assert!(
+            forms[2..]
+                .iter()
+                .all(|form| form.kind == WorkplaneSymmetryNormalOffsetPolynomial)
+        );
+        for (form, value) in forms.iter().zip([0, -25, 2 * sign, -19 * sign, 12 * sign]) {
+            let row = rows.next().unwrap();
+            assert_eq!(row.constraint, handle);
+            assert_eq!(
+                form.residual.eval_real(moved.bindings()).unwrap(),
+                Real::from(value)
+            );
+            assert_eq!(
+                replay.rows[row.residual_index.unwrap()].signed_residual,
+                Some(value.into())
+            );
+        }
+    }
+    assert!(rows.next().is_none());
+    assert!(certify_candidate(&analysis, &original).all_satisfied());
+}

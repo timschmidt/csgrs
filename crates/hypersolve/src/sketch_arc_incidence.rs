@@ -26,7 +26,9 @@ pub(crate) struct ArcPointIncidenceExprs {
 /// Let `s = start - center`, `e = end - center`, and `p = point - center`.
 /// Each radial vector must have squared length `radius²`, with `radius > 0`.
 /// Determinants select the sweep orientation and the closed half-planes
-/// containing the query. A major arc uses the half named by the caller.
+/// containing the query. A [major selection](SketchArcPointSweep) uses
+/// one endpoint determinant. Its closed half-plane cuts the circle in a
+/// semicircle. The two choices can overlap in an arc of positive length.
 ///
 /// On a minor arc the angle from the start to the query is at most the angle
 /// from the start to the end. Cosine decreases on [0, π], so this requires

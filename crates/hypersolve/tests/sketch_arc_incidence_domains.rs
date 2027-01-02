@@ -45,7 +45,7 @@ fn selected_arc_requires_a_positive_candidate_radius() {
             ClockwiseMajorAfterStart,
             ClockwiseMajorBeforeEnd,
         ] {
-            // With antipodal endpoints the start lies in every selected closed half.
+            // With antipodal endpoints the start lies in every selected closed semicircle.
             let (sketch, h) = incidence(projected, (-5, 0), (5, 0), sweep);
             let lower = sketch.lower_to_problem();
             let analysis = lower.problem.analyze();
@@ -121,9 +121,9 @@ fn coincident_minor_endpoints_exclude_the_antipode() {
 }
 
 /// Walk eight exact points around the circle in counterclockwise order. The masks
-/// independently select each closed semicircle or the specified half of a major arc.
+/// independently select the closed minor arc or the requested major-arc semicircle.
 #[test]
-fn each_branch_preserves_closed_boundaries_and_its_selected_half() {
+fn each_branch_preserves_closed_boundaries_and_its_selected_sector() {
     let points = [
         (5, 0),
         (3, 4),
@@ -142,6 +142,10 @@ fn each_branch_preserves_closed_boundaries_and_its_selected_half() {
             (ClockwiseMinor, (-3, -4), 0b1110_0001),
             (CounterClockwiseMinor, (-5, 0), 0b0001_1111),
             (ClockwiseMinor, (-5, 0), 0b1111_0001),
+            (CounterClockwiseMajorAfterStart, (-5, 0), 0b0001_1111),
+            (CounterClockwiseMajorBeforeEnd, (-5, 0), 0b0001_1111),
+            (ClockwiseMajorAfterStart, (-5, 0), 0b1111_0001),
+            (ClockwiseMajorBeforeEnd, (-5, 0), 0b1111_0001),
             (CounterClockwiseMajorAfterStart, (0, -5), 0b0001_1111),
             (CounterClockwiseMajorBeforeEnd, (0, -5), 0b0111_1100),
             (ClockwiseMajorAfterStart, (0, 5), 0b1111_0001),
@@ -207,6 +211,75 @@ fn algebraic_radius_certifies_in_a_rotated_plane_only_with_its_positive_sign() {
                     hypersolve::SketchConstructionCertificateStatus::ReplayRejected
                 }
             );
+        }
+    }
+}
+
+/// A 270° sweep covers two closed semicircles that overlap for 90°.
+/// Mirror the entire fixture to switch traversal. Both traversals must
+/// produce the same signed sector values, including at the two antipodes.
+#[test]
+fn major_sectors_overlap_and_require_the_selected_traversal() {
+    use hypersolve::SketchResidualFormKind::{
+        ArcIncidencePointBranchPredicate, ProjectedArcIncidencePointBranchPredicate,
+    };
+    for projected in [false, true] {
+        for (sign, after, before) in [
+            (
+                1,
+                CounterClockwiseMajorAfterStart,
+                CounterClockwiseMajorBeforeEnd,
+            ),
+            (-1, ClockwiseMajorAfterStart, ClockwiseMajorBeforeEnd),
+        ] {
+            // Endpoint, query, signed sweep, after-start and before-end determinants.
+            for (end_y, (x, y), sweep, after_value, before_value) in [
+                (-5, (3, 4), 25, 20, -15),
+                (-5, (0, 5), 25, 25, 0),
+                (-5, (-3, 4), 25, 20, 15),
+                (-5, (-5, 0), 25, 0, 25),
+                (-5, (-3, -4), 25, -20, 15),
+                (-5, (3, -4), 25, -20, -15),
+                // The point passes both sector tests but the endpoints select a minor sweep.
+                (5, (3, 4), -25, 20, 15),
+            ] {
+                for (selector, sector) in [(after, after_value), (before, before_value)] {
+                    let (sketch, h) =
+                        incidence(projected, (0, sign * end_y), (x, sign * y), selector);
+                    let lower = sketch.lower_to_problem();
+                    let context = context_from_problem(&lower.problem);
+                    let replay = certify_candidate(&lower.problem.analyze(), &context);
+                    let forms = sketch.residual_forms_for_constraint(h).forms;
+                    let offset = usize::from(projected);
+                    assert_eq!(forms.len(), offset + 6);
+                    assert_eq!(replay.rows.len(), forms.len());
+                    assert_eq!(
+                        forms[offset + 4].kind,
+                        if projected {
+                            ProjectedArcIncidencePointBranchPredicate
+                        } else {
+                            ArcIncidencePointBranchPredicate
+                        }
+                    );
+                    for (i, expected) in [(offset + 3, sweep), (offset + 4, sector)] {
+                        assert_eq!(
+                            forms[i].residual.eval_real(context.bindings()).unwrap(),
+                            hyperreal::Real::from(expected)
+                        );
+                        assert_eq!(
+                            replay.rows[i].kind,
+                            hypersolve::ConstraintKind::GreaterOrEqual
+                        );
+                        assert_eq!(replay.rows[i].signed_residual, Some((-expected).into()));
+                        assert_eq!(replay.rows[i].status.is_certified_violation(), expected < 0);
+                    }
+                    assert_eq!(replay.all_satisfied(), sweep >= 0 && sector >= 0);
+                    assert_eq!(
+                        replay.certified_satisfied_rows + replay.certified_violation_rows,
+                        forms.len()
+                    );
+                }
+            }
         }
     }
 }

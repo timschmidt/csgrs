@@ -507,25 +507,43 @@ impl SketchArcLengthSweep {
     }
 }
 
-/// Explicit retained branch for point-on-circular-arc incidence.
+/// Select a closed sector for [point-on-arc incidence](SketchConstraintKind::PointOnArc2).
 ///
-/// Each selection includes its sector boundaries. At antipodal endpoints the
-/// direction selects a semicircle. At coincident endpoints the minor selection
-/// contains only that point, and the two complementary major halves together
-/// cover the circle. Construction preflight separately flags coincident arc endpoints.
+/// A minor selection covers the entire minor arc in the named direction.
+/// Each major selection covers **one closed semicircle** of the major arc.
+/// `AfterStart` begins at the start and ends at its antipode. `BeforeEnd`
+/// begins at the antipode of the end and finishes at the end. Both follow
+/// the named direction. The endpoints must allow a major sweep in that direction.
+///
+/// For example, travel counterclockwise from (5, 0) to (0, −5) about the
+/// origin. The two semicircles cover the 270° arc and overlap for 90°.
+///
+/// | Point | [After start](Self::CounterClockwiseMajorAfterStart) | [Before end](Self::CounterClockwiseMajorBeforeEnd) |
+/// | --- | --- | --- |
+/// | (3, 4) | Yes | No |
+/// | (−3, 4) | Yes | Yes |
+/// | (−3, −4) | No | Yes |
+/// | (3, −4) | No | No |
+///
+/// A point belongs to the major arc if at least one selection admits it.
+/// Enforcing both constraints at once restricts it to their intersection.
+/// At antipodal endpoints the two selections for a direction coincide.
+/// At coincident endpoints their union is the full circle and the minor
+/// selection contains only the common endpoint. Construction preflight
+/// separately flags coincident endpoints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchArcPointSweep {
     /// Counterclockwise minor sweep from start radius to end radius.
     CounterClockwiseMinor,
     /// Clockwise minor sweep from start radius to end radius.
     ClockwiseMinor,
-    /// Counterclockwise major sweep, using the half after the start radius.
+    /// Counterclockwise semicircle from the start to its antipode on the major sweep.
     CounterClockwiseMajorAfterStart,
-    /// Counterclockwise major sweep, using the half before the end radius.
+    /// Counterclockwise semicircle from the end’s antipode to the end on the major sweep.
     CounterClockwiseMajorBeforeEnd,
-    /// Clockwise major sweep, using the half after the start radius.
+    /// Clockwise semicircle from the start to its antipode on the major sweep.
     ClockwiseMajorAfterStart,
-    /// Clockwise major sweep, using the half before the end radius.
+    /// Clockwise semicircle from the end’s antipode to the end on the major sweep.
     ClockwiseMajorBeforeEnd,
 }
 
@@ -542,7 +560,9 @@ impl SketchArcPointSweep {
         }
     }
 
-    /// Ordered signed sector tests. A minor sweep also bounds angular travel from the start.
+    /// A minor sweep tests both endpoint determinants, then bounds angular travel
+    /// from the start. A major selection tests only its named endpoint determinant.
+    /// Each multiplier puts the accepted side at or above zero.
     pub(crate) fn point_predicates(self) -> Vec<(ArcPointBranchPredicate, i8)> {
         match self {
             Self::CounterClockwiseMinor => vec![
@@ -745,7 +765,7 @@ pub enum SketchConstraintKind {
     /// Project the spatial point relative to the workplane origin. In addition to the unit-frame
     /// equality, lowering checks the start, end and projected point against the same squared
     /// radius. Signed cross-product inequalities select the requested sweep and, for a major arc,
-    /// its specified half. The same positive-radius and minor-angle checks as
+    /// the [selected semicircle](SketchArcPointSweep). The same radius and minor-angle checks as
     /// [`Self::PointOnArc2`] apply in the plane.
     ProjectedPointOnArc3 {
         /// Workplane entity that supplies origin and normal/quaternion.
@@ -1566,8 +1586,8 @@ pub enum SketchConstraintKind {
     },
     /// Require the point and both endpoints to lie on the circle of the retained
     /// positive radius. Replay includes each closed sector boundary and checks
-    /// the angular extent of a minor arc. See [`SketchArcPointSweep`] for major
-    /// half selection and coincident or antipodal endpoints.
+    /// the angular extent of a minor arc. Each [major selection](SketchArcPointSweep)
+    /// restricts the query to one closed semicircle within the sweep.
     PointOnArc2 {
         /// Point entity.
         point: SketchEntityHandle,
@@ -2084,39 +2104,46 @@ pub enum SketchResidualFormKind {
     /// the squared difference for internal contact. Both radii must be positive.
     /// Internal contact also requires strictly positive squared center separation.
     CircleCircleTangencyPolynomial,
-    /// Exact retained circle/arc center coordinate equality row.
+    /// First planar center minus second, X then Y. Neither radius enters these equations.
     ConcentricCenterCoordinatePolynomial,
-    /// Exact projected 3D point to retained circle/arc center coordinate row.
+    /// Projected point minus the planar center, U then V relative to the workplane origin.
     ProjectedConcentricCenterCoordinatePolynomial,
-    /// Point-on-arc endpoint-on-radius proof row.
+    /// Squared endpoint distance from the center minus squared radius, start then end.
     ArcIncidenceEndpointRadiusPolynomial,
-    /// Point-on-arc point-on-radius proof row.
+    /// Squared query distance from the center minus squared radius. The radius must also be positive.
     ArcIncidencePointRadiusPolynomial,
-    /// Point-on-arc retained sweep branch predicate.
+    /// Determinant of the start and end radii, negated for clockwise minor and
+    /// counterclockwise major sweeps. Replay accepts zero on either branch.
     ArcIncidenceSweepBranchPredicate,
-    /// Point-on-arc retained point branch predicate.
+    /// For radii `s, p, e` to start, query and end, a counterclockwise minor
+    /// sweep tests `cross(s,p)`, `cross(p,e)` and `s · (p − e)` for nonnegativity.
+    /// Clockwise traversal negates both determinants. A [major selection](SketchArcPointSweep)
+    /// uses just the first or second signed determinant.
     ArcIncidencePointBranchPredicate,
-    /// Squared projected point-on-circle incidence proof row.
+    /// Squared U/V distance to the planar center minus squared radius. Replay also checks the radius sign.
     ProjectedCircleIncidencePolynomial,
-    /// Projected point-on-arc endpoint-on-radius proof row.
+    /// Squared planar endpoint distance from the center minus squared radius, start then end.
     ProjectedArcIncidenceEndpointRadiusPolynomial,
-    /// Projected point-on-arc point-on-radius proof row.
+    /// Squared U/V distance of the projected query to the planar center minus squared radius.
     ProjectedArcIncidencePointRadiusPolynomial,
-    /// Projected point-on-arc retained sweep branch predicate.
+    /// The [signed sweep determinant](Self::ArcIncidenceSweepBranchPredicate) of the planar arc.
     ProjectedArcIncidenceSweepBranchPredicate,
-    /// Projected point-on-arc retained point branch predicate.
+    /// The [sector test](Self::ArcIncidencePointBranchPredicate) with the projected query in U/V.
     ProjectedArcIncidencePointBranchPredicate,
     /// Distance to the center minus the unsquared radius. A point at the center
     /// gives the negated radius.
     CircleRadialDistanceProposal,
-    /// Difference of the two squared cosines after clearing the four squared direction
-    /// lengths. Replay requires zero, four positive squared lengths, and matching cosine signs.
+    /// For ordered directions `a,b,c,d`, require
+    /// `(a · b)² |c|² |d|² − (c · d)² |a|² |b|² = 0`.
+    /// The [sign check](Self::NonnegativeAngleDotProduct) excludes unequal
+    /// supplementary angles. All four directions must have positive length.
     SquaredCosineAnglePolynomial,
     /// Difference of the two principal angles in radians. Evaluation divides each dot product
     /// by the product of its direction lengths and fails at a collapsed direction.
     TrueAngleProposal,
-    /// Determinant of the two (dot, cross) angle vectors. Replay requires zero and the
-    /// separate positive scalar product to select the same oriented turn.
+    /// Determinant of the first (dot, cross) angle vector with the second.
+    /// Exchanging the pairs negates it. Replay requires zero and a separate
+    /// [positive dot product](Self::OrientedAngleSameBranchPredicate).
     OrientedAngleVectorCollinearityPolynomial,
     /// Scalar product of the two (dot, cross) angle vectors. Strict positivity excludes
     /// oppositely directed angle vectors and every collapsed input direction.
@@ -2271,19 +2298,23 @@ pub enum SketchResidualFormKind {
     CubicCubicC2FirstDerivativePolynomial,
     /// First minus second acceleration component, each differentiated twice in its own parameter.
     CubicCubicC2SecondDerivativePolynomial,
-    /// Exact midpoint-on-workplane proof row for 3D workplane symmetry.
+    /// For world points `a,b`, plane origin `o` and unit normal `n`, require
+    /// `(a + b − 2o) · n = 0`. This puts the midpoint on the plane.
     WorkplaneSymmetryMidpointPlanePolynomial,
-    /// Exact normal-offset cross-product proof row for 3D workplane symmetry.
+    /// One component of `(a − b) × n` in world X, Y, Z order. All three
+    /// vanish for a normal displacement, including a fixed point.
     WorkplaneSymmetryNormalOffsetPolynomial,
-    /// Exact projected midpoint-on-axis proof row for projected line symmetry.
+    /// In U/V, take the determinant of twice the midpoint offset from the
+    /// axis start with the axis direction. Require zero and a nonzero projected axis.
     ProjectedLineSymmetryMidpointOnAxisPolynomial,
-    /// Exact projected perpendicular-offset proof row for projected line symmetry.
+    /// Dot product of the first projected point minus the second with the projected axis direction.
     ProjectedLineSymmetryPerpendicularOffsetPolynomial,
-    /// Exact cubic-Bezier coordinate incidence proof row.
+    /// Planar query minus the cubic Bernstein value at the supplied parameter, X then Y.
     CubicBezierIncidencePolynomial,
-    /// Exact projected cubic-Bezier coordinate incidence proof row.
+    /// Projected query minus the planar cubic value, U then V. The query height is free.
     ProjectedCubicBezierIncidencePolynomial,
-    /// Exact projected 3D cubic-Bezier coordinate incidence proof row.
+    /// Projected query minus the cubic value of the projected spatial controls,
+    /// U then V. The common origin cancels from each difference.
     ProjectedCubicCurveIncidencePolynomial,
     /// Squared direction length used as a metric denominator. Replay requires strict positivity
     /// in the coordinates where the ratio or supporting-line distance is measured.
@@ -10762,8 +10793,8 @@ impl SketchSolveProblem {
         }
     }
 
-    /// Require strict positivity of the named operand expression at the candidate and retain
-    /// the source constraint and strategy in the generic row.
+    /// Append a strict positivity constraint. Its [source row](SketchGeneratedRow)
+    /// records the sketch handle, strategy and index in the generic problem.
     fn push_positive_guard(
         &self,
         problem: &mut Problem,
@@ -11530,8 +11561,8 @@ impl SketchSolveProblem {
     }
 
     /// Return the projected supporting-line determinant, its square, squared direction
-    /// length and signed input distance. The caller requires a unit frame, positive
-    /// squared direction length and nonnegative distance when lowering the metric row.
+    /// length and signed input distance. Replay checks the unit frame, positive
+    /// squared direction length and nonnegative target alongside the metric equality.
     fn projected_point_line_distance_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12264,8 +12295,8 @@ impl SketchSolveProblem {
         Some(ProjectedDirectionRelationExprs { quaternion, a, b })
     }
 
-    /// Resolve the start and end of a planar segment in traversal order. Invalid segment or point
-    /// handles contribute a source diagnostic.
+    /// Resolve the planar segment in traversal order. A missing point identifies its own
+    /// handle in the diagnostic. A dimension mismatch identifies the segment.
     fn line2_points(
         &self,
         handle: SketchEntityHandle,
@@ -12289,8 +12320,8 @@ impl SketchSolveProblem {
         Some((start, end))
     }
 
-    /// Resolve the start and end of a spatial segment in traversal order. Invalid segment or point
-    /// handles contribute a source diagnostic.
+    /// Resolve the spatial segment in traversal order. A missing point identifies its own
+    /// handle in the diagnostic. A dimension mismatch identifies the segment.
     fn line3_points(
         &self,
         handle: SketchEntityHandle,
@@ -13318,7 +13349,7 @@ struct CubicLineTangentExprs {
     tangent_dot: Expr,
 }
 
-/// Center and radius shared by planar circles and circular arc supports.
+/// Planar circle center and signed radius used in circle-to-circle tangency.
 #[derive(Clone, Debug)]
 struct CirclePartsExprs {
     /// Resolved center point.
@@ -14016,8 +14047,8 @@ fn squared_norm2(direction: &[Expr; 2]) -> Expr {
     direction[0].clone() * direction[0].clone() + direction[1].clone() * direction[1].clone()
 }
 
-/// Compare squared cosine magnitudes by cross multiplication and retain the dot-product
-/// signs lost by squaring. The caller separately guards all four direction lengths.
+/// Cross-multiply squared cosines and return the product of the two dot products
+/// for the sign check. The caller separately guards all four direction lengths.
 fn unsigned_angle_comparisons(
     a: &[Expr; 2],
     b: &[Expr; 2],

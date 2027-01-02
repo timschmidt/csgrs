@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,278 Rust files match explicit versions and 1,522
+At this checkpoint 2,279 Rust files match explicit versions and 1,521
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67060,8 +67060,8 @@ Hypersolve reviews cover
 and [benchmark checks](rustdoc-audit.part-6.md#solver-benchmark-checks-1-january-2027).
 See [cubic joins and residuals](rustdoc-audit.part-6.md#cubic-continuity-and-generated-residuals-1-january-2027)
 and [metric equations](rustdoc-audit.part-6.md#sketch-metric-equations-and-proposal-signs-1-january-2027).
-Continue through `sketch.rs` angles, symmetry, incidence and resolution,
-then exports, algebraic tests, smoke, storage and certification.
+See [arc sectors and replay](rustdoc-audit.part-6.md#closed-arc-sectors-and-sketch-replay-1-january-2027).
+Continue with exports, algebraic tests, smoke, storage and certification.
 Review remaining uses of approximate component signs in extensions.
 Review caller construction of chord coefficient triples, work checks
 on the remaining tensor shortcuts and how consumers distinguish

@@ -33861,3 +33861,72 @@ digest `aeee8ed113aa03fe0a0f31d560e61fc763adb21751b898cdb2fc937a2f44511c`).
 
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_metric_domains.rs` `30af3f0e38e02da63c098d38299785b53fb6d0ad08ec7233b9cd8601a665ea61`
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_supporting_distances.rs` `dcdcbae7145a9487d9e4154670ce83cfbf4ec3c0fe66e44367274e071ed6016b`
+
+## Closed arc sectors and sketch replay (1 January 2027)
+
+Reviewed all 14,069 lines of [sketch.rs](../../crates/hypersolve/src/sketch.rs)
+and the five companion files listed below. The review covered the
+retained types and builders, source handles, form extraction, lowering,
+reference and failure paths, operand resolution, private expressions
+and guards. Used compact source views for the repeated arms and traced
+the rows into candidate certification. For P6, P19, P30 and P35–P37,
+the generic constraint carries the comparison and expression. Its
+companion sketch record carries the source handle, index and strategy.
+Generating these records leaves satisfaction to replay.
+
+- The [arc predicates](../../crates/hypersolve/src/sketch_arc_incidence.rs)
+  select two closed semicircles on a major sweep. A 270° traversal
+  has 90° of overlap. Either sector suffices for membership in the
+  full arc. Applying both constraints requires membership in both.
+  [Arc tests](../../crates/hypersolve/tests/sketch_arc_incidence_domains.rs)
+  check 56 combinations of direction, projection, query and sector,
+  including endpoints that disallow a major sweep even when both
+  query determinants pass. Added masks for all four major choices
+  at antipodal endpoints.
+- [Oblique angles](../../crates/hypersolve/tests/sketch_angle_domains.rs)
+  give an oriented determinant of −55 and a cleared squared-cosine
+  difference of −5,445. Exchanging the pairs reverses both signs.
+  For [reflection](../../crates/hypersolve/tests/sketch_reflection_domains.rs)
+  about a plane with normal (4, −4, −7)/9, moving one point gives
+  a midpoint residual of −25 and cross product (2, −19, 12).
+  Exchanging points reverses only the cross product.
+- [Cubic incidence](../../crates/hypersolve/tests/sketch_cubic_incidence_domains.rs)
+  at the origin gives (−3/2, −1/8) for parameter 1/2 in all three
+  representations. The separate test at two still distinguishes
+  polynomial extension from the bounded span.
+
+In a disposable library, doubled the sweep determinant, reversed the
+angle determinant and reflection cross product and negated one cubic
+coordinate equation. All four original suites passed. Each revised
+suite caught its respective fault. Only Rustdoc changed in the two
+library files.
+
+The temporary smoke probe compared 290 constraints on the parent and
+revised sources. Both runs saw 179 generated cases, 102 invalid inputs,
+eight references and one unresolved bound across 81 constraint kinds
+and 163 form kinds. All 658 proof expressions matched their lowered rows
+and strategies within each build. All 22 proposals lacked a row strategy.
+The ordered tags, comparisons and counts agreed between builds. This
+probe leaves the whole-file review of the smoke suite open.
+
+Stable passed 550 all-feature and 532 no-default executions. Rust 1.95
+and WASI each passed the 19 affected tests. Hyperpath passed 115.
+Verified the rendered table, formulas and private attribution link,
+2,383 fields, links on 1,113 public and 2,542 private pages, 1,357
+public and 1,692 private derived methods and all 19 expanded tests.
+Of 108,075 workspace declarations, 105,969 had literal docs including
+1,299 block locals. The remainder used 2,102 module introductions
+and four README inclusions. Formatting, focused Clippy, release
+lockfiles and 115 integration digests passed. Full CI was waived.
+
+Local evidence branch `rustdoc-sketch-joints-20270101` at
+`1b31e12a6897271c88f2a1a6a3f91df0c62bb186` retains
+`docs/evidence/2027-01-01-sketch-joints` (66 files, 193,301 bytes,
+digest `dcb007d265fda7e4746b95642d1bade40120c082a0bea0ea487d58825e94b82b`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/sketch.rs` `968355081932fa1bcd99c078f663e23d93494ff821b109d1989ffdbdf8f439b0`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_arc_incidence.rs` `99a1042954ab84f2ec22ef32932ea01773a13224a2c471cb25808aa5f3f8cf87`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_arc_incidence_domains.rs` `080791f4fe628ddfe04b7b093885d022cd96a27d16e8a48c923fe5ad3120d2d0`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_reflection_domains.rs` `e3c16451f495462fb2056e05f5c87917092112c8ad5c5b19c852ea6df8760564`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_angle_domains.rs` `e089f707550c431ae330dd271e3032cb20775fd7de4985c530702ff6457a7f4a`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_cubic_incidence_domains.rs` `67128984a2d6f8a4aea2502e6bd59ce765fa53d3df20c4ca935939905512e1e6`

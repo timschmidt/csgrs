@@ -8,7 +8,9 @@ use hypersolve::{
 mod sketch_contact;
 
 /// In a translated frame rotated half a turn about X, world Y runs opposite
-/// local V. Each spatial control has a different height above the plane.
+/// local V. Each spatial control has a different normal displacement.
+/// At t = 1/2 the query remains at the local origin, exposing the signs
+/// of both incidence rows. At t = 2 only an explicit range rejects the extension.
 #[test]
 fn polynomial_extension_and_segment_replay_are_distinct() {
     for (projected, spatial_controls) in [(false, false), (true, false), (true, true)] {
@@ -61,6 +63,31 @@ fn polynomial_extension_and_segment_replay_are_distinct() {
         let range = s.add_parameter_range("segment", t, Some(0.into()), Some(1.into()));
         let lowering = s.lower_to_problem();
         let mut bindings = context_from_problem(&lowering.problem);
+        let analysis = lowering.problem.analyze();
+        let parameter = lowering
+            .problem
+            .variables
+            .iter()
+            .find(|v| v.name == "t")
+            .unwrap();
+        bindings.bind(
+            parameter.symbol,
+            hyperreal::Rational::fraction(1, 2).unwrap().into(),
+        );
+        let middle = certify_candidate(&analysis, &bindings);
+        assert_eq!(middle.certified_violation_rows, 2);
+        assert_eq!(middle.certified_satisfied_rows + 2, middle.rows.len());
+        let forms = s.residual_forms_for_constraint(h).forms;
+        for (axis, (n, d)) in [(-3, 2), (-1, 8)].into_iter().enumerate() {
+            let i = usize::from(projected) + axis;
+            let expected = hyperreal::Real::from(hyperreal::Rational::fraction(n, d).unwrap());
+            assert_eq!(lowering.rows[i].constraint, h);
+            assert_eq!(
+                forms[i].residual.eval_real(bindings.bindings()).unwrap(),
+                expected
+            );
+            assert_eq!(middle.rows[i].signed_residual.as_ref(), Some(&expected));
+        }
         for (name, value) in outside {
             let variable = lowering
                 .problem
@@ -70,7 +97,7 @@ fn polynomial_extension_and_segment_replay_are_distinct() {
                 .unwrap();
             bindings.bind(variable.symbol, value.into());
         }
-        let replay = certify_candidate(&lowering.problem.analyze(), &bindings);
+        let replay = certify_candidate(&analysis, &bindings);
         assert_eq!(replay.certified_violation_rows, 1);
         assert_eq!(replay.rows.len(), replay.certified_satisfied_rows + 1);
         let upper = lowering.rows.last().unwrap();

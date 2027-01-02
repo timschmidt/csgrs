@@ -265,3 +265,60 @@ fn projected_turn_uses_the_rotated_frame_at_the_candidate() {
         }
     }
 }
+
+/// The ordered angle vectors are (−2, −11) and (−7, −11). Their
+/// determinant changes sign when the pairs exchange places. The product
+/// selecting the branch and the lengths guarding each direction stay positive.
+#[test]
+fn oblique_angle_residuals_preserve_operand_order_and_scale() {
+    use hypersolve::{ConstraintKind, SketchResidualFormRole};
+    let [a, b, c, d] = [(1, 2), (4, -3), (-2, 1), (5, 3)];
+    for (directions, sign, lengths) in [
+        ([a, b, c, d], 1, [5, 25, 5, 34]),
+        ([c, d, a, b], -1, [5, 34, 5, 25]),
+    ] {
+        for (oriented, projected) in [(false, false), (true, false), (true, true)] {
+            let (sketch, h) = angles(directions, oriented, projected);
+            let lowering = sketch.lower_to_problem();
+            let context = context_from_problem(&lowering.problem);
+            let replay = certify_candidate(&lowering.problem.analyze(), &context);
+            let forms = sketch.residual_forms_for_constraint(h).forms;
+            let proofs: Vec<_> = forms
+                .iter()
+                .filter(|f| f.role == SketchResidualFormRole::ExactProof)
+                .collect();
+            let mut expected = if oriented {
+                vec![-55 * sign, 135]
+            } else {
+                // 4 × 170 − 49 × 125 is the cleared difference of squared cosines.
+                vec![-5445 * sign, 14]
+            };
+            if projected {
+                expected.insert(0, 0);
+            }
+            if !oriented {
+                expected.extend(lengths);
+            }
+            assert_eq!(proofs.len(), expected.len());
+            assert_eq!(replay.rows.len(), expected.len());
+            for (i, value) in expected.into_iter().enumerate() {
+                let row = &replay.rows[i];
+                let equality = i <= usize::from(projected);
+                assert_eq!(
+                    proofs[i].residual.eval_real(context.bindings()).unwrap(),
+                    hyperreal::Real::from(value)
+                );
+                assert_eq!(row.kind == ConstraintKind::Equality, equality);
+                assert_eq!(
+                    row.signed_residual,
+                    Some(if equality { value } else { -value }.into())
+                );
+                assert_eq!(
+                    row.status.is_certified_violation(),
+                    i == usize::from(projected)
+                );
+            }
+            assert_eq!(replay.certified_satisfied_rows + 1, replay.rows.len());
+        }
+    }
+}
