@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Report refused storage when checking whether a known endpoint accounts
+  for every contact between a chord and a conic. A failed proof could
+  previously return a successful empty list of remaining contacts.
+- Stop collinear chord clipping on cancellation or refused storage while
+  splitting retraced spans, ordering visits and collecting overlaps.
+
 - Recheck chord incidence after mapping a selected parallel parameter.
   A shifted point could inherit the original contact even when it lay
   strictly on one side of the chord.

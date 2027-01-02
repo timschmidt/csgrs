@@ -1062,8 +1062,13 @@ fn curved_region_boolean_output_can_feed_another_boolean() {
     .unwrap()
     .into_certified();
 
-    for x in [1, 3, 5, 7] {
+    assert_eq!(chained.boundary_loops().len(), 1);
+    assert_eq!(chained.boundary_loops()[0].len(), 4);
+    for x in 1..8 {
         assert_location(&chained, point(x, 2), RegionPointLocation::Inside);
+    }
+    for x in [0, 8] {
+        assert_location(&chained, point(x, 2), RegionPointLocation::Boundary);
     }
     assert_location(&chained, point(9, 2), RegionPointLocation::Outside);
 }
@@ -1504,20 +1509,53 @@ fn elevated_circular_boolean_outputs_publish_native_boundaries() {
     }
 }
 
-/// Compare all four batch and separate operations on displaced capsules
-/// and disks with crossing, touching, disjoint and contained rectangles.
+/// Check batch and separate operations against the defining inequalities
+/// for displaced capsules and for a disk with four rectangles. The only
+/// common boundary point on the integer grid is an external tangency.
 /// Touching and disjoint intersections have no filled-side entries.
 #[test]
-fn mixed_line_circular_conic_degeneracy_matrix_matches_native_results() {
+fn mixed_line_circular_conic_degeneracy_matrix_matches_defining_sets() {
+    use RegionPointLocation::{Boundary, Inside, Outside};
+
     let cases = [
-        (capsule_at(0, 0), capsule_at(2, 1)),
-        (circle(Real::zero()), square(-1, -3, 1, 3)),
-        (circle(Real::zero()), square(2, -1, 4, 1)),
-        (circle(Real::zero()), square(3, -1, 5, 1)),
-        (circle(Real::zero()), square(-1, -1, 1, 1)),
+        None,
+        Some([-1_i8, -3, 1, 3]),
+        Some([2, -1, 4, 1]),
+        Some([3, -1, 5, 1]),
+        Some([-1, -1, 1, 1]),
     ];
     let policy = PredicatePolicy::STRICT;
-    for (case_index, (first, second)) in cases.into_iter().enumerate() {
+    for (case_index, rectangle) in cases.into_iter().enumerate() {
+        let (first, second) = match rectangle {
+            None => (capsule_at(0, 0), capsule_at(2, 1)),
+            Some([l, b, r, t]) => (
+                circle(Real::zero()),
+                square(l.into(), b.into(), r.into(), t.into()),
+            ),
+        };
+        let expected = |x: i8, y: i8| {
+            let (left, right) = match rectangle {
+                None => (
+                    capsule_location(2 * x, 2 * y, 0, 6),
+                    capsule_location(2 * x, 2 * (y - 1), 4, 6),
+                ),
+                Some([l, b, r, t]) => {
+                    let side = match (l - x).max(x - r).max(b - y).max(y - t).cmp(&0) {
+                        std::cmp::Ordering::Less => Inside,
+                        std::cmp::Ordering::Equal => Boundary,
+                        std::cmp::Ordering::Greater => Outside,
+                    };
+                    (capsule_location(2 * x, 2 * y, 0, 0), side)
+                }
+            };
+            expected_locations(left, right).unwrap_or_else(|| {
+                // The disk and rectangle meet only at (2,0). The intersection
+                // has no interior. Both exterior and material points approach
+                // the point, so it remains on the other three boundaries.
+                assert_eq!((case_index, x, y), (2, 2, 0));
+                [Boundary, Outside, Boundary, Boundary]
+            })
+        };
         let batch = crate::support::under(&policy, || first.boolean_regions(&second))
             .unwrap()
             .into_certified();
@@ -1553,14 +1591,21 @@ fn mixed_line_circular_conic_degeneracy_matrix_matches_native_results() {
         .zip(&independent)
         .enumerate()
         {
-            for x in -5_i64..=7 {
-                for y in -4_i64..=4 {
-                    let sample = point(x, y);
+            for x in -5..=7 {
+                for y in -4..=4 {
+                    let sample = point(x.into(), y.into());
+                    let actual = crate::support::under(&policy, || {
+                        shared.classify_point(&sample.clone().into())
+                    })
+                    .unwrap()
+                    .into_certified();
                     assert_eq!(
-                        crate::support::under(&policy, || shared
-                            .classify_point(&sample.clone().into()))
-                        .unwrap()
-                        .into_certified(),
+                        actual,
+                        expected(x, y)[operation_index],
+                        "mixed case {case_index}, operation {operation_index} at ({x}, {y})"
+                    );
+                    assert_eq!(
+                        actual,
                         crate::support::under(&policy, || independent
                             .classify_point(&sample.clone().into()))
                         .unwrap()
@@ -2690,9 +2735,10 @@ fn collinear_retraced_quadratic_loop_regularizes_to_empty() {
     }
 }
 
-/// Four overlapping pieces of one 45-degree PCB track (exact f64 inputs).
-/// Their shared collinear edges meet at vertices with co-directed straight
-/// rays. Regularization must still union them into one exact loop.
+/// Use the exact binary values of four overlapping PCB track pieces.
+/// Twelve edges have slope ±1 and four are only nearly diagonal.
+/// Shared collinear edges give co-directed rays. Regularization must
+/// still produce one loop without snapping the other edges.
 #[test]
 fn overlapping_diagonal_track_pieces_regularize_to_one_loop() {
     let policy = PredicatePolicy::STRICT;

@@ -1,14 +1,14 @@
-//! Stateful open-path composition qualification.
+//! Exercise open paths built from eight authored curve families.
 //!
-//! Open paths from every authored curve family pass through generated
-//! sequences of vertex fillets, vertex chamfers, reversals, translations,
-//! region trims and strokes. Each result is checked against oracles that do
-//! not trust its construction: preserved path endpoints and connectivity,
-//! exact translation of endpoints, trimmed pieces inside the trimming region,
-//! every path vertex strictly inside its round-capped stroke, and reconstruction of
-//! each stroke from its exported boundary. Required exact operations must
-//! complete; a blocked operation is a failure, while a corner request with no
-//! admissible exact solution is a legitimate outcome.
+//! Corner edits, reversal and translation update the path. A trim query
+//! checks retained endpoints against the closed rectangle. A stroke query
+//! checks every path vertex inside the round caps and body together, then
+//! rebuilds the boundary and compares filled sets by XOR. Both queries
+//! leave the current path unchanged. A separate regression consumes a trim.
+//!
+//! The generated sequences require certified strict results. A blocked
+//! operation fails the case. A corner with no trim-only solution leaves
+//! the path unchanged.
 
 #[path = "support/cube_point.rs"]
 mod cube_point;
@@ -25,6 +25,7 @@ use hypercurve::{
 };
 use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestCaseError};
+use support::IntoCertified;
 
 /// Requires certified predicates for the stateful modeling and verification steps.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
@@ -61,7 +62,10 @@ fn clamped_cubic_knots() -> Vec<Real> {
         .collect()
 }
 
-/// One path edge of the given family bowing by `outward`.
+/// Decode the family modulo eight. Lines ignore the bow, arcs use a
+/// signed bulge of `outward / 4` and the other spans shift their interior
+/// controls vertically by `outward`. Only rational Béziers and NURBS
+/// use the supplied interior weight. Invalid fixtures fail construction.
 fn family_edge(family: u8, start: Point2, end: Point2, outward: i16, weight: &Real) -> Curve2 {
     let first = affine_control(&start, &end, 2, outward);
     let second = affine_control(&start, &end, 4, outward);
@@ -244,7 +248,7 @@ fn same_point(
         )),
     )?;
     prop_assert_eq!(
-        equal.value,
+        equal.into_certified(),
         Classification::Decided(true),
         "{}: expected coincident points",
         label
@@ -267,10 +271,8 @@ fn check_translation(
     for (a, b, shift) in [(1, 0, dx), (0, 1, dy)] {
         let expected = before.affine_form(a.into(), b.into(), shift.clone());
         let actual = after.affine_form(a.into(), b.into(), Real::zero());
-        let order = required(
-            label,
-            support::under_value(&STRICT, || actual.compare(&expected)),
-        )?;
+        let order = required(label, support::under(&STRICT, || actual.compare(&expected)))?
+            .into_certified();
         prop_assert_eq!(
             order,
             std::cmp::Ordering::Equal,
@@ -313,7 +315,7 @@ fn region_location(
 ) -> Result<RegionPointLocation, TestCaseError> {
     let location = crate::support::under(&STRICT, || region.classify_point(point))
         .map_err(|error| TestCaseError::fail(format!("{label}: classification failed: {error}")))?
-        .into_value();
+        .into_certified();
     Ok(location)
 }
 
@@ -326,20 +328,20 @@ fn assert_round_trip(label: &str, region: &CurveRegion2) -> Result<(), TestCaseE
         label,
         crate::support::under(&STRICT, || region.boundary_paths()),
     )?
-    .into_value();
+    .into_certified();
     let rebuilt = required(
         label,
         crate::support::under(&STRICT, || {
             CurveRegion2::try_from_boundary_paths(&paths, FillRule::NonZero)
         }),
     )?
-    .into_value();
+    .into_certified();
     let difference = required(
         label,
         crate::support::under(&STRICT, || rebuilt.boolean_region(region, BooleanOp::Xor)),
     )?;
     prop_assert!(
-        difference.value.is_empty(),
+        difference.into_certified().is_empty(),
         "{label}: exported stroke boundary rebuilt a different set"
     );
     Ok(())
@@ -378,7 +380,7 @@ fn run_sequence(seed: &Seed, steps: &[Step]) -> Result<(), TestCaseError> {
                         )
                     }),
                 )?
-                .into_value();
+                .into_certified();
                 if let Some(filleted) = solutions.into_solutions().into_iter().next() {
                     same_point(&label, &filleted.start(), &start)?;
                     same_point(&label, &filleted.end(), &end)?;
@@ -402,7 +404,7 @@ fn run_sequence(seed: &Seed, steps: &[Step]) -> Result<(), TestCaseError> {
                         )
                     }),
                 )?
-                .into_value();
+                .into_certified();
                 if let Some(chamfered) = solutions.into_solutions().into_iter().next() {
                     same_point(&label, &chamfered.start(), &start)?;
                     same_point(&label, &chamfered.end(), &end)?;
@@ -412,15 +414,16 @@ fn run_sequence(seed: &Seed, steps: &[Step]) -> Result<(), TestCaseError> {
             Step::Reverse => {
                 let reversed =
                     required(&label, crate::support::under(&STRICT, || path.reversed()))?
-                        .into_value();
+                        .into_certified();
                 same_point(&label, &reversed.start(), &end)?;
                 same_point(&label, &reversed.end(), &start)?;
                 let restored = required(
                     &label,
                     crate::support::under(&STRICT, || reversed.reversed()),
                 )?
-                .into_value();
+                .into_certified();
                 same_point(&label, &restored.start(), &start)?;
+                same_point(&label, &restored.end(), &end)?;
                 path = reversed;
             }
             Step::Translate(x, y) => {
@@ -438,7 +441,7 @@ fn run_sequence(seed: &Seed, steps: &[Step]) -> Result<(), TestCaseError> {
                     &label,
                     crate::support::under(&STRICT, || path.transform_similarity(&translation)),
                 )?
-                .into_value();
+                .into_certified();
                 for (before, after) in [(&start, translated.start()), (&end, translated.end())] {
                     check_translation(&label, before, &after, &dx, &dy)?;
                 }
@@ -450,7 +453,7 @@ fn run_sequence(seed: &Seed, steps: &[Step]) -> Result<(), TestCaseError> {
                     &label,
                     crate::support::under(&STRICT, || path.trim_inside_region(&region)),
                 )?
-                .into_value();
+                .into_certified();
                 for trim in &trims {
                     for fragment in trim.fragments() {
                         let curve = fragment.trim_fragment().curve();
@@ -482,7 +485,7 @@ fn run_sequence(seed: &Seed, steps: &[Step]) -> Result<(), TestCaseError> {
                         )
                     }),
                 )?
-                .into_value();
+                .into_certified();
                 for vertex in path_vertices(&path) {
                     let location = region_location(&label, &stroke, &vertex)?;
                     prop_assert_eq!(
@@ -495,6 +498,9 @@ fn run_sequence(seed: &Seed, steps: &[Step]) -> Result<(), TestCaseError> {
                 assert_round_trip(&label, &stroke)?;
             }
         }
+        for pair in path.curves().windows(2) {
+            same_point(&label, &pair[0].end(), &pair[1].start())?;
+        }
         if std::env::var_os("HYPERCURVE_OPEN_PATH_TRACE").is_some() {
             eprintln!("TRACE {label}: {:?}", started.elapsed());
         }
@@ -502,7 +508,7 @@ fn run_sequence(seed: &Seed, steps: &[Step]) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// Generates one of eight curve families with positive horizontal reach and a nonzero bow.
+/// Generate a positive horizontal displacement and a nonzero bow argument even for lines.
 fn edge() -> impl Strategy<Value = Edge> {
     (0_u8..8, 3_i16..9, -6_i16..=6, -2_i16..=2)
         .prop_filter("an edge bows by a nonzero amount", |(_, _, _, outward)| {
@@ -1209,8 +1215,9 @@ fn chamfered_rational_nurbs_miter_stroke_completes() {
     run_sequence(&seed, &[Step::Chamfer(2, 3), Step::Stroke(2, 2)]).unwrap();
 }
 
-/// A bevel stroke of a trimmed, chamfered arc/cubic/rational-cubic path
-/// (inner weight 5/3). A bevel triangle edge overlaps half of a segment band's end
+/// Query a rectangular trim, then chamfer the original arc/cubic/rational
+/// cubic path (inner weight 5/3) and stroke it with bevel joins.
+/// A bevel triangle edge overlaps half of a segment band's end
 /// cap in reverse; ordering a cap point along that edge must relate two
 /// collinear chords with different monotone parameter axes, which once
 /// misordered the point and left a dangling cap edge. Band regularization
@@ -1218,7 +1225,7 @@ fn chamfered_rational_nurbs_miter_stroke_completes() {
 /// recursive quadratic tower refinement of chord/parallel tangent signs.
 #[test]
 #[ignore = "open: recursive tower refinement while rebuilding the stroke region"]
-fn trimmed_chamfered_arc_cubic_bevel_stroke_completes() {
+fn trim_query_then_chamfered_arc_cubic_bevel_stroke_completes() {
     let seed = Seed {
         x: 0,
         y: 0,
@@ -1456,7 +1463,7 @@ fn fillet_stroke_rebuild_reverse_refillet_erode(seed: &Seed) -> Result<(), TestC
             )
         }),
     )?
-    .into_value()
+    .into_certified()
     .into_solutions()
     .into_iter()
     .next()
@@ -1474,7 +1481,7 @@ fn fillet_stroke_rebuild_reverse_refillet_erode(seed: &Seed) -> Result<(), TestC
             )
         }),
     )?
-    .into_value();
+    .into_certified();
     for vertex in path_vertices(&filleted) {
         prop_assert_eq!(
             region_location("stroke", &stroke, &vertex)?,
@@ -1486,7 +1493,7 @@ fn fillet_stroke_rebuild_reverse_refillet_erode(seed: &Seed) -> Result<(), TestC
         "boundary",
         crate::support::under(&STRICT, || stroke.boundary_paths()),
     )?
-    .into_value();
+    .into_certified();
     let mut reversed = Vec::with_capacity(boundary.len());
     for path in &boundary {
         reversed.push(
@@ -1494,7 +1501,7 @@ fn fillet_stroke_rebuild_reverse_refillet_erode(seed: &Seed) -> Result<(), TestC
                 "reverse",
                 crate::support::under(&STRICT, || path.reversed()),
             )?
-            .into_value(),
+            .into_certified(),
         );
     }
     let rebuilt = required(
@@ -1503,13 +1510,13 @@ fn fillet_stroke_rebuild_reverse_refillet_erode(seed: &Seed) -> Result<(), TestC
             CurveRegion2::try_from_boundary_paths(&reversed, FillRule::NonZero)
         }),
     )?
-    .into_value();
+    .into_certified();
     let difference = required(
         "reversed boundary",
         crate::support::under(&STRICT, || rebuilt.boolean_region(&stroke, BooleanOp::Xor)),
     )?;
     prop_assert!(
-        difference.value.is_empty(),
+        difference.into_certified().is_empty(),
         "a reversed boundary rebuilt a different set"
     );
     // The fillet radius is smaller than the half-width, so the inner
@@ -1530,7 +1537,7 @@ fn fillet_stroke_rebuild_reverse_refillet_erode(seed: &Seed) -> Result<(), TestC
                 )
             }),
         )?
-        .into_value()
+        .into_certified()
         .into_solutions();
         for solution in &solutions {
             same_point("second fillet", &solution.start(), &outline.start())?;
@@ -1552,7 +1559,7 @@ fn fillet_stroke_rebuild_reverse_refillet_erode(seed: &Seed) -> Result<(), TestC
             )
         }),
     )?
-    .into_value();
+    .into_certified();
     // The inner corner is reflex, so its fillet only adds material.
     let removed = required(
         "refilleted region",
@@ -1561,7 +1568,7 @@ fn fillet_stroke_rebuild_reverse_refillet_erode(seed: &Seed) -> Result<(), TestC
         }),
     )?;
     prop_assert!(
-        removed.value.is_empty(),
+        removed.into_certified().is_empty(),
         "the second fillet removed material"
     );
     let added = required(
@@ -1570,14 +1577,17 @@ fn fillet_stroke_rebuild_reverse_refillet_erode(seed: &Seed) -> Result<(), TestC
             refilleted.boolean_region(&stroke, BooleanOp::Difference)
         }),
     )?;
-    prop_assert!(!added.value.is_empty(), "the second fillet left the corner");
+    prop_assert!(
+        !added.into_certified().is_empty(),
+        "the second fillet left the corner"
+    );
     let eroded = required(
         "erosion",
         crate::support::under(&STRICT, || {
             refilleted.offset(-fraction(1, 16), &OffsetCornerStyle2::Round)
         }),
     )?
-    .into_value();
+    .into_certified();
     prop_assert!(!eroded.is_empty(), "a thin erosion kept material");
     // Both fixtures end at (9, 0) with forward tangent (5, -3). The east
     // ray crosses the untouched round cap at radii 1/2 and 7/16 before
@@ -1600,7 +1610,10 @@ fn fillet_stroke_rebuild_reverse_refillet_erode(seed: &Seed) -> Result<(), TestC
             eroded.boolean_region(&refilleted, BooleanOp::Difference)
         }),
     )?;
-    prop_assert!(outside.value.is_empty(), "the erosion left its region");
+    prop_assert!(
+        outside.into_certified().is_empty(),
+        "the erosion left its region"
+    );
     Ok(())
 }
 
@@ -1638,6 +1651,68 @@ fn corner_seed(first: u8) -> Seed {
             },
         ],
         weight_numerator: 1,
+    }
+}
+
+/// Clip (0,0) → (4,3) → (9,0) to 2 ≤ x ≤ 7. The cuts are at 1/2 and
+/// 3/5 on different lines. Only the two outside ends touch the rectangle.
+/// Reverse the retained run and chamfer its interior vertex. The new
+/// traversal must still start and finish at the two exact cuts.
+#[test]
+fn reversed_trim_keeps_both_cuts_through_a_chamfer() {
+    let source = seed_path(&corner_seed(0));
+    let rectangle = trim_region(2, -1, 5, 5);
+    for policy in [STRICT, PredicatePolicy::APPROXIMATE_512] {
+        support::under(&policy, || {
+            let runs = source.trim_inside_region(&rectangle)?;
+            let [run] = runs.as_slice() else {
+                panic!("one connected portion of the path");
+            };
+            let [first, second] = run.fragments() else {
+                panic!("one fragment per source edge");
+            };
+            assert_eq!(
+                (first.source_curve_index(), second.source_curve_index()),
+                (0, 1)
+            );
+            let (a, b) = (first.trim_fragment(), second.trim_fragment());
+            for (piece, start, end) in [
+                (a, fraction(1, 2), Real::one()),
+                (b, Real::zero(), fraction(3, 5)),
+            ] {
+                assert_eq!(piece.span_index(), 0);
+                let range = piece.parameter_range()?;
+                assert!(range.start().compare(&start.into())?.is_eq());
+                assert!(range.end().compare(&end.into())?.is_eq());
+            }
+            assert_eq!(a.start_boundary_contacts().len(), 1);
+            assert!(a.end_boundary_contacts().is_empty());
+            assert!(b.start_boundary_contacts().is_empty());
+            assert_eq!(b.end_boundary_contacts().len(), 1);
+            let joint = point(4, 3).into();
+            assert!(a.curve().end().coincides_with(&joint)?);
+            assert!(b.curve().start().coincides_with(&joint)?);
+            let clipped = CurvePath2::try_new(vec![a.curve().clone(), b.curve().clone()]).unwrap();
+            let reversed = clipped.reversed()?;
+            let hypercurve::CurveCornerSolutions2::Unique(edited) = reversed
+                .chamfer_vertex_by_setbacks(
+                    1,
+                    fraction(1, 4),
+                    fraction(1, 4),
+                    CurveCornerMode2::TrimOnly,
+                )?
+            else {
+                panic!("one chamfer across the retained lines");
+            };
+            assert_eq!(edited.curves().len(), 3);
+            let right = Point2::new(integer(7), fraction(6, 5)).into();
+            let left = Point2::new(integer(2), fraction(3, 2)).into();
+            assert!(edited.start().coincides_with(&right)?);
+            assert!(edited.end().coincides_with(&left)?);
+            Ok::<_, hypercurve::ExactCurveError>(())
+        })
+        .unwrap()
+        .into_certified();
     }
 }
 

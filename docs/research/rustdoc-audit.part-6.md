@@ -37553,3 +37553,169 @@ digest `4823a459bcbe9fb835fbe51a85e78277a447b43877a166c0da034c15e61e5cd2`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/point.rs` `007e70d38862c42e7b51d01bd00bd590ec9e7a646a06b16756883c9b7195bf60`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/projection_tests.rs` `1d9b38c9dd4c0c19cbdc50d43c00b272ceca73a84bfa26b3e34c6b57c9fd1e2b`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/recursive_field/monotone_tests.rs` `b453807c9caa7cfa4e6bce91cf193c12b6d5c82fd849fbb5164b0a6c9743c1db`
+
+## Chord incidence and collinear visits (2 January 2027)
+
+Starting at `61c88814de1ee0bb0b155ae5822e5a368b770e3e`, I reviewed both
+algebraic chord kernels, the region Boolean and Boolean fuzz suites,
+the composed region workloads and the open path compositions end to
+end. I rechecked the collinear replay suite after adding the failure
+cases. Only the partition helper and relevant callers in
+`bezier_offset.rs` were in scope. That file still needs a complete
+review. Matching versions now cover 2,463 of 3,810 Rust files,
+including 573 of 612 in Hypercurve. Continue with
+`bezier_offset/algebraic_chord/tangent.rs` and its support consumers.
+
+### When a known contact accounts for a conic
+
+P4, P6, P8–P10, P12–P20 and P30 apply to the proof and the caller
+that consumes its result. I followed the chord support, recursive
+projective chart, point evidence and tangent signs into the Boolean
+pair dispatcher. A support root still needs a nonzero denominator,
+finite clipping and the selected traversal. The caller can own one
+parameter visit even when several visits have the same image.
+
+On a pole-free unit span of degree at most two, a known simple
+endpoint contact has no further root if the far endpoint is strictly
+on the side predicted by the inward derivative. For an interior
+crossing, opposite nonzero endpoint signs force a single simple
+root of the linear or quadratic incidence polynomial. Its derivative
+sign agrees with the sign at one. The weight and axis signs relate
+this to the oriented chord. The same endpoint signs alone would
+allow three crossings of a cubic.
+
+For `P(t)=(2t,t²)` and a chord from (0,0) to (2,−2), the determinant
+is `2t(t+2)`. The caller owns the only unit root at zero. On the
+parent, refusing storage for the opposite endpoint made the proof
+return false and the outer query publish an empty list. Both debug
+and release reproduced the lost refusal. The shared projection and
+optional-predicate rules now keep resource failures visible in the
+endpoint proof and the control hull range check. The test interrupts
+both parallel records at the opposite endpoint and again at the
+zero-distance tangent. Under both policies, only the completed
+retry may claim no remaining visits.
+
+### One point can have an isolated visit and an overlap
+
+On y = 1 the cubic with x controls −9, 7, −5, 3 has
+`x=12(t−1/2)²(4t−3)`. It touches the chord [0,3] at 1/2, turns at
+2/3 with x = −1/9 and traverses the chord on [3/4,1]. Two domain
+ends, two stationary cuts and three endpoint visits give five
+distinct parameters. Excluding the isolated visit leaves the overlap
+intact. Both ranges follow the chord, including on a reversed line.
+
+The parent bypassed the storage checkpoints for initial cuts and
+final contact growth. The first exploratory cubic had inconsistent
+control scaling. I corrected it before testing refusal on the parent.
+The kernel now checks the cut batches, converted parameters, sorted
+workspace, coverage flags and result slots. Cancellation at the last
+contact discards the overlap already assembled. The test checks the
+inner budget refusal, outer cancellation kind and complete retry.
+For `x=4t−1`, denying the scaled weight, subtraction or solver row
+stops the inverse before publishing 1/4. The support and incidence
+systems use checked polynomial differences. The selected endpoint
+(t,1) with t² = 1/2 against (s,1) still gives the full determinant
+`t−s` in the original axis order.
+
+Parent measurements and successful replay assertions count exact
+rational comparisons and products. The known conic visit uses 11/40,
+the folded cubic 80/205 cold and 56/143 warm, the two linear outputs
+0/0 each and the affine inverse 12/40 cold and 12/34 warm. Qualified
+support and incidence queries use 2/5 and 2/19. Counted queries
+require zero approximation events. These are local dispatch checks.
+They establish no total work or memory bound for scalar arithmetic,
+point ownership or nested isolation.
+
+### Independent checks of operation chains
+
+The Boolean degeneracy matrix used to compare batch and immediate
+answers alone. It now checks four operations at 585 integer points
+against squared capsule distances and rectangle inequalities. Only
+(2,0) in the external tangency case lies on both boundaries. The
+regularized intersection is empty there. Union, difference and XOR
+retain the point on their boundaries. The chained union checks one
+four-edge loop and removal of three interior seams. Exact binary
+differences in the PCB fixture give twelve diagonal edges and four
+near diagonals. Two overlapping pairs share directed lines.
+
+I checked the eight generated families, their rational midpoint
+weights and the 20 retired Boolean categories. The deterministic
+matrices distinguish 64 crossings, 64 endpoint pairs, 64 tangent or
+shared-line pairs and 16 equal-image pairs. The saved arch stays
+2/3 below the rectangle. Reversing the elevated edge maps its common
+interval to 8/9 through zero. Moving a disk seam or reversing all
+four quarters leaves both difference and XOR canonically empty.
+
+The composed arc has center (13/2,−43/3) and radius 89/6. Its left
+crossing of y = 0 lies between 5/2 and 3. The nested clip retains
+two caps. The tests now check both, the intervening gap, the union
+with the source and the intersection with that subset. In the long
+erosion schedule, 13 modulo three selects the second seed and 15
+modulo four selects its first erosion. The authored NURBS weight is
+4/3. The new fast witness checks both midpoints at x = 10 and the
+selectors without claiming either slow erosion completed. Corrected
+test names identify polynomial, spline and rational carriers. Old
+execution logs keep their historical names.
+
+The open path harness checks strict receipts, both restored endpoints
+and adjacent junctions. Trimming is a query in the generated schedule.
+A separate case clips (0,0) → (4,3) → (9,0) to 2 ≤ x ≤ 7, checks
+source slots, parameters and boundary contacts, reverses both pieces
+and chamfers their shared vertex. Each policy retains (7,6/5) and
+(2,3/2) in that order. I also checked the selected NURBS inverse
+brackets, hidden native validation and fresh receiver acknowledgments.
+The refillet and erosion fixtures probe the exposed cap at radius
+7/16. Sampled locations supplement the exact structural and set checks.
+
+### Documentation and verification
+
+Nightly paired builds checked 603 public, 4,238 private and 5,187
+unit pages without link errors. The library checks covered 3,456
+fields, 671 public and 2,321 private derived methods. The unit build
+covered 3,479 fields and all 4,264 expanded tests. Of 1,720 unit
+derived methods, 46 generated Eq witnesses lack inline prose. Raw
+results and separately verified notes accompany the audit. Integration
+builds checked documentation for all 42 Boolean, 17 fuzz, 41 composed
+region and 34 open path tests, including ignored cases. The minimal
+open path build covered 29 tests. I checked 33 rendered passages and
+30 expanded excerpts against the sources.
+
+Of 108,428 parsed declarations, 106,313 have literal docs, 2,111 use
+inner documentation and four include a README. All 1,306 block-local
+declarations and 115 integration digests matched. These inventories
+do not establish complete manual review.
+
+The parent passed 142 selected chord tests before fault injection.
+All 183 selected tests passed in native debug and release. The
+no-default-features run passed 182, omitting only the trace test.
+The 25 focused tests passed again after the final endpoint Rustdoc
+clarification. Boolean successor tests passed 143 cases. Ten release
+integration suites passed 134 cases including the 42 Boolean cases
+also run in debug. The seeded Boolean fuzz target passed 17 tests.
+The final composed and open path runs passed 29 and 21 respectively,
+with 12 and 13 existing ignores. The path tests include three fresh
+process replays. Four targeted composition checks also passed in
+debug. The downstream runs passed two Hyperbrep archive cases and
+eight csgrs storage cases. Selections overlap.
+
+The same 183 names passed on Rust 1.95 and on WASI with Node
+24.22.2 and optimization level three, with debug assertions and
+overflow checks enabled. I stopped a duplicate unoptimized WASI run
+after 164 successes once that selection had completed. It remains
+partial. All 22 doctests passed. Formatting, Hypercurve library and
+test Clippy with warnings denied, private docs and the release lock
+check passed. The owner waived full workflow validation. No new
+CORE issue surfaced.
+
+Local evidence branch `rustdoc-chord-rational-20270102` at
+`a5e42f659f92e2bf23c7505890a6fb540a2d6f9e` retains
+`docs/evidence/2027-01-02-chord-rational` (136 files, 309,842 bytes,
+digest `54ca609b64f3a1edc79629c10be0f62e225b0ff7dc2b1b592e5eeff30235442f`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/chord_kernel.rs` `f1276f025bb1d499763c2e992236df1832153d58d6d50b3c826312c8171bbe28`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/rational_kernel.rs` `c1bd8b423b9087b6d45342ee4671f67b04f7d696f23a0c67da70ef39087de85b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/collinear_replay.rs` `c268c5e46bc14490294a2a8d0bab35cdfd4cab6f160e81f30aaf07f81d362c4e`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_composed_workloads.rs` `03c1af288c3d590c0c1a0c506332ac8d36ecb73622dca787ea096c1bee9d70f6`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_region_boolean.rs` `ec4eda759a181ec2d934aa4fe7ca9cb6a1dcbf0aa3542385225358f59281a928`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_region_boolean_fuzz.rs` `350a21472047fc280ada4f1356d766c380d2f5a02a6c6c6da2af75f3d2903563`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_open_path_compositions.rs` `e83b06b859941c3c04f38226c7aef391a858b8677138ccdb5317088ae6d31386`

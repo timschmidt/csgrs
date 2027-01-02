@@ -10237,8 +10237,9 @@ fn rational_point_evidence_at_region_parameter(
 
 /// Sort a collinear partition by exact source order and combine
 /// duplicate cuts, keeping their endpoint evidence. Conflicting
-/// endpoint identities are a topology error. An unresolved comparison
-/// or a work refusal blocks publication.
+/// endpoint identities are a topology error. Reserve the full input
+/// count for distinct cuts before merging. A refused reservation,
+/// unresolved comparison or work refusal blocks publication.
 fn sort_and_dedup_collinear_partition_boundaries(
     mut boundaries: Vec<BezierAlgebraicChordRationalPartitionBoundary2>,
     policy: &CurveContext,
@@ -10263,7 +10264,7 @@ fn sort_and_dedup_collinear_partition_boundaries(
         }
     }
     let mut unique: Vec<BezierAlgebraicChordRationalPartitionBoundary2> =
-        Vec::with_capacity(boundaries.len());
+        decided!(crate::storage::workspace(boundaries.len()), Ok);
     for boundary in boundaries {
         let Some(previous) = unique.last() else {
             unique.push(boundary);

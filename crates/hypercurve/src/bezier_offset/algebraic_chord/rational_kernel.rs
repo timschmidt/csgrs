@@ -1,4 +1,8 @@
-//! Chord/rational-Bezier systems and intersections.
+//! Intersect a finite directed chord with a rational Bézier span.
+//! A zero of the homogeneous line equation establishes support incidence
+//! only after the denominator check. Finite clipping, orientation and
+//! ownership of previously reported visits are separate decisions.
+//! A retraced point can have several distinct source parameters.
 
 use super::*;
 
@@ -433,7 +437,11 @@ impl BezierAlgebraicChord2 {
     /// Solve chord incidence over the source’s retained rational range, replay
     /// candidate points and tangents, and clip them to the finite chord. The
     /// optional exclusion identifies a source parameter already handled by the
-    /// caller. A missing system can decline this path. A failed clipping proof
+    /// caller. For incidence of degree at most two, opposite nonzero signs
+    /// at zero and one prove a unique simple crossing. The sign at one gives
+    /// the derivative sign there. Denominator and axis signs recover the cross
+    /// product sign. Higher degrees require isolation even with opposite endpoint
+    /// signs. A missing system can decline this path. A failed clipping proof
     /// retains its typed blocker. Reserve one slot per candidate before
     /// replay. Refusal or cancellation discards the entire list.
     pub(in crate::bezier_offset) fn recursive_projective_rational_intersections(
@@ -1013,7 +1021,9 @@ impl BezierAlgebraicChord2 {
     /// The caller must first certify that the whole finite range is pole-free.
     /// This sufficient proof uses local point bounds and the existing tangent
     /// certificate. A geometric decline leaves full isolation to the caller.
-    /// A work or storage refusal ends the attempt.
+    /// A work or storage refusal ends the attempt, including a failure to
+    /// retain the opposite endpoint or the zero-distance tangent source.
+    /// A decided false leaves the remaining root count open.
     pub(in crate::bezier_offset) fn rational_endpoint_contact_is_complete(
         &self,
         source: &RationalBezier2,
@@ -1100,11 +1110,7 @@ impl BezierAlgebraicChord2 {
                     tangent != RealSign::Zero && side == product_sign(tangent, direction),
                 ))
             });
-        let proof = match attempt {
-            Ok(proof) => proof,
-            Err(CurveError::Blocked { reason }) => Classification::Uncertain(reason),
-            Err(_) => Classification::Decided(false),
-        };
+        let proof = attempt.unwrap_or_else(crate::policy::projection_failure);
         optional_predicate(proof).map(|complete| complete.unwrap_or(false))
     }
 
@@ -1439,5 +1445,54 @@ impl BezierAlgebraicChord2 {
             }
         };
         Ok(Classification::Decided(Some(retained)))
+    }
+}
+
+/// With P(t)=(2t,t²) and chord direction (2,−2), the signed determinant
+/// is 2t²+4t. The caller owns the only unit contact at zero. Refusing
+/// either record of either parallel must stop both the local proof and
+/// the outer query before it can report an empty remainder.
+#[cfg(test)]
+#[test]
+fn conic_owned_endpoint_storage() {
+    use crate::storage::interrupt_owner;
+    use crate::test_support::{check_rational_dispatch, decided_ok};
+    use UncertaintyReason::StorageUnavailable;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source =
+            RationalBezier2::try_new(vec![pt!(0, 0), pt!(1, 0), pt!(2, 1)], vec![r!(1); 3])
+                .unwrap();
+        let chord = decided_ok(BezierAlgebraicChord2::try_new(
+            pt!(0, 0).into(),
+            pt!(2, -2).into(),
+            &policy,
+        ));
+        let range = CurveParameterRange2::unit();
+        let owned = range.start();
+        let proof = || chord.rational_endpoint_contact_is_complete(&source, &range, owned, &policy);
+        let query = || chord.rational_intersections(&source, &range, Some(owned), &policy);
+        for skip in 0..2 {
+            for denied in [
+                interrupt_owner::<BezierParallelSourceData2, _>(skip, None, proof),
+                interrupt_owner::<BezierParallelData2, _>(skip, None, proof),
+            ] {
+                assert_eq!(denied, Classification::Uncertain(StorageUnavailable));
+            }
+            for denied in [
+                interrupt_owner::<BezierParallelSourceData2, _>(skip, None, query),
+                interrupt_owner::<BezierParallelData2, _>(skip, None, query),
+            ] {
+                assert!(matches!(
+                    denied,
+                    Ok(Classification::Uncertain(StorageUnavailable))
+                ));
+            }
+        }
+        assert_eq!(proof(), Classification::Decided(true));
+        assert!(
+            matches!(decided_ok(check_rational_dispatch((11,40), query)),
+                BezierAlgebraicChordRationalIntersections2::Contacts(contacts) if contacts.is_empty()
+            )
+        );
     }
 }

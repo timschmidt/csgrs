@@ -3,7 +3,7 @@
 use super::chord_builders::horizontal;
 use super::chord_pair_replay::qualified_horizontal;
 use super::*;
-use crate::test_support::decided_ok;
+use crate::test_support::{check_rational_dispatch, decided_ok};
 
 /// Unit-parameter affine line at y = 1 in the requested x direction.
 fn affine(a: i32, b: i32) -> RationalBezier2 {
@@ -336,7 +336,9 @@ fn slanted() -> (
 fn support_system() {
     let (a, _, root) = slanted();
     let policy = CurveContext::APPROXIMATE_512;
-    let system = qualified_replay(|| a.independent_support_system(&policy));
+    let query = || a.independent_support_system(&policy);
+    let system = qualified_replay(query);
+    qualified_observation(|| decided_ok(check_rational_dispatch((2, 5), query)));
     assert_eq!(system.chord_denominator_sign, RealSign::Positive);
     for axis in [system.first_parameter, system.second_parameter] {
         assert!(decided_ok(axis.same_value(
@@ -353,7 +355,9 @@ fn support_system() {
 fn source_system() {
     let (a, source, root) = slanted();
     let policy = CurveContext::APPROXIMATE_512;
-    let system = qualified_replay(|| a.source_incidence_system(&source, &root, &policy));
+    let query = || a.source_incidence_system(&source, &root, &policy);
+    let system = qualified_replay(query);
+    qualified_observation(|| decided_ok(check_rational_dispatch((2, 19), query)));
     assert_eq!(system.chord_denominator_sign, RealSign::Positive);
     assert_eq!(system.line_x, vec![Real::zero(), Real::one()]);
     assert_eq!(system.line_y, vec![Real::one()]);
@@ -515,5 +519,178 @@ fn finite_pair_dispatch() {
                 "{path}"
             );
         }
+    }
+}
+
+/// An isolated visit and a reversed overlap each need one output record.
+/// Neither can be turned into a successful empty intersection.
+#[test]
+fn collinear_output_storage() {
+    use crate::storage::refuse_workspace_for;
+    let chord = horizontal(0, 3);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (source, touch) in [(affine(3, 5), true), (affine(3, 0), false)] {
+            let query = || {
+                chord.collinear_rational_intersections(
+                    &source,
+                    &CurveParameterRange2::unit(),
+                    None,
+                    &policy,
+                )
+            };
+            let denied = if touch {
+                refuse_workspace_for::<BezierAlgebraicChordRationalContact2, _>(1, query)
+            } else {
+                refuse_workspace_for::<BezierAlgebraicChordRationalOverlap2, _>(1, query)
+            };
+            assert!(matches!(
+                denied,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            match decided_ok(check_rational_dispatch((0, 0), query)) {
+                BezierAlgebraicChordRationalIntersections2::Contacts(c) => {
+                    assert!(touch);
+                    assert_eq!(c.len(), 1);
+                    assert_eq!(c[0].point.coordinates(), Some(&pt!(3, 1)));
+                    assert_eq!(c[0].other_parameter.scalar(), Some(&r!(0)));
+                    assert_eq!(c[0].chord_parameter.endpoint_of(&chord), Some(true));
+                    assert_eq!(c[0].tangent_cross_sign, RealSign::Zero);
+                }
+                BezierAlgebraicChordRationalIntersections2::Overlaps(v) => {
+                    assert!(!touch);
+                    assert_eq!(v.len(), 1);
+                    assert_eq!(v[0].orientation, CurveOverlapOrientation2::Reversed);
+                    assert_eq!(v[0].source_range.start().scalar(), Some(&r!(1)));
+                    assert_eq!(v[0].source_range.end().scalar(), Some(&r!(0)));
+                }
+                other => panic!("unexpected intersection {other:?}"),
+            }
+        }
+    }
+}
+
+/// At y=1 the cubic x=12(t−1/2)²(4t−3) touches x=0 at 1/2, then
+/// covers [0,3] on [3/4,1]. Its stationary cuts are 1/2 and 2/3.
+/// Seven candidate cuts merge into five distinct visits. The last
+/// result allocation holds the isolated contact after overlap assembly.
+#[test]
+fn folded_partition_storage() {
+    use crate::storage::{interrupt_growth, refuse_workspace_for};
+    use BezierAlgebraicChordRationalIntersections2::{ContactsAndOverlaps, Overlaps};
+    use BezierAlgebraicChordRationalPartitionBoundary2 as Cut;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_cancellable_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = horizontal(0, 3);
+        let source = RationalBezier2::try_new(
+            vec![pt!(-9, 1), pt!(7, 1), pt!(-5, 1), pt!(3, 1)],
+            vec![r!(1); 4],
+        )
+        .unwrap();
+        let range = CurveParameterRange2::unit();
+        let query = || chord.collinear_rational_intersections(&source, &range, None, &policy);
+        let cold = decided_ok(check_rational_dispatch((80, 205), query));
+        for denied in [
+            refuse_workspace_for::<Cut, _>(2, query),
+            interrupt_growth::<Cut, _>(0, None, query),
+            refuse_workspace_for::<CurveParameter2, _>(2, query),
+            refuse_workspace_for::<CurveParameter2, _>(1, query),
+            refuse_workspace_for::<Cut, _>(7, query),
+            refuse_workspace_for::<bool, _>(5, query),
+            interrupt_growth::<BezierAlgebraicChordRationalOverlap2, _>(0, None, query),
+            interrupt_growth::<BezierAlgebraicChordRationalContact2, _>(0, None, query),
+        ] {
+            assert!(
+                matches!(
+                    denied,
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ),
+                "{denied:?}"
+            );
+        }
+        let token = crate::CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            let result = interrupt_growth::<BezierAlgebraicChordRationalContact2, _>(
+                0,
+                Some(token.clone()),
+                query,
+            );
+            assert!(matches!(
+                result,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let check = |v: &[BezierAlgebraicChordRationalOverlap2]| {
+            assert_eq!(v.len(), 1);
+            assert_eq!(v[0].orientation, CurveOverlapOrientation2::Same);
+            assert_eq!(v[0].source_range.start().scalar(), Some(&r!(3 / 4)));
+            assert_eq!(v[0].source_range.end().scalar(), Some(&r!(1)));
+            assert_eq!(v[0].chord_range[0].endpoint_of(&chord), Some(false));
+            assert_eq!(v[0].chord_range[1].endpoint_of(&chord), Some(true));
+        };
+        for result in [cold, decided_ok(check_rational_dispatch((56, 143), query))] {
+            let ContactsAndOverlaps { contacts, overlaps } = result else {
+                panic!("both visits must survive")
+            };
+            assert_eq!(contacts.len(), 1);
+            assert_eq!(contacts[0].other_parameter.scalar(), Some(&r!(1 / 2)));
+            assert_eq!(contacts[0].chord_parameter.endpoint_of(&chord), Some(false));
+            assert_eq!(contacts[0].point.coordinates(), Some(&pt!(0, 1)));
+            assert_eq!(contacts[0].tangent_cross_sign, RealSign::Zero);
+            check(&overlaps);
+        }
+        let owned = CurveParameter2::from(r!(1 / 2));
+        let Overlaps(remaining) = decided_ok(chord.collinear_rational_intersections(
+            &source,
+            &range,
+            Some(&owned),
+            &policy,
+        )) else {
+            panic!("excluding one visit must preserve the interval")
+        };
+        check(&remaining);
+    }
+}
+
+/// On x=4t−1 the chord's initial x=0 occurs at t=1/4. Once the
+/// source basis is cached, deny the scaled weight, the difference
+/// and the subsequent solver row separately. Retry the original cut.
+#[test]
+fn monotone_inverse_storage() {
+    let chord = horizontal(0, 3);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = affine(-1, 3);
+        let bounds = [r!(0).into(), r!(1).into()];
+        let query = || {
+            chord.collinear_monotone_source_parameter_at_chord_endpoint(
+                &source,
+                chord.start(),
+                &bounds,
+                std::cmp::Ordering::Less,
+                &policy,
+            )
+        };
+        let check = |counts| {
+            let cut = decided_ok(check_rational_dispatch(counts, query)).unwrap();
+            assert_eq!(cut.scalar(), Some(&r!(1 / 4)));
+        };
+        check((12, 40));
+        let deny = |skip| crate::storage::interrupt_workspace_for::<Real, _>(2, skip, None, query);
+        for skip in 0..2 {
+            assert!(matches!(deny(skip), Err(CurveError::StorageUnavailable)));
+        }
+        assert!(matches!(
+            deny(2),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        check((12, 34));
     }
 }

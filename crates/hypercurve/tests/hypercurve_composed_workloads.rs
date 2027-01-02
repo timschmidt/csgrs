@@ -1,8 +1,9 @@
 //! Stateful qualification of exact region operations.
 //!
 //! Generated steps select from authored seeds and earlier results. Fixed
-//! regressions also pin which edits must produce geometry. Each published
-//! result must survive exact boundary export, NonZero reconstruction and XOR.
+//! regressions also pin which edits must produce geometry. Each result in
+//! the pool after the seeds must survive exact boundary export, NonZero
+//! reconstruction and XOR. Standalone tests state their own checks.
 //! Grid checks of Boolean membership, offset containment, corner locality and
 //! affine transport are additional probes. They cannot establish set equality.
 //! A blocked operation or an uncertified strict receipt fails the case.
@@ -579,8 +580,8 @@ fn exercise(
                     .into_iter()
                     .next()
                     .expect("nonempty corner candidates");
-                // A corner edit changes membership only near the edited
-                // corner, so most samples keep their membership.
+                // This limit monitors these fixtures. A small fillet radius
+                // alone gives no uniform locality bound at acute corners.
                 let mut changed = 0;
                 let mut compared = 0;
                 for point in &points {
@@ -863,10 +864,10 @@ fn round_offset_of_a_nurbs_rational_seed_round_trips() {
     assert_round_trip("round offset", &dilated).unwrap();
 }
 
-/// Cutting an arc at irrational points materializes
-/// conic pieces with surd control points. Rebuilding the union from its
-/// exported boundary pairs each piece with an identical copy, which must be
-/// decided from the shared definition rather than an implicit equation.
+/// The nested frame and rectangle clip the arc seed in slot two. Union
+/// with that subset must restore the seed, including the span above the
+/// hole. The upper circle has center (13/2, −43/3) and radius 89/6.
+/// Its left crossing of y = 0 is at (39 − 5√21)/6, between 5/2 and 3.
 #[test]
 fn arc_union_round_trips_after_irrational_cuts() {
     let seeds = [
@@ -906,13 +907,17 @@ fn arc_union_round_trips_after_irrational_cuts() {
         Step::Boolean(14, 6, 1),
         Step::Boolean(2, 5, 0),
     ];
-    run_sequence(&seeds, &steps, true).unwrap();
+    let pool = run_sequence(&seeds, &steps, true).unwrap();
+    let gap = CurvePoint2::from(point(5, 0));
+    assert_eq!(inside(&pool[5], &gap).unwrap(), Some(false));
+    assert_eq!(inside(&pool[6], &gap).unwrap(), Some(true));
+    assert!(certified_region(|| pool[6].boolean_region(&pool[2], BooleanOp::Xor)).is_empty());
 }
 
-/// The intersection variant leaves a conic piece and a
-/// line meeting at an irrational vertex. The loop keeps one exact
-/// representation for that vertex, so the rebuilt boundary can re-prove the
-/// contact without a zero test on nested surds.
+/// Intersect the same seed with its clipped subset. Above y = 0 the
+/// nested region retains two caps, one on the island up to x = 4 and
+/// one on the frame from x = 6 to x = 8. The lower edge of the first
+/// cap starts at the irrational circle crossing between 5/2 and 3.
 #[test]
 fn arc_intersection_round_trips_after_irrational_cuts() {
     let seeds = [
@@ -952,7 +957,18 @@ fn arc_intersection_round_trips_after_irrational_cuts() {
         Step::Boolean(14, 6, 1),
         Step::Boolean(2, 5, 1),
     ];
-    run_sequence(&seeds, &steps, true).unwrap();
+    let pool = run_sequence(&seeds, &steps, true).unwrap();
+    let clipped = &pool[6];
+    assert_eq!(clipped.boundary_loops().len(), 2);
+    for (twice_x, expected) in [(5, Some(false)), (6, None), (10, Some(false)), (14, None)] {
+        let probe = CurvePoint2::from(Point2::new(fraction(twice_x, 2), integer(0)));
+        assert_eq!(inside(clipped, &probe).unwrap(), expected);
+    }
+    for twice_x in [7, 13] {
+        let probe = CurvePoint2::from(Point2::new(fraction(twice_x, 2), fraction(1, 8)));
+        assert_eq!(inside(clipped, &probe).unwrap(), Some(true));
+    }
+    assert!(certified_region(|| clipped.boolean_region(&pool[5], BooleanOp::Xor)).is_empty());
 }
 
 /// Test an arc cut at irrational points beside a conic cut
@@ -1445,7 +1461,7 @@ fn repeated_inward_miter_offset_of_a_weighted_quadratic_completes() {
 /// previously stalled. Bernstein subdivision can clip the unit interval
 /// to the subrange before isolating the selected roots.
 #[test]
-fn chamfered_conic_miter_then_round_offset_completes() {
+fn chamfered_nurbs_quadratic_miter_then_round_offset_completes() {
     let seeds = [Seed {
         x: 4,
         y: 11,
@@ -1592,7 +1608,7 @@ fn miter_bevel_bevel_offsets(seed: Seed) -> Result<(), TestCaseError> {
 /// now the difference of their displacements.
 #[test]
 #[ignore = "slow: about a minute in the final bevel offset"]
-fn weighted_conic_miter_bevel_bevel_offsets_complete() {
+fn polynomial_cubic_quadratic_miter_bevel_bevel_offsets_complete() {
     miter_bevel_bevel_offsets(Seed {
         x: 5,
         y: -10,
@@ -1611,7 +1627,7 @@ fn weighted_conic_miter_bevel_bevel_offsets_complete() {
 /// expression through a Sturm-based tensor image without completing.
 #[test]
 #[ignore = "open: chord-pair side test of a correlated pair point in a bevel band"]
-fn wide_weighted_conic_miter_bevel_bevel_offsets_complete() {
+fn wide_spline_nurbs_miter_bevel_bevel_offsets_complete() {
     miter_bevel_bevel_offsets(Seed {
         x: -2,
         y: 2,
@@ -1680,7 +1696,7 @@ fn chamfered_conic_bevel_dilation_round_trips() {
 /// the pair has exactly that one contact. Recovering it through
 /// recursive-field signs and dense tensor-image resultants did not complete.
 #[test]
-fn chamfered_conic_minus_its_fillet_completes() {
+fn chamfered_nurbs_rational_cubic_minus_its_fillet_completes() {
     let seeds = [Seed {
         x: -5,
         y: 1,
@@ -1934,15 +1950,9 @@ fn booleans_then_double_round_erosion_completes() {
     .unwrap();
 }
 
-/// Apply two half-unit erosions to the second seed, first bevel then round.
-/// Selector 13 wraps to the NURBS pair with weight 4/3. The weight code
-/// six belongs to the first seed and does not select the erosion operand.
-/// The second offset refines recursive projective parameters whose defining
-/// signs square dense two-root tensor expressions in a recursive quadratic
-/// tower. A historical run exceeded forty minutes.
-#[test]
-#[ignore = "open: recursive quadratic tower signs of a twice-eroded weight-6 conic are too slow"]
-fn bevel_then_round_erosion_of_a_weight_six_conic_completes() {
+/// Preserve both seeds and the original selectors. Adding the nested
+/// region puts selector 13 on slot one and then 15 on the new slot three.
+fn nurbs_erosion_schedule() -> ([Seed; 2], [Step; 2]) {
     let seeds = [
         Seed {
             x: 2,
@@ -1965,12 +1975,38 @@ fn bevel_then_round_erosion_of_a_weight_six_conic_completes() {
             weight: 4,
         },
     ];
-    run_sequence(
-        &seeds,
-        &[Step::Offset(13, -2, 1), Step::Offset(15, -2, 0)],
-        true,
-    )
-    .unwrap();
+    (seeds, [Step::Offset(13, -2, 1), Step::Offset(15, -2, 0)])
+}
+
+/// Check the operand without paying for the two erosions. At t = 1/2
+/// the interior controls carry 4/5 of the total weight. Both cubic
+/// NURBS rise or fall by 12/5 at x = 10.
+#[test]
+fn bevel_then_round_erosion_selects_the_weight_four_thirds_nurbs() {
+    let (seeds, steps) = nurbs_erosion_schedule();
+    let [Step::Offset(first, -2, 1), Step::Offset(second, -2, 0)] = steps else {
+        panic!("expected bevel and round half-unit erosions");
+    };
+    let pool = exercise(&seeds, &[], true).unwrap();
+    assert_eq!(first % pool.len(), 1);
+    assert_eq!(second % (pool.len() + 1), pool.len());
+    let seed = &seeds[1];
+    assert_eq!((seed.lower, seed.upper, seed.weight), (7, 7, 4));
+    for numerator in [-22, 52] {
+        let midpoint = CurvePoint2::from(Point2::new(integer(10), fraction(numerator, 5)));
+        assert_eq!(inside(&pool[1], &midpoint).unwrap(), None);
+    }
+}
+
+/// Apply two half-unit erosions to the second seed, first bevel then round.
+/// The second offset refines recursive projective parameters whose defining
+/// signs square dense two-root tensor expressions in a recursive quadratic
+/// tower. A historical run exceeded forty minutes.
+#[test]
+#[ignore = "open: recursive quadratic tower signs of a twice-eroded NURBS pair are too slow"]
+fn bevel_then_round_erosion_of_a_weight_four_thirds_nurbs_completes() {
+    let (seeds, steps) = nurbs_erosion_schedule();
+    run_sequence(&seeds, &steps, true).unwrap();
 }
 
 /// The unit disk scaled by 2 along x is dilated by 1/2, a nonrational
