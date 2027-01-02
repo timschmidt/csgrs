@@ -33930,3 +33930,69 @@ digest `dcb007d265fda7e4746b95642d1bade40120c082a0bea0ea487d58825e94b82b`).
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_reflection_domains.rs` `e3c16451f495462fb2056e05f5c87917092112c8ad5c5b19c852ea6df8760564`
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_angle_domains.rs` `e089f707550c431ae330dd271e3032cb20775fd7de4985c530702ff6457a7f4a`
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_cubic_incidence_domains.rs` `67128984a2d6f8a4aea2502e6bd59ce765fa53d3df20c4ca935939905512e1e6`
+
+## Root witnesses and signed images (1 January 2027)
+
+Read all 3,605 lines of the [algebraic tests](../../crates/hypersolve/src/algebraic/tests.rs),
+including the 14 generated properties. Rechecked the exports against
+their recorded digest. Reviewed the changes to [root evidence](../../crates/hypersolve/src/algebraic.rs)
+against the previously reviewed version. Only Rustdoc changed in the
+library. P6, P8, P9, P30 and P35–P37 apply to the distinction between
+a selected value, the evidence for that selection and a complete
+root count.
+
+### Interval ownership
+
+A count of two for x²−1 on (−2,2] is correct and fails the single-root
+requirement. Local replay checks the declared count and any point
+witness. It relies on upstream isolation for uniqueness. The executable
+example widens a point at one to [0,1] for x(x−1). One still satisfies
+the equation, but even zero-step refinement detects both roots.
+
+With x²(x−1)² the unwitnessed partition (0,1] owns one distinct
+root. Installing either endpoint as a witness selects its value for
+sign queries. A recount includes both ends and returns
+`NonUnitIsolation` with no replacement. Removing the witness restores
+the original partition. The generated substitutions also cover
+arbitrary coefficients with declared counts. Those cases test
+coefficient and interval transport without claiming independent
+isolation for every fixture.
+
+### Arithmetic after construction
+
+For all four sign pairs of √2 and √3 and both policies, reopened
+each sum, difference, product and quotient in a strict
+[algebraic field](../../crates/hypersolve/src/algebraic_fiber/field.rs).
+For addition and subtraction the signs of y and y²−1 separate the
+four roots of y⁴−10y²+1. Products satisfy y²−6 = 0 and quotients satisfy
+3y²−2 = 0, with signs fixed by the two operands. These 32 selections
+exercise the image as input to another operation.
+
+In a disposable source copy, reflected independent product bounds and
+ignored the sign witness inside a wide interval. All 69 original unit
+tests in this module passed. Each new test caught one fault. The real
+solver passed all 71 on stable with both feature sets, Rust 1.95 and
+WASI. Seven generated properties now share the existing point fixture.
+No assertions were removed.
+
+Stable passed 423 focused executions with all features and 418 without
+defaults, including 45 doctests in each run. Hyperpath passed 115 and
+Hypercurve passed 24 endpoint checks. Formatting, focused Clippy, release
+lockfiles and 115 integration digests passed. Full CI was waived.
+
+Checked 2,383 library fields, links on 1,113 public and 2,542 private
+pages, and 1,357 public and 1,692 private derived methods. Matched
+791 expanded tests to the unit harness. The hidden test build had
+2,635 pages, 2,387 fields and 1,631 derived methods. The 100 hidden
+`Eq::assert_fields_are_eq` methods still lack raw prose. Verified
+their supplementary annotations separately. Of 108,077 workspace
+declarations, 105,971 had literal docs including 1,299 locals.
+The remainder used 2,102 module introductions and four README inclusions.
+
+Local evidence branch `rustdoc-solve-exports-20270101` at
+`fae715a1d452f6daf57deb99d2f26562416ac11a` retains
+`docs/evidence/2027-01-01-solve-exports` (57 files, 195,270 bytes,
+digest `57b6410aff406982ac328b8105ffc0aa9dc33dcc7ead231fd9c6476438fbbe52`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic.rs` `ad0950a95ff3d08e3f6e98701b8cee7427025924df98b6659b224516ff039160`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic/tests.rs` `e5e92f8457c2103d8191df090e0ee1cc8fb118679babddf539e64921dbdc3bb5`

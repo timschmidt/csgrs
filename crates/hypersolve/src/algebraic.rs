@@ -393,10 +393,11 @@ impl AlgebraicRootValidationReport {
 /// For an exact point the coefficients may themselves be symbolic.
 /// Such a linear equation does not imply algebraicity over the rationals.
 ///
-/// The polynomial is stored in ascending power order. The isolating interval
-/// is trusted only after validation confirms the local shape of the evidence;
-/// uniqueness itself comes from the upstream Sturm/Collins-Loos isolation
-/// report, not from primitive-float sampling.
+/// Coefficients are in ascending power order. A point witness selects
+/// its value within inclusive bounds. Without a witness, a positive-width
+/// isolator selects the unique root in `(lower, upper]`. Keep the upstream
+/// isolation proof with the selection. [Local validation](Self::has_valid_local_evidence)
+/// checks the declared count without recounting the roots.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicRootRepresentation {
     /// Source constraint index.
@@ -407,9 +408,9 @@ pub struct AlgebraicRootRepresentation {
     pub interval_index: usize,
     /// Exact coefficients in ascending power order.
     pub polynomial_coefficients: Vec<Real>,
-    /// Certified finite isolating interval or exact point interval.
+    /// Bounds and optional point witness. Changing either can change the selected root.
     pub interval: IsolatedRootInterval,
-    /// Validation evidence for the representation.
+    /// Saved local validation result. Direct edits leave this record unchanged.
     pub validation: AlgebraicRootValidationReport,
 }
 
@@ -501,7 +502,32 @@ impl AlgebraicRootRepresentation {
     /// the caller’s upstream proof that it owns one root. For coincident
     /// bounds, a strictly nonzero residual refutes that claim. Use
     /// [`refine_isolated_univariate_polynomial_interval`] to recount an
-    /// untrusted interval before treating it as a selection.
+    /// untrusted interval before treating it as a selection. That check
+    /// requires an explicit witness for coincident bounds.
+    ///
+    /// For example, 1 satisfies `x(x − 1) = 0`. Widening its point bounds
+    /// to `[0, 1]` preserves that fact but admits a second root. Even with
+    /// zero bisections, refinement checks uniqueness on the closed interval
+    /// when a witness is present.
+    ///
+    /// ```
+    /// use hypersolve::{
+    ///     AlgebraicRootRepresentation, IsolatedRootRefinementStatus, RootIsolationConfig,
+    ///     refine_isolated_univariate_polynomial_interval,
+    /// };
+    ///
+    /// let mut root = AlgebraicRootRepresentation::from_exact_value(&1.into()).unwrap();
+    /// root.polynomial_coefficients = vec![0.into(), (-1).into(), 1.into()];
+    /// root.interval.lower = 0.into();
+    /// assert!(root.has_valid_local_evidence());
+    /// let check = refine_isolated_univariate_polynomial_interval(
+    ///     &root.polynomial_coefficients,
+    ///     &root.interval,
+    ///     RootIsolationConfig { max_refinement_steps: 0, ..Default::default() },
+    /// );
+    /// assert_eq!(check.status, IsolatedRootRefinementStatus::NonUnitIsolation);
+    /// assert!(check.refined_interval.is_none());
+    /// ```
     pub fn has_valid_local_evidence(&self) -> bool {
         self.is_valid() && algebraic_root_payload_replays_strictly(self)
     }

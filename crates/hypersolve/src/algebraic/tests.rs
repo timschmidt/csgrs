@@ -1,4 +1,9 @@
 //! Selection, comparison, arithmetic and image tests for represented univariate roots.
+//!
+//! Point fixtures supply their own witnesses. The generated interval substitutions
+//! also exercise arbitrary coefficients and declared counts. They test transport
+//! of the input data. The signed radical cases independently verify the selected
+//! result by evaluating equations and inequalities in its field.
 
 use hyperreal::Rational;
 use num::bigint::{BigInt, BigUint};
@@ -192,11 +197,11 @@ fn exact_rational_witnesses_replay_against_polynomial() {
     }));
 }
 
-/// Distinguish an incorrect distinct-root count from a point that fails its polynomial
-/// equation.
+/// The count of two for x²−1 on (−2,2] is accurate but cannot select one root.
+/// The interval [0,2] contains just one root, yet its proposed witness 2 fails.
 #[test]
-fn invalid_representations_are_rejected_antagonistically() {
-    let invalid_count = AlgebraicRootRepresentation {
+fn local_validation_distinguishes_nonunit_count_from_false_witness() {
+    let two_roots = AlgebraicRootRepresentation {
         constraint_index: 0,
         symbol: SymbolId(0),
         interval_index: 0,
@@ -210,8 +215,7 @@ fn invalid_representations_are_rejected_antagonistically() {
         validation: AlgebraicRootValidationReport::valid(),
     };
     assert_eq!(
-        validate_algebraic_root_representation(&invalid_count, PredicatePolicy::APPROXIMATE_512)
-            .status,
+        validate_algebraic_root_representation(&two_roots, PredicatePolicy::APPROXIMATE_512).status,
         AlgebraicRootValidationStatus::NonUnitIsolation
     );
 
@@ -222,13 +226,55 @@ fn invalid_representations_are_rejected_antagonistically() {
             exact_root: Some(real(2)),
             distinct_root_count: 1,
         },
-        ..invalid_count
+        ..two_roots
     };
     assert_eq!(
         validate_algebraic_root_representation(&bad_witness, PredicatePolicy::APPROXIMATE_512)
             .status,
         AlgebraicRootValidationStatus::WitnessDoesNotSatisfyPolynomial
     );
+}
+
+/// For x²(x−1)², the partition (0,1] owns one distinct root despite its
+/// multiplicity. A point witness selects either endpoint directly, while
+/// a recount of its closed bounds must detect both roots.
+#[test]
+fn witness_replay_and_interval_recount_have_different_obligations() {
+    let mut root = selected_interval_root(
+        vec![real(0), real(0), real(1), real(-2), real(1)],
+        real(0),
+        real(1),
+    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for witness in [None, Some(real(0)), Some(real(1)), None] {
+            root.interval.exact_root = witness.clone();
+            assert!(root.has_valid_local_evidence());
+            let sign = if witness == Some(real(0)) {
+                Ordering::Equal
+            } else {
+                Ordering::Greater
+            };
+            assert_eq!(represented_root_sign(&root, policy), Some(sign));
+            let check = refine_isolated_univariate_polynomial_interval(
+                &root.polynomial_coefficients,
+                &root.interval,
+                RootIsolationConfig {
+                    policy,
+                    max_interval_width: None,
+                    max_refinement_steps: 0,
+                },
+            );
+            assert_eq!(check.original_interval, root.interval);
+            assert_eq!(check.refinement_steps, 0);
+            if witness.is_some() {
+                assert_eq!(check.status, IsolatedRootRefinementStatus::NonUnitIsolation);
+                assert!(check.refined_interval.is_none());
+            } else {
+                assert_eq!(check.status, IsolatedRootRefinementStatus::ExactRoot);
+                assert_eq!(check.refined_interval.unwrap().exact_root, Some(real(1)));
+            }
+        }
+    }
 }
 
 /// The exact radical coefficient in x−√2 admits a selected root over the Real coefficient
@@ -1355,7 +1401,7 @@ fn algebraic_root_arithmetic_uses_the_explicit_policy() {
 /// Check exact rational values of addition, multiplication, division and negation when the
 /// policy permits a terminal approximation.
 #[test]
-fn algebraic_root_arithmetic_uses_exact_rational_witnesses_only() {
+fn rational_point_arithmetic_stays_exact_under_approximate_policy() {
     let left = AlgebraicRootRepresentation {
         constraint_index: 0,
         symbol: SymbolId(0),
@@ -1684,8 +1730,8 @@ fn algebraic_root_arithmetic_reduces_same_quadratic_square_to_affine_relation() 
     assert_eq!(square.result_representation, expected.representation);
 }
 
-/// An exact real point can scale a represented root, while an unsupported pair of
-/// independent coefficient fields has an explicit status.
+/// A point witness translates √2 by π. When both inputs are interval
+/// selections with nonrational coefficients the binary route reports its limit.
 #[test]
 fn algebraic_root_arithmetic_supports_exact_real_scalars_and_reports_unsupported_fields() {
     let sqrt_two = AlgebraicRootRepresentation {
@@ -1748,7 +1794,7 @@ fn algebraic_root_arithmetic_supports_exact_real_scalars_and_reports_unsupported
 /// Negation reflects an admitted interval and retains its polynomial evidence. A failed
 /// saved admission blocks arithmetic.
 #[test]
-fn algebraic_root_arithmetic_rejects_interval_only_and_invalid_inputs() {
+fn negation_reflects_interval_only_roots_and_rejects_failed_admission() {
     let interval_only = AlgebraicRootRepresentation {
         constraint_index: 0,
         symbol: SymbolId(0),
@@ -1801,7 +1847,7 @@ fn algebraic_root_arithmetic_rejects_interval_only_and_invalid_inputs() {
 /// Exercise scalar, same-root and independent-radical arithmetic, checking selected
 /// bounds, equations and exact rational identities.
 #[test]
-fn algebraic_root_arithmetic_transforms_interval_only_roots_by_rational_scalars() {
+fn interval_arithmetic_uses_scalar_maps_identities_and_independent_images() {
     let sqrt_two = AlgebraicRootRepresentation {
         constraint_index: 0,
         symbol: SymbolId(0),
@@ -2055,6 +2101,76 @@ fn algebraic_root_arithmetic_transforms_interval_only_roots_by_rational_scalars(
         independent_quotient.status,
         AlgebraicRootArithmeticStatus::ComputedRepresentation
     );
+}
+
+/// Reopen each binary image in a strict field. The sign and the side
+/// of unit magnitude distinguish all four roots of y⁴−10y²+1.
+/// Products and quotients must satisfy the unsquared factors of their
+/// repeated resultants, with the sign fixed by the operands.
+#[test]
+fn signed_radical_images_select_the_expected_conjugate() {
+    use crate::algebraic_fiber::AlgebraicField;
+    use AlgebraicRootArithmeticOp::{Add, Divide, Multiply, Subtract};
+
+    for a in [-1, 1] {
+        for b in [-1, 1] {
+            let mut left = selected_interval_root(
+                vec![real(-2), real(0), real(1)],
+                real(a.min(2 * a)),
+                real(a.max(2 * a)),
+            );
+            let mut right = selected_interval_root(
+                vec![real(-3), real(0), real(1)],
+                real(b.min(2 * b)),
+                real(b.max(2 * b)),
+            );
+            left.interval_index = usize::from(a > 0);
+            right.interval_index = usize::from(b > 0);
+            right.constraint_index = 1;
+            right.symbol = SymbolId(1);
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                // √3 dominates √2, and their difference is less than one.
+                for (op, sign, above_one, equation) in [
+                    (Add, b, a == b, vec![1, 0, -10, 0, 1]),
+                    (Subtract, -b, a != b, vec![1, 0, -10, 0, 1]),
+                    (Multiply, a * b, true, vec![-6, 0, 1]),
+                    (Divide, a * b, false, vec![-2, 0, 3]),
+                ] {
+                    let report =
+                        arithmetic_algebraic_root_representations(&left, Some(&right), op, policy);
+                    assert_eq!(report.operation, op);
+                    assert_eq!(
+                        report.status,
+                        AlgebraicRootArithmeticStatus::ComputedRepresentation
+                    );
+                    assert!(report.exact_result.is_none());
+                    let image = report.result_representation.unwrap();
+                    let mut field = AlgebraicField::new(&image).unwrap();
+                    for (coefficients, expected) in [
+                        (equation, Ordering::Equal),
+                        (vec![0, 1], sign.cmp(&0)),
+                        (
+                            vec![-1, 0, 1],
+                            if above_one {
+                                Ordering::Greater
+                            } else {
+                                Ordering::Less
+                            },
+                        ),
+                    ] {
+                        let value = field
+                            .rational_function(
+                                &image,
+                                coefficients.into_iter().map(real).collect(),
+                                vec![real(1)],
+                            )
+                            .unwrap();
+                        assert_eq!(field.sign(&value).unwrap(), expected, "{a} {op:?} {b}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Horner evaluation yields an exact zero at a point and conservative positive or zero-
@@ -2548,8 +2664,9 @@ fn decreasing_affine_transform_retains_an_owned_upper_endpoint_root() {
     assert_eq!(transformed.interval.exact_root, Some(real(-2)));
 }
 
-/// A modular zero may be a collision. Exact endpoint evaluation distinguishes it from a
-/// genuine radical endpoint root.
+/// At zero, x² plus the filter prime vanishes only modulo that prime.
+/// Compare with a true radical endpoint root. These fixtures test endpoint
+/// evaluation alone. Neither half-open interval contains a root.
 #[test]
 fn endpoint_root_detection_falls_back_after_inconclusive_modular_images() {
     let prime = i64::try_from(ENDPOINT_NONVANISHING_PRIME).unwrap();
@@ -2673,6 +2790,7 @@ fn algebraic_root_affine_transform_preserves_exact_real_scale_and_offset() {
         real(-2) * offset.clone(),
         Real::one(),
     ];
+    assert_eq!(transformed.polynomial_coefficients.len(), expected.len());
     for (actual, expected) in transformed.polynomial_coefficients.iter().zip(expected) {
         assert_eq!(
             compare_reals(actual, &expected, PredicatePolicy::STRICT).value(),
@@ -2717,6 +2835,7 @@ fn algebraic_root_affine_transform_retains_an_arbitrary_exact_point_witness() {
     let transformed = report.representation.expect("exact-Real point image");
     assert_eq!(transformed.exact_point_witness(), Some(&expected));
     assert_eq!(transformed.interval.lower, expected);
+    assert_eq!(transformed.interval.upper, expected);
     assert_eq!(
         validate_algebraic_root_representation(&transformed, PredicatePolicy::STRICT).status,
         AlgebraicRootValidationStatus::Valid
@@ -2955,8 +3074,8 @@ proptest! {
         }
     }
 
-    /// Check endpoint-root detection against integer Horner evaluation at both generated
-    /// endpoints.
+    /// Check endpoint-root detection against integer Horner evaluation.
+    /// The endpoints can occur in either order and need not isolate a root.
     #[test]
     fn generated_endpoint_root_detection_matches_integer_horner(
         coefficients in prop::collection::vec(-8_i8..=8, 2..7),
@@ -3067,31 +3186,8 @@ proptest! {
     ) {
         let left = i64::from(left);
         let right = i64::from(right);
-        let left_root = AlgebraicRootRepresentation {
-            constraint_index: 0,
-            symbol: SymbolId(0),
-            interval_index: 0,
-            polynomial_coefficients: vec![real(-left), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(left),
-                upper: real(left),
-                exact_root: Some(real(left)),
-                distinct_root_count: 1,
-            },
-            validation: AlgebraicRootValidationReport::valid(),
-        };
-        let right_root = AlgebraicRootRepresentation {
-            constraint_index: 1,
-            interval_index: 0,
-            polynomial_coefficients: vec![real(-right), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(right),
-                upper: real(right),
-                exact_root: Some(real(right)),
-                distinct_root_count: 1,
-            },
-            ..left_root.clone()
-        };
+        let left_root = exact_point_representation(0, real(left));
+        let right_root = exact_point_representation(1, real(right));
 
         let report = compare_algebraic_root_representations(
             &left_root,
@@ -3112,31 +3208,8 @@ proptest! {
     ) {
         let left = i64::from(left);
         let right = i64::from(right);
-        let left_root = AlgebraicRootRepresentation {
-            constraint_index: 0,
-            symbol: SymbolId(0),
-            interval_index: 0,
-            polynomial_coefficients: vec![real(-left), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(left),
-                upper: real(left),
-                exact_root: Some(real(left)),
-                distinct_root_count: 1,
-            },
-            validation: AlgebraicRootValidationReport::valid(),
-        };
-        let right_root = AlgebraicRootRepresentation {
-            constraint_index: 1,
-            interval_index: 0,
-            polynomial_coefficients: vec![real(-right), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(right),
-                upper: real(right),
-                exact_root: Some(real(right)),
-                distinct_root_count: 1,
-            },
-            ..left_root.clone()
-        };
+        let left_root = exact_point_representation(0, real(left));
+        let right_root = exact_point_representation(1, real(right));
 
         let report = compare_algebraic_root_representations_with_refinement(
             &left_root,
@@ -3158,31 +3231,8 @@ proptest! {
     ) {
         let left = i64::from(left);
         let right = i64::from(right);
-        let left_root = AlgebraicRootRepresentation {
-            constraint_index: 0,
-            symbol: SymbolId(0),
-            interval_index: 0,
-            polynomial_coefficients: vec![real(-left), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(left),
-                upper: real(left),
-                exact_root: Some(real(left)),
-                distinct_root_count: 1,
-            },
-            validation: AlgebraicRootValidationReport::valid(),
-        };
-        let right_root = AlgebraicRootRepresentation {
-            constraint_index: 1,
-            interval_index: 0,
-            polynomial_coefficients: vec![real(-right), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(right),
-                upper: real(right),
-                exact_root: Some(real(right)),
-                distinct_root_count: 1,
-            },
-            ..left_root.clone()
-        };
+        let left_root = exact_point_representation(0, real(left));
+        let right_root = exact_point_representation(1, real(right));
 
         let sum = arithmetic_algebraic_root_representations(
             &left_root,
@@ -3217,7 +3267,9 @@ proptest! {
         }
     }
 
-    /// Check structural substitution and independently count owned quadratic boundary roots by Vieta.
+    /// Check reflection of arbitrary quadratic data. When an endpoint
+    /// is a root, use Vieta’s formula to count distinct owned roots
+    /// before checking the reflected selection or the rejection.
     #[test]
     fn generated_interval_only_negation_reflects_polynomial_and_interval(
         lower in -32_i16..=31,
@@ -3327,19 +3379,7 @@ proptest! {
             },
             validation: AlgebraicRootValidationReport::valid(),
         };
-        let scalar = AlgebraicRootRepresentation {
-            constraint_index: 1,
-            symbol: SymbolId(0),
-            interval_index: 0,
-            polynomial_coefficients: vec![real(-offset), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(offset),
-                upper: real(offset),
-                exact_root: Some(real(offset)),
-                distinct_root_count: 1,
-            },
-            validation: AlgebraicRootValidationReport::valid(),
-        };
+        let scalar = exact_point_representation(1, real(offset));
 
         let arithmetic = arithmetic_algebraic_root_representations(
             &root,
@@ -3426,19 +3466,7 @@ proptest! {
         let constant = i64::from(constant);
         let linear = i64::from(linear);
         let quadratic = i64::from(quadratic);
-        let represented = AlgebraicRootRepresentation {
-            constraint_index: 0,
-            symbol: SymbolId(0),
-            interval_index: 0,
-            polynomial_coefficients: vec![real(-root), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(root),
-                upper: real(root),
-                exact_root: Some(real(root)),
-                distinct_root_count: 1,
-            },
-            validation: AlgebraicRootValidationReport::valid(),
-        };
+        let represented = exact_point_representation(0, real(root));
 
         let report = evaluate_polynomial_at_algebraic_root(
             &represented,
@@ -3473,19 +3501,7 @@ proptest! {
         let denominator_linear = i64::from(denominator_linear);
         let denominator = denominator_constant + denominator_linear * root;
         prop_assume!(denominator != 0);
-        let represented = AlgebraicRootRepresentation {
-            constraint_index: 0,
-            symbol: SymbolId(0),
-            interval_index: 0,
-            polynomial_coefficients: vec![real(-root), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(root),
-                upper: real(root),
-                exact_root: Some(real(root)),
-                distinct_root_count: 1,
-            },
-            validation: AlgebraicRootValidationReport::valid(),
-        };
+        let represented = exact_point_representation(0, real(root));
 
         let report = evaluate_rational_expression_at_algebraic_root(
             &represented,
@@ -3515,19 +3531,7 @@ proptest! {
         let root = i64::from(root);
         let scale = i64::from(scale);
         let offset = i64::from(offset);
-        let represented = AlgebraicRootRepresentation {
-            constraint_index: 0,
-            symbol: SymbolId(0),
-            interval_index: 0,
-            polynomial_coefficients: vec![real(-root), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(root),
-                upper: real(root),
-                exact_root: Some(real(root)),
-                distinct_root_count: 1,
-            },
-            validation: AlgebraicRootValidationReport::valid(),
-        };
+        let represented = exact_point_representation(0, real(root));
 
         let report = transform_algebraic_root_affine(
             &represented,
