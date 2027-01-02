@@ -36,3 +36,34 @@ fn encoded_endpoints_and_near_boundaries_retain_local_receipts() {
         }
     }
 }
+
+/// At m = 1/2 the principal parameter root is +1. All meridian and time
+/// fields vanish, so changing only the root sign preserves every residual.
+fn principal_fixture() -> [hyperreal::Real; 6] {
+    use hyperreal::Real;
+    let mut source = std::array::from_fn(|_| Real::zero());
+    source[1] = (Real::one() / Real::from(2)).unwrap();
+    source[3] = Real::one();
+    source
+}
+
+/// A coherent zero chart must not replace the selected chart in transit.
+#[test]
+#[should_panic(expected = "parameter replay changed m")]
+fn replay_rejects_another_consistent_chart() {
+    let source = principal_fixture();
+    let zeros: [hyperreal::Real; 6] = std::array::from_fn(|_| hyperreal::Real::zero());
+    let wire = serde_json::to_string(&zeros).unwrap();
+    parameter_encodings::replay(&source, &wire);
+}
+
+/// Squaring r to recover 1 − m would hide a sign change.
+#[test]
+#[should_panic(expected = "parameter replay changed r")]
+fn replay_rejects_the_other_root() {
+    let source = principal_fixture();
+    let mut changed = source.clone();
+    changed[3] = -hyperreal::Real::one();
+    let wire = serde_json::to_string(&changed).unwrap();
+    parameter_encodings::replay(&source, &wire);
+}

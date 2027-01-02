@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,225 Rust files match explicit versions and 1,571
+At this checkpoint 2,259 Rust files match explicit versions and 1,537
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67041,8 +67041,9 @@ The [WebAssembly review](rustdoc-audit.part-6.md#webassembly-display-and-binding
 covers display normals, matrix positions and generated conversion safety.
 The [Hyperspatial review](rustdoc-audit.part-6.md#signed-longitude-and-chart-evidence-1-january-2027)
 covers the library, longitude normalization and reuse of inverse relations.
-The other projection suites, development drivers and benchmarks still
-need separate review.
+The [Hyperspatial fixture review](rustdoc-audit.part-6.md#hyperspatial-replay-and-workload-checks-1-january-2027)
+covers the remaining projections, shared workflows, probe, fuzz targets
+and benchmarks.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness

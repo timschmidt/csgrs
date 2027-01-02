@@ -1,4 +1,5 @@
-//! Exercise Carlson and Legendre elliptic integrals and its spatial consumers using the first six input bytes. Ignore shorter inputs.
+//! Exercise Carlson and Legendre elliptic integrals and their spatial consumers
+//! using the first six input bytes. Ignore shorter inputs.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]

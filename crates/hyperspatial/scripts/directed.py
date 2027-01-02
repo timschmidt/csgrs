@@ -54,13 +54,13 @@ def valid_scores(row):
             and sum(path["count"] for path in paths) == row["dispatch_count"])
 
 
-def probe_observation(process, case):
-    """Bind a terminal response to its case and exit status, retaining malformed output for replay."""
+def probe_observation(process, case, workload):
+    """Bind a terminal response to its workload, case and exit status, retaining malformed output for replay."""
     try:
         row = json.loads(process.stdout)
     except (ValueError, RecursionError):
         row = None
-    if isinstance(row, dict) and row.get("case") == case:
+    if isinstance(row, dict) and row.get("case") == case and row.get("workload") == workload:
         if row.get("status") == "certified_completion" and process.returncode == 0 and valid_scores(row):
             return row
         if row.get("status") == "native_error" and process.returncode == 2 and isinstance(row.get("error"), str):
@@ -115,6 +115,7 @@ def main():
         package = ROOT / "crates" / dependency
         source_files.append(package / "Cargo.toml")
         source_files.extend(sorted((package / "src").rglob("*.rs")))
+    warm_bit = 1 if args.workload in ("normal_offset", "inverse_isometric") else 2
     report = {
         "schema": 1, "seed": args.seed, "workload": args.workload, "build": build,
         "executable": str(executable),
@@ -126,9 +127,8 @@ def main():
         "source_sha256": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in source_files},
         "features": ["dispatch-trace", "dev:hyperreal/serde"],
-        "cache": ("fresh process per case; optional display warming from byte 5 "
-                  + ("bit 1" if args.workload in ("normal_offset", "inverse_isometric") else "bit 2")
-                  + "; scalar global caches follow native defaults"),
+        "cache": (f"fresh process per case; optional display warming from byte 5 bit {warm_bit}"
+                  "; scalar global caches follow native defaults"),
         "policy": "STRICT", "families": 22,
         "candidates_per_family": args.candidates, "generations": args.generations,
         "timeout_seconds_per_process": args.timeout,
@@ -149,7 +149,8 @@ def main():
                     parent = parents.get(family)
                     if parent is None:
                         data = bytes([family, rng.randrange(22), rng.randrange(256),
-                                      rng.randrange(256), rng.randrange(8), rng.randrange(4)])
+                                      rng.randrange(256), rng.randrange(8),
+                                      rng.randrange(1 << (warm_bit + 1))])
                     else:
                         mutated = bytearray.fromhex(parent["case"])
                         if candidate:
@@ -160,12 +161,13 @@ def main():
                     try:
                         process = subprocess.run([str(executable), encoded, args.workload], cwd=ROOT,
                                                  capture_output=True, text=True, errors="backslashreplace", timeout=args.timeout)
-                        row = probe_observation(process, encoded)
+                        row = probe_observation(process, encoded, args.workload)
                         row.update(returncode=process.returncode, stderr=process.stderr)
                     except subprocess.TimeoutExpired as error:
                         row = {"status": "timeout", "stdout": (error.stdout or b"").decode(errors="replace"),
                                "stderr": (error.stderr or b"").decode(errors="replace")}
-                    row.update(case=encoded, generation=generation, family=family, candidate=candidate)
+                    row.update(case=encoded, workload=args.workload, generation=generation,
+                               family=family, candidate=candidate)
                     report["executions"] += 1
                     raw.write(json.dumps(row, sort_keys=True) + "\n")
                     if row["status"] == "certified_completion" and row.get("returncode") == 0:

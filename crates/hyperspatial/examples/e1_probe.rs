@@ -67,8 +67,9 @@ fn parse_case(encoded: &str) -> Option<[u8; 6]> {
 }
 
 /// Time one traced workflow after decoding the case. Emit one JSON observation
-/// on success or native error. Native errors also write stderr and exit with
-/// status 2. Bad arguments, unknown workloads and failed fixture assertions panic.
+/// identifying the case and workload (default `normal_offset`) on either
+/// terminal. Native errors also write stderr and exit with status 2. Missing
+/// or invalid cases, unknown workloads and failed fixture assertions panic.
 fn main() {
     let encoded = std::env::args()
         .nth(1)
@@ -110,7 +111,7 @@ fn main() {
         Ok((steps, depth, first, second)) => println!(
             "{}",
             json!({
-                "status": "certified_completion", "case": encoded,
+                "status": "certified_completion", "case": encoded, "workload": workload,
                 "families": [first, second], "steps": steps, "receipt_depth": depth,
                 "evaluation_ns": evaluation_ns, "dispatch_count": dispatch_count, "dispatch": paths
             })
@@ -119,7 +120,7 @@ fn main() {
             eprintln!("{error}");
             println!(
                 "{}",
-                json!({"status": "native_error", "case": encoded,
+                json!({"status": "native_error", "case": encoded, "workload": workload,
                 "error": format!("{error:?}"), "evaluation_ns": evaluation_ns, "dispatch": paths})
             );
             std::process::exit(2);

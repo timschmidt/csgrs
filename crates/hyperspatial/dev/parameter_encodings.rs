@@ -3,9 +3,24 @@ use crate::scalar_cases;
 use hyperspatial::*;
 use std::sync::Arc;
 
+/// Decode a fixture and require each field to match its source under `Real`
+/// equality. This checks the selected signs and values even when a different
+/// tuple would satisfy all three identities. Invalid or changed input panics.
+pub(crate) fn replay(source: &[Real; 6], wire: &str) -> [Real; 6] {
+    let values: [Real; 6] = serde_json::from_str(wire).expect("own payload replay");
+    for (field, (actual, expected)) in ["v", "m", "u", "r", "a", "tau"]
+        .into_iter()
+        .zip(values.iter().zip(source))
+    {
+        assert!(actual == expected, "parameter replay changed {field}");
+    }
+    values
+}
+
 /// Parameter/meridian scalar families, near-boundary scale, time endpoint,
 /// chart regime and sign/local-axes/display flags. Replay the six scalars
-/// through JSON and check the three defining identities by exact normal form.
+/// through JSON, check each against its source and verify the three defining
+/// identities by exact normal form.
 /// ECEF and local-frame composition must retain the qualified observation.
 /// Return checkpoints, restored receipt depth and the two certificate labels.
 /// Spatial failures propagate. Invalid fixture replay or a failed assertion panics.
@@ -38,7 +53,7 @@ pub fn exercise(data: [u8; 6]) -> Result<(u64, usize, &'static str, &'static str
     let tau = u.clone().asin()?;
     let payload = [v, m, u, r, a, tau];
     let wire = serde_json::to_string(&payload).expect("finite Real payload");
-    let [v, m, u, r, a, tau]: [Real; 6] = serde_json::from_str(&wire).expect("own payload replay");
+    let [v, m, u, r, a, tau] = replay(&payload, &wire);
     if data[5] & 4 != 0 {
         for value in [&v, &m, &u, &r, &a, &tau] {
             let _ = value.to_f64_lossy();

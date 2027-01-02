@@ -52,6 +52,21 @@ matrices contain 968 pair/sign/warming workflows and 528 boundary/regime/time
 workflows. Both pass in the isolated external consumer probe and the final
 stable/MSRV, coverage and four-cache-configuration runs recorded below.
 
+## Replay identity (1 January 2027)
+
+Before warming or checking the equations, compare each decoded field
+`[v, m, u, r, a, tau]` with its source. These fixtures require the same
+rational scale and symbolic basis under `Real` equality. This check is
+specific to replay of these representations. Different expressions can
+denote the same mathematical value.
+
+For example, at `m = 1/2` with `v = u = 0`, changing `r` from +1 to −1
+preserves the recovered complement. Replacing all six fields with zero
+also satisfies the equations for the substituted inputs. The
+[replay regressions](../../tests/parameter_encodings_representations.rs)
+require rejection of both substitutions. The original identities and
+spatial checks still run on the decoded values after a successful match.
+
 ## Testing posture and limits
 
 - Native acceptance covers all 22 scalar families, both signs, exact near

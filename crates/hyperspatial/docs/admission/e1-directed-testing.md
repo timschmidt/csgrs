@@ -80,11 +80,20 @@ Use the `selected_corpus` array in `report.json` to replay the distinct
 winners from that run. Each entry names a six-byte file under `corpus/`.
 Reusing an output directory preserves older seed files there.
 
-A successful observation must echo the requested case, exit successfully and
-supply valid selection scores. Its dispatch total must equal the sum of its
-path counts. The driver records mismatches as `invalid_probe_output`, retains
-the response in the raw observations and writes the requested bytes as a
-failure fixture. A native error and a process timeout have separate outcomes.
+Replay each case with the report’s `workload`. The same six bytes can select
+different operations. Both completion and native error responses must echo
+the requested case and workload. A completion also requires exit status 0,
+valid scores and a dispatch total equal to the sum of the path counts. A
+native error requires status 2 and an error string. The driver records a
+mismatch as `invalid_probe_output`, keeps the original response alongside the
+requested identifiers and saves the requested bytes as a failure fixture.
+A timeout has its own outcome.
+
+Initial candidates can request display warming before any mutation. Byte 5
+uses bit 1 for `normal_offset` and `inverse_isometric`, and bit 2 for the
+other workloads. Sampling allows both settings without guaranteeing both
+in every family. Use the recorded bytes for replay. Changing the sampled
+range changes the cases generated from a given seed.
 
 ## Executed checks
 

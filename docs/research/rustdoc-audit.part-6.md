@@ -33135,3 +33135,141 @@ digest `c648fe4c5882ea2160ca4a00fc64a1575b2240f5a7f7a13457376a55d7a86631`).
 - Whole-file SHA-256 `crates/hyperspatial/tests/transverse_representations.rs` `c26a3d88a8345110b7e7c801f9b9abd737710793442a0f2309b2f7a00eccdfc4`
 - Whole-file SHA-256 `crates/hyperspatial/tests/units.rs` `ab6b489dd43dddffa6b978c322225d6a737801df35abf4e2cd5e9680ed858d34`
 - Whole-file SHA-256 `crates/hyperspatial/tests/utm.rs` `3be50c6ba53f3803f4b7f7ae493595463029e7c2c1a7db6086f21db26a1cc021`
+
+## Hyperspatial replay and workload checks (1 January 2027)
+
+Reviewed 34 files (4,377 lines) against `9cd734d0c` plus the archived
+patch. All 74 tracked Rust files in Hyperspatial now match reviewed
+versions. This increment covers development callers, P1–P6, P8–P11,
+P18–P20, P26 and P35–P39. No production API or scalar algorithm changed.
+
+### Replay and selection failures
+
+- The [parameter workflow](../../crates/hyperspatial/dev/parameter_encodings.rs)
+  checked equations among decoded fields. Replacing the entire serialized
+  tuple with zeros in an isolated checkout passed both matrices (484
+  ordered pairs with two flag choices and 528 regime cases). Even with the
+  other fields fixed, the complement depends on the square of the root.
+  The [regressions](../../crates/hyperspatial/tests/parameter_encodings_representations.rs)
+  reject a coherent replacement and the other root at m = 1/2. Both
+  failed with the old check. Rerunning the substitution after the fix
+  failed both original matrices on the first changed meridian.
+- Compare all six fields to their sources by rational scale and symbolic
+  basis before display warming. This is a fixture identity requirement.
+  Distinct representations can denote the same number. Still recover
+  each identity and the sine of its residual as exact rational zero.
+  The complement sets the first axis and the meridian supplies height.
+  Check equatorial x, the local origin and restored x, including the
+  qualified input in all three receipts. This tests scalar JSON replay
+  inside the development workflow. It supplies no spatial wire format.
+- The [driver](../../crates/hyperspatial/scripts/directed.py) selected 22
+  winners from 44 elliptic responses for a normal-offset campaign when
+  the case keys matched. The [probe](../../crates/hyperspatial/examples/e1_probe.rs)
+  now names the workload on both completion and native error. Require both
+  echoes and retain mismatches with raw output. The
+  [driver tests](../../crates/hyperspatial/scripts/test_directed.py)
+  also cover absent echoes, exit codes, invalid scores and stale seeds.
+- The initial flag range 0–3 excluded bit 2 for ten workflows. The first
+  parameter campaign confirmed zero warmed candidates. The generator now
+  samples through the advertised warming bit. Under the default seed the
+  revised run reached all eight settings, including 18 warmed cases.
+  All 44 completed. Reconciled all 22 selections against the raw rows,
+  all 277 source hashes and the executable digest. Each of 12 workflows
+  completed for key `000702020100` and failed validation against a different
+  workload. Replay uses the recorded bytes and workload. A campaign seed
+  alone cannot reproduce timing-dependent selection.
+
+### What the fixtures establish
+
+- The Mercator tests separate fresh coordinates and carried inverse
+  evidence. They exercise shifted origins, unrolled turns beyond binary64
+  degrees, poles, oblate and prolate corrections, changed definitions,
+  cancellation and inherited certainty. The transverse tests check
+  Cartesian coordinates at normalized easting ln(2) and northing π/4,
+  distinguish equatorial singularities from finite edges and require a
+  meridian at a pole. Extreme eastings exercise retained angle pairs.
+  Changing one angle can invalidate that pair. A strict inversion must
+  resolve an approximately admitted strip endpoint independently.
+- The normal-offset workflow constructs the 45° foot from squared axes
+  divided by their hypotenuse, then checks the inverse, fresh forward
+  coordinates and vector rotation. The forward/local fuzz target checks
+  a discrete angle and axis domain, frame relations and repeated vertical
+  displacements. Short inputs are ignored. A certified residual below
+  10⁻³⁰ and an exact zero are distinct assertions.
+- Reviewed Carlson scaling and symmetry, Legendre parity and periods,
+  inverse amplitudes, real and complex Jacobi identities, epsilon recovery
+  and principal complex atanh consumption. Enclosures and spatial checks
+  alone cannot establish the analytic functions on their entire domains.
+  The old atanh regime loop used odd selector bytes. Added 88 cases for
+  the real axis and approaches with real part beyond ±1, across 22
+  families and both flag settings. Original matrices and slow cases remain.
+- Reviewed all six benchmarks. Preparation, retained inverse evidence,
+  fresh ingress, display conversion and receipt checks vary by workflow.
+  The GRS80 local and WGS84 inverse fixtures use different input accuracy.
+  The two proj4rs comparisons include binary64 residual checks and
+  propagate undefined residuals. Running these consumers supplies no
+  comparative speed or general exactness claim.
+
+### Verification and limits
+
+- The all-feature test invocation started before editing and overlapped
+  the changes. Its 121 passes include the original three atanh tests and
+  the revised four replay tests. Separately ran all nine final affected
+  tests on stable and Rust 1.95, plus 11 per additional f32, f64 and
+  combined scalar cache configuration. The optimized stable run kept
+  assertions and overflow checks. All six benchmark executables ran.
+- Formatting, all-target Clippy, private library docs, nine explicit fuzz
+  targets and 25 Python tooling tests passed. Each fuzz driver executed
+  five fixed inputs without sanitizer instrumentation. No coverage-guided fuzz
+  campaign or full CI run was made under the session waiver.
+- Public and private library docs built with and without tracing. Checked
+  83 derived methods on 39 pages in each private build. Direct Cargo
+  benchmark documentation lacked the crate and development imports.
+  After resolving transitive dependency directories from Cargo artifacts,
+  private Rustdoc passed with warnings denied for six benchmarks, the
+  probe and ten integration targets. Checked rendered modules and helpers
+  separately from the 53 expanded tests matched to executable listings.
+- The tracked inventory found 105,909 of 108,008 declarations with literal
+  docs, including all 1,299 block-local declarations. Resolved 2,095 inner
+  module docs and four README inclusions. All 115 integration digests
+  and the release lockfile test passed. CORE was outside these paths.
+
+Local evidence branch `rustdoc-spatial-corpus-20270101` at
+`17077ddc698889247e8d7064b1191c50a603312c` retains
+`docs/evidence/2027-01-01-spatial-corpus` (71 files, 185,546 bytes,
+digest `4afdf459202894a5332a0512de9551ed98951d5b0fb2d4ae0f24d6f206fb1b38`).
+
+- Whole-file SHA-256 `crates/hyperspatial/benches/ellipsoidal_mercator.rs` `d2767d37a797b4faf0e5b2381ade7d0c1ea489710f5436fc3ca2985342dd5cbe`
+- Whole-file SHA-256 `crates/hyperspatial/benches/forward_local.rs` `b95fa1e769e3387c9edf2cd560282aee3d415df4ea4037743ff6ac4ad6d88c2c`
+- Whole-file SHA-256 `crates/hyperspatial/benches/inverse.rs` `23c6a7d040e2cdffb47576e4c15a6b0e6b3c307467f09da1680021d3befae050`
+- Whole-file SHA-256 `crates/hyperspatial/benches/inverse_isometric.rs` `2884f6065fbf3651195f59dcd2ef1debf5270b3ecd95ffe94706bac18f40670d`
+- Whole-file SHA-256 `crates/hyperspatial/benches/mercator.rs` `f2dbdea9c199d5dd5102e5ae281440bebc275c2f1816e6fbfac21db167fb40cb`
+- Whole-file SHA-256 `crates/hyperspatial/benches/transverse_mercator.rs` `599bbad6de04af4adcc611a3a01be604308fdfbb3aa946d1a5d66190aef17cdb`
+- Whole-file SHA-256 `crates/hyperspatial/dev/complex_atanh.rs` `cd54e6b292ccefa80d3194214803e085e6a4b57585eeb0a54ca266cb85aee44e`
+- Whole-file SHA-256 `crates/hyperspatial/dev/complex_jacobi.rs` `b789e77937e4e2f9a02b012c687adb05fb2accbfd2b6baf83685e41537d87abc`
+- Whole-file SHA-256 `crates/hyperspatial/dev/elliptic.rs` `cd6b3869771dfa126bf838a6692b9c1abb8e5ec03e67bea16f86498a6f7597dd`
+- Whole-file SHA-256 `crates/hyperspatial/dev/inverse_legendre.rs` `6e7a8bd1ccf78157ec38a3f59567a58f52d35cd2b24b7150ed2de590fadb1351`
+- Whole-file SHA-256 `crates/hyperspatial/dev/jacobi.rs` `963929d48d5f633057abc3da34856bf40690a62cc8122c13e451f10a939394ab`
+- Whole-file SHA-256 `crates/hyperspatial/dev/jacobi_epsilon.rs` `158e48b75176446cf5d7ffd6f3ad633555b200b967eb30ce5193b714b29218b9`
+- Whole-file SHA-256 `crates/hyperspatial/dev/normal_offset.rs` `8402a01526c48df9659990766f36f918cd719d006304a644853ff5ba33849468`
+- Whole-file SHA-256 `crates/hyperspatial/dev/parameter_encodings.rs` `7819de469c2a67ddd64bbcf4e961cdaf3b8933a0cdad52851e94486ec3de693a`
+- Whole-file SHA-256 `crates/hyperspatial/examples/e1_probe.rs` `e8d80e082aedd60574650a39f6751b7eb55de95d16a3882cece4c9db913779ed`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/complex_atanh.rs` `bca93dcb205a42f4477a5daccd66897e4a070155aa256b2685eab74aa71efc68`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/complex_jacobi.rs` `495307eecf38a6508e472608eaf8c6b8761c341f6fc78075606929bf86321774`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/elliptic.rs` `c02be4c1bcd7fbcff1cf9e00c29d297329e760d6cb7fcdde476c3c0966ee475b`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/forward_local.rs` `5f35da898971763dd9abd73580ec967c22ca9dd5ccfd534506d49d944c849afa`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/inverse_legendre.rs` `72f54badaac46cb7193a82ae600617936b9f68d5af60835db859742a07b6220d`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/jacobi.rs` `66d1ef5ec398c0109a1d57328d47e4a823d7cfe6251da3243d10fbe31e9fd276`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/jacobi_epsilon.rs` `3dad413b53975ba934b71ff547d56deece89b4dad9c0b9d7f58bc519fc16bfbc`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/normal_offset.rs` `1d7c47c3863500fa719cdc5fc491a4dbbbfa2045f7ad77a621b50f804609c120`
+- Whole-file SHA-256 `crates/hyperspatial/fuzz/fuzz_targets/parameter_encodings.rs` `1dc2348d3f114f76bac968c0267416a5b5235474aa1a82a6249ec2719308083c`
+- Whole-file SHA-256 `crates/hyperspatial/tests/complex_atanh_representations.rs` `ba5710ae0a7abbdca809a935d942286cebeac357f7a6948079313380099c1f3d`
+- Whole-file SHA-256 `crates/hyperspatial/tests/complex_jacobi_representations.rs` `d8fd2a1ea31d97b7cb845af24f142a5abd31b694beb83b638ef9252d654c4191`
+- Whole-file SHA-256 `crates/hyperspatial/tests/ellipsoidal_mercator.rs` `f94425e9a25d91f1b029910d0e040dae49674247641034447b57a882143d3c20`
+- Whole-file SHA-256 `crates/hyperspatial/tests/elliptic_representations.rs` `15f0632c1bce65f2b8d01ec542b931671f3de96e69d370e5109beaacac26c15e`
+- Whole-file SHA-256 `crates/hyperspatial/tests/inverse_legendre_representations.rs` `e0820611418bd8346fd0ea6c55d51b0d5fc6be0cdf47d87295d7d84c9411f0d6`
+- Whole-file SHA-256 `crates/hyperspatial/tests/jacobi_epsilon_representations.rs` `f609a989014ef07692bd63f40a06ff009296863da1a1b5701eadaf67349528d7`
+- Whole-file SHA-256 `crates/hyperspatial/tests/jacobi_representations.rs` `0b16e32515b75b7f8a82faee7de8eb3fac29677bc77dbf1653cbd6a8d4d28262`
+- Whole-file SHA-256 `crates/hyperspatial/tests/mercator.rs` `97a4a7aa3c47cf5c50f7d828dfc64f119212a9c3ed1560262b9c245a81ab772f`
+- Whole-file SHA-256 `crates/hyperspatial/tests/parameter_encodings_representations.rs` `a3aacde8af60f00df1cfbad15b249eecff582b962c796b0dcd918723cc65a135`
+- Whole-file SHA-256 `crates/hyperspatial/tests/transverse_mercator.rs` `277a05d1be0c1901e4285c1598bbd9f2d3424530c988191c5a52570c2e4ba2b1`

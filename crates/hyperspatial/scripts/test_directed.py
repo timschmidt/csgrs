@@ -17,7 +17,7 @@ import directed
 class DirectedReportTests(unittest.TestCase):
     """Exercise the real report writer with controlled probe responses."""
 
-    def run_campaign(self, output, response):
+    def run_campaign(self, output, response, workload="normal_offset"):
         """Run one generation with an existing corpus and return report and raw rows."""
         probe = output / "configured target" / "release/examples/e1_probe"
         probe.parent.mkdir(parents=True)
@@ -30,11 +30,13 @@ class DirectedReportTests(unittest.TestCase):
                 self.assertIn("--message-format=json-render-diagnostics", command)
                 return subprocess.CompletedProcess(command, 0, build)
             self.assertEqual(Path(command[0]), probe)
+            self.assertEqual(command[2], workload)
             return subprocess.CompletedProcess(command, 0, response(command[1]), "")
 
         (output / "corpus").mkdir()
         (output / "corpus" / "ffffffffffff").write_bytes(bytes([255]) * 6)
-        args = ["directed.py", "--output", str(output), "--candidates", "2", "--generations", "1"]
+        args = ["directed.py", "--output", str(output), "--candidates", "2", "--generations", "1",
+                "--workload", workload]
         with patch.object(sys, "argv", args), patch.object(directed, "run_text", return_value="fixture"), \
              patch.object(directed.platform, "processor", return_value="fixture"), \
              patch.object(directed.platform, "platform", return_value="fixture"), \
@@ -67,7 +69,8 @@ class DirectedReportTests(unittest.TestCase):
     @staticmethod
     def completed(case):
         """A successful six-byte case with one counted dispatch event."""
-        return {"status": "certified_completion", "case": case, "families": ["One", "Pi"],
+        return {"workload": "normal_offset", "status": "certified_completion", "case": case,
+                "families": ["One", "Pi"],
                 "evaluation_ns": 1, "steps": 1, "receipt_depth": 1, "dispatch_count": 1,
                 "dispatch": [{"layer": "scalar", "operation": "sign", "path": "exact", "count": 1}]}
 
@@ -87,12 +90,44 @@ class DirectedReportTests(unittest.TestCase):
             self.assertEqual(report["selected_corpus"], sorted(selected))
             self.assertEqual((output / "corpus/ffffffffffff").read_bytes(), bytes([255]) * 6)
 
+    def test_initial_population_can_warm_display_before_mutation(self):
+        """The default seed must reach both settings of the advertised warming bit."""
+        for workload, bit in [("normal_offset", 1), ("parameter_encodings", 2)]:
+            with self.subTest(workload=workload), tempfile.TemporaryDirectory() as temp:
+                def response(case):
+                    return json.dumps(dict(self.completed(case), workload=workload))
+
+                code, report, rows = self.run_campaign(Path(temp), response, workload)
+                self.assertEqual(code, 0)
+                self.assertIn(f"byte 5 bit {bit}", report["cache"])
+                self.assertEqual({(bytes.fromhex(r["case"])[5] >> bit) & 1 for r in rows}, {0, 1})
+
+    def test_other_workload_cannot_win_with_the_requested_case(self):
+        """Preserve mismatched probe output even when the key and scores look valid."""
+        def response(case):
+            return json.dumps(dict(self.completed(case), workload="elliptic"))
+
+        with tempfile.TemporaryDirectory() as temp:
+            code, report, rows = self.run_campaign(Path(temp), response)
+            self.assertEqual(code, 1)
+            self.assertEqual(len(rows), 44)
+            self.assertEqual(report["failures"], rows)
+            self.assertEqual(report["selected_corpus"], [])
+            for row in rows:
+                self.assertEqual(row["status"], "invalid_probe_output")
+                self.assertEqual(row["workload"], "normal_offset")
+                self.assertEqual(row["stdout"], response(row["case"]))
+
     def test_terminal_status_and_scores_match_the_probe_contract(self):
         """Only the matching terminal and consistent numeric observation can inform selection."""
         case = "000702020100"
-        native_error = {"case": case, "status": "native_error", "error": "Cancelled"}
+        native_error = {"workload": "normal_offset", "case": case, "status": "native_error", "error": "Cancelled"}
         for payload, code, expected in [
             (native_error, 2, "native_error"),
+            (dict(native_error, workload="elliptic"), 2, "invalid_probe_output"),
+            (dict(self.completed(case), workload="elliptic"), 0, "invalid_probe_output"),
+            ({"case": case, "status": "native_error", "error": "Cancelled"}, 2, "invalid_probe_output"),
+            ({k: v for k, v in self.completed(case).items() if k != "workload"}, 0, "invalid_probe_output"),
             (native_error, 0, "invalid_probe_output"),
             (self.completed(case), 2, "invalid_probe_output"),
             (dict(self.completed(case), dispatch_count=2), 0, "invalid_probe_output"),
@@ -101,7 +136,7 @@ class DirectedReportTests(unittest.TestCase):
         ]:
             with self.subTest(payload=payload, code=code):
                 process = subprocess.CompletedProcess([], code, json.dumps(payload), "")
-                self.assertEqual(directed.probe_observation(process, case)["status"], expected)
+                self.assertEqual(directed.probe_observation(process, case, "normal_offset")["status"], expected)
 
     def test_nonfinite_wall_time_is_rejected_before_build(self):
         """The CLI requires a finite positive wall limit for each probe."""
