@@ -418,7 +418,15 @@ pub enum SketchLineEndpoint {
     End,
 }
 
-/// Orientation branch for retained 2D tangent constraints.
+/// Select the sign of the determinant of the outward radius and the measured tangent.
+///
+/// A line points from its [selected endpoint](SketchLineEndpoint) toward its other
+/// endpoint. A cubic uses the derivative for increasing parameter, including
+/// `B′(1) = 3(P₃ − P₂)` at the final control. Choosing the end of the arc only
+/// selects the contact point. It does not reverse either tangent.
+///
+/// For spatial operands both vectors are measured in workplane coordinates.
+/// A zero projected tangent fails both branches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchTangentOrientation {
     /// Choose the positive radial-vector cross tangent sign at a regular contact.
@@ -1108,7 +1116,7 @@ pub enum SketchConstraintKind {
         line: SketchEntityHandle,
         /// Endpoint of the line that must coincide with the arc endpoint.
         line_endpoint: SketchLineEndpoint,
-        /// Signed orientation branch for the outgoing line tangent.
+        /// Orientation of the direction from the chosen line endpoint toward the other.
         orientation: SketchTangentOrientation,
     },
     /// Project the selected spatial endpoint and its direction toward the opposite endpoint into
@@ -1125,7 +1133,7 @@ pub enum SketchConstraintKind {
         line: SketchEntityHandle,
         /// Endpoint of the 3D line that must project to the arc endpoint.
         line_endpoint: SketchLineEndpoint,
-        /// Signed orientation branch for the projected outgoing line tangent.
+        /// Orientation of the projected direction from the chosen line endpoint toward the other.
         orientation: SketchTangentOrientation,
     },
     /// In a unit workplane, compare the projected cubic point and derivative at the supplied parameter
@@ -1143,7 +1151,7 @@ pub enum SketchConstraintKind {
         /// Parameter for polynomial evaluation. To restrict contact to the Bézier span, add
         /// a candidate range constraint on this parameter from zero through one.
         parameter: SketchParameterHandle,
-        /// Signed orientation branch for the projected outgoing cubic tangent.
+        /// Orientation of the projected derivative for increasing cubic parameter, even at `t = 1`.
         orientation: SketchTangentOrientation,
     },
     /// Require regular oriented contact between the projected cubic and the selected positive-radius
@@ -1161,7 +1169,7 @@ pub enum SketchConstraintKind {
         /// Parameter for polynomial evaluation. To restrict contact to the Bézier span, add
         /// a candidate range constraint on this parameter from zero through one.
         parameter: SketchParameterHandle,
-        /// Signed orientation branch for the projected outgoing cubic tangent.
+        /// Orientation of the projected derivative for increasing cubic parameter, even at `t = 1`.
         orientation: SketchTangentOrientation,
     },
     /// Require both positive-radius arcs to share their selected endpoint and have collinear radial
@@ -1181,7 +1189,7 @@ pub enum SketchConstraintKind {
     },
     /// At the supplied parameter require the cubic point to coincide with the selected arc endpoint
     /// on a circle of positive radius. The derivative must be perpendicular to the radial vector
-    /// with the strictly signed cross product chosen by the orientation.
+    /// with the cross product sign set by [orientation](SketchTangentOrientation).
     ArcCubicTangent2 {
         /// Circular arc entity.
         arc: SketchEntityHandle,
@@ -1192,12 +1200,13 @@ pub enum SketchConstraintKind {
         /// Parameter for polynomial evaluation. To restrict contact to the Bézier span, add
         /// a candidate range constraint on this parameter from zero through one.
         parameter: SketchParameterHandle,
-        /// Signed orientation branch for the outgoing cubic tangent.
+        /// Orientation of the derivative for increasing cubic parameter, even at `t = 1`.
         orientation: SketchTangentOrientation,
     },
     /// Require oriented arc-cubic tangency at the supplied parameter and a zero second derivative
     /// of squared circle incidence. The row uses half that derivative at the supplied
-    /// polynomial parameter. Positive radius and strict orientation enforce regular contact.
+    /// polynomial parameter. Positive radius and strict [orientation](SketchTangentOrientation)
+    /// enforce regular contact.
     /// Constrain the parameter separately when contact must lie on the finite Bézier span.
     ArcCubicSecondOrderContact2 {
         /// Circular arc entity.
@@ -1209,14 +1218,15 @@ pub enum SketchConstraintKind {
         /// Parameter for polynomial evaluation. To restrict contact to the Bézier span, add
         /// a candidate range constraint on this parameter from zero through one.
         parameter: SketchParameterHandle,
-        /// Signed orientation branch for the outgoing cubic tangent.
+        /// Orientation of the derivative for increasing cubic parameter, even at `t = 1`.
         orientation: SketchTangentOrientation,
     },
     /// Constrain the selected line endpoint to the cubic point at the retained parameter.
     ///
     /// The line direction points from that endpoint toward the other endpoint. Replay
     /// requires zero cross product and strictly positive dot product with the Bernstein
-    /// derivative. Use a parameter range constraint to restrict evaluation to the segment.
+    /// derivative for increasing parameter. Use a parameter range constraint to restrict
+    /// evaluation to the Bézier span.
     CubicLineTangent2 {
         /// Retained 2D cubic Bezier entity.
         cubic: SketchEntityHandle,
@@ -1225,10 +1235,10 @@ pub enum SketchConstraintKind {
         parameter: SketchParameterHandle,
         /// Line segment entity whose selected endpoint lies on the cubic.
         line: SketchEntityHandle,
-        /// Endpoint of the line used for incidence and outgoing tangent.
+        /// Point of contact from which the line direction is measured.
         line_endpoint: SketchLineEndpoint,
     },
-    /// Constrain a projected line endpoint and outgoing direction against a planar cubic.
+    /// Match a projected line endpoint and its direction toward the other endpoint to a planar cubic.
     ///
     /// Replay checks the unit workplane frame and endpoint incidence in its U/V coordinates.
     /// The projected line direction and the planar derivative must have zero cross product
@@ -1243,12 +1253,12 @@ pub enum SketchConstraintKind {
         parameter: SketchParameterHandle,
         /// 3D line segment whose selected endpoint projects onto the cubic.
         line: SketchEntityHandle,
-        /// Endpoint of the 3D line used for incidence and outgoing tangent.
+        /// Endpoint to project for contact. The line direction points toward the other endpoint.
         line_endpoint: SketchLineEndpoint,
     },
     /// Constrain a spatial cubic and a selected line endpoint in workplane coordinates.
     ///
-    /// Replay checks the unit frame and projects the cubic controls and outgoing line into U/V.
+    /// Replay checks the unit frame and projects the cubic controls and line segment into U/V.
     /// The endpoint must coincide with the projected cubic point. The projected derivative
     /// and line direction must have zero cross product and strictly positive dot product.
     ProjectedCubicCurveLineTangent3 {
@@ -1261,7 +1271,7 @@ pub enum SketchConstraintKind {
         parameter: SketchParameterHandle,
         /// 3D line segment whose selected endpoint projects onto the cubic.
         line: SketchEntityHandle,
-        /// Endpoint of the 3D line used for incidence and outgoing tangent.
+        /// Endpoint to project for contact. The line direction points toward the other endpoint.
         line_endpoint: SketchLineEndpoint,
     },
     /// Require oriented G1 contact between two projected spatial cubics.
@@ -2010,9 +2020,13 @@ pub enum SketchResidualFormKind {
     PointLineIncidencePolynomial,
     /// Exact projected point-on-line collinearity proof row.
     ProjectedPointLineIncidencePolynomial,
-    /// Denominator-cleared projected 3D line/circle tangency proof row.
+    /// Squared determinant of the center offset and projected line direction minus
+    /// the squared radius times the squared projected direction length. Separate
+    /// guards require a positive radius and a nonzero projected direction.
     ProjectedLineCircleTangencyPolynomial,
-    /// Branch-specific retained 2D circle/circle tangency proof row.
+    /// Squared center distance minus the squared sum of radii for external contact or
+    /// the squared difference for internal contact. Both radii must be positive.
+    /// Internal contact also requires strictly positive squared center separation.
     CircleCircleTangencyPolynomial,
     /// Exact retained circle/arc center coordinate equality row.
     ConcentricCenterCoordinatePolynomial,
@@ -2074,7 +2088,7 @@ pub enum SketchResidualFormKind {
     ArcLineTangentEndpointIncidencePolynomial,
     /// Dot product of the outward radius and the direction from the selected line endpoint to its opposite.
     ArcLineTangentRadiusPerpendicularPolynomial,
-    /// Signed radial-vector cross outgoing-line-tangent product. Replay requires strict positivity.
+    /// Signed determinant of the radius and line direction. Replay requires strict positivity.
     ArcLineTangentOrientationPredicate,
     /// Squared planar center-to-endpoint length minus the squared arc radius.
     ProjectedArcLineTangentEndpointRadiusPolynomial,
@@ -2141,16 +2155,16 @@ pub enum SketchResidualFormKind {
     /// One projected coordinate of the spatial line endpoint minus the planar cubic position
     /// in the same workplane.
     ProjectedCubicLineTangentEndpointIncidencePolynomial,
-    /// Zero determinant between the planar cubic velocity and the projected outgoing line
-    /// direction.
+    /// Determinant of the planar cubic velocity and projected direction toward the other
+    /// line endpoint. Replay requires zero.
     ProjectedCubicLineTangentCrossProductPredicate,
     /// Exact projected cubic derivative/line tangent strictly positive dot-product branch predicate.
     ProjectedCubicLineTangentDotProductPredicate,
     /// One workplane coordinate of the projected line endpoint minus the projected spatial
     /// cubic position.
     ProjectedCubicCurveLineTangentEndpointIncidencePolynomial,
-    /// Zero determinant between the projected spatial cubic velocity and the projected
-    /// outgoing line direction.
+    /// Determinant of the projected cubic velocity and projected direction toward the other
+    /// line endpoint. Replay requires zero.
     ProjectedCubicCurveLineTangentCrossProductPredicate,
     /// Exact projected 3D cubic derivative/line tangent strictly positive dot-product branch predicate.
     ProjectedCubicCurveLineTangentDotProductPredicate,
@@ -2867,6 +2881,9 @@ impl SketchSolveProblem {
     /// In a unit workplane, compare the projected cubic point and derivative at the supplied parameter
     /// with the selected planar arc endpoint. Require a positive radius and a strictly oriented
     /// perpendicular derivative. A derivative normal to the plane fails.
+    /// [Orientation](SketchTangentOrientation) follows increasing cubic parameter.
+    /// Use [a parameter range](Self::add_parameter_range) from zero through one
+    /// to require contact on the finite Bézier span.
     #[allow(clippy::too_many_arguments)]
     pub fn add_projected_arc_cubic_curve_tangent3(
         &mut self,
@@ -2894,6 +2911,9 @@ impl SketchSolveProblem {
     /// Require regular oriented contact between the projected cubic and the selected positive-radius
     /// arc. For projected position B and planar circle center C, the additional equation is
     /// `B′·B′ + (B − C)·B″ = 0` at the retained parameter.
+    /// [Orientation](SketchTangentOrientation) follows increasing cubic parameter.
+    /// Use [a parameter range](Self::add_parameter_range) from zero through one
+    /// to require contact on the finite Bézier span.
     #[allow(clippy::too_many_arguments)]
     pub fn add_projected_arc_cubic_curve_second_order_contact3(
         &mut self,
@@ -3032,7 +3052,7 @@ impl SketchSolveProblem {
 
     /// At the supplied parameter require the cubic point to coincide with the selected arc endpoint
     /// on a circle of positive radius. The derivative must be perpendicular to the radial vector
-    /// with the strictly signed cross product chosen by the orientation.
+    /// with the cross product sign set by [orientation](SketchTangentOrientation).
     /// To restrict the cubic to its authored span, use [`Self::add_parameter_range`] with bounds 0 and 1.
     pub fn add_arc_cubic_tangent2(
         &mut self,
@@ -3049,7 +3069,8 @@ impl SketchSolveProblem {
 
     /// Require oriented arc-cubic tangency at the supplied parameter and a zero second derivative
     /// of squared circle incidence. The row uses half that derivative at the supplied
-    /// polynomial parameter. Positive radius and strict orientation enforce regular contact.
+    /// polynomial parameter. Positive radius and strict [orientation](SketchTangentOrientation)
+    /// enforce regular contact.
     /// Constrain the parameter separately when contact must lie on the finite Bézier span.
     pub fn add_arc_cubic_second_order_contact2(
         &mut self,
@@ -3438,7 +3459,7 @@ impl SketchSolveProblem {
             .handle
     }
 
-    /// Constrain a projected line endpoint and outgoing direction against a planar cubic.
+    /// Match a projected line endpoint and its direction toward the other endpoint to a planar cubic.
     ///
     /// See [`SketchConstraintKind::ProjectedCubicLineTangent3`] for the replay equations.
     pub fn add_projected_cubic_line_tangent3(
@@ -11884,8 +11905,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// Project the spatial line endpoint relative to the plane origin and its inward direction
-    /// before comparing with the selected planar arc endpoint. The lowering requires a unit
+    /// Project the displacement from the plane origin to the chosen spatial endpoint and the
+    /// direction from there to the other endpoint. The lowering requires a unit
     /// quaternion, a positive arc radius and a strictly oriented projected tangent.
     fn projected_arc_line_tangent_exprs(
         &self,
@@ -12520,9 +12541,9 @@ impl SketchSolveProblem {
         Some(cubic_point_tangent_exprs(&p0, &p1, &p2, &p3, parameter))
     }
 
-    /// Compare planar cubic position and tangent with a selected segment endpoint and its inward
-    /// direction. Lowering requires a zero tangent determinant and a strictly positive dot
-    /// product, which excludes a stationary cubic or a zero-length segment.
+    /// Compare the cubic position and derivative with a selected segment endpoint and the
+    /// direction toward the other endpoint. A zero determinant and strictly positive dot
+    /// product require aligned, nonzero tangents.
     fn cubic_line_tangent_exprs(
         &self,
         cubic: SketchEntityHandle,
@@ -12545,8 +12566,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// Compare the planar cubic with the projected position and inward direction of a spatial
-    /// segment endpoint.
+    /// Compare the planar cubic with the projected segment endpoint and the projected
+    /// direction toward the other endpoint.
     fn projected_cubic_line_tangent_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -13206,7 +13227,7 @@ struct ArcEndpointExprs {
     radius: Expr,
 }
 
-/// Selected planar segment endpoint and its inward direction.
+/// Selected planar segment endpoint and displacement to the other endpoint.
 #[derive(Clone, Debug)]
 struct LineEndpointTangentExprs {
     /// Point selected by the endpoint enum.
@@ -13215,7 +13236,7 @@ struct LineEndpointTangentExprs {
     tangent: [Expr; 2],
 }
 
-/// Selected spatial segment endpoint and its inward direction.
+/// Selected spatial segment endpoint and displacement to the other endpoint.
 #[derive(Clone, Debug)]
 struct LineEndpointTangent3Exprs {
     /// Point selected by the endpoint enum.
@@ -13227,7 +13248,7 @@ struct LineEndpointTangent3Exprs {
 /// Planar cubic contact with a selected line endpoint.
 #[derive(Clone, Debug)]
 struct CubicLineTangentExprs {
-    /// Difference between the evaluated cubic point and the selected line endpoint.
+    /// Selected line endpoint minus the cubic position, in planar or projected coordinates.
     endpoint_incidence: [Expr; 2],
     /// Determinant of the two tangent vectors, zero for collinear directions.
     tangent_cross: Expr,

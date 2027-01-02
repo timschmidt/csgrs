@@ -4,7 +4,7 @@
 mod sketch_contact;
 
 use hypersolve::{
-    SketchArcEndpoint::{End, Start},
+    SketchArcEndpoint::{self, End, Start},
     SketchArcTangencyBranch, SketchConstraintHandle, SketchSolveProblem,
     SketchTangentOrientation::{self, Clockwise, CounterClockwise},
 };
@@ -14,20 +14,26 @@ use sketch_contact::check_replay;
 /// At radius six the speed and acceleration terms in the contact equation cancel.
 const REGULAR: [(i32, i32); 4] = [(6, 0), (6, 2), (5, 4), (3, 6)];
 
-/// Compare a planar cubic or its XY projection with the arc at (6,0). Spatial controls
-/// have successive integer heights, giving a nonzero normal component to the velocity.
+/// Compare a planar cubic or its XY projection with the selected arc endpoint
+/// at (6,0). Successive integer heights give the spatial velocity a nonzero
+/// normal component.
 fn cubic_contact(
     projected: bool,
     second_order: bool,
+    endpoint: SketchArcEndpoint,
     controls: [(i32, i32); 4],
     parameter: hyperreal::Real,
     orientation: SketchTangentOrientation,
 ) -> (SketchSolveProblem, SketchConstraintHandle) {
     let mut s = SketchSolveProblem::new();
     let center = s.add_point2d("center", 0.into(), 0.into());
-    let start = s.add_point2d("start", 6.into(), 0.into());
-    let end = s.add_point2d("end", 0.into(), 6.into());
+    let contact = s.add_point2d("contact point", 6.into(), 0.into());
+    let other = s.add_point2d("other point", 0.into(), 6.into());
     let radius = s.add_distance("radius", 6.into());
+    let (start, end) = match endpoint {
+        Start => (contact, other),
+        End => (other, contact),
+    };
     let arc = s.add_arc_of_circle2("arc", center, start, end, radius);
     let t = s.add_parameter("t", parameter);
     let coords = [0_i32, 1, 2, 3].map(|z| {
@@ -46,7 +52,7 @@ fn cubic_contact(
                 "contact",
                 plane,
                 arc,
-                Start,
+                endpoint,
                 cubic,
                 t,
                 orientation,
@@ -56,7 +62,7 @@ fn cubic_contact(
                 "contact",
                 plane,
                 arc,
-                Start,
+                endpoint,
                 cubic,
                 t,
                 orientation,
@@ -66,9 +72,9 @@ fn cubic_contact(
         let [a, b, c, d] = coords.map(|(n, x, y, _)| s.add_point2d(n, x.into(), y.into()));
         let cubic = s.add_cubic2("cubic", a, b, c, d);
         if second_order {
-            s.add_arc_cubic_second_order_contact2("contact", arc, Start, cubic, t, orientation)
+            s.add_arc_cubic_second_order_contact2("contact", arc, endpoint, cubic, t, orientation)
         } else {
-            s.add_arc_cubic_tangent2("contact", arc, Start, cubic, t, orientation)
+            s.add_arc_cubic_tangent2("contact", arc, endpoint, cubic, t, orientation)
         }
     };
     (s, handle)
@@ -80,7 +86,14 @@ fn cubic_contact(
 fn cubic_contact_requires_regular_velocity_in_the_measured_coordinates() {
     for projected in [false, true] {
         for second in [false, true] {
-            let (s, h) = cubic_contact(projected, second, REGULAR, 0.into(), CounterClockwise);
+            let (s, h) = cubic_contact(
+                projected,
+                second,
+                Start,
+                REGULAR,
+                0.into(),
+                CounterClockwise,
+            );
             let orientation = 4 + usize::from(projected);
             check_replay(&s, h, &[("p1.y", 0), ("p2.x", 6)], &[orientation]);
             check_replay(&s, h, &[("p1.y", -2)], &[orientation]);
@@ -99,7 +112,14 @@ fn construction_rejects_interior_stationary_contact() {
     for projected in [false, true] {
         for second in [false, true] {
             let half = hyperreal::Rational::from(1) / hyperreal::Rational::from(2);
-            let (s, _) = cubic_contact(projected, second, controls, half.into(), CounterClockwise);
+            let (s, _) = cubic_contact(
+                projected,
+                second,
+                Start,
+                controls,
+                half.into(),
+                CounterClockwise,
+            );
             let certificate = hypersolve::certify_sketch_construction(&s);
             assert_eq!(
                 certificate.status(),
@@ -123,9 +143,27 @@ fn reflected_cubic_certifies_clockwise_contact() {
     let controls = REGULAR.map(|(x, y)| (x, -y));
     for projected in [false, true] {
         for second in [false, true] {
-            let (s, h) = cubic_contact(projected, second, controls, 0.into(), Clockwise);
+            let (s, h) = cubic_contact(projected, second, Start, controls, 0.into(), Clockwise);
             check_replay(&s, h, &[], &[]);
             check_replay(&s, h, &[("p1.y", 2)], &[4 + usize::from(projected)]);
+        }
+    }
+}
+
+/// Reversing the control net puts contact at t = 1 with velocity (0, −6)
+/// and acceleration (−6, 0). Changing P₂.y to −2 reverses the measured
+/// velocity without changing the radial acceleration or the contact point.
+#[test]
+fn cubic_contact_uses_increasing_parameter_at_the_final_control() {
+    let mut reversed = REGULAR;
+    reversed.reverse();
+    for projected in [false, true] {
+        for second in [false, true] {
+            for endpoint in [Start, End] {
+                let (s, h) =
+                    cubic_contact(projected, second, endpoint, reversed, 1.into(), Clockwise);
+                check_replay(&s, h, &[("p2.y", -2)], &[4 + usize::from(projected)]);
+            }
         }
     }
 }
@@ -135,7 +173,8 @@ fn reflected_cubic_certifies_clockwise_contact() {
 #[test]
 fn planar_arc_cubic_tangency_accepts_polynomial_extension_until_span_is_requested() {
     let controls = [(6, -6), (6, -5), (6, -4), (6, -3)];
-    let (mut sketch, contact) = cubic_contact(false, false, controls, 2.into(), CounterClockwise);
+    let (mut sketch, contact) =
+        cubic_contact(false, false, Start, controls, 2.into(), CounterClockwise);
     check_replay(&sketch, contact, &[], &[]);
     check_replay(&sketch, contact, &[("t", 1)], &[2]);
 
@@ -167,7 +206,14 @@ fn planar_arc_cubic_tangency_accepts_polynomial_extension_until_span_is_requeste
 fn cubic_contact_checks_the_unsquared_radius() {
     for projected in [false, true] {
         for second in [false, true] {
-            let (s, h) = cubic_contact(projected, second, REGULAR, 0.into(), CounterClockwise);
+            let (s, h) = cubic_contact(
+                projected,
+                second,
+                Start,
+                REGULAR,
+                0.into(),
+                CounterClockwise,
+            );
             let radius = 5 + usize::from(projected) + usize::from(second);
             check_replay(&s, h, &[("radius.value", -6)], &[radius]);
         }
@@ -256,7 +302,8 @@ fn arc_arc_contact_uses_only_the_two_selected_endpoints() {
 fn second_order_rows_use_the_cubic_acceleration_at_the_candidate_parameter() {
     let controls = [(-6, -12), (-2, -10), (1, -8), (3, -6)];
     for projected in [false, true] {
-        let (sketch, handle) = cubic_contact(projected, true, controls, 2.into(), CounterClockwise);
+        let (sketch, handle) =
+            cubic_contact(projected, true, Start, controls, 2.into(), CounterClockwise);
         let lowered = sketch.lower_to_problem();
         let t = lowered
             .problem
@@ -296,7 +343,8 @@ fn second_order_contact_uses_the_speed_of_the_reparameterized_cubic() {
     for projected in [false, true] {
         for (sign, orientation) in [(1, CounterClockwise), (-1, Clockwise)] {
             let controls = [(6, 0), (6, 4 * sign), (2, 8 * sign), (-6, 12 * sign)];
-            let (sketch, handle) = cubic_contact(projected, true, controls, 0.into(), orientation);
+            let (sketch, handle) =
+                cubic_contact(projected, true, Start, controls, 0.into(), orientation);
             check_replay(&sketch, handle, &[("p3.x", 19)], &[]);
             check_replay(
                 &sketch,

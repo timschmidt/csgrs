@@ -67052,20 +67052,15 @@ Revisit repeated constant folds in nested divisors with evidence for
 dispatch order, typed failures and memory use.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
-The [sketch authoring review](rustdoc-audit.part-6.md#sketch-authoring-and-diagnostic-constraints-1-january-2027)
-covers insertion, handle capacity and annotation effects. The
-[projected bounds review](rustdoc-audit.part-6.md#projected-sketch-bound-identities-1-january-2027)
-covers projected metric ranges, their direction labels and cross products.
-Continue through the other `SketchConstraintKind` cases in `sketch.rs`,
-including circle and arc contact, cubic derivatives, retained forms and
-their corresponding lowering and resolution paths. Finish the algebraic
-unit tests, smoke and residual properties, storage harness and certification
-driver.
-The [tangent inequality review](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
-covers the symbolic builder, variable capacity and Jacobian proposals.
-The [benchmark review](rustdoc-audit.part-6.md#solver-benchmark-checks-1-january-2027)
-covers competitive candidates, residual checks and three examples.
-Continue the full Hypersolve export, smoke and certification driver reviews.
+Hypersolve reviews cover
+[sketch authoring and annotations](rustdoc-audit.part-6.md#sketch-authoring-and-diagnostic-constraints-1-january-2027),
+[projected bounds](rustdoc-audit.part-6.md#projected-sketch-bound-identities-1-january-2027),
+[arc, circle and cubic–line contact](rustdoc-audit.part-6.md#endpoint-directions-in-sketch-contact-1-january-2027),
+[tangent inequalities and Jacobian proposals](rustdoc-audit.part-6.md#nonnegative-tangent-dot-product-1-january-2027)
+and [benchmark checks](rustdoc-audit.part-6.md#solver-benchmark-checks-1-january-2027).
+Continue in `sketch.rs` with cubic pairs (G1, G2, C2), remaining
+forms, lowering and resolution. Finish exports, algebraic unit tests,
+smoke and residual properties, storage harness and certification driver.
 Review remaining uses of approximate component signs in extensions.
 Review caller construction of chord coefficient triples, work checks
 on the remaining tensor shortcuts and how consumers distinguish

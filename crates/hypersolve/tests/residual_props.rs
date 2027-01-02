@@ -2040,8 +2040,8 @@ proptest! {
         }
     }
 
-    /// At any selected integer parameter the affine cubic has velocity 3D. Its dot
-    /// product with the incident segment of direction sD is 3s times D·D.
+    /// For control step `D = (dx, dy)` the cubic has velocity `3D` at every parameter.
+    /// A line step `sD` gives a dot product of `3s(D·D)`.
     #[test]
     fn sketch_cubic_line_tangent_rows_match_generated_affine_cubics(
         ax in -8_i16..=8,
@@ -2101,7 +2101,8 @@ proptest! {
     }
 
     /// Project both spatial line endpoints into the translated XY plane. Their
-    /// heights disappear and the line direction sD pairs with cubic velocity 3D.
+    /// heights disappear, leaving a line step `sD` and cubic velocity `3D`
+    /// for the planar control step `D = (dx, dy)`.
     #[test]
     fn sketch_projected_cubic_line_tangent_rows_match_generated_affine_cubics(
         ox in -4_i16..=4,
@@ -2198,7 +2199,8 @@ proptest! {
     }
 
     /// Vary the heights of all four spatial controls independently. The projected
-    /// cubic keeps velocity 3D and the projected segment has direction sD.
+    /// velocity is three times the planar control step `D = (dx, dy)` and
+    /// the projected segment has direction `sD`.
     #[test]
     fn sketch_projected_cubic_curve_line_tangent_rows_match_projected_affine_cubics(
         ox in -4_i16..=4,
@@ -2311,8 +2313,8 @@ proptest! {
         prop_assert_eq!(dot, Real::from(3 * tangent_scale * (dx * dx + dy * dy)));
     }
 
-    /// At the projected junction the two cubics have velocities 3D and 3sD.
-    /// Independent control heights leave their dot product equal to 9s times D·D.
+    /// Planar control steps `D = (dx, dy)` and `sD` give velocities `3D` and
+    /// `3sD` at the junction. Independent heights leave their dot product at `9s(D·D)`.
     #[test]
     fn sketch_projected_cubic_curve_cubic_curve_tangent_rows_match_projected_affine_cubics(
         ox in -4_i16..=4,
@@ -4140,7 +4142,9 @@ proptest! {
         }
     }
 
-    /// Project translated spatial lines with arbitrary height differences onto a known tangent.
+    /// For projected length L and center distance d the contact row is
+    /// `L²(d² − r²)`. Moving the center one unit each way changes only
+    /// that row. The endpoint heights contribute to neither guard.
     #[test]
     fn sketch_projected_line_circle_tangent_rows_replay_identity_workplane_lines(
         ox in -4_i16..=4,
@@ -4196,10 +4200,9 @@ proptest! {
         );
 
         let lowered = sketch.lower_to_problem();
-        let certification = certify_candidate(
-            &lowered.problem.analyze(),
-            &context_from_problem(&lowered.problem),
-        );
+        let analysis = lowered.problem.analyze();
+        let mut context = context_from_problem(&lowered.problem);
+        let certification = certify_candidate(&analysis, &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
         prop_assert_eq!(lowered.rows.len(), 4);
@@ -4212,6 +4215,24 @@ proptest! {
             forms.forms[1].kind,
             SketchResidualFormKind::ProjectedLineCircleTangencyPolynomial
         );
+        prop_assert_eq!(forms.forms[2].kind, SketchResidualFormKind::PositiveDenominatorLengthSquared);
+        prop_assert_eq!(forms.forms[3].kind, SketchResidualFormKind::PositiveCircleRadius);
+
+        let center_y = lowered.problem.variables.iter().find(|v| v.name == "center.y").unwrap();
+        let length_squared = (2 * half_length).pow(2);
+        for shift in [1, -1, 0] {
+            context.bind(center_y.symbol, Real::from(cy + shift));
+            let contact = length_squared * ((radius - shift).pow(2) - radius.pow(2));
+            let expected = [0, contact, length_squared, radius];
+            for (form, value) in forms.forms.iter().zip(expected) {
+                prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
+                prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::from(value));
+            }
+            let replay = certify_candidate(&analysis, &context);
+            prop_assert_eq!(replay.rows[1].signed_residual.as_ref(), Some(&Real::from(contact)));
+            prop_assert_eq!(replay.rows[1].status.is_certified_violation(), shift != 0);
+            prop_assert_eq!(replay.certified_satisfied_rows, 4 - usize::from(shift != 0));
+        }
     }
 
     /// Generate both circle contact branches, including coincident circles and transverse perturbations.

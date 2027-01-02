@@ -36,36 +36,45 @@ fn cubic(s: &mut SketchSolveProblem, name: &str, spatial: bool) -> SketchEntityH
     }
 }
 
-/// Both measured directions must survive projection. The cubic x(t)=3t also
-/// admits contact at x=6 for an unrestricted parameter t=2.
+/// Measure from the selected line endpoint toward the other for either storage
+/// order. The cubic x(t) = 3t keeps its positive derivative at t = 1 and also
+/// admits contact at x = 6 for an unrestricted parameter t = 2.
 #[test]
 fn cubic_line_requires_both_measured_directions() {
-    use SketchLineEndpoint::Start;
+    use SketchLineEndpoint::{End, Start};
     for (spatial_line, spatial_cubic) in [(false, false), (true, false), (true, true)] {
-        let mut s = SketchSolveProblem::new();
-        let a = cubic(&mut s, "a", spatial_cubic);
-        let t = s.add_parameter("t", 0.into());
-        let h = if spatial_line {
-            let plane = xy(&mut s);
-            let p = s.add_point3d("p", 0.into(), 0.into(), 0.into());
-            let q = s.add_point3d("end", 1.into(), 0.into(), 1.into());
-            let l = s.add_line_segment3("line", p, q);
-            if spatial_cubic {
-                s.add_projected_cubic_curve_line_tangent3("contact", plane, a, t, l, Start)
+        for selected in [Start, End] {
+            let mut s = SketchSolveProblem::new();
+            let a = cubic(&mut s, "a", spatial_cubic);
+            let t = s.add_parameter("t", 0.into());
+            let [p, q] = [("p", 0_i32), ("end", 1)].map(|(name, x)| {
+                if spatial_line {
+                    s.add_point3d(name, x.into(), 0.into(), x.into())
+                } else {
+                    s.add_point2d(name, x.into(), 0.into())
+                }
+            });
+            let (first, last) = if selected == Start { (p, q) } else { (q, p) };
+            let h = if spatial_line {
+                let plane = xy(&mut s);
+                let l = s.add_line_segment3("line", first, last);
+                if spatial_cubic {
+                    s.add_projected_cubic_curve_line_tangent3("contact", plane, a, t, l, selected)
+                } else {
+                    s.add_projected_cubic_line_tangent3("contact", plane, a, t, l, selected)
+                }
             } else {
-                s.add_projected_cubic_line_tangent3("contact", plane, a, t, l, Start)
+                let l = s.add_line_segment2("line", first, last);
+                s.add_cubic_line_tangent2("contact", a, t, l, selected)
+            };
+            check_replay(&s, h, &[("t", 2), ("p.x", 6), ("end.x", 7)], &[]);
+            for name in ["a1.x", "end.x"] {
+                for x in [0, -1] {
+                    check_replay(&s, h, &[(name, x)], &[3 + usize::from(spatial_line)]);
+                }
             }
-        } else {
-            let p = s.add_point2d("p", 0.into(), 0.into());
-            let q = s.add_point2d("end", 1.into(), 0.into());
-            let l = s.add_line_segment2("line", p, q);
-            s.add_cubic_line_tangent2("contact", a, t, l, Start)
-        };
-        check_replay(&s, h, &[("t", 2), ("p.x", 6), ("end.x", 7)], &[]);
-        for name in ["a1.x", "end.x"] {
-            for x in [0, -1] {
-                check_replay(&s, h, &[(name, x)], &[3 + usize::from(spatial_line)]);
-            }
+            // At t = 1 the cubic still points along +x for either line selector.
+            check_replay(&s, h, &[("t", 1), ("p.x", 3), ("end.x", 4)], &[]);
         }
     }
 }

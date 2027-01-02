@@ -33672,3 +33672,70 @@ digest `e249f191c81e3409343512a7fe864225412d1136a496a302fa8b13026ebea5ee`).
 - Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_range.rs` `3f3b836e7cdfd354d6c1d9020a693917d92a294d7d93bfe4bf44597cd7ce0802`
 - Whole-file SHA-256 `crates/hypersolve/src/sketch_projection.rs` `df47fd3f89fd6384ced7844eb136f3081992491126922c9b1405b30307fb7853`
 - Whole-file SHA-256 `crates/hypersolve/tests/sketch_projected_ranges.rs` `8293689a6663b5653b05c9251764e7a66445aac1f401efe4fd6a6c7fd328ea00`
+
+## Endpoint directions in sketch contact (1 January 2027)
+
+Hypersolve selects the branch of a regular contact when it builds
+candidate replay equations. At `c8b3d1963` the orientation fields of
+four planar and projected arc–cubic constraints called the derivative
+“outgoing”. At the last control, following the curve back into its
+span would give the opposite sign. Under P18–P19 and P35–P37 the
+description and the witness must specify the direction actually used.
+
+The [orientation contract](../../crates/hypersolve/src/sketch.rs)
+now gives the final derivative `3(P₃ − P₂)`. Selecting the other arc
+endpoint changes the position used in the equations. The derivative
+still follows increasing parameter. A selected line endpoint instead
+defines the start of the vector toward its opposite endpoint.
+Projection measures the vectors in the workplane. The implementation
+already followed these rules. Comparing all source lines outside
+Rustdoc confirmed no change to the library logic.
+
+- The [reversed cubic](../../crates/hypersolve/tests/sketch_arc_curve_domains.rs)
+  has planar velocity (0, −6) and acceleration (−6, 0) at one.
+  Reflecting the penultimate control across the radial axis reverses
+  the velocity while preserving the second-order equation. Only the
+  orientation row fails. Checked both arc endpoints in the plane
+  and in projection at both orders. The [line fixture](../../crates/hypersolve/tests/sketch_cubic_contact_domains.rs)
+  pairs each selector with the corresponding storage order at zero,
+  one and two. The last parameter exercises polynomial extension.
+- Compared extraction and lowering in twelve cases covering two
+  circles, projected line–circle, two arcs, arc–line, arc–cubic and
+  cubic–line contact. Traced both selectors, strict radius and branch
+  tests, frame checks and second derivatives. The projected supporting
+  line needs a nonzero projected direction. Internal circle contact
+  excludes coincident centers. Shared arc endpoints can have the same
+  radial direction on coincident supports.
+- Reviewed thirteen properties in [residual_props.rs](../../crates/hypersolve/tests/residual_props.rs)
+  at lines 1068–1684, 2043–2449 and 4145–4341. Rebinding the circle
+  center one unit toward and away from the projected line now checks
+  the exact signed residual against `L²(d² − r²)`, both guard values
+  and the unit-frame row, then restores tangency. Here L is the
+  projected length and d the perpendicular center distance. The two
+  larger files remain open. The four hashes below record complete
+  reads of the contact tests and their shared replay helper.
+
+Stable passed 432 all-feature and 416 no-default executions, counting
+the final 35 filtered properties once per mode. Rust 1.95 and WASI
+each passed 23 contact tests. Hyperpath passed 115 tests. Formatting,
+focused Clippy, release lockfiles and 115 integration digests passed.
+The owner waived full CI. No performance claim.
+
+Paired Rustdoc checked 2,383 fields, links on 1,113 public and 2,542
+private pages and 1,357 public and 1,692 private derived methods.
+Verified the formula, four orientation fields and two projected
+methods in both views. Expanded checks covered 23 contact tests and
+all 131 residual properties. The workspace scan found literal docs
+on 105,961 of 108,067 declarations including 1,299 block locals.
+The remaining declarations used 2,102 inner module introductions
+and four README inclusions.
+
+Local evidence branch `rustdoc-contact-20270101` at
+`d16b314a248999826d72f4783efd68dc52ed7e2f` retains
+`docs/evidence/2027-01-01-contact` (60 files, 168,918 bytes,
+digest `4a29532bce65fc1a10d72929bf46d3734fb7359b6870116a4031411c0c9f87b6`).
+
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_arc_curve_domains.rs` `a18edc7631497ca460174187ae7927dc32cb213d07c8cde46ffd80fb910a615c`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_cubic_contact_domains.rs` `b27d9bdef0e9d81e6816651f2ad96e3cf6e2f16de5b7dbc53b5568133cd396f4`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_circle_tangency.rs` `7b15cb1dd89e92e8969d80fb7027665621b60fd03a851f9cd7f706e007823494`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/sketch_contact.rs` `98d234e14da7f8e388f920c1e0ca92771ebd94c1085f97edf2ec5440f99400e0`
