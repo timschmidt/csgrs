@@ -145,9 +145,10 @@ pub(super) fn parallel_overlap_parameter_for_exact_cusp(
 }
 
 /// Borrow the authority of an ordinary Bézier parameter by cloning it.
-/// For a different chart require a strict scalar projection. Failure to
-/// project leaves the original selected parameter intact.
-pub(super) fn promote_curve_region_bezier_parameter(
+/// For a different chart admit any selected fiber before the strict
+/// projection. A qualified cut keeps its original certainty even on
+/// a cache hit. Failure leaves the original selected parameter intact.
+pub(crate) fn promote_curve_region_bezier_parameter(
     parameter: &CurveParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierParameter2>> {
@@ -155,7 +156,9 @@ pub(super) fn promote_curve_region_bezier_parameter(
     if let Some(parameter) = parameter.as_bezier_parameter() {
         return Ok(Classification::Decided(parameter.clone()));
     }
-    policy.strict_predicate_pass(|| parameter.promoted_bezier_parameter_complete(policy))
+    selected_fiber::strict_fiber_comparison(parameter.as_selected_fiber(), None, policy, || {
+        parameter.promoted_bezier_parameter_complete(policy)
+    })
 }
 
 /// Signs a bivariate predicate at a native cusp parameter and a retained

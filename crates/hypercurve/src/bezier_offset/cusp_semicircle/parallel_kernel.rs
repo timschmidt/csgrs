@@ -2872,9 +2872,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                                         }
                                     };
                                     let parallel_parameter = decided!(
-                                        policy.strict_predicate_pass(|| {
-                                            other.promoted_bezier_parameter_complete(policy)
-                                        })?,
+                                        promote_curve_region_bezier_parameter(&other, policy)?,
                                         Ok
                                     );
                                     let contact = BezierAlgebraicCuspSemicircleParallelContact2 {
@@ -3925,9 +3923,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         let [retained_start, retained_end] = decided!(range.ordered_endpoints(policy)?, Ok);
         // Only the one-field sign replay needs ordinary algebraic parameters.
         // Publish the original boundaries, so clipping retains their identity.
-        let promote = |parameter: &CurveParameter2| {
-            policy.strict_predicate_pass(|| parameter.promoted_bezier_parameter_complete(policy))
-        };
+        let promote =
+            |parameter: &CurveParameter2| promote_curve_region_bezier_parameter(parameter, policy);
         let start = decided!(promote(retained_start)?, Ok);
         let end = decided!(promote(retained_end)?, Ok);
         let range = &BezierParameterRange2::new_validated(start, end);

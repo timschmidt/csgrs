@@ -1,4 +1,7 @@
-//! Selected fibers of algebraic parameters: authorities and fiber-parameter evaluation, ordering and transport.
+//! Keep a selected base root, a bivariate equation and one fiber isolator
+//! together. Transport that choice through chart changes. A global
+//! projection supplies candidates only. An independent observation
+//! must account for the source policy even when it reuses an exact image.
 
 use super::*;
 
@@ -71,33 +74,34 @@ pub(super) fn strict_fiber_comparison<T>(
 /// Admit precisely the authorities used by one strict comparison. A
 /// projection can use the two range boundaries and one candidate, or
 /// compare a source and its image after clipping. Restore the previous
-/// set on return or unwinding, including nested projections.
+/// set on return or unwinding, including nested projections. Check
+/// work before entering even an uncharged callback and after it returns.
+/// An error from the callback remains distinct from a blocked decision.
 fn with_admitted_fiber_inputs<T>(
     roots: [Option<&BezierAlgebraicSelectedFiberParameter2>; 3],
     policy: &CurveContext,
     evaluate: impl FnOnce() -> CurveResult<Classification<T>>,
 ) -> CurveResult<Classification<T>> {
-    if !policy.permits_approximate_512() {
-        return evaluate();
-    }
-    let inputs = roots.map(|input| {
-        input
-            .map(|root| &root.data.authority)
-            .filter(|authority| authority.data.policy.selects_approximate_512())
-    });
-    if inputs.iter().all(Option::is_none) {
-        return evaluate();
-    }
-    decided!(
-        crate::policy::classification_after_work(Classification::Decided(())),
-        Ok
-    );
-    for input in inputs.iter().flatten() {
-        policy.validate_retained_policy(input.data.policy)?;
-        decided!(policy.consume_retained_policy(input.data.policy), Ok);
-    }
-    let _scope = FiberScope(ADMITTED_FIBERS.replace(inputs.map(|authority| authority.cloned())));
-    evaluate()
+    crate::policy::classify_result_with_work(|| {
+        if !policy.permits_approximate_512() {
+            return evaluate();
+        }
+        let inputs = roots.map(|input| {
+            input
+                .map(|root| &root.data.authority)
+                .filter(|authority| authority.data.policy.selects_approximate_512())
+        });
+        if inputs.iter().all(Option::is_none) {
+            return evaluate();
+        }
+        for input in inputs.iter().flatten() {
+            policy.validate_retained_policy(input.data.policy)?;
+            decided!(policy.consume_retained_policy(input.data.policy), Ok);
+        }
+        let _scope =
+            FiberScope(ADMITTED_FIBERS.replace(inputs.map(|authority| authority.cloned())));
+        evaluate()
+    })
 }
 
 impl BezierAlgebraicSelectedFiberAuthority2 {
@@ -621,12 +625,15 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// Neither the base root nor this scalar needs an independent global image.
     /// Successful imports are shared across clones and interval refinements.
     /// No unique usable root leaves the cache cold. Work and storage
-    /// refusals are errors and permit a fresh attempt.
+    /// refusals are errors and permit a fresh attempt. The analytic
+    /// point caller admits the source selection before this strict
+    /// field import. A denied lookup cannot return a cached field.
     pub(super) fn recursive_projective_parameter(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Option<BezierRecursiveProjectiveParameter2>> {
         self.validate_policy(policy)?;
+        crate::policy::check_curve_work()?;
         if let Some(parameter) = self.data.representations.projective.get() {
             return Ok(Some(parameter.clone()));
         }
@@ -728,6 +735,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         else {
             return Ok(None);
         };
+        crate::policy::check_curve_work()?;
         let _ = self.data.representations.projective.set(parameter);
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
@@ -1098,8 +1106,10 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         )
     }
 
-    /// Return an existing representation or charge one promotion to project into the
-    /// current isolator under the supplied degree limits. Compare candidates against this root.
+    /// Admit the source policy and check work before reusing a native
+    /// representation. Otherwise charge one promotion and project into
+    /// the current isolator under the supplied degree limits. Select
+    /// the image by strict comparison against the original root.
     pub(super) fn project_bezier_parameter(
         &self,
         max_resultant_degree: usize,
@@ -1107,8 +1117,9 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierParameter2>> {
         self.validate_policy(policy)?;
+        decided!(self.consume_selection(policy), Ok);
         if let Some(parameter) = self.retained_bezier_parameter() {
-            return Ok(Classification::Decided(parameter));
+            return Ok(crate::policy::decided_after_work(parameter));
         }
         if hypersolve::work_budget::consume(
             hypersolve::work_budget::WorkKind::AlgebraicPromotion,
@@ -1164,35 +1175,42 @@ impl BezierAlgebraicSelectedFiberParameter2 {
     /// Compare projected candidates with the selected root. Two proved matches are
     /// a topology error. Stop on the first resource failure, even if
     /// another candidate matches. With no match, propagate the last
-    /// geometric uncertainty or report a boundary.
+    /// geometric uncertainty or report a boundary. Admit this selection
+    /// before suppressing approximate comparisons. A denied scan cannot
+    /// report a boundary even when the candidate list is empty.
     pub(super) fn select_promoted_bezier_parameter(
         &self,
         candidates: Vec<BezierParameter2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierParameter2>> {
-        let mut selected = None;
-        let mut uncertainty = None;
-        for candidate in candidates {
-            match self.cmp_bezier_parameter(&candidate, policy)? {
-                Classification::Decided(std::cmp::Ordering::Equal) => {
-                    if selected.is_some() {
-                        return Err(CurveError::Topology(
-                            "one selected-fiber scalar matched multiple projected roots".into(),
-                        ));
+        strict_fiber_comparison(Some(self), None, policy, || {
+            let mut selected = None;
+            let mut uncertainty = None;
+            for candidate in candidates {
+                match self.cmp_bezier_parameter(&candidate, policy)? {
+                    Classification::Decided(std::cmp::Ordering::Equal) => {
+                        if selected.is_some() {
+                            return Err(CurveError::Topology(
+                                "one selected-fiber scalar matched multiple projected roots".into(),
+                            ));
+                        }
+                        selected = Some(candidate);
                     }
-                    selected = Some(candidate);
+                    Classification::Decided(
+                        std::cmp::Ordering::Less | std::cmp::Ordering::Greater,
+                    ) => {}
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                    Classification::Uncertain(reason) => uncertainty = Some(reason),
                 }
-                Classification::Decided(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {
-                }
-                Classification::Uncertain(reason) if reason.is_resource_failure() => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-                Classification::Uncertain(reason) => uncertainty = Some(reason),
             }
-        }
-        Ok(match selected {
-            Some(parameter) => Classification::Decided(parameter),
-            None => Classification::Uncertain(uncertainty.unwrap_or(UncertaintyReason::Boundary)),
+            Ok(match selected {
+                Some(parameter) => Classification::Decided(parameter),
+                None => {
+                    Classification::Uncertain(uncertainty.unwrap_or(UncertaintyReason::Boundary))
+                }
+            })
         })
     }
 
@@ -1590,9 +1608,10 @@ impl BezierAlgebraicSelectedFiberParameter2 {
 
     /// Returns a finite-boundary isolating interval and representative.
     ///
-    /// The returned value is only for explicit IO/display projection.  It is
-    /// the midpoint of a certified isolating interval after bounded exact
-    /// refinement and must never be fed back into topology or construction.
+    /// After bounded refinement use the exact witness if present,
+    /// otherwise the midpoint of the certified interval. The representative
+    /// is for explicit IO or display only. Keep the selected root for
+    /// topology and further construction.
     pub(crate) fn finite_projection_interval(
         &self,
         refinement_steps: usize,
@@ -1728,13 +1747,17 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         // decide. Exhaust the existing exact projection only at that terminal
         // boundary; it remains construction-independent and selects the same
         // already-isolated roots under STRICT.
-        let first = policy.strict_predicate_pass(|| self.promoted_bezier_parameter(policy))?;
+        let first = strict_fiber_comparison(Some(self), None, policy, || {
+            self.promoted_bezier_parameter(policy)
+        })?;
         if let Classification::Uncertain(reason) = first
             && reason.is_resource_failure()
         {
             return Ok(Classification::Uncertain(reason));
         }
-        let second = policy.strict_predicate_pass(|| other.promoted_bezier_parameter(policy))?;
+        let second = strict_fiber_comparison(Some(other), None, policy, || {
+            other.promoted_bezier_parameter(policy)
+        })?;
         let reason = match (first, second) {
             (Classification::Decided(first), Classification::Decided(second)) => {
                 match policy.strict_predicate_pass(|| {
@@ -1976,11 +1999,13 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         }
 
         let first = decided!(
-            policy.strict_predicate_pass(|| self.promoted_bezier_parameter(policy))?,
+            strict_fiber_comparison(Some(self), None, policy, || self
+                .promoted_bezier_parameter(policy))?,
             Ok
         );
         let second = decided!(
-            policy.strict_predicate_pass(|| other.promoted_bezier_parameter(policy))?,
+            strict_fiber_comparison(Some(other), None, policy, || other
+                .promoted_bezier_parameter(policy))?,
             Ok
         );
         policy.strict_predicate_pass(|| first.strict_scalar_between_ordered(&second, policy))

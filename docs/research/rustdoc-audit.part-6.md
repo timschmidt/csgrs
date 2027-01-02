@@ -36318,3 +36318,101 @@ digest `db3ec26719fc44b8c95f1fd6cbea16f4352faec000d4b117a8abf01d0229d564`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_split.rs` `9cecf5e2c96a02294df3fef812bf5733f64a5ca045cf48b4a709fd07028f55bb`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_split/work_tests.rs` `914ca6dc7928188774ed042ee0d593197ccb6bc0dbf418ced00b463eb97394c4`
 - Whole-file SHA-256 `crates/hypercurve/src/classify.rs` `410b2c29c0cb9820026d6eea3f04420a75b19439f66620307cf9f54cfb04a49f`
+
+## Selected fiber admission and circle contact storage (2 January 2027)
+
+Against `6550046bee6230af36083fe816116d30a2c96841`, Hypercurve owns
+the admission of selected roots, circle contacts and overlap cuts under
+P4, P6, P8–P10, P14–P20, P30 and P35–P39. Reviewed selected fibers,
+represented contacts, cusp overlap and the integration suites for
+selected point definitions, query derivatives and fiber incidence.
+Refreshed the selected fiber budget tests. Only the affected sections
+of the parent offset module, cusp semicircle, parallel kernel, parallel
+and analytic point implementations and region Boolean code were checked.
+
+- Check work before entering the comparison or isolator, even with
+  ordinary scalar boundaries. Withhold a decision on cancellation and
+  restore the enclosing fiber permissions. A typed evaluation error
+  remains an error. A live zero-promotion budget can reuse a proved
+  parameter. Work already refused cannot return a cached parameter,
+  a local projective field or a boundary from an empty scan.
+- An exact value of `3/4` can carry an inherited terminal selection.
+  Validate and account for it before returning the native parameter.
+  Admit authorized selections before entering strict predicates for
+  overlap, retained boundaries, analytic points and distance queries.
+  A global projection supplies candidates. Compare with the original
+  root under strict predicates before retaining a proof. Keep the
+  source equation, base and isolator available for subsequent work.
+  See the [caller guidance](../MIGRATIONS.md#reusing-selected-parameters-2027-01-02).
+- Clipping the isolator of `(1 − 8t³)²` requires copying its coefficient
+  row. Injecting a refusal of 336 bytes on the parent aborted the test
+  process. The checked copy now reports `StorageUnavailable`, leaves
+  the original selector intact and permits retry at the double root
+  `1/2`. The failure was simulated. No host memory exhaustion occurred.
+- Traced the diameter frame, overlap endpoint pairing and inverse
+  radical checks. The unsquared sign guard excludes the conjugate
+  solution. A paired traversal can descend on one operand. Order the
+  cuts for restriction without changing the overlap correspondence.
+  The incidence tests separate contacts at a displacement of `2^-80`,
+  check tangent signs under reversal and replay split curves before
+  another intersection in a fresh process.
+- Checked the oblique chart with unit directions `(-4/5, 3/5)` and
+  `(3/5, 4/5)`. The displacement at a quarter is `(-7/25, 24/25)`.
+  Independent fraction checks verify the quarter chord setbacks,
+  the fillet center at distance `3/4` and the contacts on the circle
+  and diameter. Other checks cover the positive base beyond a pole
+  in its initial bracket, the degree-seven derivative fixture and a
+  separator at `1/5` between two strictly increasing quartic cuts.
+
+All seven parent failures passed in four configurations. Six tests
+are new and one extends the projective storage case. Stable and Rust
+1.95 each passed 267 selected unit tests. WASI passed 266, excluding
+one 64-bit storage case. The build without default features passed
+264, excluding three dispatch checks. Stable also passed 75 integration
+tests, four additional consumers and 22 doctests. Downstream runs passed
+four csgrs storage tests, 78 Hyperdrc tests, 13 Hyperbrep tests and six
+UI checks.
+
+The optimized runs passed 73 selected unit tests, six further cases
+covering fixed distance, repeated offsets, Boolean cuts, inversion,
+reversal and qualification, 78 curve, path, region and interchange
+cases, eight selected coefficient tests, four retained region clipping
+tests and 79 tests across the three newly reviewed integration suites.
+Groups can overlap. The 24 benchmark rows record completion on this
+host. They establish no performance comparison, general closure or
+total resource bound. Formatting, targeted Clippy with warnings denied,
+private docs and release lockfiles passed. Full CI was waived. No new
+CORE issue was reproduced.
+
+Verified 130 rendered passages and 3,455 library fields. Link checks
+covered 603 public and 4,231 private pages. Checked 671 public and
+2,321 private derived methods. The expanded unit target had 5,176
+link-checked pages, 3,478 checked fields and 4,211 documented tests.
+Its raw pages lack prose for 46 of 1,720 derived methods, all generated
+equality assertions. Preserved those findings and verified separate
+notes. Five integration suites and one benchmark added 137 checked
+pages and 118 documented tests. Source inventory found 106,219 literal
+comments among 108,334 declarations, 2,111 inner module docs and four
+README inclusions. All 1,305 block-local declarations and 115
+integration digests matched.
+
+Continue with allocation refusal during conversion to region cuts,
+mapped cusp endpoint collection and selected relation filtering. Check
+denied work on mapped scalar shortcuts and the order of strict and
+terminal comparisons at excluded endpoints. The endpoint sorter,
+degenerate incident charts and retained positive-degree components
+still need follow-up. The larger offset, region and rational curve
+modules remain open.
+
+Local evidence branch `rustdoc-admission-20270102` at
+`e7759130a2e59288ce0b6bde4551ff7ca9de0dfe` retains
+`docs/evidence/2027-01-02-admission` (91 files, 275,468 bytes,
+digest `baac59a0a4e9104355ba65cd2214fcb53a99e941cc49fafa43f2d126fbbc93d0`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_overlap.rs` `ff60b9ff3f1780ccc59f0cc560cffe22252e99a8b04ad581a9e9b6d33a3b273e`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/represented.rs` `66fc21300c228cff5252e2a03f81c3b46a6ff94d584411fd18e9c427d3502334`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/selected_fiber.rs` `8fe654e9445b90b8c66d68fd4d92ba1ed4371831ec349815263c11240c5f501f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs` `ec3942bb9d77bdf1f3b05cd9e8661fc19f4e990e837cfd140c555ba33aaadce1`
+- Whole-file SHA-256 `crates/hypercurve/tests/fiber_point_incidence.rs` `8c205989b016ef20c1ea5b7f692c6687cee4acd44c196731aba8118d5fb9c65c`
+- Whole-file SHA-256 `crates/hypercurve/tests/selected_point_definitions.rs` `5eb801aa9e377a8077267141351a89795b59265f78dfe2292dff96b444990bd9`
+- Whole-file SHA-256 `crates/hypercurve/tests/selected_query_derivatives.rs` `3ea2cb12d74e0346c3ab38425a82e536299575c880cc6be310ba47dc025000f8`

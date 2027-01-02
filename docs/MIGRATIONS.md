@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Reusing selected parameters (2027-01-02)
+
+Inspect the certainty of each operation that uses a selected parameter.
+An exact Bézier representation can still depend on a selection made
+with `APPROXIMATE_512`. Reusing that representation carries the
+qualification into the new observation. A strict caller cannot consume
+a qualified selection.
+
+After cancellation or work exhaustion, retry with a fresh work scope.
+A cached parameter can avoid another promotion, but a stopped scope
+cannot return it as a completed result. Clipping a represented circle
+contact can report `StorageUnavailable` when the root equation cannot
+be copied. The original selector remains usable for retry.
+
 ## Descending restrictions and projected roots (2027-01-02)
 
 For polynomial and rational Bézier restrictions, handle

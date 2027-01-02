@@ -1689,7 +1689,7 @@ impl BezierAnalyticParallelPoint2 {
             BezierAnalyticParallelPointParameter2::Bezier(parameter) => parameter.clone(),
             BezierAnalyticParallelPointParameter2::SelectedFiber(parameter) => {
                 decided!(
-                    policy.strict_predicate_pass(|| {
+                    selected_fiber::strict_fiber_comparison(Some(parameter), None, policy, || {
                         parameter.promoted_bezier_parameter_complete(policy)
                     })?,
                     Ok
@@ -2035,9 +2035,13 @@ impl BezierAnalyticParallelPoint2 {
         if let Some(point) = self.data.recursive_projective_point.get() {
             return Ok(Classification::Decided(Some(point.clone())));
         }
-        let result = classification_after_work(
-            policy.strict_predicate_pass(|| self.compute_recursive_projective_point(policy))?,
-        );
+        let selected = match &self.data.parameter {
+            BezierAnalyticParallelPointParameter2::SelectedFiber(root) => Some(root),
+            _ => None,
+        };
+        let result = selected_fiber::strict_fiber_comparison(selected, None, policy, || {
+            self.compute_recursive_projective_point(policy)
+        })?;
         if let Classification::Decided(Some(point)) = result {
             // Clones and concurrent queries must reuse the same selected
             // field, not merely reconstruct equivalent coefficient towers.

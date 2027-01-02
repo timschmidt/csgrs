@@ -5872,9 +5872,7 @@ fn selected_fiber_event_point(
         parameter.clone()
     } else {
         require_retained_proof(
-            policy.strict_predicate_pass(|| {
-                event.parameter.promoted_bezier_parameter_complete(policy)
-            })?,
+            crate::bezier_offset::promote_curve_region_bezier_parameter(&event.parameter, policy)?,
             |reason| {
                 format!("a retained-scalar boundary lost its exact point evidence: {reason:?}")
             },

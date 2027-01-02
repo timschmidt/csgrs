@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Preserve the certainty of selected roots when reusing Bézier
+  parameters in overlaps and region operations. Stop on denied work
+  before a projection and withhold results on cancellation.
+- Report a refused root copy during circle-contact clipping and
+  preserve the original isolator for retry.
+
 - Reject proved descending Bézier restrictions even when a cut has
   unresolved unit membership. Allow either bound of an ordered range
   to exclude a parameter.

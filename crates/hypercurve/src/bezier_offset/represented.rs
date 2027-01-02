@@ -226,10 +226,12 @@ pub(super) fn represented_tensor_circle_contact_location_parameter(
 /// Bezier parameter. A tensor image may initially isolate that root in a wider
 /// rational interval; intersecting the isolator with the unit interval keeps
 /// the same singleton root and avoids treating harmless bracket slack as an
-/// invalid parameter.
+/// invalid parameter. Check work before replay and use a fallible copy
+/// for a changed isolator. A refused row leaves the source unchanged.
 pub(super) fn represented_strict_interior_bezier_parameter(
     representation: &AlgebraicRootRepresentation,
 ) -> CurveResult<Classification<BezierParameter2>> {
+    decided!(crate::policy::poll_work(), Ok);
     if representation.exact_point_witness().is_some() {
         return BezierParameter2::from_algebraic_root_representation(
             representation,
@@ -239,7 +241,10 @@ pub(super) fn represented_strict_interior_bezier_parameter(
     if !representation.has_valid_local_evidence() {
         return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
     }
-    let mut clipped = representation.clone();
+    let mut clipped = decided!(
+        coefficient_storage(hypersolve::copy_represented_root(representation)),
+        Ok
+    );
     let zero = Real::zero();
     let one = Real::one();
     match compare_reals(&clipped.interval.lower, &zero, &CurveContext::STRICT) {
@@ -569,4 +574,39 @@ pub(super) fn represented_circle_contact_location_from_exact_radial(
         represented_circle_contact_location_parameter_from_dot_cross(dot, cross, radius_squared)?
             .map(|contact| contact.map(|(location, _)| location)),
     )
+}
+
+/// Clipping the wide bracket for (1 − 8t³)² needs a separate
+/// coefficient row. Refusing it cannot change the original selector.
+/// Retry must still recover t = 1/2 with its repeated root.
+#[cfg(test)]
+#[test]
+fn admission_regression_interior_clip() {
+    use crate::test_support::{after_denial, decided_ok, ratio, repeated_half_root};
+    let source = repeated_half_root();
+    let original = source.clone();
+    let import = || represented_strict_interior_bezier_parameter(&source);
+    after_denial(|| {
+        assert_eq!(
+            import(),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted
+            ))
+        );
+    });
+    assert_eq!(
+        crate::bezier_offset::refuse_matching_row::<Real, _>(7, 0, import),
+        Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable
+        ))
+    );
+    assert_eq!(source, original);
+    let parameter = decided_ok(import());
+    assert_eq!(
+        decided_ok(parameter.cmp_by_refinement_with_policy(
+            &BezierParameter2::Exact(ratio(1, 2)),
+            &CurveContext::STRICT
+        )),
+        std::cmp::Ordering::Equal
+    );
 }

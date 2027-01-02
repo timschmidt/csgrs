@@ -1247,6 +1247,14 @@ fn selected_fiber_projective_column_storage() {
             assert!(selected.data.representations.bezier.get().is_none());
         }
         let retry = project().unwrap().unwrap();
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                project(),
+                Err(CurveError::Blocked {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ));
+        });
         assert_eq!(
             retry
                 .polynomial_sign(&[(-1).into(), 0.into(), 2.into()], &policy)
@@ -1456,4 +1464,162 @@ fn visit_required_fiber_replay() {
             Err(CurveError::IncompatiblePredicatePolicy)
         );
     }
+}
+
+/// A denied ordinary range must not enter its isolator. Even two
+/// ordinary scalar inputs must stop before a strict comparison.
+#[test]
+fn admission_regression_entry() {
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let refused = Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                with_admitted_fibers::<()>(&range, None, &policy, || panic!(
+                    "isolated after denial"
+                )),
+                refused
+            );
+            assert_eq!(
+                strict_fiber_comparison::<()>(None, None, &policy, || panic!(
+                    "compared after denial"
+                )),
+                refused
+            );
+        });
+        assert_eq!(
+            strict_fiber_comparison(None, None, &policy, || {
+                assert!(!policy.permits_approximate_512());
+                Ok(Classification::Decided(()))
+            }),
+            Ok(Classification::Decided(()))
+        );
+    }
+}
+
+/// Cancellation inside a projection with a charged candidate must
+/// withhold the decision and restore the surrounding admission scope.
+#[test]
+fn admission_regression_cancelled_projection() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let selected = crate::test_support::qualified_observation(|| {
+        policy.observe_approximate_512();
+        selected_parameter(&policy)
+    });
+    let query = |cancel: Option<&crate::CancellationToken>| {
+        strict_fiber_comparison(Some(&selected), None, &policy, || {
+            let result = selected.order_to_real(&Real::zero(), &policy);
+            if let Some(token) = cancel {
+                token.cancel();
+            }
+            result
+        })
+    };
+    let token = crate::CancellationToken::new();
+    let denied =
+        hypersolve::work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            assert_eq!(
+                crate::test_support::qualified_observation(|| query(Some(&token))),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            );
+        });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert!(ADMITTED_FIBERS.with_borrow(|inputs| inputs.iter().all(Option::is_none)));
+    assert_eq!(
+        crate::test_support::qualified_observation(|| query(None)),
+        Ok(Classification::Decided(std::cmp::Ordering::Greater))
+    );
+}
+
+/// Reusing an exact point root does not remove the inherited
+/// qualification. An admitted strict comparison can reuse that proof.
+#[test]
+fn admission_regression_native_receipt() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let selected = crate::test_support::qualified_observation(|| {
+        policy.observe_approximate_512();
+        BezierAlgebraicSelectedFiberAuthority2::exact_parameter(
+            selected_base(),
+            fraction(3, 4),
+            &policy,
+        )
+        .unwrap()
+    });
+    let parameter = CurveParameter2::from_selected_fiber(selected.clone());
+    let promote = || parameter.promoted_bezier_parameter_complete(&policy);
+    let expected = BezierParameter2::Exact(fraction(3, 4));
+    assert_eq!(crate::test_support::qualified_replay(promote), expected);
+    assert_eq!(
+        crate::test_support::qualified_observation(|| {
+            strict_fiber_comparison(Some(&selected), None, &policy, promote)
+        }),
+        Ok(Classification::Decided(expected))
+    );
+    assert_eq!(
+        parameter.promoted_bezier_parameter_complete(&CurveContext::STRICT),
+        Err(CurveError::IncompatiblePredicatePolicy)
+    );
+}
+
+/// An empty scan and a proved native scalar are both subject to work
+/// refusal. A live retry can still use the same native representation.
+#[test]
+fn admission_regression_native_denial() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let native = BezierParameter2::Algebraic(selected_base());
+        let selected = BezierAlgebraicSelectedFiberAuthority2::from_bezier_parameter(
+            selected_base(),
+            native.clone(),
+            &policy,
+        )
+        .unwrap();
+        crate::test_support::after_denial(|| {
+            let refused = Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+            assert_eq!(selected.promoted_bezier_parameter(&policy), refused);
+            assert_eq!(
+                selected.select_promoted_bezier_parameter(Vec::new(), &policy),
+                refused
+            );
+        });
+        let live = hypersolve::work_budget::with_budget(WorkBudget::ZERO, || {
+            selected.promoted_bezier_parameter_complete(&policy)
+        });
+        assert_eq!(live.result.unwrap(), Ok(Classification::Decided(native)));
+        assert_eq!(live.usage.promotions, 0);
+        assert_eq!(
+            selected.select_promoted_bezier_parameter(Vec::new(), &policy),
+            Ok(Classification::Uncertain(UncertaintyReason::Boundary))
+        );
+    }
+}
+
+/// Cusp overlap uses a strict promotion. It must admit the boundary
+/// before entering the strict pass and keep its charge on the result.
+#[test]
+fn admission_regression_overlap_receipt() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let native = BezierParameter2::Algebraic(selected_base());
+    let cut = crate::test_support::qualified_observation(|| {
+        policy.observe_approximate_512();
+        CurveParameter2::from_selected_fiber(
+            BezierAlgebraicSelectedFiberAuthority2::from_bezier_parameter(
+                selected_base(),
+                native.clone(),
+                &policy,
+            )
+            .unwrap(),
+        )
+    });
+    assert_eq!(
+        crate::test_support::qualified_replay(|| promote_curve_region_bezier_parameter(
+            &cut, &policy
+        )),
+        native
+    );
 }

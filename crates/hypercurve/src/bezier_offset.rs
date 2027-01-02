@@ -55,8 +55,10 @@ pub(crate) use affine_form::*;
 ///
 pub use approximation::*;
 pub(crate) use bivariate_replay::*;
-pub(crate) use cusp_overlap::overlap_parameter_is_in_range;
 use cusp_overlap::*;
+pub(crate) use cusp_overlap::{
+    overlap_parameter_is_in_range, promote_curve_region_bezier_parameter,
+};
 #[cfg(feature = "svg")]
 pub(crate) use cusp_semicircle::{
     CircleChordNormalDefinition2, CircleParallelNormalDefinition2, CircleParameterDefinition2,

@@ -3253,9 +3253,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                     }),
                 BezierAlgebraicCuspSemicircleMappedOverlapMap2::Parallel(map) => {
                     let map_parameter = decided!(
-                        policy.strict_predicate_pass(|| {
-                            map_parameter.promoted_bezier_parameter_complete(policy)
-                        })?,
+                        promote_curve_region_bezier_parameter(&map_parameter, policy)?,
                         Ok
                     );
                     let contact = BezierAlgebraicCuspSemicircleParallelContact2 {
@@ -7065,9 +7063,7 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
                     candidate.clone()
                 } else {
                     decided!(
-                        policy.strict_predicate_pass(|| {
-                            candidate.promoted_bezier_parameter_complete(policy)
-                        })?,
+                        promote_curve_region_bezier_parameter(&candidate, policy)?,
                         Ok
                     )
                 };

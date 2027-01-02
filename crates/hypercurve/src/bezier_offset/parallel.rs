@@ -2524,9 +2524,12 @@ impl BezierParallel2 {
         ) == Some(std::cmp::Ordering::Equal);
         if !retains_base_root
             && let Some(parameter) = decided!(
-                optional_predicate(
-                    policy.strict_predicate_pass(|| center.promoted_bezier_parameter(policy))?
-                ),
+                optional_predicate(selected_fiber::strict_fiber_comparison(
+                    Some(center),
+                    None,
+                    policy,
+                    || center.promoted_bezier_parameter(policy)
+                )?),
                 Ok
             )
         {
