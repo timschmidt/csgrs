@@ -1948,6 +1948,7 @@ impl BezierSubcurve2 {
 
     /// Splits one certified ordered finite source range, preserving algebraic
     /// endpoint images and materializing represented intervals when possible.
+    /// A refused source or image owner withholds the entire partition.
     pub(crate) fn split_at_parameters_refined(
         &self,
         range: &BezierParameterRange2,
@@ -1973,11 +1974,11 @@ impl BezierSubcurve2 {
                 }
             },
             |parameter| {
-                Ok(Classification::Decided(
+                Ok(
                     BezierAlgebraicEndpointImage2::from_source_curve_first_order(
                         self, parameter, policy,
                     ),
-                ))
+                )
             },
             self.clone(),
         )
@@ -2826,26 +2827,17 @@ where
                 fragments.push(BezierSplitFragment2::Materialized { start, end, curve });
             }
             _ => {
-                let start_image = image_pair[0].clone();
-                let end_image = image_pair[1].clone();
-                if start_image
-                    .as_ref()
-                    .is_none_or(BezierAlgebraicEndpointImage2::is_exact_or_lazy_first_order)
-                    && end_image
-                        .as_ref()
-                        .is_none_or(BezierAlgebraicEndpointImage2::is_exact_or_lazy_first_order)
-                {
-                    fragments.push(BezierSplitFragment2::RetainedBezier {
-                        reversed: false,
-                        start,
-                        end,
-                        source_curve: source_curve.clone(),
-                        start_image,
-                        end_image,
-                    });
-                } else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                }
+                // The constructor already admitted every image. Materialized
+                // records own both images and lazy ones retain their source.
+                // Splitting must not force the lazy projections.
+                fragments.push(BezierSplitFragment2::RetainedBezier {
+                    reversed: false,
+                    start,
+                    end,
+                    source_curve: source_curve.clone(),
+                    start_image: image_pair[0].clone(),
+                    end_image: image_pair[1].clone(),
+                });
             }
         }
     }

@@ -205,8 +205,10 @@ fn endpoint_refusal() {
             false,
             |_, _| panic!("irrational endpoint materialized"),
             |root| {
-                let image = BezierAlgebraicEndpointImage2::from_source_curve_first_order(
-                    &source, root, policy,
+                let image = crate::test_support::decided(
+                    BezierAlgebraicEndpointImage2::from_source_curve_first_order(
+                        &source, root, policy,
+                    ),
                 );
                 consume(WorkKind::RootRefinement, 1).unwrap_err();
                 Ok(Classification::Decided(image))

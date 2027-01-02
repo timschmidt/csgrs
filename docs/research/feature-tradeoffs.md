@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected split endpoints (2 January 2027)
+
+Keep [fallible endpoint ownership and typed replay](rustdoc-audit.part-6.md#selected-split-endpoints-and-restrictions-2-january-2027).
+For the positive root of `2t² − 1` on the quadratic `(2t², 4t²)`,
+all four queries certified the position and both velocity signs.
+All 16 first and repeat dispatch traces matched across revisions.
+The third call requested the same number of allocations and resizes
+under both policies. Each new endpoint owner saved eight requested
+bytes on this host. Reading the shared record had unchanged traffic.
+
+| Warm query | Requests | Parent bytes | Final bytes |
+| --- | ---: | ---: | ---: |
+| Construct through acceleration | 83 | 17,600 | 17,592 |
+| Restrict and reverse | 62 | 12,800 | 12,792 |
+| Split into two retained pieces | 66 | 13,736 | 13,728 |
+| Read the shared images | 4 | 400 | 400 |
+
+The unoptimized test binary with measurement probes grew from
+139,490,000 to 139,509,664 bytes at the endpoint fix. The final
+source repeated the traces and traffic after the support and test
+changes. The public benchmark checked all four split joins before
+timing. Shipped size and peak memory remain unmeasured. Repeat the
+comparison when changing endpoint storage or projection caching.
+
 ### Retained ray comparisons (2 January 2027)
 
 Keep the [resource checks on retained ray queries](rustdoc-audit.part-6.md#retained-rays-and-selected-root-comparisons-2-january-2027).

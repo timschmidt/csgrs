@@ -1758,10 +1758,12 @@ mod endpoint_adjacency_tests {
             Point2::new(Real::from(3), Real::from(-1)),
             point(4),
         );
-        let lazy = BezierAlgebraicEndpointImage2::from_source_curve_first_order(
-            &BezierSubcurve2::Cubic(curve.clone()),
-            &parameter,
-            &policy,
+        let lazy = crate::test_support::decided(
+            BezierAlgebraicEndpointImage2::from_source_curve_first_order(
+                &BezierSubcurve2::Cubic(curve.clone()),
+                &parameter,
+                &policy,
+            ),
         );
         let eager = crate::tests::decided(
             BezierAlgebraicEndpointImage2::cubic(&curve, &parameter, &policy).unwrap(),
@@ -1976,13 +1978,13 @@ mod endpoint_adjacency_tests {
         );
         // The Bernstein denominator is 1−2t².
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let pole = RetainedEndpointKey::Deferred(
+            let pole = RetainedEndpointKey::Deferred(crate::test_support::decided(
                 BezierAlgebraicEndpointImage2::from_source_curve_first_order(
                     &source,
                     &sqrt_half_parameter(),
                     &policy,
                 ),
-            );
+            ));
             let native = RetainedEndpointKey::Exact(Box::new(point(0)));
             for (a, b) in [(&pole, &native), (&native, &pole)] {
                 assert_eq!(
@@ -2012,8 +2014,10 @@ mod endpoint_adjacency_tests {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for reversed in [false, true] {
                 for count in [2, EXACT_ENDPOINT_BUCKET_MIN_COUNT] {
-                    let image = BezierAlgebraicEndpointImage2::from_source_curve_first_order(
-                        &source, &parameter, &policy,
+                    let image = crate::test_support::decided(
+                        BezierAlgebraicEndpointImage2::from_source_curve_first_order(
+                            &source, &parameter, &policy,
+                        ),
                     );
                     let retained = BezierArrangementFragment2::new(
                         0,

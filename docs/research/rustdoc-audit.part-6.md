@@ -35026,3 +35026,122 @@ digest `96fcb3e11bf1e077e5bdfc017912ad966c8fbc51614f6a60161ce1d1a3e92033`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_split_endpoint.rs` `ea85c12a40c4e4190a425fff7adde6624cd607d58a4ac2503a8236ea8afbd237`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_arrangement/endpoint_jet_tests.rs` `7f1e6e38402bfb190a6cc6b078f9fea1e2ad51ed7e92160c9eeabc74f8527b46`
 - Whole-file SHA-256 `crates/hypercurve/tests/curve_box_containment.rs` `e2652b7a8e14494237f1c1093912fc03e3d5ad137982110f99dbdf336b758c54`
+
+## Selected split endpoints and restrictions (2 January 2027)
+
+Reviewed 15 complete Hypercurve files against
+`f5ef5eb9e97e15ddacf78f57093b95c081cb5688` and the staged changes.
+The review covers P6, P8–P10, P14–P20 and P35–P37. Only the affected
+callers were checked in the arrangement, region, Bézier split and
+certified successor modules. The matching versions now cover 2,351 of
+3,808 Rust files, including 461 of 610 in Hypercurve and all 527 in
+Hypersolve. Another 1,457 Rust files remain open.
+
+### Selected point, derivative and source ownership
+
+The positive root of `2t² − 1` on `[1/2, 1]` gives `(1, 2)` on
+`C(t) = (2t², 4t²)`. Both components of `(4t, 8t)` are positive.
+The two retained children share the image. Reversing a restriction
+keeps the source chart. Translation by `(3, −1)` must instead give
+`(4, 1)` and leave the original image at `(1, 2)`.
+
+Forty initial cases passed. Six new tests failed on the parent.
+Four targeted storage refusals missed infallible allocations of the
+eager owner, reversed restriction owner and boxed sources for splitting
+and transformation. A stopped scope could read a cached point. During
+region admission, refusal of the first three-scalar coefficient row
+became a false result from `is_exact`. Fresh source replay then succeeded
+and the validator accepted the fragment.
+
+Endpoint construction now uses `storage::boxed` and `proof_owner`.
+Restriction and transformation use the same `for_boundary` constructor.
+Admission requires the supplied point and velocity in order before
+reconstruction. Both `check_first_order` and the comparison against
+required source evidence preserve the reason for a missing proof.
+The Boolean helper is confined to tests. Comparing two unresolved
+images at a conic pole at `1/2` preserves `Boundary`. Tests exercise
+cancellation during allocation, cloned warm records and live retries
+under both policies. The storage tests inject refusals at specific
+reservations without exhausting system memory.
+
+Two further cases failed after the endpoint repair. Under denied work,
+a full unit restriction still published a materialized quadratic and
+rational specialization still returned a component. The support now
+checks work before restriction and uses `classify_result_with_work`
+for specialization. Point evaluation at zero and velocity at one already
+observed denial. All four checks also exercise a live retry.
+
+### Consumers and certainty
+
+Reviewed scalar rebasing, selected cuts in the original chart, inward
+derivatives, reversal and affine transport. Materialization tests cover
+exact and promoted halves, irrational cuts, a parabola crossing
+`y = 1/2`, derivative images through order three and denominator guards.
+Retained image tests check the two cuts at `±√2`, a nonmonotone quartic,
+weighted cubic quotients and retained evidence for an unsupported root.
+Marker tests preserve both visits to a full-circle seam, the reversed
+overlap parameters `1/6` and `5/6` and rollback of pending incidence.
+They also cover a preview displacement of `2⁻⁶⁰⁰` whose square underflows
+in binary64 and reject inheritance of a straight support by a bent path.
+
+A contact-order test left approximate terminal use on the WASI thread.
+The subsequent affine retry reported `Approximate512Consumed` despite
+passing alone as certified. Of 18 ordered pairs, only the walk with two
+nearly coincident southbound candidates reproduced this failure. Each
+walk now has its own `evaluate_under` scope. The test checks the receipt,
+restoration of prior state and the northbound route `[0, 3]`. A tie at
+the minimum still blocks selection. All 18 pairs passed on replay.
+
+### Verification and remaining work
+
+The same 82 focused cases passed on stable, Rust 1.95 and WASI.
+The minimal selection passed 81, omitting the dispatch-only test.
+Also passed were 373 wider cases, 18 subdivision cases, 12 marker
+unit and 16 integration cases, 48 downstream cases, 286 release
+integration cases and 22 doctests.
+All 41 selected promotion cases and the 22 doctests passed on the
+final optimized build. The earlier debug promotion run on the
+intermediate endpoint patch was stopped after 39 passes. Only the
+two analytic parallel fillet extension cases were still running.
+Formatting, focused Clippy and the split benchmark passed. The
+[cost record](feature-tradeoffs.md#selected-split-endpoints-2-january-2027)
+records 16 matching dispatch traces and allocation measurements.
+The owner waived full workflow checks for this session.
+
+Verified links on 603 public and 4,223 private pages, 3,452 local
+fields and 671 public and 2,321 private derived method entries.
+The expanded test build covered 5,156 pages, 3,475 fields and
+4,107 of 4,107 test registrations. Its raw inventory still flags
+46 compiler-generated equality assertions covered by separate notes.
+The source inventory found direct comments on 106,064 of 108,177
+items, inner documentation on 2,109 and README inclusion on four.
+All 1,299 block-local items passed the separate inventory. These
+automated counts do not establish completion of the manual review.
+
+Next, test storage refusal in source range construction and span
+lowering, failure at the first authored endpoint, fallback after
+parallel image refusal and denied work with empty cuts or source
+mapping. These observations from reading the subdivision code still
+need independent reproductions. Boolean pair kernels and regularization
+also remain open. This batch found no new CORE defect.
+
+Local evidence branch `rustdoc-split-20270102` at
+`af7cf9dd1e377265652c0f506a3c0316bb505bd0` retains
+`docs/evidence/2027-01-02-split` (133 files, 370,415 bytes,
+digest `2bb187a59b6b54209c12db3fb330c5badcb39176c01d18455123d6746ebe354a`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_split_endpoint.rs` `a54423c0c35226999c772edae900b8c3bd4b7dc278d6eb5e3a1b443e8b832ada`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_split_endpoint/work_tests.rs` `b272e770a321c4062450e0f1a615c17ee99242289f22dd500c35accc7ae9c89d`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_split/work_tests.rs` `38be69a421f6705d42d8f0627cef8781aa808aa7df423b65f07e976af377fa6c`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/ownership_tests.rs` `066ec73991d876c815f968b3aebcebebfc1b4721dd0751e1fc9b14a12ff008b4`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_arrangement/contact_order_tests.rs` `fd50ff59bff5af7929161dc9100800837553b19cf6b8f5d36fc8ca152e214227`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_arrangement/successor.rs` `eb4e6f1be9b63006b3f40d4e2c1422426c1995c78068fe8b9157e4aad7ff6e30`
+- Whole-file SHA-256 `crates/hypercurve/src/split_materialization_tests.rs` `eb35f3210624ed2a900b3945df6d4940828dfed60a9a54c9d795a15b05d32441`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support.rs` `2ef7ea939137c5e7333994a2a34f8918f385dd31f399bf8be54d00796b9a552f`
+- Whole-file SHA-256 `crates/hypercurve/tests/retained_bezier_images.rs` `d89a1991058960ef2632acda1f7ee131396edd8159437e4d5ef04c53f2201b22`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/retained_bezier_images.rs` `f3529a9a8439ea8e3d172f6402e3e0feaaaa2ea321d1f7701af230fa32be14a0`
+- Whole-file SHA-256 `crates/hypercurve/benches/bezier_split_materialization.rs` `97d53e39de43679a2e946da101b84ba5d1156af3b8c44d05d74080431eb23827`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_subdivision.rs` `01bb960e43d4a1c61ede53238e1e4392ca3478d7e17ba937edde2fc422cfc592`
+- Whole-file SHA-256 `crates/hypercurve/src/split.rs` `28747886a8b3bb2681e4ffa429a536e641d0269b72b9677ebadc4dae8c907066`
+- Whole-file SHA-256 `crates/hypercurve/src/split/admission_tests.rs` `0b50a2bdfa89293e56d24a95cd54b134542d0375b24c7849904ec9a8f7887a60`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_split.rs` `eb4b419f5714e2f209c04c0ca5a1f0a99c8cfc7569c6215f16e21c5128a4957f`

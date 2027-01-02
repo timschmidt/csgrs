@@ -1745,7 +1745,8 @@ fn validate_retained_fragment_parameter_order(
 
 /// Check finiteness directly for an exact parameter. For a selected root require
 /// matching root identity and replay the exact or lazy first-order image against the
-/// original source.
+/// original source. A work or storage refusal stops replay before it can
+/// be mistaken for a topology mismatch.
 fn validate_retained_source_endpoint_image(
     boundary: &BezierParameter2,
     source_curve: &BezierSubcurve2,
@@ -1783,11 +1784,14 @@ fn validate_retained_source_endpoint_image(
                     "retained algebraic endpoint image parameter does not match boundary".into(),
                 ));
             }
-            if !image.is_exact() && !image.is_lazy_first_order() {
-                return Err(CurveError::Topology(
-                    "retained algebraic endpoint image must retain exact or replayable first-order source evidence".into(),
-                ));
-            }
+            // Resolve the supplied record first. Reconstructing the source
+            // must not retry a refused point or velocity as a fresh proof.
+            require_retained_proof(
+                crate::policy::classify_resource_errors(image.check_first_order())?,
+                |_| {
+                    "retained algebraic endpoint image must retain exact or replayable first-order source evidence".into()
+                },
+            )?;
             let expected = require_retained_proof(
                 crate::BezierAlgebraicEndpointImage2::from_source_curve(
                     source_curve,
@@ -1796,7 +1800,9 @@ fn validate_retained_source_endpoint_image(
                 )?,
                 |_| "retained algebraic endpoint is not a certified finite source point".into(),
             )?;
-            if !image.matches_required_source_evidence(&expected) {
+            if !require_retained_proof(image.matches_required_source_evidence(&expected)?, |_| {
+                "retained algebraic endpoint comparison is unresolved".into()
+            })? {
                 return Err(CurveError::Topology(
                     "retained algebraic endpoint image does not match retained source curve".into(),
                 ));
@@ -6997,6 +7003,8 @@ pub(crate) fn transform_curve_fragment_similarity(
 /// similarity certificate and support images across cuts. Selected branches,
 /// parallels, selected circles and fibers require a similarity here. Chords
 /// also admit general affine transport when their endpoint families allow it.
+/// Rebuild selected images on the new chart. Refused endpoint storage
+/// blocks the operation without transferring old point or tangent caches.
 /// Failure to box a transformed graph blocks the transformation even if
 /// its new map and endpoints have already been computed.
 /// Cache the complete similarity decision. A general affine path may
@@ -7095,8 +7103,10 @@ fn transform_retained_region_fragment<'a>(
                 reversed: *reversed,
                 start: start.clone(),
                 end: end.clone(),
-                start_image: transform_region_endpoint_image(start, &source, policy),
-                end_image: transform_region_endpoint_image(end, &source, policy),
+                start_image: BezierAlgebraicEndpointImage2::for_boundary(&source, start, policy)
+                    .map_err(affine_region_error)?,
+                end_image: BezierAlgebraicEndpointImage2::for_boundary(&source, end, policy)
+                    .map_err(affine_region_error)?,
                 source_curve: source,
             })
         }
@@ -7184,21 +7194,6 @@ fn transform_retained_region_fragment<'a>(
                 Ok(transformed)
             }
         }
-    }
-}
-
-/// Rebuild first-order endpoint evidence for a selected root on the new
-/// source. An exact parameter needs no algebraic endpoint image.
-fn transform_region_endpoint_image(
-    parameter: &BezierParameter2,
-    source: &BezierSubcurve2,
-    policy: &CurveContext,
-) -> Option<BezierAlgebraicEndpointImage2> {
-    match parameter {
-        BezierParameter2::Exact(_) => None,
-        BezierParameter2::Algebraic(parameter) => Some(
-            BezierAlgebraicEndpointImage2::from_source_curve_first_order(source, parameter, policy),
-        ),
     }
 }
 

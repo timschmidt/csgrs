@@ -9203,8 +9203,10 @@ fn transverse_vertex_preserves_work_refusal() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let split = |a: Point2, b: Point2, reversed: bool| {
             let curve = BezierSubcurve2::Quadratic(QuadraticBezier2::new(a.clone(), a, b));
-            let image = crate::BezierAlgebraicEndpointImage2::from_source_curve_first_order(
-                &curve, &root, &policy,
+            let image = crate::test_support::decided(
+                crate::BezierAlgebraicEndpointImage2::from_source_curve_first_order(
+                    &curve, &root, &policy,
+                ),
             );
             vec![SplitCarrierFragment {
                 fragment: BezierSplitFragment2::RetainedBezier {

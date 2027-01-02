@@ -232,7 +232,8 @@ impl CurveSupport2 {
     /// `restrict_with_policy` and preserve any resulting typed blocker.
     /// Even an unchanged chord or semicircle consumes its construction
     /// evidence. Incompatible policies, work refusals and failure to
-    /// allocate a restricted branch stop publication.
+    /// allocate a restricted branch or its endpoint evidence stop publication.
+    /// Even the native identity interval requires a live work scope.
     pub(crate) fn restrict_certified(
         &self,
         range: CurveParameterRange2,
@@ -240,6 +241,7 @@ impl CurveSupport2 {
         reversed: bool,
         policy: &CurveContext,
     ) -> CurveResult<BezierSplitFragment2> {
+        crate::policy::check_curve_work()?;
         if let Self::Polynomial(branch) = self {
             let points = endpoint_images.ok_or_else(|| {
                 CurveError::Topology(
@@ -292,21 +294,17 @@ impl CurveSupport2 {
                             curve: curve.clone(),
                         });
                     }
-                    let endpoint = |parameter: &crate::BezierParameter2| match parameter {
-                        crate::BezierParameter2::Exact(_) => None,
-                        crate::BezierParameter2::Algebraic(parameter) => Some(
-                            crate::BezierAlgebraicEndpointImage2::from_source_curve_first_order(
-                                curve, parameter, policy,
-                            ),
-                        ),
-                    };
                     BezierSplitFragment2::RetainedBezier {
                         reversed: false,
                         start: start.clone(),
                         end: end.clone(),
                         source_curve: curve.clone(),
-                        start_image: endpoint(start),
-                        end_image: endpoint(end),
+                        start_image: crate::BezierAlgebraicEndpointImage2::for_boundary(
+                            curve, start, policy,
+                        )?,
+                        end_image: crate::BezierAlgebraicEndpointImage2::for_boundary(
+                            curve, end, policy,
+                        )?,
                     }
                 }
                 Self::Parallel(parallel) => {
@@ -638,11 +636,13 @@ impl CurveSupport2 {
 
     /// Returns a rational span for a Bézier or a recognized rational parallel.
     /// Other support variants remain with their own intersection owner.
+    /// Work denial stops publication of both an exact component and a
+    /// decision that no rational specialization is available.
     pub(crate) fn exact_rational_component(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<RationalBezier2>>> {
-        match self {
+        crate::policy::classify_result_with_work(|| match self {
             Self::Bezier(curve) => RationalBezier2::try_from_subcurve(curve)
                 .map(Some)
                 .map(Classification::Decided),
@@ -650,7 +650,7 @@ impl CurveSupport2 {
             Self::Line(_) => Ok(Classification::Decided(None)),
             Self::Circle(_) => Ok(Classification::Decided(None)),
             Self::Polynomial(_) => Ok(Classification::Decided(None)),
-        }
+        })
     }
 }
 

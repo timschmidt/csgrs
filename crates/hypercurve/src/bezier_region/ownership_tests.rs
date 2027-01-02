@@ -365,8 +365,10 @@ fn retained_endpoint_image_storage_retry() {
     ));
     for ctx in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let root = crate::test_support::sqrt_half_parameter();
-        let image = crate::BezierAlgebraicEndpointImage2::from_source_curve_first_order(
-            &source, &root, &ctx,
+        let image = crate::test_support::decided(
+            crate::BezierAlgebraicEndpointImage2::from_source_curve_first_order(
+                &source, &root, &ctx,
+            ),
         );
         let parameter = BezierParameter2::Algebraic(root);
         let query = || retained_bezier_endpoint_point(&parameter, Some(&image), &source, &ctx);
@@ -379,5 +381,91 @@ fn retained_endpoint_image_storage_retry() {
             retained_bezier_endpoint_point(&parameter, None, &source, &ctx),
             Classification::Uncertain(UncertaintyReason::Boundary)
         );
+    }
+}
+
+/// Denying the first coefficient row during replay must stop admission.
+/// Reconstructing a second image must not erase a one-shot refusal.
+#[test]
+fn endpoint_admission_refusal() {
+    let source = BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+        pt!(0, 0),
+        pt!(0, 0),
+        pt!(2, 4),
+    ));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = crate::test_support::sqrt_half_parameter();
+        let image = crate::test_support::decided(
+            BezierAlgebraicEndpointImage2::from_source_curve_first_order(&source, &root, &policy),
+        );
+        let parameter = BezierParameter2::Algebraic(root);
+        let replay =
+            || validate_retained_source_endpoint_image(&parameter, &source, Some(&image), &policy);
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Real, _>(3, replay),
+            Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::StorageUnavailable
+            })
+        );
+        replay().unwrap();
+        assert_eq!(
+            retained_bezier_endpoint_point(&parameter, Some(&image), &source, &policy),
+            Classification::Decided(pt!(1, 2))
+        );
+    }
+}
+
+/// Translating by (3, −1) must rebuild the image at (4, 1). Refusing
+/// its source box blocks transformation without changing the original.
+#[test]
+fn endpoint_transform_refusal() {
+    let source = BezierSubcurve2::Quadratic(crate::QuadraticBezier2::new(
+        pt!(0, 0),
+        pt!(0, 0),
+        pt!(2, 4),
+    ));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = crate::test_support::sqrt_half_parameter();
+        let cut = BezierParameter2::Algebraic(root);
+        let range = BezierParameterRange2::from_exact(r!(0), r!(1));
+        let split = decided_ok(source.split_at_parameters_refined(&range, &[cut], &policy));
+        let fragment = &split.fragments()[0];
+        let translate = || {
+            transform_retained_region_fragment(
+                fragment,
+                &r!(1),
+                &r!(0),
+                &r!(0),
+                &r!(1),
+                &r!(3),
+                &r!(-1),
+                &std::cell::OnceCell::new(),
+                &mut BezierAlgebraicCuspSemicircleSimilarityCache2::default(),
+                &policy,
+            )
+        };
+        assert_eq!(
+            crate::storage::refuse_box_for::<BezierSubcurve2, _>(translate).unwrap_err(),
+            ExactCurveError::blocked(
+                CurveOperation2::Transformation,
+                CurveFamily2::RationalBezier,
+                UncertaintyReason::StorageUnavailable
+            )
+        );
+        for (part, expected) in [(fragment, pt!(1, 2)), (&translate().unwrap(), pt!(4, 1))] {
+            let BezierSplitFragment2::RetainedBezier {
+                end,
+                end_image,
+                source_curve,
+                ..
+            } = part
+            else {
+                panic!("expected the selected cut")
+            };
+            assert_eq!(
+                retained_bezier_endpoint_point(end, end_image.as_ref(), source_curve, &policy),
+                Classification::Decided(expected)
+            );
+        }
     }
 }

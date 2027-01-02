@@ -117,11 +117,11 @@ fn fifth_order_departure_at_forward_and_reversed_selected_cuts() {
                 let (cut, image) = if selected {
                     (
                         BezierParameter2::Algebraic(root.clone()),
-                        Some(
+                        Some(crate::test_support::decided(
                             BezierAlgebraicEndpointImage2::from_source_curve_first_order(
                                 &curve, &root, &policy,
                             ),
-                        ),
+                        )),
                     )
                 } else {
                     (
@@ -273,6 +273,8 @@ fn incomplete_contact_order_preserves_the_blocker_at_the_minimum() {
 /// Two southbound directions differ by a symbolic zero that strict predicates
 /// can leave unresolved. Both are nevertheless after the northbound ray, and
 /// topology labels keep unrelated endpoint comparisons out of the witness.
+/// Scope each walk separately so its approximate comparison qualifies that
+/// walk and cannot affect a later construction on the same test thread.
 #[test]
 fn undecided_direction_among_later_peers_admits_the_unique_successor() {
     let zero = crate::test_support::terminally_unresolved_zero();
@@ -294,7 +296,23 @@ fn undecided_direction_among_later_peers_admits_the_unique_successor() {
     let graph = BezierArrangementGraph2::from_certified_fragments(fragments);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for filled_left in [false, true] {
-            let walk = graph.traverse_retained_with_successor_rule(&[], filled_left, &policy);
+            let prior = CurveContext::APPROXIMATE_512.retained_object_policy();
+            let outcome = crate::evaluate_under(policy.predicate_policy(), || {
+                graph.traverse_retained_with_successor_rule(&[], filled_left, &policy)
+            });
+            assert_eq!(
+                outcome.certainty(),
+                if policy == CurveContext::STRICT {
+                    crate::CurveCertainty::Certified
+                } else {
+                    crate::CurveCertainty::Approximate512Consumed
+                }
+            );
+            assert_eq!(
+                CurveContext::APPROXIMATE_512.retained_object_policy(),
+                prior
+            );
+            let walk = outcome.into_unverified();
             assert!(
                 matches!(walk,Classification::Decided(ref walk) if walk.chains()[0].fragment_indices()==[0,3]),
                 "north must precede both southern candidates: {walk:?}"
