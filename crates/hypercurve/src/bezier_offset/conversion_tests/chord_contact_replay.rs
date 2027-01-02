@@ -42,8 +42,9 @@ fn chord_tangent_replays_branch_policy() {
     }
 }
 
-/// The vertical chord cuts the half at its midpoint, independently
-/// of the length of the chord or the chart of the supporting line.
+/// The upper cut (0,1) is halfway along the semicircle. Compare
+/// its angular parameter with both endpoints and the half turn's
+/// midpoint. The chord from (0,−2) to (0,2) reaches it at 3/4.
 #[test]
 fn chord_angle_replays_branch_policy() {
     let point = qualified_vertical_contact();

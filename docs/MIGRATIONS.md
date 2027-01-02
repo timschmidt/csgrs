@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## First-parameter products (2027-01-01)
+
+`hypersolve::bivariate_arithmetic::bivariate_multiply_first_parameter`
+now returns `Result<BivariatePolynomial, std::collections::TryReserveError>`.
+Propagate the error with `?` in a Hypercurve construction. A refused
+grid leaves both inputs available for retry. An empty factor or a grid
+without any scalar entries still gives a successful empty grid. A
+nonempty row of explicit zeros keeps its stored width.
+
 ## Quotient matrix proofs and scoped chart images (2027-01-01)
 
 Handle `hypersolve::PolynomialProofError` in place of `TryReserveError`

@@ -3,11 +3,13 @@
 //! resolve geometric uncertainty. Resource refusals must survive replay.
 
 use super::*;
+use crate::bezier_algebraic_image::quotient;
+use crate::bezier_power::squared_norm;
 use crate::policy::{
     classification_after_work, classify_resource_errors, decided_after_work, optional_predicate,
     optional_specialization,
 };
-use crate::storage::{copy, copy_bivariate, workspace};
+use crate::storage::{copy, copy_bivariate, require_slots, workspace};
 
 /// Check retries of sign, remainder and cofactor proofs on selected roots.
 #[cfg(test)]
@@ -17,6 +19,8 @@ mod budget_tests;
 /// normal offsets. Supplied tangent fields override the source derivatives. The unit-chart
 /// path checks finite sources and regular fields and may prove disjoint bounds. Extended
 /// domains require separate weight and regularity checks at each candidate.
+/// A refused coefficient row or grid discards the whole system. The
+/// scalar expressions stored in those slots have separate storage costs.
 pub(super) fn parallel_pair_equation_system_with_tangent_fields(
     first: &BezierParallel2,
     second: &BezierParallel2,
@@ -108,88 +112,62 @@ pub(super) fn parallel_pair_equation_system_with_tangent_fields(
         first_source.y_numerator,
         second_weight,
     )?;
-    let first_speed_squared = polynomial_add(
-        &polynomial_multiply(first_tangent_x, first_tangent_x),
-        &polynomial_multiply(first_tangent_y, first_tangent_y),
-    );
-    let second_speed_squared = polynomial_add(
-        &polynomial_multiply(second_tangent_x, second_tangent_x),
-        &polynomial_multiply(second_tangent_y, second_tangent_y),
-    );
-    let tangent_cross = bivariate_subtract(
-        &bivariate_outer_product(first_tangent_x, second_tangent_y)?,
-        &bivariate_outer_product(first_tangent_y, second_tangent_x)?,
-    );
-    let tangent_dot = bivariate_add(
-        &bivariate_outer_product(first_tangent_x, second_tangent_x)?,
-        &bivariate_outer_product(first_tangent_y, second_tangent_y)?,
-    );
+    let first_speed_squared = squared_norm(first_tangent_x, first_tangent_y)?;
+    let second_speed_squared = squared_norm(second_tangent_x, second_tangent_y)?;
+    let tangent_cross = bivariate_outer_product(first_tangent_x, second_tangent_y)?
+        .difference(&bivariate_outer_product(first_tangent_y, second_tangent_x)?)?;
+    let tangent_dot = bivariate_outer_product(first_tangent_x, second_tangent_x)?
+        .sum(&bivariate_outer_product(first_tangent_y, second_tangent_y)?)?;
     let second_tangent_x = bivariate_outer_product(&unit_weight, second_tangent_x)?;
     let second_tangent_y = bivariate_outer_product(&unit_weight, second_tangent_y)?;
-    let first_projection = bivariate_add(
-        &bivariate_multiply(&delta_x, &second_tangent_x),
-        &bivariate_multiply(&delta_y, &second_tangent_y),
-    );
-    let second_projection = bivariate_add(
-        &bivariate_multiply_first_parameter(&delta_x, first_tangent_x),
-        &bivariate_multiply_first_parameter(&delta_y, first_tangent_y),
-    );
-    let first_normal_projection = bivariate_subtract(
-        &bivariate_multiply_first_parameter(&delta_y, first_tangent_x),
-        &bivariate_multiply_first_parameter(&delta_x, first_tangent_y),
-    );
+    let first_projection = delta_x
+        .product(&second_tangent_x)?
+        .sum(&delta_y.product(&second_tangent_y)?)?;
+    let second_projection = bivariate_multiply_first_parameter(&delta_x, first_tangent_x)?.sum(
+        &bivariate_multiply_first_parameter(&delta_y, first_tangent_y)?,
+    )?;
+    let first_normal_projection =
+        bivariate_multiply_first_parameter(&delta_y, first_tangent_x)?.difference(
+            &bivariate_multiply_first_parameter(&delta_x, first_tangent_y)?,
+        )?;
     let weight = bivariate_outer_product(first_weight, second_weight)?;
-    let weight_squared = bivariate_multiply(&weight, &weight);
-    let cross_weight_squared = bivariate_multiply(
-        &bivariate_multiply(&tangent_cross, &tangent_cross),
-        &weight_squared,
-    );
-    let first_equation = bivariate_subtract(
-        &bivariate_multiply(
-            &bivariate_outer_product(&first_speed_squared, &unit_weight)?,
-            &bivariate_multiply(&first_projection, &first_projection),
-        ),
-        &bivariate_scale(
-            cross_weight_squared.clone(),
+    let weight_squared = weight.product(&weight)?;
+    let cross_weight_squared = tangent_cross
+        .product(&tangent_cross)?
+        .product(&weight_squared)?;
+    let first_equation = bivariate_outer_product(&first_speed_squared, &unit_weight)?
+        .product(&first_projection.product(&first_projection)?)?
+        .difference(&bivariate_scale(
+            require_slots(copy_bivariate(&cross_weight_squared))?,
             &(first.distance() * first.distance()),
-        ),
-    );
-    let second_equation = bivariate_subtract(
-        &bivariate_multiply(
-            &bivariate_outer_product(&unit_weight, &second_speed_squared)?,
-            &bivariate_multiply(&second_projection, &second_projection),
-        ),
-        &bivariate_scale(
+        ))?;
+    let second_equation = bivariate_outer_product(&unit_weight, &second_speed_squared)?
+        .product(&second_projection.product(&second_projection)?)?
+        .difference(&bivariate_scale(
             cross_weight_squared,
             &(second.distance() * second.distance()),
-        ),
-    );
-    let squared_delta = bivariate_add(
-        &bivariate_multiply(&delta_x, &delta_x),
-        &bivariate_multiply(&delta_y, &delta_y),
-    );
+        ))?;
+    let squared_delta = delta_x
+        .product(&delta_x)?
+        .sum(&delta_y.product(&delta_y)?)?;
     let distance_square_sum =
         first.distance() * first.distance() + second.distance() * second.distance();
-    let norm_residual = bivariate_subtract(
-        &squared_delta,
-        &bivariate_scale(weight_squared.clone(), &distance_square_sum),
-    );
+    let norm_residual = squared_delta.difference(&bivariate_scale(
+        require_slots(copy_bivariate(&weight_squared))?,
+        &distance_square_sum,
+    ))?;
     let speed_product = bivariate_outer_product(&first_speed_squared, &second_speed_squared)?;
-    let norm_equation = bivariate_subtract(
-        &bivariate_multiply(
-            &bivariate_multiply(&norm_residual, &norm_residual),
-            &speed_product,
-        ),
-        &bivariate_scale(
-            bivariate_multiply(
-                &bivariate_multiply(&tangent_dot, &tangent_dot),
-                &bivariate_multiply(&weight_squared, &weight_squared),
-            ),
+    let norm_equation = norm_residual
+        .product(&norm_residual)?
+        .product(&speed_product)?
+        .difference(&bivariate_scale(
+            tangent_dot
+                .product(&tangent_dot)?
+                .product(&weight_squared.product(&weight_squared)?)?,
             &(Real::from(4_u8)
                 * (first.distance() * first.distance())
                 * (second.distance() * second.distance())),
-        ),
-    );
+        ))?;
     Ok(Classification::Decided(Some(
         BezierParallelPairEquationSystem2 {
             first_equation,
@@ -280,7 +258,8 @@ pub(super) fn signed_bivariate_for_replay_or_parameter_box(
 }
 
 /// Sign a shared query at a pair admitted by two systems. Try the parameter box, then
-/// the first system’s replay and, when that is inconclusive, the second system’s replay.
+/// the first system’s replay and, after a geometric decline, the second system’s replay.
+/// Work and storage failures terminate the search even if another map is available.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn signed_bivariate_for_either_replay(
     polynomial: &BivariatePolynomial,
@@ -484,7 +463,7 @@ pub(super) fn parallel_pair_selected_branch(
 /// Form the tangent-orthogonality and squared-distance equations for a normal offset
 /// against a rational curve. Clearing weights admits candidates requiring denominator,
 /// regularity and normal-side replay.
-/// A refused displacement or weight grid stops both equations.
+/// Refusal of any coefficient row or grid stops both equations.
 pub(super) fn parallel_rational_intersection_equations(
     source: &BezierParallelPowerBasisRef<'_>,
     differential: &BezierParallelDifferential2,
@@ -505,31 +484,27 @@ pub(super) fn parallel_rational_intersection_equations(
         source.y_numerator,
         &other.weight,
     )?;
-    let orthogonality = bivariate_add(
-        &bivariate_multiply_first_parameter(&delta_x, &differential.tangent_x),
-        &bivariate_multiply_first_parameter(&delta_y, &differential.tangent_y),
-    );
-    let squared_delta = bivariate_add(
-        &bivariate_multiply(&delta_x, &delta_x),
-        &bivariate_multiply(&delta_y, &delta_y),
-    );
+    let orthogonality =
+        bivariate_multiply_first_parameter(&delta_x, &differential.tangent_x)?.sum(
+            &bivariate_multiply_first_parameter(&delta_y, &differential.tangent_y)?,
+        )?;
+    let squared_delta = delta_x
+        .product(&delta_x)?
+        .sum(&delta_y.product(&delta_y)?)?;
     let weighted_distance_squared = bivariate_scale(
-        bivariate_outer_product(
-            &polynomial_multiply(source_weight, source_weight),
-            &polynomial_multiply(&other.weight, &other.weight),
-        )?,
+        rational_pair_defined_selector(source_weight, &other.weight)?,
         &(distance * distance),
     );
     Ok((
         orthogonality,
-        bivariate_subtract(&squared_delta, &weighted_distance_squared),
+        squared_delta.difference(&weighted_distance_squared)?,
     ))
 }
 
 /// Form the signed orientation selector for a nonzero offset and a rational target.
 /// Multiplication by both homogeneous weights restores the displacement orientation.
 /// A positive value selects the prescribed side at a regular contact.
-/// Failure to reserve either displacement or the weight grid blocks selection.
+/// Failure to reserve any intermediate or final grid blocks selection.
 pub(super) fn parallel_rational_selected_branch(
     source: &BezierParallelPowerBasisRef<'_>,
     differential: &BezierParallelDifferential2,
@@ -550,30 +525,27 @@ pub(super) fn parallel_rational_selected_branch(
         source.y_numerator,
         &other.weight,
     )?;
-    let orientation = bivariate_subtract(
-        &bivariate_multiply_first_parameter(&delta_y, &differential.tangent_x),
-        &bivariate_multiply_first_parameter(&delta_x, &differential.tangent_y),
-    );
+    let orientation =
+        bivariate_multiply_first_parameter(&delta_y, &differential.tangent_x)?.difference(
+            &bivariate_multiply_first_parameter(&delta_x, &differential.tangent_y)?,
+        )?;
     Ok(bivariate_scale(
-        bivariate_multiply(
-            &orientation,
-            &bivariate_outer_product(source_weight, &other.weight)?,
-        ),
+        orientation.product(&bivariate_outer_product(source_weight, &other.weight)?)?,
         distance,
     ))
 }
 
 /// Return the product of squared weights, positive precisely where both rational charts
 /// have nonzero denominators.
-/// The two univariate squares allocate separately. A refused product grid
+/// Refusal of either univariate square or the outer product grid
 /// returns a storage error and supplies no denominator witness.
 pub(super) fn rational_pair_defined_selector(
     first_weight: &[Real],
     second_weight: &[Real],
 ) -> CurveResult<BivariatePolynomial> {
     Ok(bivariate_outer_product(
-        &polynomial_multiply(first_weight, first_weight),
-        &polynomial_multiply(second_weight, second_weight),
+        &require_slots(quotient::product(first_weight, first_weight))?,
+        &require_slots(quotient::product(second_weight, second_weight))?,
     )?)
 }
 
@@ -770,7 +742,7 @@ pub(crate) fn replay_projected_bivariate_parameter_pair(
     .map(|replay| replay != BivariateParameterPairReplay::Rejected))
 }
 
-/// Replay both squared contact equations, then require a positive normal-side selector.
+/// Replay orthogonality and squared distance, then require a positive normal-side selector.
 /// A rejected pair or negative side gives no contact. A zero selector contradicts the
 /// regular-contact premise.
 pub(super) fn replay_parallel_rational_contact_pair(
@@ -1114,7 +1086,7 @@ pub(super) fn bivariate_parameter_pair_is_exact_common_root(
     first: &BezierAlgebraicParameter2,
     second: &BezierAlgebraicParameter2,
 ) -> CurveResult<bool> {
-    use crate::storage::{bivariate_rows, first_variable, require_slots};
+    use crate::storage::{bivariate_rows, first_variable};
     let policy = &CurveContext::STRICT;
     let orientations = if first.polynomial().degree() <= second.polynomial().degree() {
         [
@@ -1576,13 +1548,16 @@ pub(super) fn bivariate_single_axis_coefficients(
 /// A rootless result conflicts with the caller’s prior vanishing test and yields uncertainty.
 ///
 /// An identically zero polynomial is an interior singularity. An uncertain
-/// endpoint comparison stays uncertain instead of dropping a one-sided frame.
+/// comparison can still be resolved by equality at the other end.
+/// A refused coefficient copy or resource failure at either endpoint
+/// stops the test even when one equality has already been proved.
 pub(super) fn polynomial_roots_touch_only_range_endpoints(
     coefficients: &[Real],
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    let polynomial = match polynomial_from_coefficients(coefficients.to_vec(), policy)? {
+    let coefficients = decided!(copy(coefficients), Ok);
+    let polynomial = match polynomial_from_coefficients(coefficients, policy)? {
         Classification::Decided(Some(polynomial)) => polynomial,
         Classification::Decided(None) => return Ok(Classification::Decided(false)),
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
@@ -1597,7 +1572,17 @@ pub(super) fn polynomial_roots_touch_only_range_endpoints(
     for root in roots {
         let root = CurveParameter2::from(root);
         let at_start = root.cmp_by_refinement(range.start(), policy)?;
+        if let Classification::Uncertain(reason) = at_start
+            && reason.is_resource_failure()
+        {
+            return Ok(Classification::Uncertain(reason));
+        }
         let at_end = root.cmp_by_refinement(range.end(), policy)?;
+        if let Classification::Uncertain(reason) = at_end
+            && reason.is_resource_failure()
+        {
+            return Ok(Classification::Uncertain(reason));
+        }
         match (at_start, at_end) {
             (Classification::Decided(std::cmp::Ordering::Equal), _)
             | (_, Classification::Decided(std::cmp::Ordering::Equal)) => {}

@@ -815,6 +815,7 @@ fn bivariate_products_accept_empty_zero_coefficients() {
         for factor in [&[][..], &[Real::from(-1), Real::from(2)][..]] {
             assert!(
                 bivariate_multiply_first_parameter(zero, factor)
+                    .expect("empty product needs no grid")
                     .coefficients
                     .is_empty()
             );
@@ -822,6 +823,7 @@ fn bivariate_products_accept_empty_zero_coefficients() {
     }
     assert!(
         bivariate_multiply_first_parameter(&nonzero, &[])
+            .expect("empty product needs no grid")
             .coefficients
             .is_empty()
     );

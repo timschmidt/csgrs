@@ -1313,7 +1313,8 @@ impl BezierParallel2 {
     /// Check the finite weight guard before solving for the source parameters.
     /// At zero displacement solve coordinate equality. Otherwise use the supplied
     /// oriented tangent field (or the original hodograph) to filter unsigned
-    /// candidates by regularity and signed normal side.
+    /// candidates by regularity and signed normal side. A refused equation
+    /// row stops incidence before any roots from that stage can be published.
     pub(super) fn point_incidence_with_tangent_field(
         &self,
         point: &Point2,
@@ -1321,6 +1322,11 @@ impl BezierParallel2 {
         frame: Option<&BezierAnalyticParallelTangentField2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierParallelIncidence2>> {
+        use crate::bezier_algebraic_image::quotient::product;
+        use crate::bezier_power::{
+            polynomial_difference, polynomial_sum, scaled_copy, squared_norm,
+        };
+
         let distance_sign = match real_sign(self.distance(), policy) {
             Some(sign) => sign,
             None => {
@@ -1340,11 +1346,11 @@ impl BezierParallel2 {
         }
 
         let weighted_target = |coordinate: &Real| match source.weight {
-            Some(weight) => polynomial_scale(weight, coordinate),
-            None => vec![coordinate.clone()],
+            Some(weight) => scaled_copy(weight, coordinate),
+            None => require_slots(storage::singleton(coordinate.clone())),
         };
-        let delta_x = polynomial_subtract(&weighted_target(point.x()), source.x_numerator);
-        let delta_y = polynomial_subtract(&weighted_target(point.y()), source.y_numerator);
+        let delta_x = polynomial_difference(&weighted_target(point.x())?, source.x_numerator)?;
+        let delta_y = polynomial_difference(&weighted_target(point.y())?, source.y_numerator)?;
         if distance_sign == RealSign::Zero {
             return common_polynomial_roots(delta_x, delta_y, domain, policy);
         }
@@ -1359,25 +1365,16 @@ impl BezierParallel2 {
                 )
             }
         };
-        let speed_squared = polynomial_add(
-            &polynomial_multiply(tangent_x, tangent_x),
-            &polynomial_multiply(tangent_y, tangent_y),
-        );
-        let orthogonality = polynomial_add(
-            &polynomial_multiply(&delta_x, tangent_x),
-            &polynomial_multiply(&delta_y, tangent_y),
-        );
-        let weighted_distance = match source.weight {
-            Some(weight) => polynomial_scale(weight, self.distance()),
-            None => vec![self.distance().clone()],
-        };
-        let distance_relation = polynomial_subtract(
-            &polynomial_add(
-                &polynomial_multiply(&delta_x, &delta_x),
-                &polynomial_multiply(&delta_y, &delta_y),
-            ),
-            &polynomial_multiply(&weighted_distance, &weighted_distance),
-        );
+        let speed_squared = squared_norm(tangent_x, tangent_y)?;
+        let orthogonality = polynomial_sum(
+            &require_slots(product(&delta_x, tangent_x))?,
+            &require_slots(product(&delta_y, tangent_y))?,
+        )?;
+        let weighted_distance = weighted_target(self.distance())?;
+        let distance_relation = polynomial_difference(
+            &squared_norm(&delta_x, &delta_y)?,
+            &require_slots(product(&weighted_distance, &weighted_distance))?,
+        )?;
         let incidence = decided!(
             common_polynomial_roots(orthogonality, distance_relation, domain, policy)?,
             Ok
@@ -1387,16 +1384,16 @@ impl BezierParallel2 {
             return Ok(Classification::Decided(incidence));
         }
 
-        let orientation = polynomial_subtract(
-            &polynomial_multiply(&delta_y, tangent_x),
-            &polynomial_multiply(&delta_x, tangent_y),
-        );
+        let orientation = polynomial_difference(
+            &require_slots(product(&delta_y, tangent_x))?,
+            &require_slots(product(&delta_x, tangent_y))?,
+        )?;
         let orientation = match source.weight {
-            Some(weight) => polynomial_multiply(&orientation, weight),
+            Some(weight) => require_slots(product(&orientation, weight))?,
             None => orientation,
         };
         let branch = match polynomial_from_coefficients(
-            polynomial_scale(&orientation, self.distance()),
+            scaled_copy(&orientation, self.distance())?,
             policy,
         )? {
             Classification::Decided(Some(polynomial)) => polynomial,
@@ -6818,10 +6815,7 @@ impl BezierParallel2 {
         tangent_y: &[Real],
         policy: &CurveContext,
     ) -> CurveResult<Classification<()>> {
-        let speed_squared = polynomial_add(
-            &polynomial_multiply(tangent_x, tangent_x),
-            &polynomial_multiply(tangent_y, tangent_y),
-        );
+        let speed_squared = crate::bezier_power::squared_norm(tangent_x, tangent_y)?;
         let speed_polynomial = match polynomial_from_coefficients(speed_squared, policy)? {
             Classification::Decided(Some(polynomial)) => polynomial,
             Classification::Decided(None) => {

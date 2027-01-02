@@ -10295,6 +10295,26 @@ mod resultants;
 #[path = "tensor_sign_storage/field_residues.rs"]
 mod field_residues;
 
+/// Multiply 1 − 2t + 3s² by 2 − s with explicit high zero padding.
+/// A refused outer table or any rectangular output row must leave both
+/// ragged operands usable for an exact retry.
+#[test]
+fn first_parameter_product_storage() {
+    use hypersolve::{
+        BivariatePolynomial, bivariate_arithmetic::bivariate_multiply_first_parameter,
+    };
+    let grid = BivariatePolynomial::new(vec![ints(&[1, -2, 0, 0, 0, 0, 0]), vec![], ints(&[3])]);
+    let factor = ints(&[2, -1, 0]);
+    let multiply = || bivariate_multiply_first_parameter(&grid, &factor);
+    assert!(refuse_row::<Vec<Real>, _>(5, multiply).is_err());
+    for row in 0..5 {
+        assert!(refuse_matching_row::<Real, _>(7, row, multiply).is_err());
+    }
+    let expected =
+        [[2, -4], [-1, 2], [6, 0], [-3, 0], [0, 0]].map(|[a, b]| ints(&[a, b, 0, 0, 0, 0, 0]));
+    assert_eq!(multiply().unwrap().coefficients, expected);
+}
+
 /// Compose 1 + s² + t² with (x³,y³). Both sixth powers must
 /// survive a retry after refusal of the last table or coefficient row.
 #[test]

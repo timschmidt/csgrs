@@ -7,31 +7,59 @@ use BezierAlgebraicCuspSemicircleContactLocation2::{End, Interior, Start};
 
 /// At zero the parabola (t,t²) has upward left normal. Its unit parallel
 /// gives the center (0,1). A quarter-unit displacement reaches either pole
-/// of the diameter parallel to that normal.
+/// of the diameter parallel to that normal. Certify the construction
+/// in its own observation even on a thread that has replayed a
+/// qualified cut.
 fn normal_pair(policy: &CurveContext) -> (BezierAlgebraicCuspSemicircle2, BezierParallel2) {
-    let source = QuadraticBezier2::new(pt!(0, 0), Point2::new(r!(1 / 2), r!(0)), pt!(1, 1))
-        .parallel_left(r!(1))
-        .unwrap();
-    let center =
-        BezierAnalyticParallelPoint2::new(source.clone(), BezierParameter2::Exact(r!(0)), policy);
-    let anchor = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
-        pt!(0, 0).into(),
-        pt!(1, 0).into(),
-        BezierAlgebraicChordAxisDirection2::PositiveX,
-        policy,
-    )
-    .unwrap();
-    let circle = decided_ok(
-        BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
-            center.into(),
-            anchor,
-            r!(1 / 4),
-            false,
+    crate::test_support::certified(crate::policy::resolve_certified_value(policy, |policy| {
+        let source = QuadraticBezier2::new(pt!(0, 0), Point2::new(r!(1 / 2), r!(0)), pt!(1, 1))
+            .parallel_left(r!(1))
+            .unwrap();
+        let center = BezierAnalyticParallelPoint2::new(
+            source.clone(),
+            BezierParameter2::Exact(r!(0)),
             policy,
-        ),
-    )
-    .unwrap();
-    (circle, source)
+        );
+        let anchor = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+            pt!(0, 0).into(),
+            pt!(1, 0).into(),
+            BezierAlgebraicChordAxisDirection2::PositiveX,
+            policy,
+        )
+        .unwrap();
+        let circle = decided_ok(
+            BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
+                center.into(),
+                anchor,
+                r!(1 / 4),
+                false,
+                policy,
+            ),
+        )
+        .unwrap();
+        (circle, source)
+    }))
+}
+
+/// A prior terminal on the same thread belongs to the surrounding
+/// operation. The independent normal construction must still supply
+/// strict evidence, and the enclosing receipt must remain qualified.
+#[test]
+fn normal_after_qualified_replay() {
+    let policy = CurveContext::APPROXIMATE_512;
+    qualified_observation(|| {
+        policy.observe_approximate_512();
+        let (circle, source) = normal_pair(&policy);
+        let target = source.with_distance(r!(5 / 4)).unwrap();
+        assert_eq!(
+            decided_ok(circle.retained_parallel_normal_contact(
+                &target,
+                &BezierParameter2::Exact(r!(0)),
+                &policy,
+            )),
+            Some((r!(0).into(), r!(1 / 4)))
+        );
+    });
 }
 
 /// A native normal witness keeps the exact source parameter and signed displacement.
@@ -223,7 +251,8 @@ fn mapped_image() {
     );
 }
 
-/// A quarter's midpoint has a unique inverse on its own regular chart.
+/// The point (3/5,4/5) at the parameter midpoint has exactly one
+/// preimage on this regular quarter circle.
 #[test]
 fn mapped_inverse() {
     let source = mapped(BezierParameter2::Exact(r!(1 / 2)));
@@ -317,8 +346,8 @@ fn deferred_pole() {
     }
 }
 
-/// A scalar point and a rational image have the same work requirement
-/// when used as an independent coordinate in a two-field inverse.
+/// Even a scalar point requires a live work scope when supplying
+/// coordinates to a two-field inverse. Retry with both exact values.
 #[test]
 fn exact_coordinates() {
     let point = CurvePoint2::from(pt!(3, 4));
@@ -499,8 +528,8 @@ fn qualified_clipping() {
     );
 }
 
-/// The rational unit quarter evaluated at its exact midpoint has a
-/// singleton box. A caller with denied work may not publish that box.
+/// At t=1/2 the rational quarter has singleton bounds at (3/5,4/5).
+/// A caller with denied work may not publish that box.
 #[test]
 fn rational_box() {
     let quarter = finite_chart_unit_quarter();

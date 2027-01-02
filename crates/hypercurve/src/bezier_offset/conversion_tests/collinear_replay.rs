@@ -181,10 +181,10 @@ fn partitioned_overlap() {
     assert_eq!(v.len(), 1);
     assert_eq!(v[0].source_range, range);
     for (cut, x) in v[0].chord_range.iter().zip([-2, 2]) {
-        assert!(crate::test_support::decided(
+        assert!(qualified_observation(|| crate::test_support::decided(
             cut.point()
                 .same_point(&Point2::from_values(x, 1).into(), &policy)
-        ));
+        )));
     }
 }
 
@@ -346,7 +346,9 @@ fn support_system() {
     }
 }
 
-/// Incidence with (s,1) uses the same root as the endpoint, giving t−s.
+/// The chord from (0,0) to (t,1) meets (s,1) where t−s vanishes.
+/// The retained endpoint parameter is the first axis. Check the full
+/// determinant so an axis swap or sign reversal cannot pass at s=t.
 #[test]
 fn source_system() {
     let (a, source, root) = slanted();
@@ -355,6 +357,10 @@ fn source_system() {
     assert_eq!(system.chord_denominator_sign, RealSign::Positive);
     assert_eq!(system.line_x, vec![Real::zero(), Real::one()]);
     assert_eq!(system.line_y, vec![Real::one()]);
+    assert_eq!(
+        system.incidence,
+        crate::test_support::bivariate(&[&[0, -1], &[1, 0]])
+    );
 }
 
 /// A finite tangent decision must consume the collinear direction flags.
@@ -398,10 +404,10 @@ fn regular_component() {
     assert_eq!(v[0].source_range, range);
     assert_eq!(v[0].orientation, CurveOverlapOrientation2::Same);
     for (cut, x) in v[0].chord_range.iter().zip([0, 1]) {
-        assert!(crate::test_support::decided(
+        assert!(qualified_observation(|| crate::test_support::decided(
             cut.point()
                 .same_point(&Point2::from_values(x, 1).into(), &policy)
-        ));
+        )));
     }
 }
 

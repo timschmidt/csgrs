@@ -1940,10 +1940,9 @@ impl BezierAlgebraicChord2 {
             &bivariate_outer_product(start_weight, &source.y_numerator)?,
             &bivariate_outer_product(start_y, &source.weight)?,
         );
-        let incidence = bivariate_subtract(
-            &bivariate_multiply_first_parameter(&point_delta_y, &line_x),
-            &bivariate_multiply_first_parameter(&point_delta_x, &line_y),
-        );
+        let incidence = bivariate_multiply_first_parameter(&point_delta_y, &line_x)?.difference(
+            &bivariate_multiply_first_parameter(&point_delta_x, &line_y)?,
+        )?;
         let start_denominator_sign = start_predicate
             .as_ref()
             .map_or(RealSign::Positive, |point| point.denominator_sign());

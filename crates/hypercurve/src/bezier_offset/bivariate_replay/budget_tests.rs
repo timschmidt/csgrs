@@ -459,8 +459,8 @@ fn lower_degree_remainder_retries_ragged_grid_storage() {
 }
 
 /// Unit offsets of translated parabolas have disjoint x ranges
-/// `[−1,3]` and `[9,13]`. In either order, refuse the three-scalar
-/// differential workspace and then the three-point affine hull of
+/// `[−1,3]` and `[9,13]`. In either order, refuse the explicit weight
+/// copy, the differential workspace and the three-point affine hull of
 /// the homogeneous source. Only a completed retry can prove separation.
 #[test]
 fn parallel_pair_bounds_require_both_hulls() {
@@ -483,6 +483,12 @@ fn parallel_pair_bounds_require_both_hulls() {
                 || parallel_pair_equation_system_with_tangent_fields(a, b, None, None, true, &ctx);
             assert!(matches!(
                 crate::storage::refuse_workspace_for::<Real, _>(3, query),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ));
+            assert!(matches!(
+                crate::storage::interrupt_workspace_for::<Real, _>(3, 1, None, query),
                 Err(CurveError::StorageUnavailable)
             ));
             assert!(matches!(
@@ -634,5 +640,124 @@ fn padded_lifts_preserve_selectors_and_poles() {
             );
         });
         result.result.unwrap().certified().unwrap();
+    }
+}
+
+/// Squared speed t²(1−t)² vanishes only at the two closed ends.
+/// Refuse the padded input before normalization and the reduced
+/// coefficient row before isolating the one-sided frames. On retry,
+/// distinguish both endpoint roots from the interior zero of (2t−1)².
+#[test]
+fn endpoint_speed_storage() {
+    let endpoints = [0, 0, 1, -2, 1, 0, 0].map(Real::from);
+    let interior = [1, -4, 4].map(Real::from);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let range = CurveParameterRange2::unit();
+        let check = || polynomial_roots_touch_only_range_endpoints(&endpoints, &range, &policy);
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Real, _>(endpoints.len(), check).unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(
+            crate::storage::refuse_workspace_for::<Real, _>(5, check).unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(check().unwrap(), Classification::Decided(true));
+        assert_eq!(
+            polynomial_roots_touch_only_range_endpoints(&interior, &range, &policy).unwrap(),
+            Classification::Decided(false)
+        );
+    }
+}
+
+/// Intersect the left unit parallel of (2s,0) with a constant (1,1).
+/// Pad the target to distinguish the linear and squared coefficient
+/// rows from scalar allocations. Refuse every row of the displacements,
+/// tangent products, squares, weight and residual before an exact retry.
+#[test]
+fn parallel_rational_equation_storage() {
+    let source = BezierParallelPowerBasisRef {
+        x_numerator: &[r!(0), r!(2)],
+        y_numerator: &[r!(0), r!(0)],
+        weight: None,
+    };
+    let field = BezierParallelDifferential2 {
+        tangent_x: vec![r!(2)],
+        tangent_y: vec![r!(0)],
+        tangent_derivative_x: vec![],
+        tangent_derivative_y: vec![],
+    };
+    let row = |width: usize, constant: i32| {
+        let mut values = vec![Real::zero(); width];
+        values[0] = Real::from(constant);
+        values
+    };
+    let other = RationalParametricCurve2::new(row(17, 1), row(17, 1), row(17, 1));
+    let distance = Real::one();
+    let build = || parallel_rational_intersection_equations(&source, &field, &distance, &other);
+    // Each displacement takes 1 + 2 + 2 rows. The dot product takes 6 more.
+    // Four three-row grids and two weight rows have the squared width.
+    for (width, count) in [(17, 16), (33, 14)] {
+        for skip in 0..count {
+            assert!(matches!(
+                refuse_matching_row::<Real, _>(width, skip, build),
+                Err(CurveError::StorageUnavailable)
+            ));
+        }
+    }
+    let (dot, residual) = build().unwrap();
+    assert_eq!(dot.coefficients, [row(17, 2), row(17, -4)]);
+    assert_eq!(residual.coefficients, [row(33, 1), row(33, -4), row(33, 4)]);
+}
+
+/// At zero the first parabola has an eastward tangent and the second
+/// points north. Both left unit parallels pass through (0,1). Require
+/// the two squared projections, the norm equation and the signed sheet.
+#[test]
+fn parallel_pair_equation_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let first = crate::QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1))
+            .parallel_left(r!(1))
+            .unwrap();
+        let second = crate::QuadraticBezier2::new(pt!(1, 1), pt!(1, 2), pt!(2, 3))
+            .parallel_left(r!(1))
+            .unwrap();
+        first.differential().unwrap();
+        second.differential().unwrap();
+        let build = || {
+            parallel_pair_equation_system_with_tangent_fields(
+                &first, &second, None, None, false, &policy,
+            )
+        };
+        // Each speed needs two squares and a sum. The copies for
+        // cross² W² and W² have three rows and one row respectively.
+        for skip in 0..6 {
+            assert!(matches!(
+                crate::storage::interrupt_workspace_for::<Real, _>(3, skip, None, build),
+                Err(CurveError::StorageUnavailable)
+            ));
+        }
+        for rows in [3, 1] {
+            assert!(matches!(
+                crate::storage::refuse_workspace_for::<Vec<Real>, _>(rows, build),
+                Err(CurveError::StorageUnavailable)
+            ));
+        }
+        let system = crate::test_support::decided_ok(crate::test_support::check_rational_dispatch(
+            (0, 2246),
+            build,
+        ))
+        .unwrap();
+        for equation in [
+            &system.first_equation,
+            &system.second_equation,
+            &system.norm_equation,
+        ] {
+            assert_eq!(equation.coefficients[0][0], Real::zero());
+        }
+        let zero = BezierParameter2::Exact(Real::zero());
+        assert!(crate::test_support::decided_ok(
+            parallel_pair_component_selected_at(&system, &zero, &zero, &policy,)
+        ));
     }
 }

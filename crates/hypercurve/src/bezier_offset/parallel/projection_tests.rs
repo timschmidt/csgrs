@@ -549,3 +549,37 @@ fn finite_weight_storage() {
         }
     }
 }
+
+/// The parabola (2t,t²) and its left unit parallel meet their
+/// respective starting points only at t = 0. Refuse each weighted
+/// coordinate and displacement row after warming the source chart.
+/// Neither branch may solve a partial system or poison the retry.
+#[test]
+fn parallel_point_equation_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for distance in [0, 1] {
+            let source = crate::test_support::homogeneous_parabola()
+                .parallel_left(Real::from(distance))
+                .unwrap();
+            let basis = source.source_power_basis().unwrap();
+            assert_eq!(basis.weight.unwrap().len(), 3);
+            let target = point(0, distance);
+            let query = || source.point_incidence(&target, &CurveParameterRange2::unit(), &policy);
+            for skip in 0..4 {
+                assert!(matches!(
+                    storage::interrupt_workspace_for::<Real, _>(3, skip, None, query),
+                    Err(CurveError::StorageUnavailable)
+                ));
+            }
+            let BezierParallelIncidence2::Parameters(roots) = decided_ok(query()) else {
+                panic!("isolated start")
+            };
+            let [root] = roots.as_slice() else {
+                panic!("unique parameter")
+            };
+            assert!(decided_ok(
+                root.same_value(&BezierParameter2::Exact(Real::zero()), &policy)
+            ));
+        }
+    }
+}

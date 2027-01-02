@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Parallel contact equation storage (1 January 2027)
+
+Keep the [checked products and equation rows](rustdoc-audit.part-6.md#parallel-contact-equation-storage-1-january-2027).
+On the constant quadratic against a line, 38 more individual
+allocation refusals return a storage error and allow an exact retry
+under each policy. The 323 warm requests, 38,442 requested bytes,
+10,840 peak extra bytes and 2,192 live bytes at return stayed the
+same. The development probe grew by 4,944 bytes. Its median time
+rose from 322,647.5 to 325,704.5 ns under strict evaluation and
+from 321,302 to 325,612 ns with the approximate terminal permitted.
+All runs certified the answer. These shared-host observations do
+not establish a speed change. Repeat after addressing the remaining
+scalar allocations and measure larger contact systems separately.
+
 ### Path intersection evidence and retries (1 January 2027)
 
 Keep the [checked path reports and splits](rustdoc-audit.part-6.md#path-intersection-evidence-and-retries-1-january-2027).

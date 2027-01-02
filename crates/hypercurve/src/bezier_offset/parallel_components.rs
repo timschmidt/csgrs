@@ -7765,10 +7765,10 @@ pub(super) fn parallel_fixed_distance_system(
         &bivariate_multiply(&delta_y, &candidate_tangent_x),
         &bivariate_multiply(&delta_x, &candidate_tangent_y),
     );
-    let center_normal_projection = bivariate_subtract(
-        &bivariate_multiply_first_parameter(&delta_y, &center_differential.tangent_x),
-        &bivariate_multiply_first_parameter(&delta_x, &center_differential.tangent_y),
-    );
+    let center_normal_projection =
+        bivariate_multiply_first_parameter(&delta_y, &center_differential.tangent_x)?.difference(
+            &bivariate_multiply_first_parameter(&delta_x, &center_differential.tangent_y)?,
+        )?;
     let tangent_dot = bivariate_add(
         &bivariate_outer_product(
             &center_differential.tangent_x,

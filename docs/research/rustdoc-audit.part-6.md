@@ -31962,3 +31962,141 @@ digest `147bdfa791bafb3ad08d2ea65ea7c94183e016c0074f2d8b5f26ce6744f79659`).
 - Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_abscissa.rs` `f37c7aa5f858a0c5a76259de6258bb134e7933d2cf008af19c913123ca512603`
 - Whole-file SHA-256 `crates/hypercurve/tests/polynomial_curve_pairs.rs` `11c4c38ae1ecb8dd4c96f1006760ad833925e0e01a82b9c551cd211634f91157`
 - Whole-file SHA-256 `crates/hypercurve/tests/polynomial_selected_abscissas.rs` `c01831da2df896b6f5473f3ae285fef26cb0efb02ccb7efe5dc655f25469c97e`
+
+## Parallel contact equation storage (1 January 2027)
+
+At `2b2740b70`, Hypersolve passed eight bivariate arithmetic tests.
+Its first-parameter product returned a bare polynomial. The new
+refusal test could not observe an error. Hypercurve also failed
+`parallel_pair_bounds_require_both_hulls` before the changes. The
+first three-slot row belonged to the finite weight check, which
+reports storage on the classification channel. The next row belonged
+to the differential. The test now requires both distinct outcomes
+in both orders before refusing the point hull and retrying.
+
+Hypersolve owns the rectangular product of an ascending factor in
+the first parameter with every column of a ragged power grid.
+Hypercurve owns the equations, sign selection and reporting of
+incomplete incidence (P6, P8–P10, P17–P20, P30, P35–P37). The
+[product migration](../MIGRATIONS.md#first-parameter-products-2027-01-01)
+updates callers directly. A refused table or row gives no partial
+grid. The zero seed, ascending accumulation and stored high powers
+survive. Tests refuse the table and all five seven-entry rows of
+(1 − 2t + 3s²)(2 − s) with explicit padding. Empty inputs retain
+their distinct successful empty result.
+
+The rational target and two-offset systems use checked sums,
+differences, products and copies. The denominator selector supplies
+the same squared weights to the distance equation. At zero distance
+point incidence solves both coordinate differences without needing
+a tangent. At nonzero distance the signed test follows
+the unsigned candidates. Tests refuse 30 coefficient rows for the
+padded contact of the left unit parallel of (2s,0) with (1,1).
+On retry the dot equation is 2 − 4s and the distance residual is
+(1 − 2s)². The slanted chord test checks t − s directly, including
+the order of the two axes. Equality at s = t alone would miss a
+sign reversal.
+
+A five-entry speed fixture could hit a later solver copy and pass
+with an unchecked input. Two extra zeros made the initial copy
+distinguishable and exposed the missed reservation. The regression
+now refuses both lengths. On retry t²(1−t)² has only endpoint roots
+on the unit interval, while (2t−1)² has an interior root. An endpoint
+match cannot erase a work or storage failure at the other end.
+
+The WASI runner also exposed a test-order dependency. In a fresh
+parent build, `normal_witness` passed alone. Immediately after
+either `partitioned_overlap` or `regular_component` it received
+no strict normal witness. Both comparisons consumed a retained
+qualification outside an observation. The tests now check each cut
+in a qualified observation and construct the independent normal in
+its own certified scope. The nested regression requires the enclosing operation to
+stay qualified. Both two-test orders and the combined run passed.
+The production policy rules are unchanged.
+
+### Allocation evidence
+
+For each revision and policy the release probe refused every warm
+request once, one fresh process per request. Every typed result
+had zero additional live bytes and a certified retry on the same
+operands. Previously typed failures kept the same operation and
+family diagnostics. The table gives counts per policy.
+
+| Topology | Requests | Typed before → after | Aborts before → after |
+| --- | ---: | ---: | ---: |
+| Disjoint | 13 | 13 → 13 | 0 → 0 |
+| Crossing after a rejected rational candidate | 46 | 44 → 44 | 2 → 2 |
+| Reversed overlap | 25 | 25 → 25 | 0 → 0 |
+| Nine crossings | 225 | 225 → 225 | 0 → 0 |
+| Constant quadratic on a line | 323 | 269 → 307 | 54 → 16 |
+
+The 38 recovered requests comprise 34 in the contact equations and
+four in point incidence. Strict traces of all 18 remaining aborts
+reach Hyperreal rational payload allocation. Two come through
+`subtract_one` and 16 through `from_bigint` when Hypersolve converts
+integer Sturm and signed sequence rows. The coefficient reservations
+do not cover scalar storage. Other chord and cusp builders still
+contain unchecked arithmetic outside the migrated products.
+
+Both policies gave certified topology and matching dispatch counts
+on all five probes. Cold and warm allocation totals, requested bytes,
+peak extra bytes and live bytes at return matched the parent. The
+[cost record](feature-tradeoffs.md#parallel-contact-equation-storage-1-january-2027)
+uses 12 parent/change/change/parent groups on CPU 17, with 144 samples
+of eight warm calls per case, revision and policy. No shipped size,
+general performance or algebraic closure claim follows.
+
+### Review and checks
+
+
+The two-parabola regression interrupts the two squared speeds
+and the copies of the squared weight and weighted tangent determinant.
+On retry all three equations vanish at the initial parameters and
+the signed replay accepts the pair. The original and revised builders
+gave identical traces under both policies. The test pins 2,246
+exact rational multiplications, zero exact rational comparisons
+and no approximation events after warming the two differentials.
+
+Reviewed all 6,929 lines of the eight versions below, including the
+cofactor maps, ragged remainders, angular parameters, reversed overlap
+ranges, half-open winding contributions and qualified normal contacts.
+The unit quarter's parameter midpoint maps to (3/5,4/5). The angular
+midpoint of the upper semicircle lies at 3/4 of its vertical cutter.
+Other edits received review at their changed call sites. The release
+build used `endpoint-rust.patch`. Later changes were confined to tests
+and documentation. The final source patch and the failing probes are
+retained alongside the checked results.
+
+- Native all-feature and no-default-feature runs passed the arithmetic,
+  storage, parallel and path selections. The final replay selections
+  passed 111 and 110 tests. The separate release selections passed
+  eight chord and cusp cases and 99 integration cases per configuration.
+- Node WASI passed the 74 curve and two integration cases, seven
+  arithmetic cases, one grid refusal case and the final 110 replay
+  cases. Selections overlap. Downstream runs passed 17 Hyperbrep wire
+  and prism tests, 16 Hypercircuit board receipts and two csgrs
+  storage cases.
+- Stable private docs, focused Clippy with warnings denied and
+  workspace formatting passed. Nightly paired public and private
+  docs passed field, link and generated method checks for both
+  libraries in both configurations. Expanded tests had documentation
+  on 4,042 and 3,918 Hypercurve tests, 787 and 773 Hypersolve tests
+  and 479 and 424 tensor storage tests respectively.
+- The source inventory resolved 2,095 module declarations to inner
+  docs and four README inclusions. All 1,296 block-local declarations
+  had literal docs. All 115 integration digests matched. The full CI
+  matrix was waived. No CORE code ran in these probes.
+
+Local evidence branch `rustdoc-bivariate-20270101` at
+`456d1c46dc9c2c65449d127441b8479ddf34fb81` retains
+`docs/evidence/2027-01-01-bivariate` (225 files, 767,586 bytes,
+digest `9bd80df927c4b960d4c6a02d0299265b2086361a44eaeea148dec81ae4e480fd`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/bivariate_arithmetic.rs` `ba37a1fbeefbda9cc929a312c13abe7f7badbe9584acc7ccfc9d38056cdb94e5`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/bivariate_replay.rs` `819a348e4ad4c26ed875534b871a3556e9cb878e3641788a62462d0ecc8feceb`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/bivariate_replay/budget_tests.rs` `dde845e2d038a8774bf7e21e913254a2d0a72999bb241e9d8a850271b6713f85`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/projection_tests.rs` `817ee4057974cf5abe49575d5d8322e781451e685e4d01e2a2728b153b3fa12f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/collinear_replay.rs` `c9430caf6fa2847b7d21617d1bffef4df2c65c25726ba811ed563431e3c27544`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_contact_replay.rs` `987cda133a257e49ac1a7e163febd33d214cd2d46b073da66eb54bb4695a0f24`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/winding_replay.rs` `e72ee9e9983e7200eec2c1286f3ebe9b11dd08474716b79bbb7d8347b0c8bfbe`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/normal_location.rs` `e01ece437bd7b5ca438638920173b31d274cf21839313354c7a019b5f9702f80`

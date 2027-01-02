@@ -146,7 +146,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let turn_radius = self.turn_sign() * self.radial_distance();
         let selected_half_plane = BezierAlgebraicCuspTwoTermExpression2 {
             rational: bivariate_scale(
-                bivariate_multiply_first_parameter(&support_delta, &normal_cross_support),
+                bivariate_multiply_first_parameter(&support_delta, &normal_cross_support)?,
                 &turn_radius,
             ),
             radical: bivariate_scale(
@@ -156,7 +156,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         };
         let diameter_side = BezierAlgebraicCuspTwoTermExpression2 {
             rational: bivariate_scale(
-                bivariate_multiply_first_parameter(&support_delta, &normal_dot_support),
+                bivariate_multiply_first_parameter(&support_delta, &normal_dot_support)?,
                 self.radial_distance(),
             ),
             radical: bivariate_scale(
@@ -165,7 +165,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             ),
         };
         let radius_squared_denominator = bivariate_scale(
-            bivariate_multiply_first_parameter(&common_denominator, &center_denominator),
+            bivariate_multiply_first_parameter(&common_denominator, &center_denominator)?,
             &radius_squared,
         );
 

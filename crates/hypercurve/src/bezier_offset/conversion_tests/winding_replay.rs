@@ -37,7 +37,8 @@ fn image(y: i32) -> RationalBezierAlgebraicPointImage2 {
     decided_ok(line.point_at_algebraic_parameter(&sqrt_half_parameter(), &CurveContext::STRICT))
 }
 
-/// Prepare in one observation, then replay without that observation.
+/// Build the ray evaluator from a previously qualified chord.
+/// A later query must recover the qualification from the evaluator.
 fn prepared() -> BezierAlgebraicChordAlgebraicRay2 {
     decided_ok(east(true).algebraic_ray_evaluator(&CurveContext::APPROXIMATE_512))
 }

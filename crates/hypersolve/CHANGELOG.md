@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Report refused storage when multiplying a bivariate polynomial
+  by a factor in its first parameter. See the
+  [migration notes](../../docs/MIGRATIONS.md#first-parameter-products-2027-01-01).
+
 - Preserve the first work denial in quotient matrices and local
   Bernstein proofs. See the [migration notes](../../docs/MIGRATIONS.md#quotient-matrix-proofs-and-scoped-chart-images-2027-01-01)
   for both changed result types.

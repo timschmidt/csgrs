@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Report refused coefficient rows and grids when constructing parallel
+  contact equations, checking point incidence and testing whether
+  zero speed occurs only at the endpoints. Cusp and chord callers
+  propagate failures from first-parameter products.
+
 - Path intersections now report refused storage for shared evidence
   and split topology. Retrying preserves source indices and exact cuts.
   Point incidence and zero-distance projection propagate resource

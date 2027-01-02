@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,112 Rust files match explicit versions and 1,680
+At this checkpoint 2,117 Rust files match explicit versions and 1,675
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67016,6 +67016,9 @@ covers extreme scales, projected collinearity and directed arc fitting.
 The [path review](rustdoc-audit.part-6.md#path-intersection-evidence-and-retries-1-january-2027)
 covers shared reports, split ownership, point incidence and resource
 failures during projection and parameter component selection.
+The [parallel equation review](rustdoc-audit.part-6.md#parallel-contact-equation-storage-1-january-2027)
+covers coefficient reservations, endpoint speed, signed replay and
+qualification of independent constructions on the same thread.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
@@ -67879,10 +67882,16 @@ Follow temporary polynomial arithmetic in nested projections and frame
 construction. Check scalar payloads and the prepared interval table
 separately from the shared speed and norm owners.
 Keep the five path sweeps as callers for the remaining refusals.
-In `2027-01-01-path`, replay `updated-cross-s.tsv` requests 2 and 4
-through rational subtraction. For the constant quadratic follow
-16 integer conversions and 38 Hypersolve arithmetic allocations
-in `updated-trace.log`. Test both policies and fresh retries.
+In `2027-01-01-bivariate`, replay `after-cross-s.tsv` requests 2 and 4
+through `Point2::delta_from` and `LineSeg2::directed_support_delta`.
+For the constant quadratic follow the 16 integer conversions from
+`integer_interpolation::real_row` into `Rational::from_bigint`.
+Both paths reach the dynamic payload owner. Check both policies and
+fresh retries. Keep scalar costs separate from row reservations.
+In `bezier_offset/represented.rs`, test resource failures during
+tensor dot and cross construction, isolator clipping and diameter
+cache copies. Check the remaining chord and cusp grid operations
+before treating those callers as fully fallible.
 In `bezier_offset/parallel/rational_kernel.rs`, trace retained
 range membership, bivariate pair replay and branch sign uncertainty
 before treating an isolated pair as pending. In

@@ -9851,10 +9851,9 @@ fn algebraic_point_oriented_line_side(
         &bivariate_outer_product(start_denominator, point_y)?,
         &bivariate_outer_product(start_y, point_denominator)?,
     );
-    let determinant = bivariate_subtract(
-        &bivariate_multiply_first_parameter(&point_delta_y, &line_x),
-        &bivariate_multiply_first_parameter(&point_delta_x, &line_y),
-    );
+    let determinant = bivariate_multiply_first_parameter(&point_delta_y, &line_x)?.difference(
+        &bivariate_multiply_first_parameter(&point_delta_x, &line_y)?,
+    )?;
     let denominator_sign = product_sign(end.denominator_sign(), point.denominator_sign());
     Ok(
         selected_bivariate_parameter_pair_sign(&determinant, start, point, policy)?.map(|sign| {

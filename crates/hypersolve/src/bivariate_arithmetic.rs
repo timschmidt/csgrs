@@ -485,13 +485,17 @@ pub fn bivariate_scaled_difference(
 /// Convolve each column with the same ascending polynomial in the
 /// first parameter. An empty factor or a grid with no scalar slots
 /// gives an empty grid. Otherwise retain the full product height and
-/// widest source row. The dense allocation can abort on failure.
+/// widest source row, including high zero padding.
+///
+/// Reserve the table and every row before multiplying. A refusal
+/// discards the grid and leaves both inputs available for retry.
+/// Storage inside scalar operations is separate.
 pub fn bivariate_multiply_first_parameter(
     polynomial: &BivariatePolynomial,
     factor: &[Real],
-) -> BivariatePolynomial {
+) -> Result<BivariatePolynomial, TryReserveError> {
     if factor.is_empty() || polynomial.coefficients.iter().all(Vec::is_empty) {
-        return BivariatePolynomial::new(Vec::new());
+        return Ok(BivariatePolynomial::new(Vec::new()));
     }
     let first_count = polynomial.coefficients.len() + factor.len() - 1;
     let second_count = polynomial
@@ -500,7 +504,7 @@ pub fn bivariate_multiply_first_parameter(
         .map(Vec::len)
         .max()
         .unwrap_or(0);
-    let mut coefficients = vec![vec![Real::zero(); second_count]; first_count];
+    let mut coefficients = zero_grid(first_count, second_count)?;
     for (first_power, row) in polynomial.coefficients.iter().enumerate() {
         for (factor_power, factor) in factor.iter().enumerate() {
             for (second_power, coefficient) in row.iter().enumerate() {
@@ -508,7 +512,7 @@ pub fn bivariate_multiply_first_parameter(
             }
         }
     }
-    BivariatePolynomial::new(coefficients)
+    Ok(BivariatePolynomial::new(coefficients))
 }
 
 /// Convolve both axes, retaining all stored high powers. If either
@@ -1453,7 +1457,11 @@ mod tests {
             );
             let factor = [r(1), r(-2)];
             assert_eq!(
-                evaluate(&bivariate_multiply_first_parameter(&p, &factor), &s, &t),
+                evaluate(
+                    &bivariate_multiply_first_parameter(&p, &factor).unwrap(),
+                    &s,
+                    &t
+                ),
                 &ps * Real::eval_poly(&factor, &s)
             );
         }
