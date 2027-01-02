@@ -79,7 +79,6 @@ impl FitnessOracle for SquareOracle {
                 domain: "fixture".into(),
                 target: candidate.id.as_str().into(),
             }],
-            surrogate_stage: None,
         }
     }
 }
@@ -120,18 +119,21 @@ fn pareto_archive_keeps_only_accepted_non_dominated_reports() {
         candidate: id("dominated"),
         value: FitnessValue::Pareto(vec![Real::from(5), Real::from(5)]),
         replay: ReplayStatus::Accepted,
+        surrogate_stage: None,
         evidence: vec!["fixture".into()],
     };
     let dominant = FitnessReport {
         candidate: id("dominant"),
         value: FitnessValue::Pareto(vec![Real::from(3), Real::from(4)]),
         replay: ReplayStatus::Accepted,
+        surrogate_stage: None,
         evidence: vec!["fixture".into()],
     };
     let rejected = FitnessReport {
         candidate: id("rejected"),
         value: FitnessValue::Pareto(vec![Real::from(1), Real::from(1)]),
         replay: ReplayStatus::Rejected,
+        surrogate_stage: None,
         evidence: vec![],
     };
 
@@ -283,6 +285,7 @@ fn overlapping_improvements_cannot_win_a_best_improvement_scan() {
             FitnessReport {
                 candidate: c.id.clone(),
                 replay: ReplayStatus::Accepted,
+                surrogate_stage: None,
                 evidence: Vec::new(),
                 value: FitnessValue::Interval(Box::new(FitnessInterval::new(lo.into(), hi.into()))),
             }
@@ -357,6 +360,7 @@ fn interval_scans_distinguish_uncertainty_from_a_later_certified_winner() {
                     FitnessReport {
                         candidate: c.id.clone(),
                         replay: ReplayStatus::Accepted,
+                        surrogate_stage: None,
                         evidence: Vec::new(),
                         value: FitnessValue::Interval(Box::new(FitnessInterval::new(
                             lo.into(),
@@ -425,6 +429,7 @@ fn uncertain_scan_preserves_previous_accepted_evidence() {
                 candidate: c.id.clone(),
                 value: FitnessValue::Interval(Box::new(FitnessInterval::new(lo.into(), hi.into()))),
                 replay: ReplayStatus::Accepted,
+                surrogate_stage: None,
                 evidence: vec![format!("{lo}..{hi}")],
             }
         },
@@ -575,6 +580,7 @@ fn interval_admission_precedes_unopposed_selection_and_search() {
                 candidate: id("only"),
                 value: FitnessValue::Interval(Box::new(interval)),
                 replay: ReplayStatus::Accepted,
+                surrogate_stage: None,
                 evidence: vec!["claimed enclosure".into()],
             },
         ];
@@ -636,12 +642,14 @@ fn replay_and_identity_checks_precede_interval_admission() {
                 Real::zero(),
             ))),
             replay: ReplayStatus::Rejected,
+            surrogate_stage: None,
             evidence: Vec::new(),
         },
         FitnessReport {
             candidate: id("valid"),
             value: FitnessValue::Interval(Box::new(FitnessInterval::new(Real::one(), Real::one()))),
             replay: ReplayStatus::Accepted,
+            surrogate_stage: None,
             evidence: Vec::new(),
         },
     ];
@@ -704,6 +712,7 @@ fn reversed_neighbor_blocks_only_scans_that_require_its_order() {
                     upper.into(),
                 ))),
                 replay: ReplayStatus::Accepted,
+                surrogate_stage: None,
                 evidence: Vec::new(),
             }
         })
@@ -949,8 +958,9 @@ fn black_box_oracle_reports_cache_cost_dependencies_and_replay_hooks() {
     let candidate = candidate("oracle", vec![Real::from(4)]);
     let report = evaluate_candidate_with_oracle(&SquareOracle, &candidate).unwrap();
 
-    assert!(report.is_promotable());
-    assert!(!report.requires_replay());
+    assert!(report.fitness.is_promotable());
+    assert!(report.fitness.surrogate_stage.is_none());
+    assert_eq!(report.fitness.replay, ReplayStatus::Accepted);
     assert_eq!(report.cost, EvaluationCost::one_call());
     assert_eq!(
         report.cache_key,
@@ -967,11 +977,144 @@ fn black_box_oracle_reports_cache_cost_dependencies_and_replay_hooks() {
     );
 }
 
+/// Attach a screening stage to an accepted domain claim. The stage still
+/// qualifies this score until an independent direct evaluation supplies it.
+struct ScreenedSquare {
+    /// Whether the proposal used a lossy representation.
+    lossy: bool,
+}
+
+impl FitnessOracle for ScreenedSquare {
+    /// Reuse the direct fixture's subject, replay claim and cost.
+    fn evaluate(&self, candidate: &Candidate) -> BlackBoxEvaluationReport {
+        let mut report = SquareOracle.evaluate(candidate);
+        report.fitness.surrogate_stage = Some(Box::new(SurrogateStage {
+            name: "screen".into(),
+            lossy: self.lossy,
+        }));
+        report
+    }
+}
+
+/// Keep a screened score out of both archive paths even after extracting it
+/// from the oracle result. A direct reevaluation may then prune the frontier.
+#[test]
+fn surrogate_cannot_enter_or_prune_an_archive() {
+    for lossy in [true, false] {
+        let proposal = candidate("proposed", vec![Real::zero()]);
+        let screened =
+            evaluate_candidate_with_oracle(&ScreenedSquare { lossy }, &proposal).unwrap();
+        assert!(!screened.fitness.is_promotable());
+        assert_eq!(
+            screened.fitness.surrogate_stage.as_ref().unwrap().lossy,
+            lossy
+        );
+        let mut score = screened.fitness;
+        assert_eq!(score.replay, ReplayStatus::Accepted);
+        let mut archive = Archive::default();
+        assert!(!archive.insert_replayed(score.clone()));
+        assert!(archive.reports().is_empty());
+
+        let mut incumbent = square_fitness(&candidate("current", vec![Real::one()]));
+        incumbent.value = FitnessValue::Pareto(vec![Real::one()]);
+        let direction = FitnessDirection::Minimize;
+        assert!(archive.insert_non_dominated(incumbent.clone(), direction));
+        score.value = FitnessValue::Pareto(vec![Real::zero()]);
+        assert!(!archive.insert_non_dominated(score, direction));
+        assert_eq!(archive.reports(), [incumbent]);
+        let mut replayed = evaluate_candidate_with_oracle(&SquareOracle, &proposal)
+            .unwrap()
+            .fitness;
+        replayed.value = FitnessValue::Pareto(vec![Real::zero()]);
+        assert!(archive.insert_non_dominated(replayed.clone(), direction));
+        assert_eq!(archive.reports(), [replayed]);
+    }
+}
+
+/// Selection must skip the lower screened score, including repeated visits.
+#[test]
+fn surrogate_cannot_win_selection_or_tournament() {
+    let candidates = [
+        candidate("proposal", vec![Real::zero()]),
+        candidate("direct", vec![Real::one()]),
+    ];
+    let screened = ScreenedSquare { lossy: true }
+        .evaluate(&candidates[0])
+        .fitness;
+    let reports = [screened, square_fitness(&candidates[1])];
+    let direction = FitnessDirection::Minimize;
+    let winner = select_exact_best(&candidates, &reports, direction).unwrap();
+    assert_eq!(winner.fitness, reports[1]);
+    assert_eq!(winner.inspected, 2);
+    assert_eq!(
+        select_tournament_by_indices(&candidates, &reports, &[0, 0], direction),
+        Err(SelectionError::NoAcceptedReplay)
+    );
+}
+
+/// Neither an initial screen nor an improving screened neighbor may enter
+/// the accepted history of either deterministic search strategy.
+#[test]
+fn surrogate_cannot_seed_or_advance_a_climb() {
+    let initial = candidate("initial", vec![Real::one()]);
+    let screen = ScreenedSquare { lossy: false };
+    for strategy in [
+        HillClimbPolicy::first_improvement,
+        HillClimbPolicy::best_improvement,
+    ] {
+        let policy = strategy(Real::one(), 1);
+        let direction = FitnessDirection::Minimize;
+        let result = hill_climb_exact(initial.clone(), &policy, direction, |c| {
+            if c.id == initial.id {
+                square_fitness(c)
+            } else {
+                screen.evaluate(c).fitness
+            }
+        })
+        .unwrap();
+        assert_eq!(result.accepted_reports, [square_fitness(&initial)]);
+        assert_eq!(result.final_candidate, initial);
+        assert_eq!((result.evaluations, result.accepted_steps), (3, 0));
+        let blocked = hill_climb_exact(initial.clone(), &policy, direction, |c| {
+            screen.evaluate(c).fitness
+        })
+        .unwrap();
+        assert_eq!(blocked.reason, HillClimbStopReason::InitialReplayRejected);
+        assert_eq!(blocked.evaluations, 1);
+        assert!(blocked.accepted_reports.is_empty());
+        assert_eq!(blocked.final_fitness, screen.evaluate(&initial).fitness);
+    }
+}
+
+/// Neither side of a deterministic annealing comparison can use a screen.
+#[test]
+fn surrogate_cannot_decide_an_annealing_move() {
+    let policy = SimulatedAnnealingPolicy {
+        initial_temperature: Real::one(),
+        cooling_ratio: Real::one(),
+    };
+    let direct = square_fitness(&candidate("direct", vec![Real::one()]));
+    let screened = ScreenedSquare { lossy: true }
+        .evaluate(&candidate("screen", vec![Real::zero()]))
+        .fitness;
+    for (current, neighbor) in [(&direct, &screened), (&screened, &direct)] {
+        assert_eq!(
+            classify_simulated_annealing_neighbor(
+                current,
+                neighbor,
+                &policy,
+                FitnessDirection::Minimize
+            ),
+            AnnealingAcceptance::RejectUncertifiedReplay
+        );
+    }
+}
+
 /// Keep the lossy screen’s decision to send a proposal for domain replay.
 #[test]
 fn surrogate_screening_promotes_only_to_replay() {
     let report = SurrogateScreenReport {
-        candidate: "candidate".into(),
+        candidate: id("candidate"),
         stage: SurrogateStage {
             name: "cheap-float-screen".into(),
             lossy: true,
@@ -980,6 +1123,7 @@ fn surrogate_screening_promotes_only_to_replay() {
         cache_key: Some(EvaluationCacheKey("surrogate:candidate".into())),
     };
 
+    assert_eq!(report.candidate, id("candidate"));
     assert_eq!(report.decision, SurrogateDecision::PromoteToReplay);
     assert!(report.stage.lossy);
 }
@@ -1102,7 +1246,7 @@ proptest! {
             Some(EvaluationCacheKey(format!("square:oracle-{value}")))
         );
         prop_assert_eq!(report.replay_hooks[0].target.as_str(), candidate.id.as_str());
-        prop_assert!(report.is_promotable());
+        prop_assert!(report.fitness.is_promotable());
     }
 }
 
@@ -1116,6 +1260,7 @@ fn interval_selection_checks_bounds_once_per_compared_operand() {
         candidate: id(name),
         value: FitnessValue::Interval(Box::new(FitnessInterval::new(lower.into(), upper.into()))),
         replay: ReplayStatus::Accepted,
+        surrogate_stage: None,
         evidence: Vec::new(),
     });
     for (count, comparisons) in [(2, 5), (1, 1)] {
@@ -1136,4 +1281,33 @@ fn interval_selection_checks_bounds_once_per_compared_operand() {
         );
         assert_eq!(trace.correlation_summary().dispatch_events, comparisons);
     }
+}
+
+/// A surrogate cannot trigger a predicate on malformed bounds or bypass the
+/// subject check. The direct scalar wins without any ranking work.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn screening_precedes_ranking_but_follows_identity_checks() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    let candidates = [
+        candidate("direct", vec![Real::one()]),
+        candidate("screened", vec![Real::zero()]),
+    ];
+    let mut screened = ScreenedSquare { lossy: true }
+        .evaluate(&candidates[1])
+        .fitness;
+    screened.value =
+        FitnessValue::Interval(Box::new(FitnessInterval::new(Real::one(), Real::zero())));
+    let mut reports = [square_fitness(&candidates[0]), screened];
+    reset();
+    let winner =
+        with_recording(|| select_exact_best(&candidates, &reports, FitnessDirection::Minimize))
+            .unwrap();
+    assert_eq!(take_trace().correlation_summary().dispatch_events, 0);
+    assert_eq!(winner.fitness, reports[0]);
+    reports[1].candidate = id("wrong");
+    assert_eq!(
+        select_exact_best(&candidates, &reports, FitnessDirection::Minimize),
+        Err(SelectionError::CandidateReportIdMismatch { index: 1 })
+    );
 }

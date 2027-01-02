@@ -4,6 +4,11 @@
 
 ### Breaking
 
+- Set `FitnessReport::surrogate_stage` on screened estimates. The stage and
+  the promotion check now travel with fitness through archive and search
+  operations. Use `report.fitness.is_promotable()` on an oracle result.
+  Screening reports now take a `CandidateId`.
+
 - Handle `InvalidIntervalBounds` in exhaustive matches on `SelectionError`
   and `HillClimbStopReason`. Selection checks a sole accepted interval and
   hill climbing checks the starting interval before scanning. Unresolved

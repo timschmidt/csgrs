@@ -162,6 +162,8 @@ impl GpValidationReport {
 impl GpRealExpr {
     /// Traverse the entire tree, then compare its size against the limits. These thresholds
     /// qualify the returned report and do not cap traversal work or recursion depth.
+    /// Nested divisions may fold the same constant subtree repeatedly.
+    /// A divisor that fails to fold still needs a check at evaluation time.
     pub fn validate(&self, limits: GpValidationLimits) -> GpValidationReport {
         let mut issues = Vec::new();
         let (depth, nodes) = self.collect_validation_metrics(limits.input_arity, &mut issues);

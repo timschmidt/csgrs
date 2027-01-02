@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperevolution surrogate scores (2027-01-01)
+
+Move `BlackBoxEvaluationReport::surrogate_stage` to
+`FitnessReport::surrogate_stage`. Supply `Some(Box::new(stage))` for
+estimates, including lossless screens. Direct fitness literals use
+`None`, as does `FitnessReport::scalar` by default. Use a `CandidateId`
+in `SurrogateScreenReport::candidate`.
+
+Replace `report.is_promotable()` with `report.fitness.is_promotable()`
+and `report.requires_replay()` with its negation. A screened score cannot
+enter an archive, win selection or enter a hill climb's accepted history.
+Annealing requires direct scores on both sides. Obtain a fresh direct
+score with accepted domain replay before promoting the proposal.
+
 ## Signed longitude wrapping (2027-01-01)
 
 In Hyperspatial, call `longitude.wrap_signed(&mut context)?` on an

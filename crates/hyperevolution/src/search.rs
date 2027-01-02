@@ -111,7 +111,7 @@ pub enum SelectionError {
         /// Candidate count.
         candidate_count: usize,
     },
-    /// No candidate in the selection set had accepted replay evidence.
+    /// No visited candidate supplied a direct score with accepted replay.
     NoAcceptedReplay,
     /// An interval under consideration has a lower endpoint above its upper endpoint.
     InvalidIntervalBounds,
@@ -225,7 +225,7 @@ pub enum AnnealingAcceptance {
     AcceptEqual,
     /// Neighbor is worse; a named probabilistic proposal stage is required.
     RequiresProbabilisticProposal,
-    /// Neighbor replay did not certify acceptance.
+    /// Either score came from a surrogate or the neighbor lacks accepted replay.
     RejectUncertifiedReplay,
     /// Fitness comparison was unknown or unsupported.
     UnknownComparison,
@@ -272,7 +272,7 @@ pub enum HillClimbStopReason {
     UnknownComparison,
     /// The configured number of neighborhood scans was used.
     BudgetExhausted,
-    /// The initial candidate did not replay as accepted.
+    /// The initial score came from a surrogate or lacked accepted replay.
     InitialReplayRejected,
     /// The initial fitness could not participate in exact total comparison.
     InitialFitnessUnsupported,
@@ -294,12 +294,12 @@ pub struct HillClimbReport {
     /// Number of accepted moves.
     pub accepted_steps: usize,
     /// Reports in acceptance order, starting with the initial evaluation only
-    /// if its replay was accepted. This records replay even if the starting fitness
-    /// blocks the search. A refused initial replay leaves this empty.
+    /// if it was direct and replay was accepted. An unsupported starting
+    /// objective can block the search after that report enters the history.
     pub accepted_reports: Vec<FitnessReport>,
 }
 
-/// Insertion-ordered archive of reports with accepted replay. Pareto pruning runs
+/// Insertion-ordered archive of direct scores with accepted replay. Pareto pruning runs
 /// only through `insert_non_dominated`; equal and incomparable reports can coexist.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Archive {
@@ -342,17 +342,17 @@ impl HillClimbPolicy {
 ///
 /// Each iteration proposes `gene - step` and `gene + step` for every gene in
 /// order. A neighbor can replace the current candidate only when the evaluator
-/// returns [`ReplayStatus::Accepted`] and the exact fitness comparison reports
+/// supplies [promotable fitness](FitnessReport::is_promotable) and comparison reports
 /// an improvement, or an exact tie when plateau moves are enabled. Unknown,
-/// overlapping interval, rejected, or lossy-surrogate-only evidence never
+/// overlapping interval, rejected, or screened evidence never
 /// becomes an implicit improvement. A best-improvement scan must also establish
-/// that every other replay-accepted, non-tabu neighbor is no better than the
+/// that every other eligible, non-tabu neighbor is no better than the
 /// selected move. A still-unresolved order stops the scan with its incumbent.
 /// A first-improvement scan may continue past an undecided neighbor to a
 /// certified move. The evaluator owns the replay evidence. A mismatched
 /// candidate ID terminates the call with [`CandidateReportMismatch`].
 ///
-/// The initial evaluation runs even with zero scans. After replay acceptance,
+/// The initial evaluation runs even with zero scans. For a promotable score,
 /// a reversed initial interval stops with [`HillClimbStopReason::InvalidIntervalBounds`]
 /// and unresolved bounds stop with [`HillClimbStopReason::UnknownComparison`].
 /// First improvement can skip a malformed interval to take a certified move.
@@ -374,7 +374,7 @@ where
 {
     let initial_report = evaluate(&initial);
     initial_report.check_candidate(&initial.id)?;
-    if initial_report.replay != ReplayStatus::Accepted {
+    if !initial_report.is_promotable() {
         return Ok(HillClimbReport {
             initial: initial.clone(),
             final_candidate: initial,
@@ -417,7 +417,7 @@ where
             let report = evaluate(&neighbor);
             evaluations += 1;
             report.check_candidate(&neighbor.id)?;
-            if report.replay != ReplayStatus::Accepted {
+            if !report.is_promotable() {
                 return Ok(false);
             }
             let Ok(order) = report.value.checked_order(&current_report.value, direction) else {
@@ -512,7 +512,8 @@ where
 /// Classifies one simulated-annealing neighbor acceptance decision.
 ///
 /// The schedule must certify a positive temperature and a cooling ratio in (0, 1].
-/// The caller supplies the incumbent fitness. Only the neighbor’s replay status is checked.
+/// Both scores must be direct. The caller owns the incumbent's replay status.
+/// Only the neighbor requires accepted replay here. A schedule error takes precedence.
 /// This helper deliberately does not approximate `exp(-delta / T)` with a
 /// primitive float. Exact improvements and ties are accepted immediately;
 /// worse accepted-replay neighbors return
@@ -535,7 +536,7 @@ pub fn classify_simulated_annealing_neighbor(
     if schedule_checks.contains(&None) {
         return AnnealingAcceptance::UnknownSchedule;
     }
-    if neighbor.replay != ReplayStatus::Accepted {
+    if current.surrogate_stage.is_some() || !neighbor.is_promotable() {
         return AnnealingAcceptance::RejectUncertifiedReplay;
     }
     match neighbor.value.compare_total(&current.value, direction) {
@@ -548,7 +549,7 @@ pub fn classify_simulated_annealing_neighbor(
 
 /// Selects the exact best accepted candidate from aligned candidates/reports.
 ///
-/// Rejected and unknown replay reports are ignored. Ties keep the first
+/// Skip screened scores and rejected or unknown replays. Ties keep the first
 /// candidate in source order so replay is deterministic. Any unknown
 /// comparison between accepted candidates is returned as an explicit error.
 /// Even a sole accepted interval requires certified endpoint order. Reversed
@@ -672,16 +673,17 @@ impl Archive {
         &self.reports
     }
 
-    /// Append a report marked accepted by its producer. Return false for rejected or unknown replay.
+    /// Append a direct score with accepted replay. Return false for any
+    /// surrogate stage or missing acceptance. No ordering is required.
     pub fn insert_replayed(&mut self, report: FitnessReport) -> bool {
-        if report.replay != ReplayStatus::Accepted {
+        if !report.is_promotable() {
             return false;
         }
         self.reports.push(report);
         true
     }
 
-    /// Reject an unaccepted report or one dominated by an archived report.
+    /// Reject a screened, unaccepted or provably dominated report before pruning.
     /// Otherwise remove reports it provably dominates and append it. Equal,
     /// incomparable and undecided comparisons keep both entries. A caller
     /// maintaining a Pareto frontier must use consistent objective shapes and
@@ -691,7 +693,7 @@ impl Archive {
         report: FitnessReport,
         direction: FitnessDirection,
     ) -> bool {
-        if report.replay != ReplayStatus::Accepted {
+        if !report.is_promotable() {
             return false;
         }
         if self.reports.iter().any(|existing| {
@@ -704,18 +706,6 @@ impl Archive {
         });
         self.reports.push(report);
         true
-    }
-}
-
-impl FitnessReport {
-    /// Pair the scalar objective with the supplied subject and replay status, initially without evidence strings.
-    pub fn scalar(candidate: CandidateId, value: Real, replay: ReplayStatus) -> Self {
-        Self {
-            candidate,
-            value: FitnessValue::Scalar(Box::new(value)),
-            replay,
-            evidence: Vec::new(),
-        }
     }
 }
 
@@ -835,7 +825,7 @@ where
         if reports[index].candidate != candidates[index].id {
             return Err(SelectionError::CandidateReportIdMismatch { index });
         }
-        if reports[index].replay != ReplayStatus::Accepted {
+        if !reports[index].is_promotable() {
             continue;
         }
         let Some(current) = selected else {

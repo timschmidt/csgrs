@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperevolution surrogate fitness (1 January 2027)
+
+Keep the [score qualification](rustdoc-audit.part-6.md#hyperevolution-surrogate-fitness-1-january-2027).
+An optional boxed stage follows the score into every promotion check.
+On x86-64 the direct fitness record grew from 88 to 96 bytes and the
+oracle report shrank from 208 to 184 bytes. A screened result owns a
+separate 32-byte stage plus its label storage. Direct results allocate
+no stage. The archive and accepted history store only direct scores.
+
+With identical resource fixtures against `345d580e9`, the 1,024-member
+two-objective front retained 192,426 then 200,618 bytes at 2,049
+allocations each. The 64-gene first-improvement run used 97 evaluations,
+accepted 32 steps and retained 39,329 then 39,841 bytes. Selecting from
+8,192 rational scores used four allocations and 104 peak bytes in each
+measurement, excluding fixture preparation. The development fitness
+benchmark and atlas executables grew by 2,936 and 2,296 bytes respectively.
+Recheck the report layout at phase close, especially if histories grow.
+
 ### NURBS interpolation storage (1 January 2027)
 
 Keep the [checked collocation buffers and shared integer results](rustdoc-audit.part-6.md#nurbs-interpolation-storage-1-january-2027).

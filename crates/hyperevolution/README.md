@@ -25,9 +25,9 @@ This README describes crate version `0.3.0`.
 
 ## Install
 
-Add hyperevolution 0.3.0 to a project with `cargo add hyperevolution`; it requires Rust
-1.95 or newer. The examples below are checked in; from the root of a
-[CSGRS source checkout](../../readme.md), run:
+Use Rust 1.95 or newer. To use the unreleased crate from a local checkout,
+run `cargo add --path /path/to/csgrs/crates/hyperevolution` in the consuming
+project. Run the example from the [workspace root](../../readme.md).
 
 ```sh
 cargo run -p hyperevolution --example basic
@@ -67,8 +67,12 @@ fn main() {
     )
     .expect("gene 0 exists");
 
-    let before = FitnessReport::scalar(seed.id, Real::from(4), ReplayStatus::Accepted);
-    let after = FitnessReport::scalar(child.id, Real::from(1), ReplayStatus::Accepted);
+    let evaluate = |candidate: &Candidate| {
+        let x = &candidate.genome.genes[0];
+        FitnessReport::scalar(candidate.id.clone(), x * x, ReplayStatus::Accepted)
+    };
+    let before = evaluate(&seed);
+    let after = evaluate(&child);
     assert_eq!(
         after
             .value
@@ -81,12 +85,6 @@ fn main() {
 }
 ```
 <!-- quickstart:end -->
-
-Run it with:
-
-```sh
-cargo run -p hyperevolution --example basic
-```
 
 ## Proposal and replay model
 
@@ -103,8 +101,10 @@ candidate + deterministic seed
             Archive
 ```
 
-Candidate IDs and fitness-report IDs must agree. Rejected or unknown replay
-cannot silently enter the accepted archive.
+Candidate IDs and fitness-report IDs must agree. A candidate can pass domain
+replay while its estimated objective still needs direct evaluation. Mark each
+estimate with `FitnessReport::surrogate_stage` so that extracting the score
+from an oracle result preserves that distinction.
 
 ## API guide
 
@@ -119,8 +119,10 @@ cannot silently enter the accepted archive.
   partial ordering, or unknown comparison according to `FitnessDirection`.
 - `FitnessInterval::{new, has_valid_bounds, compare}` preserves overlap and
   unknown endpoint ordering.
-- `Archive::{insert_replayed, insert_non_dominated, reports}` enforces replay
-  acceptance and exact comparison policy.
+- `Archive::insert_replayed` stores direct scores with accepted replay.
+  `insert_non_dominated` also checks Pareto dominance and prunes reports
+  dominated by the new entry. Neither method validates interval bounds.
+  `reports` borrows the remaining entries in insertion order.
 
 ### Deterministic search mechanics
 
@@ -143,9 +145,10 @@ cannot silently enter the accepted archive.
   `HillClimbStopReason::UnknownComparison`. An initial interval must have
   certified endpoint order even with zero scans. Reversed bounds that
   block the search yield `HillClimbStopReason::InvalidIntervalBounds`.
-  The initial report stays in the history if its replay was accepted.
+  The initial report enters the history only if it is promotable.
 - `classify_simulated_annealing_neighbor` checks a positive temperature and a
-  cooling ratio in `(0, 1]`, then classifies the neighbor's replay and fitness.
+  cooling ratio in `(0, 1]`. Both scores must be direct. The caller checks
+  the incumbent's replay and the classifier checks the neighbor's replay.
   A worse neighbor returns `RequiresProbabilisticProposal`. The caller owns
   any subsequent draw.
 
@@ -167,8 +170,9 @@ cannot silently enter the accepted archive.
 - `SurrogateScreen` returns a `SurrogateScreenReport` with stage and
   `SurrogateDecision`; it can reject or defer a proposal but cannot certify
   domain truth.
-- `BlackBoxEvaluationReport::{is_promotable, requires_replay}` makes that
-  boundary explicit.
+- `report.fitness.is_promotable()` requires a direct score and accepted
+  replay. Any surrogate stage, including a lossless one, blocks promotion.
+  Obtain a new direct evaluation before submitting that proposal again.
 
 ### Domain replay
 

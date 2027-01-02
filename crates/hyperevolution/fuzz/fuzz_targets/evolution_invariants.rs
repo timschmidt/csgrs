@@ -1,12 +1,14 @@
-//! Exact evolutionary carriers across every pair of Hyperreal representations.
+//! Cross all 64 ordered pairs of eight scalar fixtures. The first byte
+//! modulo three selects the split, defaulting to zero on empty input.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
 use hyperevolution::{
     Archive, Candidate, CandidateId, FitnessDirection, FitnessReport, FitnessValue, Genome,
-    GpRealExpr, GpValidationLimits, Population, ReplayStatus, SelectionError, crossover_one_point,
-    domain_replay_manifest, exact_structural_diversity, mutate_exact_delta, select_exact_best,
+    GpRealExpr, GpValidationLimits, Population, ReplayStatus, SelectionError, SurrogateStage,
+    crossover_one_point, domain_replay_manifest, exact_structural_diversity, mutate_exact_delta,
+    select_exact_best,
 };
 use hyperreal::{Rational, Real, StructuralKind};
 use libfuzzer_sys::fuzz_target;
@@ -89,6 +91,13 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(population.candidates.len(), 2);
 
             let mut archive = Archive::default();
+            let mut screened = left_report.clone();
+            screened.surrogate_stage = Some(Box::new(SurrogateStage {
+                name: "proposal".into(),
+                lossy: split != 0,
+            }));
+            assert!(!archive.insert_replayed(screened));
+            assert!(archive.reports().is_empty());
             assert!(archive.insert_replayed(left_report));
             assert_eq!(archive.reports().len(), 1);
 
@@ -127,6 +136,7 @@ fn report(candidate: &Candidate, value: Real) -> FitnessReport {
         candidate: candidate.id.clone(),
         value: FitnessValue::Scalar(Box::new(value)),
         replay: ReplayStatus::Accepted,
+        surrogate_stage: None,
         evidence: Vec::new(),
     }
 }

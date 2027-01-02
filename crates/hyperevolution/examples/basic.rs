@@ -22,8 +22,12 @@ fn main() {
     )
     .expect("gene 0 exists");
 
-    let before = FitnessReport::scalar(seed.id, Real::from(4), ReplayStatus::Accepted);
-    let after = FitnessReport::scalar(child.id, Real::from(1), ReplayStatus::Accepted);
+    let evaluate = |candidate: &Candidate| {
+        let x = &candidate.genome.genes[0];
+        FitnessReport::scalar(candidate.id.clone(), x * x, ReplayStatus::Accepted)
+    };
+    let before = evaluate(&seed);
+    let after = evaluate(&child);
     assert_eq!(
         after
             .value

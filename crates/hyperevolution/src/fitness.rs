@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 
 use hyperreal::Real;
 
-use crate::{CandidateId, ReplayStatus};
+use crate::{CandidateId, ReplayStatus, SurrogateStage};
 
 /// Direction of an objective.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,7 +56,10 @@ pub struct FitnessInterval {
     pub upper: Real,
 }
 
-/// Fitness report with replay evidence.
+/// An objective, its source and the domain owner's replay claim.
+///
+/// A surrogate may estimate the fitness of a candidate that has passed domain
+/// checks. Keep the stage attached until the owner supplies a direct score.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FitnessReport {
     /// Candidate id.
@@ -65,6 +68,9 @@ pub struct FitnessReport {
     pub value: FitnessValue,
     /// Replay status from the domain crate.
     pub replay: ReplayStatus,
+    /// Stage that produced this score, even if the stage is lossless.
+    /// Direct evaluations use `None`. Any stage prevents promotion.
+    pub surrogate_stage: Option<Box<SurrogateStage>>,
     /// Evidence strings from predicates/residuals/domain reports.
     pub evidence: Vec<String>,
 }
@@ -93,6 +99,25 @@ impl std::fmt::Display for CandidateReportMismatch {
 impl std::error::Error for CandidateReportMismatch {}
 
 impl FitnessReport {
+    /// Record a direct scalar objective without evidence strings. For a
+    /// surrogate estimate set [`Self::surrogate_stage`] before returning it.
+    pub fn scalar(candidate: CandidateId, value: Real, replay: ReplayStatus) -> Self {
+        Self {
+            candidate,
+            value: FitnessValue::Scalar(Box::new(value)),
+            replay,
+            surrogate_stage: None,
+            evidence: Vec::new(),
+        }
+    }
+
+    /// Require both accepted replay and a direct objective. This checks the
+    /// producer's claims. It cannot verify a certificate, establish freshness
+    /// or decide whether the objective is comparable with another report.
+    pub fn is_promotable(&self) -> bool {
+        self.replay == ReplayStatus::Accepted && self.surrogate_stage.is_none()
+    }
+
     /// Check the evaluator's subject before consuming its replay status or score.
     pub(crate) fn check_candidate(
         &self,

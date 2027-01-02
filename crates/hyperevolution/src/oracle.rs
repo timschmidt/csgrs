@@ -10,7 +10,7 @@
 //! exact/certified evidence decides promotion. The README lists the benchmark
 //! and exact-computation references.
 
-use crate::{Candidate, CandidateReportMismatch, FitnessReport, ReplayStatus};
+use crate::{Candidate, CandidateId, CandidateReportMismatch, FitnessReport};
 
 /// Stable cache key returned by a black-box evaluator.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -74,7 +74,7 @@ pub enum SurrogateDecision {
 /// Full report from a black-box objective call.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlackBoxEvaluationReport {
-    /// Candidate fitness report.
+    /// Fitness and its screening stage travel together through selection and archiving.
     pub fitness: FitnessReport,
     /// Evaluation cost.
     pub cost: EvaluationCost,
@@ -84,25 +84,13 @@ pub struct BlackBoxEvaluationReport {
     pub dependencies: Vec<ConstructionDependency>,
     /// Replay hooks that can recertify the candidate.
     pub replay_hooks: Vec<ReplayHook>,
-    /// Surrogate stage, when this was not direct exact/domain replay.
-    pub surrogate_stage: Option<SurrogateStage>,
-}
-
-impl BlackBoxEvaluationReport {
-    /// Returns whether the report is eligible for accepted archive promotion.
-    pub fn is_promotable(&self) -> bool {
-        self.surrogate_stage.is_none() && self.fitness.replay == ReplayStatus::Accepted
-    }
-
-    /// Returns whether exact/domain replay is still required before promotion.
-    pub fn requires_replay(&self) -> bool {
-        self.surrogate_stage.is_some() || self.fitness.replay != ReplayStatus::Accepted
-    }
 }
 
 /// Trait for opaque domain or benchmark objectives.
 pub trait FitnessOracle {
-    /// Evaluate a candidate and return report-bearing fitness evidence.
+    /// Evaluate a candidate and return its fitness evidence. Mark every
+    /// surrogate score in [`FitnessReport::surrogate_stage`], including
+    /// estimates for candidates that passed a separate domain check.
     fn evaluate(&self, candidate: &Candidate) -> BlackBoxEvaluationReport;
 }
 
@@ -115,8 +103,8 @@ pub trait SurrogateScreen {
 /// Report from a surrogate screen.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SurrogateScreenReport {
-    /// Candidate id text for diagnostics.
-    pub candidate: String,
+    /// Candidate whose proposal was screened.
+    pub candidate: CandidateId,
     /// Stage that produced this decision.
     pub stage: SurrogateStage,
     /// Screening decision.
@@ -127,6 +115,7 @@ pub struct SurrogateScreenReport {
 
 /// Call the oracle once and verify that its fitness names the supplied candidate.
 /// A matching ID preserves the returned report, including any surrogate stage.
+/// Use [`FitnessReport::is_promotable`] on its fitness before accepting a proposal.
 /// The oracle owns the evidence behind its replay and cost claims.
 pub fn evaluate_candidate_with_oracle<O: FitnessOracle>(
     oracle: &O,

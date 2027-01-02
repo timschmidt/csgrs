@@ -31,7 +31,6 @@ impl FitnessOracle for BenchOracle {
             ))),
             dependencies: Vec::new(),
             replay_hooks: Vec::new(),
-            surrogate_stage: None,
         }
     }
 }
@@ -42,12 +41,14 @@ fn main() {
         candidate: CandidateId::new("left").unwrap(),
         value: FitnessValue::Lexicographic(vec![Real::from(1), Real::from(2), Real::from(3)]),
         replay: ReplayStatus::Accepted,
+        surrogate_stage: None,
         evidence: Vec::new(),
     };
     let right = FitnessReport {
         candidate: CandidateId::new("right").unwrap(),
         value: FitnessValue::Lexicographic(vec![Real::from(1), Real::from(2), Real::from(4)]),
         replay: ReplayStatus::Accepted,
+        surrogate_stage: None,
         evidence: Vec::new(),
     };
     let iterations = 100_000_u32;
@@ -162,6 +163,7 @@ fn main() {
         }
         if evaluate_candidate_with_oracle(&oracle, black_box(&hill_start))
             .unwrap()
+            .fitness
             .is_promotable()
         {
             oracle_promoted += 1;

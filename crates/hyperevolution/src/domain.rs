@@ -3,9 +3,8 @@
 //! Memetic search combines global proposal generation with local/domain replay.
 //! `hyperevolution` should record which domain owns certification without
 //! taking over that domain's semantics. These manifests name replay owners such
-//! as `hypersolve`, `hyperpath`, `hypercurve`, `hypervoxel`, `hyperpack`,
-//! `hyperdrc`, `hyperphysics`, and `hypercircuit`, then carry the resulting
-//! exact/certified/unknown/lossy replay status back into search reports. This
+//! as `hypersolve`, `hyperpath`, `hypercurve`, `hypervoxel` and `hyperpack`.
+//! The owner reports acceptance, rejection or an unresolved decision. This
 //! preserves the separation between search proposals and certification by
 //! domain predicates, residuals, or simulators.
 
@@ -66,7 +65,8 @@ pub struct DomainReplayReport {
 }
 
 impl DomainReplayReport {
-    /// Returns whether this replay result can promote a candidate into accepted state.
+    /// Check the owner's acceptance claim alone. A score from a surrogate
+    /// remains ineligible even when the owner accepted the candidate.
     pub fn is_accepted(&self) -> bool {
         self.status == ReplayStatus::Accepted
     }

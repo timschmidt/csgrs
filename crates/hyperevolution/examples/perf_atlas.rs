@@ -382,6 +382,7 @@ fn scalar_reports(kind: &str, n: usize, rng: &mut Rng) -> (Vec<Candidate>, Vec<F
                 candidate: c.id.clone(),
                 value,
                 replay: ReplayStatus::Accepted,
+                surrogate_stage: None,
                 evidence: Vec::new(),
             }
         })
@@ -411,6 +412,7 @@ fn pareto_reports(kind: &str, n: usize, rng: &mut Rng) -> Vec<FitnessReport> {
                 candidate: id(format!("p{i}")),
                 value: FitnessValue::Pareto(objectives),
                 replay: ReplayStatus::Accepted,
+                surrogate_stage: None,
                 evidence: Vec::new(),
             }
         })

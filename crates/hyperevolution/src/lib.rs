@@ -3,8 +3,8 @@
 //! `hyperevolution` owns candidate encodings, populations, fitness reports,
 //! exact comparison policies, archives, and replay evidence for the Hyper
 //! ecosystem. A search evaluator supplies a candidate ID, fitness value and
-//! replay status. Selection uses strict comparisons and the domain owner's
-//! replay status. The owner supplies the underlying certificate.
+//! replay status. Selection ranks direct scores with accepted replay by
+//! strict comparisons. The owner supplies the underlying certificate.
 //!
 //! Search heuristics can propose candidates, but exact ranking and replay
 //! evidence remain first-class data. The README collects the search,
@@ -45,7 +45,7 @@ pub use fitness::FitnessInterval;
 /// Distinguishes strict separation, equality, overlap, invalid bounds and unresolved order.
 ///
 pub use fitness::FitnessIntervalComparison;
-/// Associates an objective value and replay evidence with a candidate ID.
+/// Keeps an objective, any surrogate stage and replay evidence bound to the candidate ID.
 ///
 pub use fitness::FitnessReport;
 /// Supports scalar, lexicographic, Pareto and interval objectives with distinct order rules.
@@ -75,7 +75,7 @@ pub use hyperreal::Real;
 /// Requires a nonempty label and preserves its spelling for report matching.
 ///
 pub use identity::CandidateId;
-/// Keeps evaluation cost and replay dependencies alongside any surrogate qualification.
+/// Keeps evaluation cost and replay dependencies alongside the qualified score.
 ///
 pub use oracle::BlackBoxEvaluationReport;
 /// Names an input whose freshness the evaluator must check before reusing a result.

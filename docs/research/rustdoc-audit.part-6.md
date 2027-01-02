@@ -33273,3 +33273,115 @@ digest `4afdf459202894a5332a0512de9551ed98951d5b0fb2d4ae0f24d6f206fb1b38`).
 - Whole-file SHA-256 `crates/hyperspatial/tests/mercator.rs` `97a4a7aa3c47cf5c50f7d828dfc64f119212a9c3ed1560262b9c245a81ab772f`
 - Whole-file SHA-256 `crates/hyperspatial/tests/parameter_encodings_representations.rs` `a3aacde8af60f00df1cfbad15b249eecff582b962c796b0dcd918723cc65a135`
 - Whole-file SHA-256 `crates/hyperspatial/tests/transverse_mercator.rs` `277a05d1be0c1901e4285c1598bbd9f2d3424530c988191c5a52570c2e4ba2b1`
+
+## Hyperevolution surrogate fitness (1 January 2027)
+
+Reviewed the 15 Rust files (5,026 lines) in Hyperevolution, including
+the two revised performance atlas producers. The 14 previously unrecorded
+files and the refreshed example now match their recorded versions.
+Hyperevolution owns promotion and candidate alignment. The evaluator
+owns domain truth, freshness and cost. P6, P8–P10, P18–P19, P30 and
+P35–P37 apply to this handoff.
+
+### A screened score could become a winner
+
+On `345d580e9` the [oracle](../../crates/hyperevolution/src/oracle.rs)
+could mark an evaluation as screened while its nested fitness carried
+an accepted domain claim. Moving that fitness into the next operation
+lost the screening stage. Four [regressions](../../crates/hyperevolution/tests/fitness.rs)
+failed independently for archive insertion, selection, hill climbing and
+annealing. A screened zero could win against a direct one.
+
+The [fitness record](../../crates/hyperevolution/src/fitness.rs) now
+keeps the stage alongside the value, candidate ID, evidence and replay
+status. `is_promotable` requires accepted replay and a direct score.
+This applies even to a lossless screen. A producer still has to label
+its score correctly. A matching ID cannot establish genome equality,
+and the domain manifest's target-only cache label cannot establish
+freshness. See the [caller migration](../MIGRATIONS.md#hyperevolution-surrogate-scores-2027-01-01)
+and [measured layout costs](feature-tradeoffs.md#hyperevolution-surrogate-fitness-1-january-2027).
+
+- Both archive operations reject screened entries before mutation.
+  A fresh direct score can prune a dominated entry. Ordinary insertion
+  records accepted replay without ordering. Pareto insertion retains
+  equals, tradeoffs and unknown comparisons.
+- Both selectors check visited IDs first. Repeated indices count as
+  visits. Skipping a screened malformed interval beside one direct
+  scalar produced zero dispatch events. Direct interval selection
+  still requires one exact comparison for a singleton and five for the
+  disjoint pair in the dispatch fixture.
+- Both [climbers](../../crates/hyperevolution/src/search.rs) preserve a
+  blocked initial report outside accepted history. First improvement
+  builds only requested neighbors. Best improvement materializes the
+  neighborhood and rechecks unresolved orders against the final leader.
+  Structural tabu history can treat equal values with different expressions
+  as distinct. The scan limit does not cap evaluator work or storage.
+- Annealing validates the schedule before checking fitness. A screen
+  on either side blocks classification. The caller remains responsible
+  for the direct incumbent's replay. Worse moves still require an
+  external probabilistic proposal.
+
+### Expression and driver limits
+
+The [expression tree](../../crates/hyperevolution/src/gp.rs) validates
+input arity, observed dimensions and recognized constant zero divisors.
+Thresholds apply after traversal. Nested divisions can repeatedly fold
+the same subtree. Evaluation visits the left operand first, keeps a
+missing sparse input distinct from zero and preserves unresolved
+division causes. Validation, evaluation and destruction remain recursive.
+Deep untrusted trees need separate stack and work analysis.
+
+The quick start now computes both squares from the actual genes. The
+fuzz driver checks all 64 ordered pairs of eight structural fixtures
+per input. It also tries screened insertion before direct acceptance.
+Ran all three splits as fixed replays without sanitizer instrumentation.
+No coverage-guided campaign was run.
+
+### Verification
+
+- Stable passed 47 checks without defaults and 50 with all features,
+  including the doctest in each run. Rust 1.95 passed 50. WASI passed
+  42 library, dispatch and fitness tests. A standalone path consumer
+  ran the example, then tested rejection and direct reevaluation with
+  and without tracing. This used local sources. Package contents were
+  inspected separately.
+- Formatting, native all-target Clippy, wasm32 library Clippy, fuzz
+  checks, 11 adversarial driver tests and the fitness benchmark passed.
+  Both quick resource atlases covered 12 operations. The final run had
+  503 measured series points, 12 timed completions at the ceiling without
+  resource data, 18 skipped and one predicted point. All 128 grid cells
+  and 78 sampled points succeeded. No timing improvement is claimed.
+- Verified 56 documented re-exports in four public/private and feature
+  views. Each ordinary private inventory had 362 direct records and
+  140 derived members checked on 44 pages. Checked 109 fields, links
+  on 80 pages, 49 expanded tests against the executable listings and
+  private Rustdoc for the benchmark, examples, tests and fuzz target.
+  With hidden members enabled, 20 compiler-generated
+  `Eq::assert_fields_are_eq` signatures lacked raw prose. Verified the
+  supplementary notes separately against paired HTML and JSON.
+- The repository scan found direct literal documentation on 105,916 of
+  108,015 declarations, including all 1,299 block-local declarations.
+  Resolved 2,095 inner module docs and four README inclusions. All 115
+  integration hashes and the lockfile check passed. Full CI was waived.
+  CORE was outside the affected paths.
+
+Local evidence branch `rustdoc-evolution-20270101` at
+`b3644cc05b80d93ff7e52019f1b91ecb4671e11e` retains
+`docs/evidence/2027-01-01-evolution` (68 files, 280,485 bytes,
+digest `875bfccd5c4d27dec35ef2f2890058461fc85a00812e7ba4537107a6a68ee24d`).
+
+- Whole-file SHA-256 `crates/hyperevolution/benches/fitness.rs` `4679afcce35948f0c85062845741f5fded706ee39a8d3f844fa2088ee03d8d80`
+- Whole-file SHA-256 `crates/hyperevolution/examples/basic.rs` `50ab39a8130db1bf1c14c0ebf2e9dfff1fa38de0b92c39343874e0ae738d931d`
+- Whole-file SHA-256 `crates/hyperevolution/examples/perf_atlas.rs` `b65614804ecb52408272488cb6581f4ef0a44cdee31d6dfd0c5ce5e416d3e066`
+- Whole-file SHA-256 `crates/hyperevolution/fuzz/fuzz_targets/evolution_invariants.rs` `f8d96b6d87e8ede75b0474554d7875d7c05474e318ef7489ac80f18b797cda1a`
+- Whole-file SHA-256 `crates/hyperevolution/src/domain.rs` `ccea5b64c77ba40a9257dede28a71d70f0ce1a006209c5db78a0c15459162f7c`
+- Whole-file SHA-256 `crates/hyperevolution/src/fitness.rs` `f1055538d00b0d9ed2bbc8d50c60f7b137c516b4ec2e40f3c9684c6d44ac795b`
+- Whole-file SHA-256 `crates/hyperevolution/src/gp.rs` `9d640eed982f639767d7b05c46175d35f1aee408e05ba7c4afaddd31e5b88cfb`
+- Whole-file SHA-256 `crates/hyperevolution/src/identity.rs` `3ccd71faf2895abe9b0696f807d88dfb20a23a49cdd30609888f688783131962`
+- Whole-file SHA-256 `crates/hyperevolution/src/lib.rs` `cdedf50bd381ee22efc598feeca610d43b8b0035c14648a4a56f43d2aa41b200`
+- Whole-file SHA-256 `crates/hyperevolution/src/oracle.rs` `29ab199befdc635203443100e8a3a89066675d8da9bbaf3a686f81ffdd006c7d`
+- Whole-file SHA-256 `crates/hyperevolution/src/predicate.rs` `f14959fbbc4b7e49adc9f9b46905fa057c9a6d093de266a657ccd94e85a80cd7`
+- Whole-file SHA-256 `crates/hyperevolution/src/search.rs` `76119b1df70cb6384e2f7ac887356d8f3036337bede5cb35a88597748cfe3b77`
+- Whole-file SHA-256 `crates/hyperevolution/tests/dispatch_trace.rs` `afe8ceb6795a4626242c00e562a0b93c82b63e2e433c7d5917cca51acb7e47a7`
+- Whole-file SHA-256 `crates/hyperevolution/tests/fitness.rs` `73b2e281622d541adee48e7729c370a4f8e25b9b544111730a67574deb3db2d9`
+- Whole-file SHA-256 `crates/hyperevolution/tests/readme.rs` `4ccb5c6b6ea7181a7603321264fe7184a7b10c966613ccce85fa7b21a877b4a8`

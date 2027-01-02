@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,259 Rust files match explicit versions and 1,537
+At this checkpoint 2,273 Rust files match explicit versions and 1,523
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67044,6 +67044,9 @@ covers the library, longitude normalization and reuse of inverse relations.
 The [Hyperspatial fixture review](rustdoc-audit.part-6.md#hyperspatial-replay-and-workload-checks-1-january-2027)
 covers the remaining projections, shared workflows, probe, fuzz targets
 and benchmarks.
+The [Hyperevolution review](rustdoc-audit.part-6.md#hyperevolution-surrogate-fitness-1-january-2027)
+covers the search and replay checks. Revisit recursion in GP validation,
+evaluation and destruction and repeated constant folds in nested divisors.
 Trace work denial through integer GCD, inverse reconstruction and
 the HyperBrep signed divisor loops before changing their schedules.
 Continue with the remaining sketch module, smoke tests, storage harness
