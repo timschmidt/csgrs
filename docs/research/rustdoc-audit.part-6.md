@@ -38305,3 +38305,134 @@ digest `ac01c16fbe5d5f2fe5a455b14fe115be883bc60a94fb6a4777e4d58be97fc9aa`).
 - Whole-file SHA-256 `crates/hypercurve/src/curve_subdivision/tests.rs` `55b99d34bc88ae7ca3c103c50a2d43cfd314ca2fffbe3a3a882b03e13371c24d`
 - Whole-file SHA-256 `crates/hypercurve/src/curve_support_intersection.rs` `f114a773f79f614ac3eae3601f7edf8d1dde0c7d8dff1073459f904e77cd8bff`
 - Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/parallel_circle_tests.rs` `c12cf029794d62cb6d853c68f7ad62de540f2347724061a03d9f14e70bfc4103`
+
+## Offset bands and dilation walks (2 January 2027)
+
+I reviewed the signed region offset, path stroke, band construction,
+junction decisions and new tests line by line in five extracted or
+new modules. I also checked the changes to the miter and polygon
+fixtures. The three large parent files remain partial. This gives
+2,480 current records for 3,824 tracked Rust files and 590 of 626
+in Hypercurve. All 527 Hypersolve and 12 Hypercurve UI records
+still match. The 1,344 open Rust files include the remaining
+region, join and region test code.
+
+### Band and walk ownership
+
+For P5, P6, P14, P15, P18, P19 and P30 the owner is Hypercurve's
+region construction layer. On `775ded68a` both debug and release
+probes missed the requested reservations for a six-piece strip,
+a three-piece bevel sector and both three-entry tables of a
+square-capped stroke. All four constructions succeeded. Separate
+probes missed the planned walk fragments, the convex source indices
+and loop growth during erosion. Boolean growth also reached an
+existing storage check. The new paired test isolates the builder
+from unrelated reservations elsewhere in the arrangement.
+
+A span band traverses the opposite parallel forward and the
+requested parallel backward. It needs one connector at each end.
+A represented transverse junction can split its connector at the
+retained vertex, so the row reserves zero, one or two extra legs.
+Both sides must be nonempty for this split. The two radial legs
+of a corner sector are included in its own reservation. The chain
+constructors keep the exact chord and selected endpoint evidence.
+
+Loop and side rows grow before either receives its next entry.
+The operation can retry after storage refusal or cancellation,
+including cancellation while reserving the second row. The caller
+uses both source consumption counts directly to check correspondence
+and retains the original runs through assembly. Dilation reserves
+its fragment row, checks any further growth and reserves the convex
+source indices before publishing that certificate.
+
+### Exact expectations and replay
+
+The test segment from (0,0) to (4,0) at unit half-width gives a
+strip of area eight and a square-capped stroke covering
+[−1,5] × [−1,1]. The tests check each directed connector leg,
+including both copies of a shared vertex. A clockwise bevel sector
+joins (0,1) to (1,0). For a square of side two and distance 1/2,
+the bevel dilation is an octagon of area 17/2 and the erosion a
+square of area one. The tests require one material loop, the
+expected side and area and an empty symmetric difference against
+the polygon constructed from the expected vertices. The evidence
+also includes an independent rational calculation.
+
+The round erosion exclusion proof borrows each quadratic or cubic
+control net. It compares the squared projected width to the squared
+disk diameter and declines equality. Refused work stops this proof.
+Tests include a retained rational decline, a cubic with both interior
+controls above its endpoints, the 256 and 257 fragment cases, and a
+subsequent intersection using the empty result.
+
+Ten complete dispatch and rational snapshots matched the parent on
+the split, stroke, dilation, erosion and strip cases under both
+policies. The split retry requires 16 exact rational products and
+zero rational comparisons. No timing or general memory claim follows
+from these checks.
+
+### Documentation and validation
+
+The source scan found 106,385 literal descriptions in 108,514
+declarations. The remaining 2,125 inner module descriptions and
+four included READMEs resolved. All 1,306 local declarations and
+115 integration digests matched. The lexical interval scan lost
+one candidate when the arrangement function became
+`OffsetBands::regularized`. All 14 interval inventory checks passed.
+
+I checked 72 rendered passages, seven regression descriptions
+and four supporting helpers. Public and private library link
+checks covered 603 and 4,254 pages. The library checked 3,460
+local fields and 671 public and 2,322 private derived methods.
+The expanded unit build checked 5,221 pages and 3,483 local
+fields. All 4,300 tests were documented. Of 1,721 generated
+methods, 46 compiler Eq witnesses lack inline prose. The raw
+findings and the checked supplemental notes remain distinct.
+
+The same 55 selected tests passed on stable debug and release,
+Rust 1.95, minimal features and WASI. They include all seven new
+tests and the nine original controls. Release checks passed 53
+additional region selections, 122 integration tests across nine
+suites, the inward NURBS band and convex fold cases and five
+ordinary open-path strokes. The separate slow stroke run passed
+a quadratic bevel and a mixed-family miter. Downstream checks
+passed two Hyperbrep archive tests, 13 csgrs storage tests and
+three csgrs SVG adapter tests. Selections overlap. Formatting,
+22 doctests and the selected Clippy and documentation checks with
+warnings denied passed. Full CI was waived. No new CORE finding
+arose.
+
+### Open miter cases
+
+The composed workload suite marks two selected miter cases as
+open. I ran each separately with an external 150-second stop and
+a sampled child RSS cutoff of 4 GiB. Both reached the time limit
+before either produced a result. The observed stops at 150.2 s
+are external interruptions. Neither run established a typed
+library exhaustion or an exact result.
+
+- `nested_xor_miter_dilation_completes` tests a miter dilation after
+  nested symmetric difference.
+- `miter_eroded_ring_miter_erosion_completes` tests another miter
+  erosion after XOR of a seed with its inward miter offset.
+
+Keep both fixtures for the recursive chord and parallel incidence
+review. Separately, mapped circle parameters still share a larger
+definition through an infallible owner. Follow the chamfer,
+intersection and transformed-parameter callers before changing
+this representation. The present review covers the band assembly
+and walk allocations, with no general resource guarantee for
+nested solver calls.
+
+Local evidence branch `rustdoc-band-loops-20270102` at
+`0daaf9fae8d42fa9a89404e1d2d0b1582df349f5` retains
+`docs/evidence/2027-01-02-band-loops` (109 files, 286,774 bytes,
+digest `3bd87e6c2bc47c510317e17f88d2933f487519bbfb9b54c182679838c29bd6fa`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/offset.rs` `7bcffae17343e9271ff84105ebb5c0cd856eeddfc6c6db6c209a544f8eb3e9af`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/offset_bands.rs` `77d1194de6bf792b76573de885c7504407d1c051a6f3bd6bd01613b0ae96f738`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/offset_bands/junction.rs` `38a6f5450812aaa5486e125f2d4afe78c68d76273b10ff305247b801ebac2228`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/stroke.rs` `c28596e7a18e6fe78e47c1b20db4cb0996f08e41d87cd75e953537c5abe1a727`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/miter_joins.rs` `4cd098dbf4078a05e24bf4d1715c3c100081964d9cb8bd7afa4bca13548f9922`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/tests/offset_bands.rs` `4fe5a6cc529b002084f87195dbee7362465f8848e62398dfe75ac2f5b5cf19b0`
+- Whole-file SHA-256 `crates/hypercurve/src/region_pipeline_tests.rs` `312d28e4a1d87bf3076fbb42028973e1b461a2a78fa2548e8ac5b04f9d00c574`

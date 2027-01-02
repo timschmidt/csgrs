@@ -272,7 +272,7 @@ fn materialized_line_fragment_at(
 }
 
 /// Close the vertex list cyclically with affine quadratics at the exact chord midpoints.
-fn quadratic_polygon_path(vertices: &[Point2]) -> CurvePath2 {
+pub(super) fn quadratic_polygon_path(vertices: &[Point2]) -> CurvePath2 {
     CurvePath2::try_new(
         (0..vertices.len())
             .map(|i| {

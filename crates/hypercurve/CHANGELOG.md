@@ -2,6 +2,11 @@
 
 ## [0.4.0] - Unreleased
 
+- Report storage refusal and cancellation while assembling exact
+  strokes, offset bands and dilation walks. A split connector now
+  reserves both legs. Region offsets append each loop together with
+  its filled side and retain source counts on both parallels.
+
 - Keep both fragments’ certainty when joining adjacent pieces of a
   selected semicircle. Strict callers reject a join that depended on
   an approximate decision. Reversing, trimming and offsetting these

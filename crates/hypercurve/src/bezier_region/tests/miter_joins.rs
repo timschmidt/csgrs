@@ -35,7 +35,7 @@ fn span(start: Point2, end: Point2, retained: bool) -> ExactOffsetSpan2 {
 
 /// The incoming line ends at (0,1) and the outgoing line starts at
 /// (1,0). Their tangent supports meet outside both cuts at (1,1).
-fn outer(retained: bool) -> (ExactOffsetSpan2, ExactOffsetSpan2) {
+pub(super) fn outer(retained: bool) -> (ExactOffsetSpan2, ExactOffsetSpan2) {
     (
         span(p(-3, 0), p(0, 0), retained),
         span(p(0, 0), p(0, -3), retained),
@@ -44,7 +44,7 @@ fn outer(retained: bool) -> (ExactOffsetSpan2, ExactOffsetSpan2) {
 
 /// Check each directed endpoint independently, including both copies
 /// of every shared vertex and the total number of pieces.
-fn assert_chain(fragments: &[BezierSplitFragment2], vertices: &[Point2]) {
+pub(super) fn assert_chain(fragments: &[BezierSplitFragment2], vertices: &[Point2]) {
     assert_eq!(fragments.len() + 1, vertices.len());
     for (fragment, pair) in fragments.iter().zip(vertices.windows(2)) {
         for (start, point) in [(true, &pair[0]), (false, &pair[1])] {

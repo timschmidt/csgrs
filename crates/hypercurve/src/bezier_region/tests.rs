@@ -9,6 +9,7 @@ mod filled_area;
 mod filled_sides;
 mod line_traversal;
 mod loop_roles;
+mod offset_bands;
 mod query_bounds;
 mod rational_winding;
 mod span_storage;
@@ -18253,12 +18254,11 @@ fn offset_band_endpoints_share_only_certified_smooth_circle_contacts() {
             )));
             let policy = CurveContext::STRICT;
             let boundary = CurveRegionBoundaryLoop2::new(fragments, &policy).unwrap();
-            let Classification::Decided(runs) =
+            let Classification::Decided(mut spans) =
                 exact_offset_span_runs_from_boundary_loop(&boundary, &distance, &policy).unwrap()
             else {
                 panic!("the line/circle source has exact offset spans");
             };
-            let mut spans = runs.into_iter().map(|(span, _)| span).collect::<Vec<_>>();
             let parallel = linear.parallel_left(distance.clone()).unwrap();
             let retained = CurvePoint2::from(crate::BezierAnalyticParallelPoint2::new(
                 parallel,
@@ -18268,11 +18268,11 @@ fn offset_band_endpoints_share_only_certified_smooth_circle_contacts() {
             // This is the same generated line endpoint with a retained normal
             // definition instead of independent represented coordinates.
             assert_eq!(
-                retained.same_point(&spans[0].offset_end, &policy),
+                retained.same_point(&spans[0].0.offset_end, &policy),
                 Classification::Decided(true)
             );
-            spans[0].offset_end = retained.clone();
-            let circle_start = spans[1].offset_start.clone();
+            spans[0].0.offset_end = retained.clone();
+            let circle_start = spans[1].0.offset_start.clone();
             assert_ne!(retained, circle_start);
             crate::test_support::after_denial(|| {
                 assert_eq!(
@@ -18280,23 +18280,23 @@ fn offset_band_endpoints_share_only_certified_smooth_circle_contacts() {
                     Classification::Uncertain(UncertaintyReason::BudgetExhausted)
                 );
             });
-            assert_eq!(spans[0].offset_end, retained);
-            assert_eq!(spans[1].offset_start, circle_start);
+            assert_eq!(spans[0].0.offset_end, retained);
+            assert_eq!(spans[1].0.offset_start, circle_start);
             crate::test_support::decided(share_exact_offset_band_endpoints(
                 &mut spans, &distance, &policy,
             ));
             if opposite {
                 // The common source point has opposite tangents. The offsets
                 // stay 2d apart even for a very small positive distance.
-                assert_eq!(spans[0].offset_end, retained);
-                assert_eq!(spans[1].offset_start, circle_start);
+                assert_eq!(spans[0].0.offset_end, retained);
+                assert_eq!(spans[1].0.offset_start, circle_start);
                 assert_eq!(
-                    spans[0].offset_end.same_point(&circle_start, &policy),
+                    spans[0].0.offset_end.same_point(&circle_start, &policy),
                     Classification::Decided(false)
                 );
             } else {
-                assert_eq!(spans[0].offset_end, circle_start);
-                assert_eq!(spans[1].offset_start, circle_start);
+                assert_eq!(spans[0].0.offset_end, circle_start);
+                assert_eq!(spans[1].0.offset_start, circle_start);
                 assert_eq!(
                     circle_start.coordinates(),
                     Some(&Point2::new(Real::zero(), distance))
