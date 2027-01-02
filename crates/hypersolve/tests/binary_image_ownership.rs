@@ -396,6 +396,102 @@ fn separation_charges_each_bisection_and_retries() {
     }
 }
 
+/// Zero comparison rounds leave both (1, 2] intervals untouched. The
+/// difference starts in [−1, 1], which contains both small roots of
+/// (z² − 5)² − 24. Selecting √2 − √3 still charges the binary transform
+/// for refining the operands and then the isolated image.
+#[test]
+fn zero_comparison_rounds_still_charge_difference_separation() {
+    use hypersolve::{
+        AlgebraicRootComparisonStatus, AlgebraicRootRefinementComparisonConfig,
+        compare_algebraic_root_representations_by_difference,
+    };
+    use represented_roots::{assert_selects_root_of, sqrt};
+
+    let left = root(&[-2, 0, 1], int(1), int(2));
+    let mut right = root(&[-3, 0, 1], int(1), int(2));
+    right.constraint_index = 1;
+    let expected = sqrt(2) - sqrt(3);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let compare = || {
+            let report = compare_algebraic_root_representations_by_difference(
+                &left,
+                &right,
+                AlgebraicRootRefinementComparisonConfig {
+                    policy,
+                    max_refinement_rounds: 0,
+                    steps_per_round: 1,
+                },
+            );
+            assert_eq!(report.refinement.refinement_rounds, 0);
+            assert!(report.refinement.left_refinements.is_empty());
+            assert!(report.refinement.right_refinements.is_empty());
+            assert_eq!(report.refinement.refined_left.as_ref(), &left);
+            assert_eq!(report.refinement.refined_right.as_ref(), &right);
+            assert_eq!(
+                report.refinement.comparison.status,
+                AlgebraicRootComparisonStatus::OverlappingIntervals
+            );
+            assert_eq!(report.refinement.comparison.ordering, None);
+            report
+        };
+        for refinements in [0, 17] {
+            let stop = with_budget(
+                WorkBudget {
+                    promotions: 1,
+                    refinements,
+                },
+                || {
+                    let report = compare();
+                    assert_eq!(
+                        report.comparison.status,
+                        AlgebraicRootComparisonStatus::BudgetExhausted
+                    );
+                    assert_eq!(report.comparison.ordering, None);
+                    let difference = report.difference.unwrap();
+                    assert_eq!(
+                        difference.status,
+                        AlgebraicRootArithmeticStatus::BudgetExhausted
+                    );
+                    assert!(difference.exact_result.is_none());
+                    assert!(difference.result_representation.is_none());
+                },
+            );
+            assert_eq!(stop.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(stop.usage.promotions, 1);
+            assert_eq!(stop.usage.refinements, refinements);
+        }
+        // Eight bisections on each input and two on the difference.
+        let retry = with_budget(
+            WorkBudget {
+                promotions: 1,
+                refinements: 18,
+            },
+            compare,
+        );
+        let report = retry.result.unwrap();
+        assert_eq!(retry.usage.promotions, 1);
+        assert_eq!(retry.usage.refinements, 18);
+        assert_eq!(
+            report.comparison.status,
+            AlgebraicRootComparisonStatus::Compared
+        );
+        assert_eq!(report.comparison.ordering, Some(std::cmp::Ordering::Less));
+        let difference = report.difference.unwrap();
+        assert_eq!(difference.operation, Subtract);
+        assert_eq!(
+            difference.status,
+            AlgebraicRootArithmeticStatus::ComputedRepresentation
+        );
+        assert!(difference.exact_result.is_none());
+        assert_selects_root_of(
+            &difference.result_representation.unwrap(),
+            &expected,
+            &[1, 0, -10, 0, 1],
+        );
+    }
+}
+
 /// Positive roots differ by δ/(√(2+δ)+√2). Their difference and its
 /// negative are both roots of (z²−4−δ)²−8(2+δ) in the first box.
 #[test]

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 2,282 Rust files match explicit versions and 1,519
+At this checkpoint 2,283 Rust files match explicit versions and 1,518
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -67063,7 +67063,7 @@ and [metric equations](rustdoc-audit.part-6.md#sketch-metric-equations-and-propo
 See [arc sectors](rustdoc-audit.part-6.md#closed-arc-sectors-and-sketch-replay-1-january-2027)
 and [root replay](rustdoc-audit.part-6.md#root-witnesses-and-signed-images-1-january-2027).
 See [solver rows](rustdoc-audit.part-6.md#sketch-forms-and-executable-rows-1-january-2027).
-Continue with storage and certification.
+See [certification](rustdoc-audit.part-6.md#certification-workload-checks-2-january-2027).
 Review remaining uses of approximate component signs in extensions.
 Review caller construction of chord coefficient triples, work checks
 on the remaining tensor shortcuts and how consumers distinguish
@@ -67646,9 +67646,7 @@ independent Cartesian projections, and replay of lazy images across policies.
 Trace resource refusals from selected-field tangent signs through the Boolean
 transverse-crossing filter and arrangement status conversion. Continue with same-side
 equal-order contact beyond the available normalized comparisons.
-The generated residual and smoke harness source reviews are recorded above.
-The sequential sketch review and its sibling-module reconciliation are recorded above.
-Continue with the outstanding Hypersolve test targets and generated configurations.
+Continue with Hypersolve tensor sign storage and generated configurations.
 Continue the resource audit at mixed projection and orientation replay. Trace
 retained-range filters and fallback after shared-component analysis in the
 parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers, qualified evidence in recursive-field chart transport and selected-fiber image promotion,

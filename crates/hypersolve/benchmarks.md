@@ -65,6 +65,30 @@ method and approximate replay receipt respectively. The four rows include
 their report checks in the measured operation. The delayed-pivot row builds
 a fresh matrix outside each measured call.
 
+## Sketch lowering and form extraction
+
+Before timing, the driver extracts the intended solver comparisons and
+strategies from all sixteen groups of each lowering fixture. The timed
+lowering checks these against each emitted row in source order. Timed
+extraction checks each form’s proof or proposal role against its kind.
+These checks establish agreement with the fixture and the expected
+comparison for each term. Candidate satisfaction requires separate replay.
+Historical timings predate these checks.
+
+In `sketch_entity_domain_preflight` each arc starts at its center,
+off its positive-radius circle. The requested arc check only tests
+endpoint distinctness. Each squared chord length is one, so all sixteen
+arcs pass. This check cannot certify incidence on the circle.
+
+## Exact division workloads
+
+The historical `exact_real_quadratic_by_linear` label described the
+quotient degree. The current `exact_real_cubic_by_linear` row divides
+a cubic by 1 + √2 x. Setup verifies all coefficients of the quotient
+√3 + (√2 + 1)x + x² under strict comparison. Setup also checks the
+degree-32 quotient of the dense rational example and the full coefficient
+grid of the bivariate example. These checks run outside timing.
+
 ## Root refinement workloads
 
 In the historical table below, `exact_real_coefficients_steps_4` used
@@ -91,12 +115,20 @@ positive answer for a double root at 1/2 after square-free reduction.
 ## Represented-root comparisons
 
 The historical `compare_algebraic_root_representations_by_difference` row
-used (1, 2] for both √2 and √3 and allowed zero refinement rounds. Its
-difference interval contains both √2 − √3 and √3 − √2, so the arithmetic
-report was undecided. That workload now runs as
-`ambiguous_image_zero_rounds`. The companion `selected_negative_difference`
-uses overlapping intervals (7/5, 3/2] and (29/20, 9/5]. Their difference
-interval isolates √2 − √3 and the comparison returns `Less`.
+stopped undecided for √2 and √3 in (1, 2]. Its timing predates separation
+of the selected difference. The current `initially_ambiguous_image_zero_rounds`
+workload keeps those intervals. They give initial difference bounds
+[−1, 1], containing both small roots of (z² − 5)² − 24.
+
+Zero comparison rounds leave the input intervals unchanged in the
+comparison report. Binary arithmetic can still refine its own copies.
+For this fixture it takes eight bisections per operand and two on the
+image. The [budget regression](tests/binary_image_ownership.rs) checks
+exhaustion at 17 refinements and successful selection at 18 under both
+policies. The companion `selected_negative_difference` uses overlapping
+intervals (7/5, 3/2] and (29/20, 9/5] whose difference already isolates
+√2 − √3. Both workloads require a represented negative difference and
+the final order `Less`.
 
 All fifteen current comparison workloads check the expected order or
 refusal. The singleton refinement row also checks that only the

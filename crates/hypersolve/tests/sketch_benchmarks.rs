@@ -21,10 +21,7 @@ fn distances() -> SketchCase {
         let d = sketch.add_distance("d", 5.into());
         sketch.add_point_point_distance(format!("distance {i}"), a, b, d);
     }
-    SketchCase {
-        sketch,
-        arities: &[1],
-    }
+    SketchCase::new(sketch, &[1])
 }
 
 /// An empty list passes the universal generation check but loses all sixteen rows.
@@ -136,4 +133,33 @@ fn reject_missing_point() {
     assert!(report.point_coordinates.is_none());
     #[cfg(panic = "unwind")]
     check_lift(plane, point, &[10.into(), 36.into(), 30.into()], &report);
+}
+
+/// Swapping both roles and strategies preserves their counts while assigning
+/// a solver row to the square-root proposal.
+#[test]
+#[cfg_attr(panic = "unwind", should_panic(expected = "wrong form role"))]
+fn reject_swapped_proof_and_proposal() {
+    let case = distances();
+    let source = &case.sketch.constraints()[0];
+    let mut report = case.sketch.residual_forms_for_constraint(source.handle);
+    case.check_forms("distance", source, &report);
+    let (first, rest) = report.forms.split_at_mut(1);
+    std::mem::swap(&mut first[0].role, &mut rest[0].role);
+    std::mem::swap(&mut first[0].strategy, &mut rest[0].strategy);
+    #[cfg(panic = "unwind")]
+    case.check_forms("distance", source, &report);
+}
+
+/// Preserve row counts and source handles while changing the last distance
+/// equality into an upper bound. The comparison changes even at exact contact.
+#[test]
+#[cfg_attr(panic = "unwind", should_panic(expected = "wrong comparison"))]
+fn reject_changed_comparison() {
+    let case = distances();
+    let mut report = case.sketch.lower_to_problem();
+    case.check_lowering("distance", &report);
+    report.problem.constraints[15].kind = hypersolve::ConstraintKind::LessOrEqual;
+    #[cfg(panic = "unwind")]
+    case.check_lowering("distance", &report);
 }

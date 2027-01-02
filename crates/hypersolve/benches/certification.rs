@@ -1,5 +1,7 @@
 //! Criterion workloads for Hypersolve analysis, replay, certification and elimination.
-//! Each fixture selects its own policy, resource settings and expected outcome.
+//! Each fixture selects its policy and resource settings. Some check the result before
+//! timing or on every call. For rows that simply return a report, a Criterion run
+//! establishes execution only. Inspect the report separately to establish completion.
 //! Some rows deliberately exercise failed predicates, invalid domains or limited isolation.
 
 use criterion::{BatchSize, Criterion};
@@ -3079,8 +3081,9 @@ fn sketch_problem_with_workplane_symmetry(row_count: usize) -> hypersolve::Sketc
     sketch
 }
 
-/// Request unit normal, positive radius, regular line and nondegenerate arc checks. The arc starts
-/// at its center, exercising a failed domain.
+/// Request five checks per group. Both radii are positive, the normal has unit length,
+/// and the line and arc endpoints are one unit apart. The arc starts at its center.
+/// This passes endpoint distinctness even though the start is off the supporting circle.
 fn sketch_problem_with_entity_domains(row_count: usize) -> hypersolve::SketchSolveProblem {
     let mut sketch = hypersolve::SketchSolveProblem::new();
     for index in 0..row_count {
@@ -3130,7 +3133,7 @@ fn bench_lowering(
     sketch: hypersolve::SketchSolveProblem,
     arities: &'static [usize],
 ) -> SketchCase {
-    let case = SketchCase { sketch, arities };
+    let case = SketchCase::new(sketch, arities);
     c.bench_function(name, |b| {
         b.iter(|| {
             let report = case.sketch.lower_to_problem();
@@ -3672,12 +3675,18 @@ fn certification(c: &mut Criterion) {
             let report = preflight_sketch_entity_domains(&entity_domain_sketch);
             assert_eq!(report.checks.len(), 80);
             assert_eq!(report.certified_valid_checks, 80);
+            let mut arcs = 0;
             for check in &report.checks {
                 assert_eq!(
                     check.status,
                     hypersolve::SketchEntityDomainStatus::CertifiedValid
                 );
+                if check.kind == hypersolve::SketchEntityDomainKind::NondegenerateArc2 {
+                    assert_eq!(check.witness, Some(Real::one()));
+                    arcs += 1;
+                }
             }
+            assert_eq!(arcs, 16);
             report
         })
     });
@@ -4504,9 +4513,8 @@ fn certification(c: &mut Criterion) {
             })
         },
     );
-    // A product of two reduced field elements over a quartic source: axis
-    // degree 6 by 4, with rational coefficients of about 4,000 bits, as in
-    // the recursive-tower products of a long selected-root remainder.
+    // Model a recursive tower product before reducing the first axis modulo a
+    // quartic. The 7 by 4 grid has degrees 6 and 3 and roughly 4,000-bit numerators.
     let wide_axis_reduction = DenseTensorPolynomial::try_new(
         vec![7, 4],
         (0..28_i64)
@@ -4733,10 +4741,9 @@ fn certification(c: &mut Criterion) {
         .map(|power| r((power * 3) % 7 + 1))
         .collect::<Vec<_>>();
     let dense_dividend = benchmark_polynomial_product(&dense_divisor, &dense_quotient);
-    assert!(
-        divide_univariate_polynomial_exact(&dense_dividend, &dense_divisor)
-            .unwrap()
-            .is_some()
+    assert_eq!(
+        divide_univariate_polynomial_exact(&dense_dividend, &dense_divisor).unwrap(),
+        Some(dense_quotient)
     );
     c.bench_function(
         "divide_univariate_polynomial_exact/dense_degree_48_by_16",
@@ -4750,13 +4757,20 @@ fn certification(c: &mut Criterion) {
     ];
     let exact_real_dividend =
         benchmark_polynomial_product(&exact_real_divisor, &exact_real_quotient);
-    assert!(
-        divide_univariate_polynomial_exact(&exact_real_dividend, &exact_real_divisor)
-            .unwrap()
-            .is_some()
-    );
+    assert_eq!(exact_real_dividend.len(), 4);
+    let quotient = divide_univariate_polynomial_exact(&exact_real_dividend, &exact_real_divisor)
+        .unwrap()
+        .expect("the linear factor divides the cubic");
+    assert_eq!(quotient.len(), exact_real_quotient.len());
+    for (actual, expected) in quotient.iter().zip(&exact_real_quotient) {
+        assert_eq!(
+            hyperlimit::compare_reals(actual, expected, hyperlimit::PredicatePolicy::STRICT)
+                .value(),
+            Some(Ordering::Equal)
+        );
+    }
     c.bench_function(
-        "divide_univariate_polynomial_exact/exact_real_quadratic_by_linear",
+        "divide_univariate_polynomial_exact/exact_real_cubic_by_linear",
         |b| {
             b.iter(|| {
                 divide_univariate_polynomial_exact(&exact_real_dividend, &exact_real_divisor)
@@ -4773,7 +4787,15 @@ fn certification(c: &mut Criterion) {
     let exact_bivariate_dividend =
         BivariatePolynomial::new(vec![vec![r(-2), r(7), r(-7), r(8), r(-9), r(3)]]);
     let divide = || exact_bivariate_dividend.exact_quotient(&exact_bivariate_divisor);
-    assert!(divide().is_decided());
+    assert_eq!(
+        divide(),
+        hypersolve::classification::Classification::Decided(BivariatePolynomial::new(vec![vec![
+            r(-1),
+            r(2),
+            r(0),
+            r(3)
+        ]]))
+    );
     c.bench_function("BivariatePolynomial::exact_quotient", |b| b.iter(divide));
     c.bench_function("schedule_univariate_resultant_pairs", |b| {
         b.iter(|| {
@@ -6085,36 +6107,6 @@ fn certification(c: &mut Criterion) {
             })
         },
     );
-    c.bench_function(
-        "compare_algebraic_root_representations_by_difference/ambiguous_image_zero_rounds",
-        |b| {
-            b.iter(|| {
-                let report = compare_algebraic_root_representations_by_difference(
-                    &sqrt_two,
-                    &sqrt_three,
-                    AlgebraicRootRefinementComparisonConfig {
-                        max_refinement_rounds: 0,
-                        ..AlgebraicRootRefinementComparisonConfig::default()
-                    },
-                );
-                assert_root_order(
-                    &report.comparison,
-                    AlgebraicRootComparisonStatus::Undecided,
-                    None,
-                );
-                assert_eq!(
-                    report.difference.as_ref().map(|d| &d.status),
-                    Some(&AlgebraicRootArithmeticStatus::Undecided)
-                );
-                assert_root_order(
-                    &report.refinement.comparison,
-                    AlgebraicRootComparisonStatus::OverlappingIntervals,
-                    None,
-                );
-                report
-            })
-        },
-    );
     let narrow_sqrt_two = AlgebraicRootRepresentation {
         interval: IsolatedRootInterval {
             lower: (r(7) / r(5)).unwrap(),
@@ -6131,38 +6123,67 @@ fn certification(c: &mut Criterion) {
         },
         ..sqrt_three.clone()
     };
-    c.bench_function(
-        "compare_algebraic_root_representations_by_difference/selected_negative_difference",
-        |b| {
-            b.iter(|| {
-                let report = compare_algebraic_root_representations_by_difference(
-                    &narrow_sqrt_two,
-                    &narrow_sqrt_three,
-                    AlgebraicRootRefinementComparisonConfig {
-                        max_refinement_rounds: 0,
-                        ..Default::default()
-                    },
-                );
-                assert_root_order(
-                    &report.refinement.comparison,
-                    AlgebraicRootComparisonStatus::OverlappingIntervals,
-                    None,
-                );
-                assert_root_order(
-                    &report.comparison,
-                    AlgebraicRootComparisonStatus::Compared,
-                    Some(Ordering::Less),
-                );
-                let difference = report.difference.as_ref().expect("constructed difference");
-                assert_eq!(
-                    difference.status,
-                    AlgebraicRootArithmeticStatus::ComputedRepresentation
-                );
-                assert!(difference.result_representation.is_some());
-                report
-            })
-        },
-    );
+    // Both direct comparisons stop at overlap. The wider image initially
+    // contains both signs of √3 − √2. Binary arithmetic can still separate
+    // the selected difference with its own source refinements.
+    for (name, left, right) in [
+        (
+            "initially_ambiguous_image_zero_rounds",
+            &sqrt_two,
+            &sqrt_three,
+        ),
+        (
+            "selected_negative_difference",
+            &narrow_sqrt_two,
+            &narrow_sqrt_three,
+        ),
+    ] {
+        c.bench_function(
+            &format!("compare_algebraic_root_representations_by_difference/{name}"),
+            |b| {
+                b.iter(|| {
+                    let report = compare_algebraic_root_representations_by_difference(
+                        left,
+                        right,
+                        AlgebraicRootRefinementComparisonConfig {
+                            max_refinement_rounds: 0,
+                            ..Default::default()
+                        },
+                    );
+                    assert_eq!(report.refinement.refinement_rounds, 0);
+                    assert!(report.refinement.left_refinements.is_empty());
+                    assert!(report.refinement.right_refinements.is_empty());
+                    assert_root_order(
+                        &report.refinement.comparison,
+                        AlgebraicRootComparisonStatus::OverlappingIntervals,
+                        None,
+                    );
+                    assert_root_order(
+                        &report.comparison,
+                        AlgebraicRootComparisonStatus::Compared,
+                        Some(Ordering::Less),
+                    );
+                    let difference = report.difference.as_ref().expect("constructed difference");
+                    assert_eq!(
+                        difference.status,
+                        AlgebraicRootArithmeticStatus::ComputedRepresentation
+                    );
+                    assert_eq!(difference.operation, AlgebraicRootArithmeticOp::Subtract);
+                    assert!(difference.exact_result.is_none());
+                    let image = difference
+                        .result_representation
+                        .as_ref()
+                        .expect("selected difference");
+                    assert!(image.has_valid_local_evidence());
+                    assert_eq!(
+                        represented_root_sign(image, hyperlimit::PredicatePolicy::STRICT),
+                        Some(Ordering::Less)
+                    );
+                    report
+                })
+            },
+        );
+    }
     c.bench_function(
         "compare_algebraic_root_representations_by_difference/disjoint_intervals",
         |b| {

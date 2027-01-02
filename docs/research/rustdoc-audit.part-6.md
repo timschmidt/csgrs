@@ -34053,3 +34053,74 @@ digest `414a563d22b43e7978e5216a2e4388f2acc487c394d4489942ee923d37c178a3`).
 - Whole-file SHA-256 `crates/hypersolve/tests/smoke.rs` `bde4985eed6fc47d2bc48d3930c194d13485ae082218bbef9f6088e1f532afe7`
 - Whole-file SHA-256 `crates/hypersolve/tests/support/sketch_contact.rs` `f5d7722b2a6f50de35abf258813fb495258cf277b8c295491b94820557a56cbb`
 - Whole-file SHA-256 `crates/hypersolve/tests/support/sketch_comparison.rs` `268e3a84232f90cd5cec1368b604c0764028785e3411d824caa5913bbe74ffdf`
+
+## Certification workload checks (2 January 2027)
+
+Reviewed the full [certification driver](../../crates/hypersolve/benches/certification.rs)
+and the changes to the previously reviewed [sketch checks](../../crates/hypersolve/benches/support/sketch_checks.rs),
+[negative controls](../../crates/hypersolve/tests/sketch_benchmarks.rs)
+and [binary image tests](../../crates/hypersolve/tests/binary_image_ownership.rs).
+Both generated sections of the [catalog](../../crates/hypersolve/benchmarks.md)
+retain their preceding bytes. The timings remain historical.
+
+### Comparison and arithmetic budgets
+
+On `fd8b33e96` the driver stopped after 260 successes. It expected an
+undecided difference for √2 and √3 in (1, 2] with zero comparison rounds.
+The direct comparison stops at overlap. The initial difference bounds
+[−1, 1] contain both signs of √3 − √2. Arithmetic refines its own copies
+and selects the negative root of z⁴ − 10z² + 1. Both the wide and narrow
+fixtures now require the represented subtraction, valid local evidence,
+strict negative sign and final order. The original intervals remain intact.
+
+The regression checks both policies. With one promotion and either zero
+or 17 refinements, both stages reporting the arithmetic outcome must
+report exhaustion without an order, scalar or selected image. A retry
+with 18 refinements succeeds. The test checks the full charge and the
+selected root against √2 − √3 and the quartic. The limit applies to
+this fixture and current bisection schedule.
+
+### Workload identity
+
+The old checks accepted a swapped proof and proposal with their
+strategies exchanged, and a final equality changed to an upper bound.
+Both controls now detect the change. Setup checks independent row
+counts and uses the shared kind table to associate forms with solver
+comparisons. Lowering checks each comparison and strategy in source
+order. This verifies agreement with extraction. It cannot detect an
+incorrect expression shared by both paths.
+
+The arc fixture requests endpoint distinctness. Its start at the center
+fails circle incidence, which the fixture does not request. Checked all
+sixteen squared chord witnesses. Corrected the 7 by 4 tensor degrees
+to 6 and 3 and the exact-real division label to cubic by linear.
+Setup checks all coefficients of both univariate quotients and the
+bivariate quotient grid.
+
+### Checks and limits
+
+Stable passed 514 focused tests with all features and 512 without
+defaults, including 45 doctests per configuration. Both passed private
+Rustdoc and focused Clippy with warnings denied. Rust 1.95 and WASI
+passed the same 27 tests by name. The panic controls exercise their
+rejection paths on the unwinding host only. All 430 Criterion workloads
+ran in test mode on stable with both configurations, Rust 1.95 and
+optimized stable. Rows that return unchecked reports establish execution
+only. No new timing or general solver completion claim follows.
+
+Nightly checked 1,113 public and 2,542 private library pages plus
+212 expanded benchmark and test pages. Verified separate notes for
+the two compiler-generated equality checks on Authority and OwnershipError
+in the binary image test. Formatting, the declaration inventory, all
+115 integration digests, the release lockfile test and 115 downstream
+Hyperpath tests passed. The owner waived the full workflow run.
+
+Local evidence branch `rustdoc-solve-cert-20270102` at
+`b5045184ee5977bcd68c8310e9f04c98dd20a2a3` retains
+`docs/evidence/2027-01-02-solve-cert` (56 files, 150,674 bytes,
+digest `bc66c5cddad0f0b15aeaf8fb55c8f1cf963077d113cfeb8d39d091516097e71d`).
+
+- Whole-file SHA-256 `crates/hypersolve/benches/certification.rs` `bc87c1933968de141d5353839c4b19adb9554724e7692c8cbe1a7a23acc38ca5`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/sketch_checks.rs` `a2d385eb2ecc078a39de5268ce467502422f5892875fb141718cbf7b6ecfe2a9`
+- Whole-file SHA-256 `crates/hypersolve/tests/binary_image_ownership.rs` `ecc57602a110bdf87001b0ced91572e54fb45a871bd6282f2aa045b92c30c12b`
+- Whole-file SHA-256 `crates/hypersolve/tests/sketch_benchmarks.rs` `23fea3ccfdd0f928685f156d6a7191b647b86b5ae7c43d6abb8911f9651f95bf`

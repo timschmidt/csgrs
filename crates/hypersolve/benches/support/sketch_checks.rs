@@ -5,12 +5,16 @@
 //! to form extraction. Neither operation decides whether the candidate solves
 //! the sketch.
 
+#[path = "../../tests/support/sketch_comparison.rs"]
+mod sketch_comparison;
+
 use hyperreal::Real;
 use hypersolve::{
-    SketchCompatibilityFixture, SketchCompatibilityFixtureKind, SketchCompatibilityReplayReport,
-    SketchConstraint, SketchConstraintKind, SketchEntityHandle, SketchGeneratedRowStatus,
-    SketchLoweringReport, SketchResidualFormRole, SketchResidualFormsReport,
-    SketchResidualFormsStatus, SketchSolveProblem, SketchWorkplanePointLiftReport,
+    ConstraintKind, SketchCompatibilityFixture, SketchCompatibilityFixtureKind,
+    SketchCompatibilityReplayReport, SketchConstraint, SketchConstraintKind, SketchEntityHandle,
+    SketchGeneratedRowStatus, SketchLoweringReport, SketchResidualFormRole,
+    SketchResidualFormsReport, SketchResidualFormsStatus, SketchResidualStrategy,
+    SketchSolveProblem, SketchWorkplanePointLiftReport,
 };
 
 /// A prepared sketch and the number of proof rows per constraint in one repeated group.
@@ -18,13 +22,37 @@ pub(super) struct SketchCase {
     /// Retained input shared by lowering, extraction and any separate diagnostics.
     pub sketch: SketchSolveProblem,
     /// Expected multiplicities in source order, including inequality guards.
-    pub arities: &'static [usize],
+    arities: &'static [usize],
+    /// Solver comparisons and strategies in proof order, prepared outside the timing loop.
+    proofs: Vec<(ConstraintKind, SketchResidualStrategy)>,
 }
 
 impl SketchCase {
+    /// Extract the expected solver rows once for each source. The fixture
+    /// supplies independent arities. Form kinds determine which comparison
+    /// applies, including whether a zero residual satisfies an inequality.
+    pub fn new(sketch: SketchSolveProblem, arities: &'static [usize]) -> Self {
+        let mut case = Self {
+            sketch,
+            arities,
+            proofs: Vec::new(),
+        };
+        for source in case.sketch.constraints() {
+            let forms = case.sketch.residual_forms_for_constraint(source.handle);
+            case.check_forms(&source.name, source, &forms);
+            for form in forms.forms {
+                if let Some(kind) = sketch_comparison::comparison(form.kind) {
+                    case.proofs
+                        .push((kind, form.strategy.expect("proof strategy")));
+                }
+            }
+        }
+        case
+    }
+
     /// Reject an empty or truncated workload even if all surviving rows succeeded.
     /// Each generated row must connect the original handle to the corresponding
-    /// solver constraint and retain its activation and label.
+    /// solver constraint and retain its activation, label, comparison and strategy.
     pub fn check_lowering(&self, name: &str, report: &SketchLoweringReport) {
         let sources = self.sketch.constraints();
         assert!(
@@ -40,6 +68,7 @@ impl SketchCase {
         let count = 16 * self.arities.iter().sum::<usize>();
         assert_eq!(report.rows.len(), count, "{name}: missing lowering rows");
         assert_eq!(report.problem.constraints.len(), count, "{name}");
+        assert_eq!(self.proofs.len(), count, "{name}");
         let mut index = 0;
         for (source, &arity) in sources.iter().zip(self.arities.iter().cycle()) {
             for _ in 0..arity {
@@ -50,6 +79,16 @@ impl SketchCase {
                 assert_eq!(row.residual_index, Some(index), "{name}");
                 assert_eq!(row.name, constraint.name, "{name}");
                 assert_eq!(constraint.active, source.active, "{name}");
+                let (kind, strategy) = self.proofs[index];
+                assert_eq!(
+                    constraint.kind, kind,
+                    "{name}: wrong comparison at row {index}"
+                );
+                assert_eq!(
+                    row.strategy,
+                    Some(strategy),
+                    "{name}: wrong strategy at row {index}"
+                );
                 index += 1;
             }
         }
@@ -91,6 +130,12 @@ impl SketchCase {
         let mut proof_count = 0;
         for form in &report.forms {
             let proof = form.role == SketchResidualFormRole::ExactProof;
+            assert_eq!(
+                proof,
+                sketch_comparison::comparison(form.kind).is_some(),
+                "{name}: wrong form role for {:?}",
+                form.kind
+            );
             assert_eq!(proof, form.strategy.is_some(), "{name}: proof strategy");
             proof_count += usize::from(proof);
         }
