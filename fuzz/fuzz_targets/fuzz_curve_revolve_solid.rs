@@ -2,7 +2,8 @@
 //! with separated, overlapping, holed and touching swept material. Use both
 //! sweep directions, 3–6 segments and either predicate policy. Balanced
 //! geometric edge multiplicities permit contacts that a manifold check
-//! could reject. A single ray probes winding only where it avoids cap edges.
+//! could reject. Require certified closure independently of construction.
+//! A single ray probes winding only where it avoids cap edges.
 #![cfg_attr(doc, doc = include_str!("../driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
@@ -141,7 +142,9 @@ fuzz_target!(|bytes: &[u8]| {
     let mesh = result.value;
     assert!(!mesh.triangles.is_empty());
     csgrs_fuzz::validate_triangle_mesh(&mesh, false);
-    mesh.validate_closed_pwn(&STRICT).expect("closed PWN output");
+    let closure = mesh.validate_closed_pwn(&STRICT).expect("closed PWN output");
+    assert_eq!(closure.certainty, hypermesh::MeshCertainty::Certified);
+    assert!(!mesh.construction_evidence().approximate_512_consumed());
     assert!(!mesh.construction_evidence().source_sampled());
     assert!(!mesh.construction_evidence().coordinates_projected());
     let point = Point3::new(

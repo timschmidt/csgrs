@@ -6,7 +6,7 @@ export boundaries. It is a developer tool, not a library dependency.
 
 ## Run
 
-Run the deterministic decoder, mesh sequence, prism and export regressions
+Run the deterministic decoder, mesh sequence, profile, prism and export regressions
 from the repository root with `cargo test --locked --manifest-path fuzz/Cargo.toml --lib`.
 The unpublished library shares these checks with the fuzz binaries.
 
@@ -63,6 +63,12 @@ cargo fuzz run fuzz_mesh_boolean_pair path/to/artifact
 - Hypermesh integration and implicit geometry
   (`fuzz_mesh_hypermesh_adapter`, `fuzz_sdf_tpms`, `fuzz_metaballs_boundary`)
 - Modeling support (`fuzz_transform_matrix`, `fuzz_part_blueprint`)
+
+The curve catalog and curve Boolean drivers pass the native region to
+finite export, triangulation and unit extrusion independently. Empty
+regions must produce empty profiles and meshes, and zero extrusion height
+must still fail. The modeling session keeps the weakest successful receipt.
+Nonempty inputs can exceed the support of a consumer.
 
 The three solid construction targets check for duplicate or degenerate
 triangles and require closed edge pairing on nonempty solid meshes.

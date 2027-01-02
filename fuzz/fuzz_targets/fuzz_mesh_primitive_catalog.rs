@@ -34,6 +34,7 @@ fuzz_target!(|bytes: &[u8]| {
     } else {
         GeometryContext::APPROXIMATE_512
     };
+    let session = csgrs::Csg::new(context);
 
     let mesh = match tag {
         0 => solid::cuboid(a, b, c).ok(),
@@ -55,7 +56,7 @@ fuzz_target!(|bytes: &[u8]| {
         9 => solid::icosahedron(a).ok(),
         10 => solid::torus(a, b, segments, segments).ok(),
         11 => solid::teardrop_cylinder(a, b, c, segments, context)
-            .map(|outcome| csgrs_fuzz::checked_mesh(outcome, context))
+            .map(|outcome| csgrs_fuzz::checked_mesh(outcome, &session))
             .ok(),
         12 => solid::spur_gear_involute(
             a,
@@ -67,10 +68,10 @@ fuzz_target!(|bytes: &[u8]| {
             c,
             context,
         )
-        .map(|outcome| csgrs_fuzz::checked_mesh(outcome, context))
+        .map(|outcome| csgrs_fuzz::checked_mesh(outcome, &session))
         .ok(),
         13 => solid::spur_gear_cycloid(a, teeth, positive_b, b, segments, c, context)
-            .map(|outcome| csgrs_fuzz::checked_mesh(outcome, context))
+            .map(|outcome| csgrs_fuzz::checked_mesh(outcome, &session))
             .ok(),
         _ => solid::helical_involute_gear(
             a,
@@ -84,7 +85,7 @@ fuzz_target!(|bytes: &[u8]| {
             segments,
             context,
         )
-        .map(|outcome| csgrs_fuzz::checked_mesh(outcome, context))
+        .map(|outcome| csgrs_fuzz::checked_mesh(outcome, &session))
         .ok(),
     };
 

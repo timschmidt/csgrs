@@ -3,22 +3,17 @@
 //! cyclic words the next byte selects union, rectangle minus polygon,
 //! intersection or symmetric difference. Inputs are bounded by ±100.
 //!
-//! Strict construction, translation, Boolean or finite export may decline.
-//! The rectangle must succeed. For a successful export check the coordinates
-//! of all rings. Empty output passes without an assertion about set equality.
+//! Require a certified rectangle. Circle construction, translation or the
+//! selected Boolean may decline. Try finite profiles, triangulation and
+//! unit extrusion on every completed result. Empty regions must complete
+//! all three. These checks do not establish set equality.
 #![cfg_attr(doc, doc = include_str!("../driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
-#[path = "support/curve_profiles.rs"]
-/// Inspect material and hole coordinates on successful finite export.
-mod curve_profiles;
-
 use csgrs_fuzz::input::{at_least_tolerance, decode_real};
-use curve_profiles::assert_curve_finite;
 
 use csgrs::curve;
-use hyperlattice::Real;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {
@@ -42,23 +37,23 @@ fuzz_target!(|bytes: &[u8]| {
     .and_then(csgrs::GeometryOutcome::require_certified) else {
         return;
     };
-    let Ok(b) = b.transform_affine(
-        &Real::one(),
-        &Real::zero(),
-        &Real::zero(),
-        &Real::one(),
-        &decode(&mut idx),
-        &decode(&mut idx),
-    ) else {
+    let Ok(b) = curve::translated(
+        &b,
+        decode(&mut idx),
+        decode(&mut idx),
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified) else {
         return;
     };
-    let result = match bytes[idx % bytes.len()] % 4 {
-        0 => a.boolean_region(&b, hypercurve::BooleanOp::Union),
-        1 => a.boolean_region(&b, hypercurve::BooleanOp::Difference),
-        2 => a.boolean_region(&b, hypercurve::BooleanOp::Intersection),
-        _ => a.boolean_region(&b, hypercurve::BooleanOp::Xor),
+    let op = match bytes[idx % bytes.len()] % 4 {
+        0 => hypercurve::BooleanOp::Union,
+        1 => hypercurve::BooleanOp::Difference,
+        2 => hypercurve::BooleanOp::Intersection,
+        _ => hypercurve::BooleanOp::Xor,
     };
-    if let Ok(result) = result {
-        assert_curve_finite(&result, csgrs::GeometryContext::STRICT);
+    let session = csgrs::Csg::strict();
+    if let Ok(outcome) = curve::boolean(&a, &b, op, session.context()) {
+        let _ = csgrs_fuzz::profile::check_region(outcome, &session);
     }
 });

@@ -2,11 +2,23 @@
 //! inspect completed results. Source fidelity and the completeness of
 //! operations that decline require separate evidence.
 
+pub mod catalog;
 pub mod export;
 pub mod input;
+pub mod profile;
 pub mod program;
 
-use csgrs::{GeometryCertainty, GeometryContext, GeometryOutcome};
+#[cfg(test)]
+#[path = "../../tests/support/downstream_workloads.rs"]
+/// Compare regularized prisms independently of buffer numbering.
+pub mod downstream_workloads;
+
+#[cfg(test)]
+#[path = "../../tests/support/uncertainty.rs"]
+/// Use the same terminal witness as the constructor tests in the modeling crate.
+mod uncertainty;
+
+use csgrs::{Csg, GeometryCertainty, GeometryContext, GeometryOutcome};
 use hyperlattice::Real;
 use hyperlimit::PredicatePolicy;
 use hypermesh::{MeshCertainty, MeshContext, TriangleMesh};
@@ -60,14 +72,12 @@ pub fn assert_mesh_rows(mesh: &TriangleMesh) {
     }
 }
 
-/// Require certified local decisions under strict policy. Under either policy
+/// Record a successful mesh operation in the calling session. Require
+/// certified local decisions under strict policy. Under either policy
 /// a consumed terminal must appear in the mesh history. A certified local
 /// result may still carry earlier qualifications or sampled geometry.
-pub fn checked_mesh(
-    outcome: GeometryOutcome<TriangleMesh>,
-    context: GeometryContext,
-) -> TriangleMesh {
-    if context == GeometryContext::STRICT {
+pub fn checked_mesh(outcome: GeometryOutcome<TriangleMesh>, session: &Csg) -> TriangleMesh {
+    if session.context() == GeometryContext::STRICT {
         assert_eq!(outcome.certainty, GeometryCertainty::Certified);
     }
     if outcome.certainty == GeometryCertainty::Approximate512Consumed {
@@ -78,18 +88,7 @@ pub fn checked_mesh(
                 .approximate_512_consumed()
         );
     }
-    outcome.value
-}
-
-/// Inspect a completed planar triangulation, including the empty case. The
-/// strict triangle checks cover local geometry only. They cannot prove that
-/// projected chords represent the original region without loss.
-pub fn check_triangulation(outcome: GeometryOutcome<TriangleMesh>, context: GeometryContext) {
-    let mesh = checked_mesh(outcome, context);
-    validate_triangle_mesh(&mesh, false);
-    for point in mesh.positions.iter() {
-        assert_eq!(point.z, Real::zero());
-    }
+    session.record(outcome)
 }
 
 /// Build the second Boolean operand from a positive rational width and
@@ -103,7 +102,7 @@ pub fn rectangular_prism(width: Real, height: Real) -> TriangleMesh {
     let context = GeometryContext::STRICT;
     let prism = csgrs::curve::try_extrude(&footprint, height, context)
         .expect("positive rectangular extrusion");
-    let mesh = checked_mesh(prism, context);
+    let mesh = checked_mesh(prism, &Csg::strict());
     assert!(!mesh.triangles.is_empty());
     mesh
 }

@@ -33,6 +33,7 @@ fuzz_target!(|bytes: &[u8]| {
     } else {
         GeometryContext::APPROXIMATE_512
     };
+    let session = csgrs::Csg::new(context);
     let tag = bytes[idx % bytes.len()] % 6;
     idx += 1;
     let mesh = match tag {
@@ -67,7 +68,7 @@ fuzz_target!(|bytes: &[u8]| {
                     assert!(outcome.value.positions.contains(&(corner + &direction)));
                 }
             }
-            csgrs_fuzz::checked_mesh(outcome, context)
+            csgrs_fuzz::checked_mesh(outcome, &session)
         },
         2 => {
             let angle = clamp_real(decode(&mut idx), -720.0, 720.0);
@@ -85,7 +86,7 @@ fuzz_target!(|bytes: &[u8]| {
             let Ok(outcome) = curve::revolve(&translated, angle, segments, context) else {
                 return;
             };
-            csgrs_fuzz::checked_mesh(outcome, context)
+            csgrs_fuzz::checked_mesh(outcome, &session)
         },
         3 => {
             let mut path = Vec::new();
@@ -101,7 +102,7 @@ fuzz_target!(|bytes: &[u8]| {
             let Ok(outcome) = curve::sweep(&region, &path, context) else {
                 return;
             };
-            csgrs_fuzz::checked_mesh(outcome, context)
+            csgrs_fuzz::checked_mesh(outcome, &session)
         },
         4 => {
             let z = at_least_tolerance(decode(&mut idx).abs());
@@ -144,7 +145,7 @@ fuzz_target!(|bytes: &[u8]| {
             ) else {
                 return;
             };
-            csgrs_fuzz::checked_mesh(outcome, context)
+            csgrs_fuzz::checked_mesh(outcome, &session)
         },
     };
 

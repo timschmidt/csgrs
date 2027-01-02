@@ -195,6 +195,7 @@ dependencies = [
  "hyperlattice",
  "hyperlimit",
  "hypermesh",
+ "hyperreal",
  "hypersdf",
  "libfuzzer-sys",
 ]

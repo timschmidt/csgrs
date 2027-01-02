@@ -16,6 +16,9 @@ hypermesh = { version = "0.1.0", path = "../crates/hypermesh" }
 hypersdf = { version = "0.2.0", path = "../crates/hypersdf" }
 libfuzzer-sys = "0.4"
 
+[dev-dependencies]
+hyperreal = { version = "0.14.0", path = "../crates/hyperreal" }
+
 [[bin]]
 name = "fuzz_mesh_bytecode"
 path = "fuzz_targets/fuzz_mesh_bytecode.rs"

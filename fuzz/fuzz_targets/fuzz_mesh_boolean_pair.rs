@@ -3,7 +3,9 @@
 //! Positive rational dimensions require successful closed primitives.
 //! The next selector chooses strict union, ordered difference, intersection
 //! or XOR. A Boolean may decline. Check every completed mesh for unique
-//! nondegenerate triangles without assuming manifold edge pairing.
+//! nondegenerate triangles and a certified receipt without assuming
+//! manifold edge pairing. The second shape selector also contributes
+//! the numerator byte of its X translation.
 #![cfg_attr(doc, doc = include_str!("../driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
@@ -72,13 +74,15 @@ fuzz_target!(|bytes: &[u8]| {
     assert!(!a.triangles.is_empty() && !b.triangles.is_empty());
     csgrs_fuzz::validate_triangle_mesh(&a, true);
     csgrs_fuzz::validate_triangle_mesh(&b, true);
-    let result = match bytes[idx % bytes.len()] % 4 {
-        0 => a.try_union(&b),
-        1 => a.try_difference(&b),
-        2 => a.try_intersection(&b),
-        _ => a.try_xor(&b),
+    let op = match bytes[idx % bytes.len()] % 4 {
+        0 => hypermesh::BooleanOp::Union,
+        1 => hypermesh::BooleanOp::Difference,
+        2 => hypermesh::BooleanOp::Intersection,
+        _ => hypermesh::BooleanOp::SymmetricDifference,
     };
-    if let Ok(result) = result {
+    let session = csgrs::Csg::strict();
+    if let Ok(outcome) = solid::boolean_with_context(&a, &b, op, session.context()) {
+        let result = csgrs_fuzz::checked_mesh(outcome, &session);
         csgrs_fuzz::validate_triangle_mesh(&result, false);
     }
 });

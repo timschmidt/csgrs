@@ -168,16 +168,21 @@ mod tests {
     }
 
     /// Subtracting a cube from itself publishes a canonical empty mesh. A
-    /// subsequent union with an earlier cube must consume that empty result.
+    /// subsequent union with an earlier cube must consume that empty result
+    /// and reproduce the original oriented faces up to renumbering.
     #[test]
     fn successful_empty_is_available_to_the_next_operation() {
         let cube = solid::cube(Real::one()).unwrap();
-        let mut stack = vec![cube.clone(), cube.clone(), cube];
+        let mut stack = vec![cube.clone(), cube.clone(), cube.clone()];
         execute(&[9], &mut stack);
         assert_eq!(stack.len(), 2);
         assert!(stack[1].positions.is_empty() && stack[1].triangles.is_empty());
         execute(&[8], &mut stack);
         assert_eq!(stack.len(), 1);
         assert!(!stack[0].triangles.is_empty());
+        crate::downstream_workloads::assert_certified_paired_edges(&stack[0], "stack union");
+        assert!(crate::downstream_workloads::same_triangle_rows(
+            &cube, &stack[0]
+        ));
     }
 }

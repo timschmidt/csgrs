@@ -1,27 +1,16 @@
 //! Exercise strict triangulation of a single polygon with 1–64 input points.
 //! The first byte selects the count. Short inputs wrap through the whole
 //! buffer, including that byte, so repeated and collapsed edges are common.
-//! Construction and triangulation may reject the input. On success check
+//! Construction can fail. Admitted empty regions must yield empty buffers.
+//! Meshing nonempty input can fail. On success check
 //! the predicate receipt, triangle geometry and exact embedding in the XY
 //! plane. These checks alone cannot establish coverage of the filled region.
 #![cfg_attr(doc, doc = include_str!("../driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
 
-use hyperlattice::Real;
+use csgrs_fuzz::input::polygon_coordinate;
 use libfuzzer_sys::fuzz_target;
-
-/// Read eight cyclic bytes from a nonempty input as a little-endian signed
-/// coordinate in billionths, clamped after conversion to ±1,000,000.
-fn decode_real(bytes: &[u8], idx: &mut usize) -> Real {
-    let mut raw = [0u8; 8];
-    for slot in &mut raw {
-        *slot = bytes[*idx % bytes.len()];
-        *idx += 1;
-    }
-    let value = i64::from_le_bytes(raw) as f64 / 1.0e9;
-    csgrs_fuzz::input::real(value.clamp(-1.0e6, 1.0e6))
-}
 
 fuzz_target!(|bytes: &[u8]| {
     if bytes.len() < 2 {
@@ -31,8 +20,8 @@ fuzz_target!(|bytes: &[u8]| {
     let point_count = (bytes[0] as usize % 64) + 1;
     let mut points = Vec::with_capacity(point_count);
     for _ in 0..point_count {
-        let x = decode_real(bytes, &mut idx);
-        let y = decode_real(bytes, &mut idx);
+        let x = polygon_coordinate(bytes, &mut idx);
+        let y = polygon_coordinate(bytes, &mut idx);
         points.push([x, y]);
     }
 
@@ -41,8 +30,5 @@ fuzz_target!(|bytes: &[u8]| {
     else {
         return;
     };
-    let Ok(mesh) = csgrs::curve::triangulate(&region, csgrs::GeometryContext::STRICT) else {
-        return;
-    };
-    csgrs_fuzz::check_triangulation(mesh, csgrs::GeometryContext::STRICT);
+    csgrs_fuzz::profile::check_triangulation(&region, &csgrs::Csg::strict());
 });

@@ -10,6 +10,7 @@ use csgrs::solid::{MetaBall, MetaballDiagnostics};
 use hyperlattice::{Point3, Real};
 use libfuzzer_sys::fuzz_target;
 
+/// Compare grid diagnostics and extrema with the aligned unit-ball fixture.
 #[path = "../../tests/support/sampled_metaball.rs"]
 mod sampled_metaball;
 use sampled_metaball::assert_unit_ball;

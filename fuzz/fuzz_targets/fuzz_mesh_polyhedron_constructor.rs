@@ -3,6 +3,7 @@
 //! candidates. On success even unreferenced position rows retain their input
 //! values. Coordinates use cyclic signed words scaled through binary64
 //! and clamped to ±1,000. Open and empty surfaces are valid inputs.
+//! Require a certified local receipt for every admitted set of faces.
 #![cfg_attr(doc, doc = include_str!("../driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> ()`")]
 #![no_main]
@@ -41,7 +42,11 @@ fuzz_target!(|bytes: &[u8]| {
     }
     let faces = owned_faces.iter().map(Vec::as_slice).collect::<Vec<_>>();
 
-    if let Ok(mesh) = csgrs::solid::polyhedron(&points, &faces) {
+    let session = csgrs::Csg::strict();
+    if let Ok(outcome) =
+        csgrs::solid::polyhedron_with_context(&points, &faces, session.context())
+    {
+        let mesh = csgrs_fuzz::checked_mesh(outcome, &session);
         assert_eq!(mesh.positions.len(), points.len());
         for (position, source) in mesh.positions.iter().zip(&points) {
             assert_eq!([&position.x, &position.y, &position.z], source.each_ref());

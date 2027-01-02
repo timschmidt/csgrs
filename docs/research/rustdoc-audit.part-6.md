@@ -32669,3 +32669,119 @@ digest `74ad103dca63a3fd22e68f95812682d6fb8dc0dc200613c687d0b096a0792d0f`).
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_fuzz_regressions.rs` `e98fea59a67f182d51b6debe5635521090e21d1e9bcabd16006401bc20c50dd2`
 - Whole-file SHA-256 `crates/hypercurve/tests/support/rectangle_boolean.rs` `34f2a646f0787adbfffe2cb435b75a5898c9a5a8bc2964361ebe4f2442afe96f`
 - Whole-file SHA-256 `crates/hypercurve/tests/support/spline_bytes.rs` `ad8ae0b2758e3d95c1cb221704865705cd49f2fcaf9ad61bf52d40c96cafe7a4`
+
+## Modeling fuzz drivers (1 January 2027)
+
+Reviewed 18 root fuzz targets, six shared source files and the
+[downstream mesh assertions](../../tests/support/downstream_workloads.rs).
+The SDF target already has a matching review. The root fuzz package
+owns these checks. This work changes test code and its documentation.
+It does not change the shipped modeling API. P13–P14, P17–P21,
+P25–P26 and P35 apply to the decisions and compositions exercised here.
+P37 and P38 distinguish this review and fixed replay from a campaign.
+
+### Empty regions as operands
+
+On `5b5bc5866`, instrumenting the catalog immediately before projection
+and unit extrusion showed that both policies skipped the extrusion
+for a zero-width rectangle. The original inputs have tag 0 or 31,
+then two little-endian signed words. Width is 0 or 10¹² and height
+is 2 × 10¹². Only the positive controls reached extrusion. All seven
+existing shared tests passed on that revision.
+
+- The [catalog](../../fuzz/src/catalog.rs) now runs the same decoder
+  in the regression and the binary. The [profile checks](../../fuzz/src/profile.rs)
+  use the native region independently for finite export, XY triangles
+  and unit extrusion. Empty output requires no profiles and empty
+  position and face buffers. Zero extrusion height must still produce
+  the validation error for the Z component. Nonempty regions may be
+  rejected by individual consumers.
+- Under each policy, reuse both a collapsed rectangle and a rectangle
+  minus itself in solid union with the 1 × 2 × 1 prism. Check paired
+  edges, construction evidence, six times signed volume equal to 12
+  and the oriented triangle multiset. A trial comparing raw buffers
+  failed on renumbering. The shared comparison allows cyclic rotation
+  and reindexing while preserving face direction and multiplicity.
+  The mesh program also checks oriented faces after self-difference
+  and union. These fixtures do not decide general set equality.
+- The terminal zero witness exercises a qualified collapse followed
+  by empty consumers. The session must retain the approximation and a
+  strict retry must still reject the input. Local predicate receipts,
+  mesh construction history and source fidelity are separate claims.
+
+### Decoder and admission boundaries
+
+- Tag 27 must reject unequal cubic endpoints. After closing the net,
+  compare a successful region with the control determinant and check
+  the Green integral when available. Tag 28 checks four retained
+  controls, literal clamped knots and certified acceptance at degrees
+  1–3. Degree zero keeps the native invalid-spline cause. Degree four
+  exceeds the available controls and must give invalid arguments.
+  Reading the preceding byte instead of the degree passed the first
+  version of the test. Repeating the mutation against the final test
+  failed at degree one. The test now checks dispatch, degree and outcome
+  with tags 28 and 59.
+- The cyclic signed word decoder keeps the separate dimension and
+  polygon scales, wrapping and clamps. The mesh Boolean driver uses
+  its own short rational encoding. Mesh checks distinguish index
+  validity, geometric pairing and regularized winding. Bounds cover
+  unused position rows. Revolution checks balanced edge multiplicity
+  and probes a single ray only when the cap crossing is unambiguous.
+- Import checks distinguish Gerber material, SVG fill and strokes,
+  and evidence on OBJ and DXF meshes. Export names, blueprint records,
+  bounded mesh stack operations, transforms, primitive constructors,
+  adapter and metaball checks have narrower fixture-specific assertions.
+  A successful local mesh check cannot recover discarded analytic data.
+
+### Validation
+
+- All 11 shared tests passed. Ten downstream suites with attributed,
+  offset and SVG support passed 104 tests. Two release workloads
+  remained ignored, the full rotation matrix and full-resolution planter.
+- All 19 stable binaries replayed 110 fixed inputs in total. Nightly
+  x86-64 Linux AddressSanitizer with coverage instrumentation replayed
+  57 of them across the catalog, curve Boolean, polygon, sweep and
+  mesh bytecode drivers. A replay can exercise a rejection. No
+  selection-pressure campaign or general completion bound is claimed.
+- Stable formatting, locked builds, binary checks, private Clippy and
+  private docs passed. Nightly JSON and HTML checks found 33 documented
+  named items and 45 unnamed implementation records in the library,
+  checked all 19 callback pages and found 11 documented expanded tests.
+  The adversarial driver and Hypercurve capability suites passed 11
+  and 23 tests.
+- The source scan found 105,868 literal declarations among 107,967.
+  The rest resolve to 2,095 inner module docs and four README inclusions.
+  All 1,296 block-local declarations, 115 integration digests and the
+  release lockfile check passed. Full CI was waived. No CORE behavior
+  was exercised.
+
+Local evidence branch `rustdoc-models-20270101` at
+`ee5e446f419a678ae1e3397ea9f4c6847f642799` retains
+`docs/evidence/2027-01-01-models` (95 files, 157,369 bytes,
+digest `9bb85677563bde05588f07979b1c24849fa29ecbcc9ff048b00a539a4346feb0`).
+
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_curve_boolean_pair.rs` `c60d793fc32c44f1c036fdb89d8495f4921d6c886ad6f82a9e1d96b970b2f002`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_curve_extrude_revolve_sweep.rs` `6065c617e660c96be60207d05a7ce16c996428adde4f3533faa35fd8e0140336`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_curve_polygon_triangulate.rs` `98e6b0c14890df1fbb998832f5ee355f04dc61346177a75c552723e01a7cfa0b`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_curve_revolve_solid.rs` `f229106dd748c1c47c4e21d19fee614d8d8724e73235ea5538130b7956aa1f51`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_curve_shape_catalog.rs` `cb28fc1886141e434cd43930f815960e46993cd112fdef7428b2cd4386b17bcb`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_dxf_import.rs` `ff98260baa138459574a793b0cd00ffe24dfbd7fad47f1ef99f9003a7cb9a3c1`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_export_names.rs` `57c89fd65cc0f0d9abeb3db0b4596c3f422b66543ae3ce71e27d34ce8c51810e`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_gerber_import.rs` `3845c03c5110d9ff85de4f959d2184c66037ee2dcab55a2051b43f7faec8c57f`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_mesh_boolean_pair.rs` `a20f496ad85ee1516f31562eb82c8a63bda408454e79f9eda420b6b51f0b9a7b`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_mesh_bytecode.rs` `9946ed3bf4fe5ff47ae7ce2fe2826f095441566069fa2b309ca1b5961110afd4`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_mesh_hypermesh_adapter.rs` `39f32f024a49b136a1a7998575c11c19227d766264fcd99b16bf4803531cbf63`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_mesh_polyhedron_constructor.rs` `61aa9f4d333eb6ea4b5d97b257891c8ef2427747335c3a76baa72c63e3c1a352`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_mesh_primitive_catalog.rs` `725e667202ea9ac86b394928db3071daddbc92bdf3f73818df7d446c7d182b22`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_metaballs_boundary.rs` `b1982ef44b42bc6ef22fe1af58d0b26b2a147a113c7c6c2373ee3c977f20b31b`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_obj_import.rs` `227dfd42a506785914b37c00d2fc3fdae54b2a8e8c6f1e79eafbf152de99278b`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_part_blueprint.rs` `aa8db172ce8adae75bfef7beb35867912a2f3d4f06984acc7eca1dddd90f5e4a`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_svg_import.rs` `58c3fcee28737424ed91ddfefff00278adc0093b5529cfd4ff7f74fe6616aff1`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_transform_matrix.rs` `3753e4b648699bbefad864706f54fb0f8646d1be5e4346efe779d669c9c36cb9`
+- Whole-file SHA-256 `fuzz/src/catalog.rs` `3787f72002834ce2660e60f53945005f34e45c987c24af1a6b475c9e4af794f1`
+- Whole-file SHA-256 `fuzz/src/export.rs` `848517f91bd00b08b482cacd8986049f5d5ce8ad870bca4dd4e41eac339ceb95`
+- Whole-file SHA-256 `fuzz/src/input.rs` `24f6bebba33682d6f92275431882ad0fe5c24b83bb28bd4c586516aa78e7d30f`
+- Whole-file SHA-256 `fuzz/src/lib.rs` `8c89a2f214c8fc1f1e275c90e7cd52616c5e08d34649918993ec7f32a559da3d`
+- Whole-file SHA-256 `fuzz/src/profile.rs` `b32265187e1ce732eaff35f81503c885a7844986e94cfaad90e0e270ca4bffa0`
+- Whole-file SHA-256 `fuzz/src/program.rs` `4b41aed6f21dddc5df14a57afc05b44685bd81da196708a5a1c871743c16ac73`
+- Whole-file SHA-256 `tests/support/downstream_workloads.rs` `33bceefde1b6dde71ef3cf62effa177fdfe6cbfc73702f89820e1a4138ad5139`

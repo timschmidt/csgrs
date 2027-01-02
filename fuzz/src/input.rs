@@ -3,7 +3,7 @@
 use hyperlattice::Real;
 use hyperlimit::PredicatePolicy;
 
-/// Lift a finite decoder value or constant with its exact binary representation.
+/// Lift a finite decoder value or constant with its exact binary representation. Nonfinite input panics.
 pub fn real(value: f64) -> Real {
     Real::try_from(value).expect("fuzz decoder clamps to finite values")
 }
@@ -27,13 +27,26 @@ pub fn at_least_tolerance(value: Real) -> Real {
 /// The limit must be finite and nonnegative. Exact promotion preserves
 /// the rounded binary value, including rounding in the initial conversion.
 pub fn decode_real(bytes: &[u8], idx: &mut usize, limit: f64) -> Real {
+    let value = cyclic_word(bytes, idx) as f64 / 1.0e12;
+    real(value.clamp(-limit, limit))
+}
+
+/// Decode one signed coordinate in billionths and clamp to ±1,000,000.
+/// Keep the polygon corpus scale distinct from the other shape drivers.
+pub fn polygon_coordinate(bytes: &[u8], idx: &mut usize) -> Real {
+    let value = cyclic_word(bytes, idx) as f64 / 1.0e9;
+    real(value.clamp(-1.0e6, 1.0e6))
+}
+
+/// Consume one little-endian word. Only the byte lookup wraps. Supply
+/// nonempty input and a cursor with room to advance by eight.
+fn cyclic_word(bytes: &[u8], idx: &mut usize) -> i64 {
     let mut raw = [0u8; 8];
     for slot in &mut raw {
         *slot = bytes[*idx % bytes.len()];
         *idx += 1;
     }
-    let value = i64::from_le_bytes(raw) as f64 / 1.0e12;
-    real(value.clamp(-limit, limit))
+    i64::from_le_bytes(raw)
 }
 
 /// Limit a decoded rational to the inclusive fixture range. Callers supply
@@ -79,6 +92,18 @@ fn cyclic_words_preserve_cursor_scale_and_bounds() {
     let mut cursor = 3;
     assert_eq!(decode_real(&bytes, &mut cursor, 100.0), real(1.25));
     assert_eq!(cursor, 11);
+    assert_eq!(polygon_coordinate(&bytes, &mut cursor), real(1250.0));
+    assert_eq!(cursor, 19);
+    let mut cursor = 0;
+    assert_eq!(
+        polygon_coordinate(&i64::MIN.to_le_bytes(), &mut cursor),
+        real(-1.0e6)
+    );
+    assert_eq!(
+        polygon_coordinate(&i64::MAX.to_le_bytes(), &mut cursor),
+        real(1.0e6)
+    );
+    assert_eq!(cursor, 16);
     for limit in [100.0, 1000.0, 1.0e4, 1.0e6] {
         let mut cursor = 0;
         assert_eq!(

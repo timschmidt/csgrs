@@ -95,7 +95,8 @@ pub fn assert_certified_paired_edges(mesh: &TriangleMesh, label: &str) {
     }
 }
 
-/// Returns strict minimum/maximum XYZ bounds, panicking for empty or undecidable/invalid input.
+/// Bound every position row, including unused rows. Invalid indices,
+/// absence of positions and undecided strict comparisons panic.
 pub fn exact_bounds(mesh: &TriangleMesh) -> [[Real; 3]; 2] {
     let bounds = solid::bounding_box(mesh)
         .expect("strict bounds")
